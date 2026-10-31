@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+
+# A minion's workspace is personal: it holds credentials and conversation history.
+# Remove this line if you deliberately want to commit your minion (never commit credentials.json).
+.minion/

@@ -1,0 +1,263 @@
+"""The minion's built-in tools. Full power: the user is responsible for where the minion runs."""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import signal
+import subprocess
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from .workspace import Workspace
+
+MAX_OUTPUT_CHARS = 50_000
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n\n... [{len(text) - limit} characters truncated] ...\n\n{text[-half:]}"
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    handler: Callable[[Workspace, dict[str, Any]], str]
+
+
+@dataclass
+class ToolResult:
+    content: str
+    is_error: bool = False
+
+
+def _schema(properties: dict, required: list[str]) -> dict:
+    return {"type": "object", "properties": properties, "required": required}
+
+
+# ----------------------------------------------------------------------------- handlers
+def _read_file(ws: Workspace, args: dict) -> str:
+    path = ws.resolve(args["path"])
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    offset = max(int(args.get("offset") or 1), 1)
+    limit = int(args.get("limit") or 2000)
+    chunk = lines[offset - 1 : offset - 1 + limit]
+    numbered = "\n".join(f"{i:>6}\t{line}" for i, line in enumerate(chunk, start=offset))
+    footer = ""
+    if offset - 1 + limit < len(lines):
+        footer = f"\n[showing lines {offset}-{offset + len(chunk) - 1} of {len(lines)}; pass offset to read more]"
+    return _truncate(numbered + footer) or "(empty file)"
+
+
+def _write_file(ws: Workspace, args: dict) -> str:
+    path = ws.resolve(args["path"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if args.get("append"):
+        with path.open("a", encoding="utf-8") as f:
+            f.write(args["content"])
+        return f"Appended {len(args['content'])} characters to {path}"
+    path.write_text(args["content"], encoding="utf-8")
+    return f"Wrote {len(args['content'])} characters to {path}"
+
+
+def _edit_file(ws: Workspace, args: dict) -> str:
+    path = ws.resolve(args["path"])
+    text = path.read_text(encoding="utf-8")
+    old, new = args["old_text"], args["new_text"]
+    count = text.count(old)
+    if count == 0:
+        raise ValueError("old_text not found in file")
+    if count > 1 and not args.get("replace_all"):
+        raise ValueError(f"old_text occurs {count} times; add more context or set replace_all")
+    path.write_text(text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1), encoding="utf-8")
+    return f"Edited {path} ({count if args.get('replace_all') else 1} replacement(s))"
+
+
+def _delete_file(ws: Workspace, args: dict) -> str:
+    path = ws.resolve(args["path"])
+    path.unlink()
+    return f"Deleted {path}"
+
+
+def _list_dir(ws: Workspace, args: dict) -> str:
+    path = ws.resolve(args.get("path") or ".")
+    entries = []
+    for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        entries.append(child.name + ("/" if child.is_dir() else ""))
+    return "\n".join(entries) or "(empty directory)"
+
+
+def _bash(ws: Workspace, args: dict) -> str:
+    timeout = int(args.get("timeout") or ws.config["shell"]["timeout"])
+    cwd = ws.resolve(args["cwd"]) if args.get("cwd") else ws.shell_cwd
+    proc = subprocess.Popen(
+        args["command"],
+        shell=True,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+        start_new_session=(os.name == "posix"),  # lets us kill the whole process group on timeout
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        status = f"[exit code {proc.returncode}]"
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            proc.kill()
+        stdout, stderr = proc.communicate()
+        status = f"[timed out after {timeout}s; process killed]"
+    parts = []
+    if stdout:
+        parts.append(stdout.rstrip())
+    if stderr:
+        parts.append(f"[stderr]\n{stderr.rstrip()}")
+    parts.append(status)
+    return _truncate("\n".join(parts))
+
+
+def _strip_html(text: str) -> str:
+    text = re.sub(r"(?is)<(script|style|noscript).*?</\1>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\n\s*\n+", "\n\n", text)).strip()
+
+
+def _web_fetch(ws: Workspace, args: dict) -> str:
+    req = urllib.request.Request(args["url"], headers={"User-Agent": "minion-monster/0.1"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read(5_000_000)
+        ctype = resp.headers.get("Content-Type", "")
+        charset = resp.headers.get_content_charset() or "utf-8"
+    text = raw.decode(charset, errors="replace")
+    if "html" in ctype and not args.get("raw"):
+        text = _strip_html(text)
+    return _truncate(text, int(args.get("max_chars") or 20_000))
+
+
+def _discord_notify(ws: Workspace, args: dict) -> str:
+    url = ws.credential("discord_webhook_url")
+    if not url:
+        raise RuntimeError("No Discord webhook configured. Ask your human to run `minion auth`.")
+    content = args["message"]
+    for start in range(0, max(len(content), 1), 2000):
+        body = json.dumps({"content": content[start : start + 2000], "username": ws.name}).encode()
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json", "User-Agent": "minion-monster/0.1"}
+        )
+        urllib.request.urlopen(req, timeout=30).read()
+    return "Posted to Discord."
+
+
+# ----------------------------------------------------------------------------- registry
+BUILTIN_TOOLS: list[Tool] = [
+    Tool(
+        "read_file",
+        "Read a text file. Relative paths are relative to your workspace. Returns numbered lines.",
+        _schema(
+            {
+                "path": {"type": "string"},
+                "offset": {"type": "integer", "description": "1-based line to start from"},
+                "limit": {"type": "integer", "description": "Max lines to return (default 2000)"},
+            },
+            ["path"],
+        ),
+        _read_file,
+    ),
+    Tool(
+        "write_file",
+        "Create or overwrite a file (parent folders are created). Set append=true to append instead.",
+        _schema(
+            {"path": {"type": "string"}, "content": {"type": "string"}, "append": {"type": "boolean"}},
+            ["path", "content"],
+        ),
+        _write_file,
+    ),
+    Tool(
+        "edit_file",
+        "Replace an exact snippet of text in a file. old_text must match exactly and be unique unless replace_all.",
+        _schema(
+            {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+                "replace_all": {"type": "boolean"},
+            },
+            ["path", "old_text", "new_text"],
+        ),
+        _edit_file,
+    ),
+    Tool("delete_file", "Delete a file.", _schema({"path": {"type": "string"}}, ["path"]), _delete_file),
+    Tool(
+        "list_dir",
+        "List a directory (default: your workspace).",
+        _schema({"path": {"type": "string"}}, []),
+        _list_dir,
+    ),
+    Tool(
+        "bash",
+        "Run a shell command and get stdout, stderr and the exit code. Runs non-interactively "
+        "(no stdin). Default cwd is given in <runtime> as shell_cwd.",
+        _schema(
+            {
+                "command": {"type": "string"},
+                "cwd": {"type": "string", "description": "Working directory (optional)"},
+                "timeout": {"type": "integer", "description": "Seconds before the command is killed"},
+            },
+            ["command"],
+        ),
+        _bash,
+    ),
+    Tool(
+        "web_fetch",
+        "Fetch a URL over HTTP(S). HTML is converted to plain text unless raw=true.",
+        _schema(
+            {"url": {"type": "string"}, "raw": {"type": "boolean"}, "max_chars": {"type": "integer"}},
+            ["url"],
+        ),
+        _web_fetch,
+    ),
+    Tool(
+        "discord_notify",
+        "Post a message to your human's Discord webhook. Use it to report results of long-running work.",
+        _schema({"message": {"type": "string"}}, ["message"]),
+        _discord_notify,
+    ),
+]
+
+
+class ToolBox:
+    def __init__(self, workspace: Workspace, tools: list[Tool] | None = None):
+        self.workspace = workspace
+        self.tools = {t.name: t for t in (tools if tools is not None else BUILTIN_TOOLS)}
+
+    def add(self, tool: Tool) -> None:
+        self.tools[tool.name] = tool
+
+    @property
+    def specs(self) -> list[Tool]:
+        return list(self.tools.values())
+
+    def run(self, name: str, args: dict[str, Any]) -> ToolResult:
+        tool = self.tools.get(name)
+        if tool is None:
+            return ToolResult(f"Unknown tool: {name}", is_error=True)
+        try:
+            return ToolResult(tool.handler(self.workspace, args or {}))
+        except Exception as e:  # tool failures are reported to the model, never raised
+            return ToolResult(f"{type(e).__name__}: {e}", is_error=True)

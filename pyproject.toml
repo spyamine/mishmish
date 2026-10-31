@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "minion-monster"
+version = "0.1.0"
+description = "A tiny, portable agent harness: drop a minion into any project and talk to it from the terminal or Discord."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "anthropic>=2.0",
+  "openai>=2.0",
+  "discord.py>=2.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+minion = "minion.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/minion"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
