@@ -1,0 +1,170 @@
+<p align="center"><img src="logo-animated.svg" width="110" alt="minion flower logo"></p>
+
+# How a minion works
+
+A tour of the code for the curious and for contributors. The short version: **a folder of Markdown files, an
+agent loop, a few tools, and adapters for each place you can talk to it.**
+
+```
+src/minion/
+├── cli.py             the `minion` command (init, auth, chat, serve, setup, help…)
+├── workspace.py       the .minion/ folder: files, config, credentials, the system prompt
+├── agent.py           the agent loop + per-channel session storage
+├── tools.py           built-in tools (files, shell, web, notify, channel setup)
+├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in)
+├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
+├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
+├── auth.py            browser sign-in through `ant` and `codex`
+├── installer.py       detects the OS and installs the Codex CLI (with consent)
+├── mcp_server.py      exposes minion-only tools to Codex over MCP
+├── help.py            the built-in guide
+└── templates/         the files a new minion is born with (BOOTSTRAP, SOUL, AGENTS…)
+```
+
+## 1. The workspace is the minion
+
+`minion init` copies `templates/` into `.minion/`. From then on, **everything the minion is lives in that
+folder**, and the code is just the runtime that brings it to life:
+
+| File | Who writes it | Purpose |
+|---|---|---|
+| `BOOTSTRAP.md` | template | The birth ritual. While it exists the minion is "being born"; it deletes the file when done. |
+| `AGENTS.md` | template, then the minion | Operating manual: memory habits, channels, how to use its tools. |
+| `SOUL.md` · `IDENTITY.md` | the minion, with you | Personality, values, name, emoji. |
+| `USER.md` | the minion | Who you are and how you like to work. |
+| `MEMORY.md` · `memory/DATE.md` | the minion | Curated long-term memory and daily notes. |
+| `TOOLS.md` | the minion | Notes about your machine and project. |
+| `config.json` | you (`minion config`) | Brain, model, channel settings. |
+| `credentials.json` | `minion auth` / `setup` | API keys and bot tokens, `chmod 600`, git-ignored. |
+| `sessions/*.json` | the runtime | One conversation per channel. |
+
+### Prompt assembly
+
+On **every step** of every turn, `Workspace.system_prompt()` rebuilds the system prompt from:
+
+1. a short fixed preamble ("you are a minion living in a project…"),
+2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `BOOTSTRAP`),
+3. yesterday's and today's daily notes,
+4. a `<runtime>` block: paths, OS, date, current channel, and how to call its own CLI.
+
+Because it's rebuilt each step, when the minion edits `MEMORY.md` mid-task, the very next step already sees it.
+The fixed order keeps the prompt prefix stable, which keeps prompt caching effective.
+
+## 2. The agent loop
+
+`Agent.run(text, session_id, channel)` runs one user message to completion:
+
+```mermaid
+sequenceDiagram
+    participant C as Channel (terminal / Telegram / Discord)
+    participant A as Agent
+    participant S as sessions/<id>.json
+    participant B as Brain (provider)
+    participant T as Tools
+
+    C->>A: run("fix the tests", "telegram-42")
+    A->>S: load history (repair if a turn was interrupted)
+    loop until the brain stops calling tools (max_steps)
+        A->>B: system prompt + history + tool specs
+        B-->>A: text and/or tool calls
+        A->>S: save
+        A->>T: run each tool call
+        T-->>A: results (errors are results too, never exceptions)
+        A->>S: save
+    end
+    A-->>C: final reply (+ events along the way for the spinner / status)
+```
+
+- **History is append-only and provider-native.** Claude's history keeps its exact content blocks (thinking,
+  compaction) because they must be sent back unchanged; switching provider starts a fresh session.
+- **Crash-safe:** history is saved after every step. If a turn dies mid-tool-call, `repair()` appends
+  "interrupted" results so the next request is valid, without rewriting earlier turns.
+- **Events** (`text`, `tool_call`, `tool_result`) stream to the channel, which turns them into the flower spinner
+  in the terminal or the live status message in chats.
+- One lock per session: two channels can work in parallel, but one chat is processed in order.
+
+## 3. Brains (providers)
+
+| Provider | Class | Notes |
+|---|---|---|
+| `anthropic` | `AnthropicProvider` | Streaming Messages API, adaptive thinking, `effort`, prompt caching, server-side compaction, server-side refusal fallback. Auth: API key or the `ant auth login` OAuth profile (`Anthropic(profile=…)`). |
+| `openai` | `OpenAIProvider` | Chat Completions with function tools. `base_url` makes it work with any OpenAI-compatible server (Ollama, vLLM…). Long histories are trimmed at user-message boundaries. |
+| `codex` | `CodexBackend` | ChatGPT sign-in. Drives the official Codex CLI, see below. |
+
+Step-based providers implement `add_user_message`, `step`, `add_tool_results` and `pending_tool_calls`. Turn-based
+backends (Codex) implement `run_turn` instead, and the agent hands them the whole turn.
+
+### The Codex bridge (ChatGPT sign-in)
+
+ChatGPT accounts can only be used through OpenAI's own clients, so the minion **drives the Codex CLI** rather than
+calling an API itself:
+
+```
+minion ──▶ codex exec --json -C <cwd> -c developer_instructions="<minion system prompt>"
+                     -c mcp_servers.minion.command=python -m minion mcp
+                     [resume <thread_id>] -
+        ◀── JSONL events: thread.started · item.started/completed · turn.completed
+```
+
+- The minion's whole system prompt (soul, memory, runtime) goes in as `developer_instructions` on every run.
+- Each minion session maps to one Codex thread (`resume <thread_id>`).
+- Codex brings its own shell and file tools. The minion-only tools (`notify`, `setup_channel`, `channel_status`)
+  are served to it by a tiny stdio **MCP server** (`minion mcp`). That server asks for secrets on `/dev/tty`,
+  because its stdin/stdout carry the protocol.
+- Login tokens stay inside Codex. `installer.py` can install Codex (official installer → Homebrew → npm), always
+  asking first.
+
+## 4. Channels
+
+| Channel | How it receives | Session id |
+|---|---|---|
+| Terminal | `input()` loop | `terminal` |
+| Telegram | long polling `getUpdates` (no public URL needed), stdlib HTTP only | `telegram-<chat id>` |
+| Discord | `discord.py` gateway client | `discord-<channel id>` |
+| Python | `Minion.ask()` | `api` (or your own) |
+
+`ChannelManager` runs Telegram and Discord in background threads next to the terminal REPL (`minion chat`) or on
+their own (`minion serve`). Channels the minion enables during a conversation, even from the Codex MCP process,
+start right after that turn.
+
+### Setup and pairing
+
+1. `setup_channel` (a tool the minion calls during onboarding) or `minion setup …` validates the token with the
+   platform (`getMe` / `users/@me`), stores it in `credentials.json` and enables the channel.
+2. In the terminal the token is read from a **hidden prompt** (`getpass`), so it never enters the conversation.
+3. With `pairing` on and no allowed users yet, the **first person to message the bot privately** becomes its only
+   allowed user (`allowed_user_ids`). Everyone else is ignored.
+
+## 5. The garden layer
+
+`garden.py` holds everything about the look, so channels stay simple:
+
+- `PALETTE`: Ink, Petal White, Sky, Marigold, Sunflower, Poppy, Leaf, rendered as truecolor ANSI (`NO_COLOR` respected).
+- `PUNS` per mood (waking, working, done, oops, idle) and `TOOL_VERBS` (bash → "digging in the soil"…).
+- `Spinner`: a thread-safe animated status line; `print_above()` prints tool lines without garbling it.
+  No animation on non-TTY output.
+- `ChatStatus`: a live chat message (send → throttled edits → delete) used by Telegram and Discord.
+- `docs/logo-animated.svg` and `docs/banner.svg`: the animated logo, pure SVG + CSS (respects reduced motion).
+
+## 6. Security model
+
+Deliberately simple, and **the user's responsibility**:
+
+- Tools run with the user's permissions, without confirmation prompts. Relative paths resolve inside `.minion/`,
+  but absolute paths and shell commands can reach anything.
+- Who can talk to it is controlled by pairing / `allowed_user_ids` per channel.
+- Credentials live in `credentials.json` (`chmod 600`, git-ignored) or environment variables. Sign-in tokens for
+  Claude (`ant`) and ChatGPT (`codex`) never touch the minion's files.
+- Content from the web, files and chats is untrusted; any agent can be prompt-injected. Run minions that face
+  other people inside a VM or container.
+
+## 7. Extending
+
+- **A tool:** `minion.agent.toolbox.add(Tool(name, description, json_schema, handler))`; `handler(ws, args) -> str`.
+- **A channel:** call `agent.run(text, session_id, channel, on_event)` from your adapter; use `garden.ChatStatus`
+  for the live status message. See `channels/telegram_bot.py`, which is about 200 lines.
+- **A brain:** implement the four step methods of `providers/base.py::Provider`, or `run_turn` for a turn-based
+  backend, and register it in `providers/__init__.py`.
+- **Puns:** add lines to `garden.PUNS` and `garden.TOOL_VERBS`.
+
+Tests (`pytest`) use fake SDK clients, a fake Codex binary, and a fake Telegram API, so they need no network or keys.

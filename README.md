@@ -1,11 +1,241 @@
-<p align="center"><img src="docs/logo-animated.svg" width="200" alt="minion flower logo"></p>
+<p align="center">
+  <img src="docs/banner.svg" alt="minion: little agents that grow on you" width="100%">
+</p>
 
-# minion-monster
+<p align="center">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-1B9BD8?style=for-the-badge&labelColor=3A2A26">
+  <img alt="Brains: Claude or ChatGPT" src="https://img.shields.io/badge/brain-Claude%20%C2%B7%20ChatGPT-F7A21B?style=for-the-badge&labelColor=3A2A26">
+  <img alt="Channels: terminal, Telegram, Discord" src="https://img.shields.io/badge/talk-terminal%20%C2%B7%20telegram%20%C2%B7%20discord-2C9F4B?style=for-the-badge&labelColor=3A2A26">
+  <img alt="Status: early preview" src="https://img.shields.io/badge/status-early%20preview-EF4B2C?style=for-the-badge&labelColor=3A2A26">
+</p>
 
-A tiny, portable agent harness. Drop a **minion** into any project, let it pick its own name and
-personality on first launch, then talk to it from the **terminal**, **Telegram** or **Discord**. It lives in a folder
-inside your project, keeps its memory in plain Markdown files, and can read and write files, run shell
-commands and fetch web pages.
+<p align="center">
+  <a href="#-the-idea">The idea</a> ·
+  <a href="#-meet-your-minion">Meet your minion</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-the-garden">The garden</a> ·
+  <a href="#-reference">Reference</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
+</p>
+
+---
+
+## 🌱 The idea
+
+Most AI assistants live somewhere else: a website, a cloud service, a server you have to babysit.
+**A minion lives with your work.** You plant it in a folder, and it grows there.
+
+- **It lives inside your project.** `minion init` creates a `.minion/` folder next to your code. That folder *is* the
+  minion: its personality, its memories, its notes and its conversations. Copy the folder and you copy the minion.
+- **Its soul is plain text.** Who it is, who you are and what it remembers are ordinary Markdown files
+  (`SOUL.md`, `USER.md`, `MEMORY.md`…). You can read them, edit them and version them with git. Nothing is hidden in a database.
+- **It's born, not configured.** On first launch it runs a little birth ritual (`BOOTSTRAP.md`): you choose its
+  name, personality and emoji together. Then it deletes the ritual. It only gets born once.
+- **It actually does things.** It reads and writes files, runs commands, browses the web, and messages you when
+  a long job is done. It's an agent, not a chatbot.
+- **It talks where you are.** In the terminal while you code, or from your phone on Telegram or Discord. One minion,
+  one memory, every channel.
+- **It brings its own brain, or borrows yours.** Sign in with your ChatGPT account, use Claude, or run a local model.
+
+> Inspired by the "personal agent with a soul file" idea popularized by projects like OpenClaw, shrunk down
+> into something you `pip install` and drop into any project.
+
+| | A typical hosted assistant | A minion |
+|---|---|---|
+| Where it lives | A cloud service or a server | A `.minion/` folder in your project |
+| Its memory | Hidden in a database | Markdown files you can read and edit |
+| Its personality | A settings page | Chosen together on its first day, in conversation |
+| How you reach it | Its app or website | Terminal, Telegram, Discord, Python |
+| What it can touch | What the service allows | Your project, with your permissions |
+
+## 🌼 Meet your minion
+
+```text
+$ minion init
+👾 A minion egg was laid in ~/projects/shop/.minion
+
+How should your minion think?
+  1) Claude:  sign in with your browser
+  2) Claude:  paste an API key
+  3) ChatGPT: sign in with your ChatGPT account
+  4) OpenAI:  paste an API key (or a local model)
+Choose [1]: 3
+✓ Codex installed
+✓ Saved. Your minion can think now.
+
+     ✿
+  ❀  │  ✾     A new minion is awake
+   ╲ │ ╱      codex/default · /help
+  ◥◣╲│╱◢◤
+     │
+
+👾 minion › *stretches petals* Oh! Hello! I just woke up inside your shop project.
+            What should I call myself?
+you › Kevin. Cheerful but sharp.
+🌼 Kevin › Kevin it is. And who are you?
+   ...
+🌼 Kevin › Want to reach me from your phone too? Telegram takes about a minute.
+you › yes
+🌼 Kevin › Open @BotFather in Telegram and send /newbot. I'll ask for the token next.
+  ❀ planting a new path        setup_channel telegram
+Paste your telegram bot token (input hidden): ********
+🌼 Kevin › Done! Open https://t.me/kevin_shop_bot and press Start.
+[telegram] paired with Sam (user id 1234). Only they can talk to me there now.
+🌼 Kevin › Paired! What should we grow first?
+```
+
+From then on, run `minion chat` in the terminal, or just message it on Telegram.
+
+## 🌿 How it works
+
+```mermaid
+flowchart LR
+    subgraph You
+      T["💻 Terminal<br/>minion chat"]
+      TG["✈️ Telegram"]
+      DC["🎮 Discord"]
+      PY["🐍 Python<br/>Minion.ask()"]
+    end
+
+    subgraph Minion["🌼 Your minion"]
+      A["Agent loop<br/>think → act → repeat"]
+      W[("📁 .minion/ workspace<br/>SOUL · USER · MEMORY<br/>daily notes · sessions")]
+      TL["🧰 Tools<br/>files · shell · web<br/>notify · channels"]
+    end
+
+    subgraph Brain["🧠 Brain (your choice)"]
+      C["Claude"]
+      X["ChatGPT via Codex"]
+      O["OpenAI / local model"]
+    end
+
+    T & TG & DC & PY --> A
+    W -- "read into every prompt" --> A
+    A <--> Brain
+    A --> TL
+    TL -- "writes memories & files" --> W
+    TL -- "notify" --> TG
+```
+
+1. **A message arrives** from any channel. Each channel keeps its own conversation (`terminal`, `telegram-<chat>`…).
+2. **The minion remembers.** Its workspace files (identity, personality, what it knows about you, long-term
+   memory, today's and yesterday's notes) go into the prompt on *every* turn. That's how it stays itself.
+3. **The brain decides** what to say or which tool to use: read a file, run a command, fetch a page.
+4. **The minion acts**, shows you what it's doing ("✾ digging in the soil · pytest"), and loops until the job is done.
+5. **It writes things down.** Say "remember that…" and it updates its own Markdown memory. Next time, it knows.
+
+The details (prompt assembly, providers, the Codex bridge, pairing) are in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+## ✨ What it can do
+
+| | |
+|---|---|
+| 📁 **Work on your project** | Read, write and edit files, run any command, install things, run your tests. |
+| 🧠 **Remember you** | Long-term memory, daily notes and your preferences, in plain files it maintains itself. |
+| 📱 **Follow you around** | Terminal, Telegram and Discord at the same time, sharing one memory. |
+| 🔔 **Ping you first** | "Backup finished", "tests are green": it messages your phone when long work is done. |
+| 📎 **Take files** | Send it a photo, PDF or voice note on Telegram; it lands in `.minion/inbox/`. |
+| 🪄 **Set itself up** | It walks you through connecting Telegram/Discord and installs Codex for you (asking first). |
+| ❓ **Explain itself** | `minion help`, `/help` in any chat, or just ask it: "how do I change your model?" |
+| 🐍 **Live in your code** | `from minion import Minion; Minion.load().ask("…")`, plus your own custom tools. |
+
+## 🚀 Quick start
+
+You need **Python 3.10+**.
+
+```bash
+# 1. Install once (a virtual environment is recommended)
+python3 -m venv ~/minion-env && source ~/minion-env/bin/activate
+pip install "git+https://github.com/spyamine/Minion-monster-.git"
+
+# 2. Plant a minion in any project
+cd ~/projects/my-project
+minion init          # pick a brain, then meet your minion
+
+# 3. Next time, just chat
+minion chat
+```
+
+> 💡 Want `minion` available everywhere without activating an environment?
+> `pipx install "git+https://github.com/spyamine/Minion-monster-.git"`
+
+**No API key?** Choose **ChatGPT sign-in** during `minion init`. If OpenAI's Codex CLI isn't installed, the minion
+detects your system and offers to install it. It always asks first.
+
+## 🌸 The garden
+
+The minion is a little bouquet, and it grows while it works.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**In the terminal**
+
+```text
+  ✿ smelling the roses     read_file README.md
+  ✾ digging in the soil    bash pytest -q
+  ✗ Oops, a weed.          exit code 1
+  ✂ pruning                edit_file cart.py
+  ❀ Photosynthesizing… 12s · ctrl-c to interrupt
+
+🌼 Kevin › Fixed! All 31 tests pass.
+  ❁ Blooming marvellous! · done in 42s
+```
+
+</td>
+<td width="50%" valign="top">
+
+**On Telegram & Discord**
+
+A live status message grows while it works, then
+disappears when the answer arrives:
+
+> 🌱 Sprouting…<br>
+> 🌸 Flowering…<br>
+> 🌼 Pollinating ideas… · Digging in the soil · bash<br>
+> **Kevin:** Fixed! All 31 tests pass.
+
+</td>
+</tr>
+</table>
+
+| Mood | What you see | Sounds like |
+|---|---|---|
+| 🌱 Waking up | stem draws, leaves pop, flowers bloom | *Sprouting… · Stretching my petals…* |
+| 🌸 Working | the bouquet sways, the blue flower spins | *Flowering… · Photosynthesizing… · Pollinating ideas…* |
+| 🌻 Done | a happy hop and petal confetti | *Blooming marvellous! · Ta-da, in full bloom!* |
+| 🥀 Oops | a gentle wilt, then the fix | *Oops, a weed. · Pulling that weed…* |
+
+**Palette:**
+![Ink](https://img.shields.io/badge/Ink-3A2A26-3A2A26?style=flat-square)
+![Petal White](https://img.shields.io/badge/Petal%20White-FFFFFF-FFFFFF?style=flat-square&labelColor=3A2A26)
+![Sky](https://img.shields.io/badge/Sky-1B9BD8-1B9BD8?style=flat-square)
+![Marigold](https://img.shields.io/badge/Marigold-F7A21B-F7A21B?style=flat-square)
+![Sunflower](https://img.shields.io/badge/Sunflower-FFC414-FFC414?style=flat-square)
+![Poppy](https://img.shields.io/badge/Poppy-EF4B2C-EF4B2C?style=flat-square)
+![Leaf](https://img.shields.io/badge/Leaf-2C9F4B-2C9F4B?style=flat-square)
+
+All the puns and flower verbs live in [`src/minion/garden.py`](src/minion/garden.py), so you can add your own.
+The terminal uses truecolor and respects `NO_COLOR`.
+
+## ⚠️ Read this: security is yours
+
+A minion is powerful on purpose: it runs **with your user's permissions and doesn't ask before acting**. It can
+run any command and touch any file you can, and anyone it accepts on Telegram or Discord can ask it to.
+
+- 🪴 **Plant it somewhere safe:** a VM, a container or a dedicated user account for anything sensitive.
+- 🤝 **Keep pairing on:** the first person to message the bot becomes its only allowed user.
+- 🔑 **Paste tokens in the hidden terminal prompt**, not in chat messages (chat goes to the model provider).
+- 🐛 **Prompt injection is real:** web pages, files and messages can try to trick any agent.
+
+---
+
+## 📚 Reference
+
+<details>
+<summary><b>🗂️ The workspace (<code>.minion/</code>)</b></summary>
 
 ```
 your-project/
@@ -24,175 +254,144 @@ your-project/
     └── credentials.json  ← API key and bot tokens (chmod 600, git-ignored)
 ```
 
-## Quick start
+`minion` finds the nearest `.minion/` from the current folder upward; `--home PATH` or `MINION_HOME` picks one explicitly.
+Shell commands run inside `.minion/` by default; `minion config shell.cwd project` makes them run from your project root.
 
-```bash
-pip install git+https://github.com/spyamine/Minion-monster-.git   # or: pip install -e . from a clone
+</details>
 
-cd your-project
-minion init          # creates .minion/, signs you in (Claude or ChatGPT) or takes an API key, then wakes the minion
-```
-
-`minion init` only sets up the brain (browser sign-in or API key, see [Models and auth](#models-and-auth)). Then the minion wakes up in your terminal and takes
-over the onboarding itself (driven by `BOOTSTRAP.md`):
-
-1. It says hello and works out with you its **name, vibe and emoji**, plus who you are and what it's for.
-2. It offers to connect **Telegram** and/or **Discord**, and walks you through creating the bot one
-   step at a time (@BotFather, or the Discord developer portal).
-3. When it needs the bot token, the terminal shows a **hidden prompt**, so the token goes straight to
-   `credentials.json` and never into the conversation or the model.
-4. It validates the token, starts the channel immediately and gives you the link (`t.me/...`, or the Discord invite).
-5. You message the bot once to **pair**: the first person to do so becomes the only user it obeys.
-   It confirms the pairing, records everything in its memory files and deletes `BOOTSTRAP.md`.
-
-Later, `minion chat` starts the terminal plus every channel you connected.
-
-## Talking to your minion
-
-| How | Command |
-|---|---|
-| Terminal (+ connected channels in the background) | `minion chat` (`/new`, `/status`, `/exit`; `--no-channels` for terminal only) |
-| Telegram and/or Discord, no terminal (servers) | `minion serve` |
-| A single channel | `minion telegram` / `minion discord` |
-| One-shot / scripts | `minion ask "summarize the TODOs"` or `echo "..." \| minion ask` |
-| From Python | `from minion import Minion; print(Minion.load().ask("hi"))` |
-
-Each channel has its own conversation (`terminal`, `telegram-<chat id>`, `discord-<channel id>`, …), but they all share the
-same workspace files, so what the minion writes to memory in one channel it knows in the others.
-
-### Connecting Telegram or Discord
-
-Ask your minion ("connect Telegram") and it guides you, or run `minion setup telegram` / `minion setup discord`.
-Both use the same steps: validate the token, store it, enable the channel, then pair on the first message.
-
-**Telegram** is the quickest (about a minute, from your phone): in Telegram, message **@BotFather**,
-send `/newbot`, and copy the token. It uses long polling, so you don't need a public URL or open port.
-The bot answers private chats; in groups it answers @mentions, replies to its messages, and every message
-in `telegram.chat_ids`. Photos, documents and voice notes you send are saved to `.minion/inbox/`.
-
-**Discord**: create an application at <https://discord.com/developers/applications>, copy the token from
-the **Bot** page, and turn on **Message Content Intent**. The setup prints an invite URL for your server.
-The bot answers DMs, @mentions, and every message in `discord.channel_ids`. A Discord webhook can only
-*send*, so it's optional: give one to let the minion post notifications there.
-
-**Pairing**: while `allowed_user_ids` is empty, the first person to message the bot (in a private chat)
-becomes its owner, and everyone else is ignored. To pair someone else, run
-`minion config telegram.allowed_user_ids []` and `minion config telegram.pairing true` (same for `discord`).
-Set `pairing` to `false` with an empty list to let *anyone* talk to it. Type `/new` in a chat to reset that conversation.
-
-The minion's `notify` tool sends you messages on its own, on Telegram (in the paired chat) and/or through the
-Discord webhook, for example when a long job finishes.
-
-## The garden 🌸
-
-The minion is a little bouquet, and it grows while it works:
-
-- **Terminal:** a flower bouquet greets you, and while the minion thinks, a flower spinner cycles
-  (`· ✽ ✿ ❀ ❁ ✾`) with rotating garden puns: *Flowering…*, *Photosynthesizing…*, *Pollinating ideas…*
-- **Every tool gets a flower verb:** `✾ digging in the soil  bash pytest`, `✿ smelling the roses  read_file`,
-  `❀ planting a seed  write_file`, `✂ pruning  edit_file`. Errors wilt gently (`✗ Oops, a weed.`), and long
-  tasks end with `❁ Blooming marvellous! · done in 42s`.
-- **Telegram & Discord:** a live status message (`🌱 Sprouting…` → `🌸 Flowering… · Digging in the soil · bash`)
-  updates as it works and disappears when the answer arrives. Turn it off with
-  `minion config telegram.status_messages false` (or `discord.…`).
-- **Bot picture:** `src/minion/assets/logo.png` is ready to upload as your bot's avatar (the minion tells you how
-  when it connects a channel).
-
-Colors: Ink `#3A2A26`, Petal White `#FFFFFF`, Sky `#1B9BD8`, Marigold `#F7A21B`, Sunflower `#FFC414`,
-Poppy `#EF4B2C`, Leaf `#2C9F4B`. The terminal uses them in truecolor and respects `NO_COLOR`.
-All the words live in `src/minion/garden.py`: add your own puns there.
-
-## Models and auth
+<details>
+<summary><b>🧠 Brains: sign-in and API keys</b></summary>
 
 `minion init` and `minion auth` offer four ways to give the minion a brain:
 
 | Choice | What you need | How it works | Billing |
 |---|---|---|---|
-| **1. Claude: browser sign-in** | a free [Claude Console](https://platform.claude.com) account with credits, plus the Anthropic CLI `ant` | runs `ant auth login`; the SDK reads and refreshes the OAuth profile (`~/.config/anthropic/`) | pay-as-you-go on your Console account |
+| **1. Claude: browser sign-in** | a [Claude Console](https://platform.claude.com) account with credits, plus the Anthropic CLI `ant` | runs `ant auth login`; the SDK reads and refreshes the OAuth profile (`~/.config/anthropic/`) | pay-as-you-go on your Console account |
 | **2. Claude: API key** | an `sk-ant-...` key | stored in `credentials.json` or `ANTHROPIC_API_KEY` | pay-as-you-go |
-| **3. ChatGPT: sign-in** | a ChatGPT plan, plus the Codex CLI (the minion offers to install it for you) | runs `codex login`; each message runs `codex exec`, which uses OpenAI's own client and login | your ChatGPT plan's Codex usage |
+| **3. ChatGPT: sign-in** | a ChatGPT plan, plus the Codex CLI (the minion offers to install it) | runs `codex login`; each message runs `codex exec`, OpenAI's own client and login | your ChatGPT plan's Codex usage |
 | **4. OpenAI: API key** | an `sk-...` key, or any OpenAI-compatible server (Ollama, vLLM, OpenRouter…) | stored in `credentials.json` or `OPENAI_API_KEY` | pay-as-you-go (or free, locally) |
 
-**Codex is installed for you if needed.** When you pick ChatGPT sign-in and Codex isn't there, the minion detects
-your system (macOS / Linux / WSL / Windows, and whether npm or Homebrew exist), shows the exact command, and installs only
-if you say yes. It tries OpenAI's official installer first (no Node.js and no admin rights; installs into your home
-folder), then Homebrew or npm if that fails. If you say no, it prints the commands so you can install it yourself.
+- **Codex auto-install:** the minion detects your OS (macOS / Linux / WSL / Windows) and tools, shows the exact
+  command, and installs only if you say yes. It tries OpenAI's official installer first (no Node.js, no admin rights), then Homebrew or npm.
+- **Your sign-in tokens stay with `ant` and `codex`**; the minion never reads or stores them. Without a browser,
+  sign-in uses a code you paste (`--no-browser` / `--device-auth`).
+- **Not possible:** Claude.ai Pro/Max subscriptions can't power third-party tools (Anthropic's terms). Use option 1 or 2.
+- **With ChatGPT, Codex is the brain:** it uses its own shell and file tools, reaches the minion's extras (`notify`,
+  `setup_channel`, `channel_status`) through a built-in MCP server (`minion mcp`), and reads the minion's memory files
+  on every message. It runs with full access by default; `minion config codex.bypass_sandbox false` uses Codex's sandbox.
+- **Claude** requests use adaptive thinking, an `effort` level, prompt caching, server-side compaction for long
+  conversations and automatic fallback on refusals.
+- Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
+  `DISCORD_WEBHOOK_URL`) override `credentials.json`.
 
-The minion never reads or stores your sign-in tokens: `ant` and `codex` keep them in their own places.
-On a machine without a browser, the sign-in switches to a code you paste (`--no-browser` / `--device-auth`).
+</details>
 
-What's not possible: Claude.ai **Pro/Max subscriptions** can't power third-party tools like this one
-(Anthropic's terms); use option 1 or 2. Option 1 avoids handling an API key, but it's still usage-based billing.
+<details>
+<summary><b>📱 Telegram & Discord</b></summary>
 
-**With ChatGPT sign-in, Codex is the brain.** It uses its own shell and file tools, and reaches the
-minion's extras (`notify`, `setup_channel`, `channel_status`) through a small built-in MCP server
-(`minion mcp`). It reads the minion's memory files as developer instructions on every message, and each chat
-is one Codex thread. It runs with `--dangerously-bypass-approvals-and-sandbox` by default (full access, like the
-other providers); `minion config codex.bypass_sandbox false` switches to Codex's `workspace-write` sandbox.
-Claude-specific settings (`effort`, compaction…) don't apply in this mode.
+Ask your minion ("connect Telegram") and it guides you, or run `minion setup telegram` / `minion setup discord`.
+Both validate the token, store it, enable the channel, then pair on the first message.
 
-Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
-`DISCORD_WEBHOOK_URL`) override `credentials.json`. With Claude browser sign-in, the profile is used even if
-`ANTHROPIC_API_KEY` is set.
+- **Telegram** (about a minute, from your phone): message **@BotFather**, send `/newbot`, copy the token. It uses long
+  polling, so you don't need a public URL or open port. It answers private chats; in groups, it answers @mentions,
+  replies, and every message in `telegram.chat_ids`. Files you send are saved to `.minion/inbox/`.
+- **Discord:** create an application at <https://discord.com/developers/applications>, copy the token from the
+  **Bot** page and turn on **Message Content Intent**. Setup prints the invite URL. It answers DMs, @mentions and every
+  message in `discord.channel_ids`. An optional webhook lets the minion post notifications.
+- **Pairing:** while `allowed_user_ids` is empty, the first person to message the bot privately becomes its owner.
+  Re-pair with `minion config telegram.allowed_user_ids []` and `minion config telegram.pairing true` (same for `discord`).
+- **Bot picture:** upload [`src/minion/assets/logo.png`](src/minion/assets/logo.png) (`/setuserpic` in BotFather, or the
+  Discord developer portal).
+- In chat: `/help` and `/new` (fresh conversation). Turn off the live status message with
+  `minion config telegram.status_messages false`.
 
-Claude requests use adaptive thinking, an `effort` level, prompt caching, server-side context
-compaction for long conversations, and automatic server-side fallback on refusals. All of these can be
-changed in config.
+</details>
 
-## Configuration
+<details>
+<summary><b>⌨️ Commands</b></summary>
 
-`minion config` prints everything; `minion config <dotted.key> <value>` sets a value:
+| Command | What it does |
+|---|---|
+| `minion init` | create a minion in `./.minion`, pick a brain, meet it |
+| `minion chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
+| `minion serve` | run Telegram/Discord without a terminal (servers) |
+| `minion telegram` / `minion discord` | run a single channel |
+| `minion ask "…"` | one-shot question (also reads stdin) |
+| `minion setup telegram\|discord` | connect a channel by hand |
+| `minion auth` | sign in again or switch brain |
+| `minion status` | identity, brain, channels, sessions |
+| `minion config [key] [value]` | show or change settings |
+| `minion reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
+| `minion help [topic]` | the built-in guide |
+
+In the terminal chat: `/help [topic]`, `/new`, `/status`, `/exit`.
+
+</details>
+
+<details>
+<summary><b>⚙️ Configuration</b></summary>
 
 ```bash
+minion config                                   # show everything
 minion config model claude-sonnet-5-5
-minion config anthropic.effort xhigh          # low | medium | high | xhigh | max
+minion config anthropic.effort xhigh            # low | medium | high | xhigh | max
 minion config openai.base_url http://localhost:11434/v1
-minion config shell.cwd project               # run shell commands from the project root instead of .minion/
+minion config shell.cwd project                 # run commands from the project root
 minion config shell.timeout 600
-minion config telegram.show_tool_calls true    # post "⚙ tool" lines in chat (also discord.*)
-minion config max_steps 100                   # tool-call steps per turn
+minion config max_steps 100                     # tool steps per message
+minion config telegram.show_tool_calls true     # post "⚙ tool" lines in chat
 ```
 
-Other commands: `minion help [topic]` (built-in guide, also `/help` in any chat), `minion status`, `minion auth` (sign in again or switch brain), `minion setup telegram|discord`, `minion reset` (clear conversations),
-`minion reset --rebirth` (also restore BOOTSTRAP.md so the minion is born again).
-`--home PATH` or `MINION_HOME` picks a workspace explicitly; otherwise the nearest `.minion/` up the tree is used.
+</details>
 
-## Tools
+<details>
+<summary><b>🧰 Tools & extending</b></summary>
 
-`read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `bash`, `web_fetch`,
-`notify`, `setup_channel`, `channel_status`.
-Relative paths resolve inside the workspace. Absolute paths and shell commands can reach anything your user account can.
+Built in: `read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `bash`, `web_fetch`, `notify`,
+`setup_channel`, `channel_status`. Relative paths resolve inside `.minion/`.
 
 Add your own from Python:
 
 ```python
 from minion import Minion, Tool
 
-bob = Minion.load()
-bob.agent.toolbox.add(Tool(
+kevin = Minion.load()
+kevin.agent.toolbox.add(Tool(
     name="deploy",
     description="Deploy the app to staging.",
     parameters={"type": "object", "properties": {}, "required": []},
     handler=lambda ws, args: run_my_deploy(),
 ))
-bob.ask("ship it to staging")
+kevin.ask("ship it to staging")
 ```
 
-## ⚠️ Security is your responsibility
+</details>
 
-By design, the minion runs **with your user's full permissions and no confirmation prompts**: it can
-run any shell command and read or write any file you can. Anyone it accepts on Telegram or Discord can
-tell it to do those things. Prompt injection from web pages, files or messages is possible. Decide where it
-runs (a VM, a container, a dedicated user account) and who can reach it (pairing / `allowed_user_ids`).
-A bot token pasted in the hidden terminal prompt stays local. A token pasted *into a chat message* is sent
-to the model provider as part of the conversation.
-
-## Development
+## 🛠️ Development
 
 ```bash
+git clone https://github.com/spyamine/Minion-monster-.git && cd Minion-monster-
 pip install -e ".[dev]"
 pytest
 ```
 
-Layout: `workspace.py` (files, config, credentials, system prompt) · `agent.py` (loop + sessions) ·
-`tools.py` · `providers/` (Anthropic, OpenAI) · `channels/` (terminal, Telegram, Discord, setup/manager) · `cli.py`.
+Code map: `workspace.py` (files, config, prompt) · `agent.py` (loop, sessions) · `tools.py` · `providers/`
+(Claude, OpenAI, Codex) · `channels/` (terminal, Telegram, Discord) · `garden.py` (the look) · `cli.py`.
+The full tour is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+## 🌳 Roadmap
+
+Ideas, not promises:
+
+- [ ] Heartbeats: the minion checks in on a schedule ("anything to water today?")
+- [ ] More channels: Slack, WhatsApp, email
+- [ ] Voice notes → text on Telegram
+- [ ] An optional "ask before acting" mode and a container sandbox
+- [ ] A TypeScript runtime that reads the same `.minion/` folders
+
+---
+
+<p align="center">
+  <img src="docs/logo-animated.svg" width="72" alt=""><br>
+  <sub>Plant a minion. Watch it grow. 🌱</sub>
+</p>
