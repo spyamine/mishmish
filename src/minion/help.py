@@ -64,7 +64,8 @@ Answer every message in a group/channel:
     1) Claude, browser sign-in   needs a Claude Console account + the `ant` CLI
                                  (brew install anthropics/tap/ant, or GitHub releases)
     2) Claude, API key           sk-ant-...
-    3) ChatGPT sign-in           needs a ChatGPT plan + the Codex CLI (npm install -g @openai/codex)
+    3) ChatGPT sign-in           needs a ChatGPT plan + the Codex CLI
+                                 (offered automatically: it asks before installing)
     4) OpenAI, API key           sk-..., or a local OpenAI-compatible server (Ollama...)
 
 No browser on this machine? Sign-in prints a link/code to finish on another device.

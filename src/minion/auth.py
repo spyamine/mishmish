@@ -23,10 +23,12 @@ ANT_INSTALL = """The Anthropic CLI (`ant`) is needed for Claude browser sign-in.
   With Go:      go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest
 Then run `minion auth` again."""
 
-CODEX_INSTALL = """The OpenAI Codex CLI (`codex`) is needed for ChatGPT sign-in. Install it:
-  npm install -g @openai/codex      (needs Node.js)
-  or on macOS:  brew install codex
-Then run `minion auth` again."""
+CODEX_INSTALL = """The OpenAI Codex CLI (`codex`) is needed for ChatGPT sign-in.
+Run `minion auth` and choose ChatGPT: it can install Codex for you (it asks first).
+Or install it yourself:
+  macOS / Linux:  curl -fsSL https://chatgpt.com/codex/install.sh | sh
+  Windows:        powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+  With Node.js:   npm install -g @openai/codex"""
 
 
 # ----------------------------------------------------------------------------- Anthropic

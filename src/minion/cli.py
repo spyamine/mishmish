@@ -75,10 +75,16 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
             return False
         updates["anthropic"] = {"auth": "api_key"}
     elif provider == "codex":
+        from .installer import install_codex
+
         command = ws.config["codex"].get("command") or "codex"
         if not auth.codex_path(command):
-            print(auth.CODEX_INSTALL)
-            return False
+            installed = install_codex(ask=_yes)
+            if not installed:
+                print("✗ Codex isn't installed, so ChatGPT sign-in can't be used yet. Nothing was changed.")
+                return False
+            command = installed
+            updates["codex"] = {"command": installed}  # absolute path: works before PATH is refreshed
         if auth.codex_logged_in(command) and _yes("Codex is already signed in. Use that account?"):
             ok = True
         else:

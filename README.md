@@ -89,8 +89,13 @@ Discord webhook, for example when a long job finishes.
 |---|---|---|---|
 | **1. Claude: browser sign-in** | a free [Claude Console](https://platform.claude.com) account with credits, plus the Anthropic CLI `ant` | runs `ant auth login`; the SDK reads and refreshes the OAuth profile (`~/.config/anthropic/`) | pay-as-you-go on your Console account |
 | **2. Claude: API key** | an `sk-ant-...` key | stored in `credentials.json` or `ANTHROPIC_API_KEY` | pay-as-you-go |
-| **3. ChatGPT: sign-in** | a ChatGPT plan, plus the Codex CLI (`npm install -g @openai/codex`) | runs `codex login`; each message runs `codex exec`, which uses OpenAI's own client and login | your ChatGPT plan's Codex usage |
+| **3. ChatGPT: sign-in** | a ChatGPT plan, plus the Codex CLI (the minion offers to install it for you) | runs `codex login`; each message runs `codex exec`, which uses OpenAI's own client and login | your ChatGPT plan's Codex usage |
 | **4. OpenAI: API key** | an `sk-...` key, or any OpenAI-compatible server (Ollama, vLLM, OpenRouter…) | stored in `credentials.json` or `OPENAI_API_KEY` | pay-as-you-go (or free, locally) |
+
+**Codex is installed for you if needed.** When you pick ChatGPT sign-in and Codex isn't there, the minion detects
+your system (macOS / Linux / WSL / Windows, and whether npm or Homebrew exist), shows the exact command, and installs only
+if you say yes. It tries OpenAI's official installer first (no Node.js and no admin rights; installs into your home
+folder), then Homebrew or npm if that fails. If you say no, it prints the commands so you can install it yourself.
 
 The minion never reads or stores your sign-in tokens: `ant` and `codex` keep them in their own places.
 On a machine without a browser, the sign-in switches to a code you paste (`--no-browser` / `--device-auth`).
