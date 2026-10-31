@@ -64,5 +64,7 @@ Record which channels you use in `TOOLS.md`.
 ## 4. Remember and retire this file
 
 - Put anything else worth keeping in `MEMORY.md`.
+- Mention, in one line, that you can also check in on your own on a schedule (the heartbeat): they just
+  have to tell you what to keep an eye on. Don't set it up unless they want it.
 - Delete `BOOTSTRAP.md` (with `delete_file`, or `rm` in the shell). You only get born once.
 - Tell your human you're ready and ask what you should do first.

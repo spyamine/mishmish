@@ -20,7 +20,7 @@ CONFIG_FILE = "config.json"
 CREDENTIALS_FILE = "credentials.json"
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
-CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md"]
+CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
 TEMPLATE_FILES = CONTEXT_FILES + ["BOOTSTRAP.md"]
 
 DEFAULT_MODELS = {
@@ -53,6 +53,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "bypass_sandbox": True,  # full access, like the built-in tools; False -> use `sandbox`
         "sandbox": "workspace-write",
         "extra_args": [],
+    },
+    # Scheduled check-ins: every N minutes the minion reads HEARTBEAT.md and only speaks up when needed.
+    "heartbeat": {
+        "enabled": False,
+        "every_minutes": 30,
+        "active_hours": "08:00-22:00",  # local time; "" = all day; overnight like "22:00-06:00" works
+        "notify": True,  # send alerts to Telegram / Discord as well as the terminal
+        "fresh_session": True,  # start each beat with a clean conversation (cheaper; memory files still apply)
     },
     "shell": {
         "timeout": 300,
@@ -287,6 +295,14 @@ class Workspace:
             "</runtime>"
         )
         return "\n\n".join(parts)
+
+    def ensure_heartbeat_file(self) -> Path:
+        """Older minions were born without HEARTBEAT.md: add the template when needed."""
+        path = self.root / "HEARTBEAT.md"
+        if not path.exists():
+            src = resources.files("minion") / "templates" / "HEARTBEAT.md"
+            path.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        return path
 
     def reset_bootstrap(self) -> None:
         """Re-run the birth ritual (restores BOOTSTRAP.md)."""

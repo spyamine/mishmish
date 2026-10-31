@@ -14,6 +14,7 @@ src/minion/
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in)
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
+├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
 ├── auth.py            browser sign-in through `ant` and `codex`
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
 ├── mcp_server.py      exposes minion-only tools to Codex over MCP
@@ -34,6 +35,7 @@ folder**, and the code is just the runtime that brings it to life:
 | `USER.md` | the minion | Who you are and how you like to work. |
 | `MEMORY.md` · `memory/DATE.md` | the minion | Curated long-term memory and daily notes. |
 | `TOOLS.md` | the minion | Notes about your machine and project. |
+| `HEARTBEAT.md` | you or the minion | Checklist for scheduled check-ins (see §5). |
 | `config.json` | you (`minion config`) | Brain, model, channel settings. |
 | `credentials.json` | `minion auth` / `setup` | API keys and bot tokens, `chmod 600`, git-ignored. |
 | `sessions/*.json` | the runtime | One conversation per channel. |
@@ -43,7 +45,7 @@ folder**, and the code is just the runtime that brings it to life:
 On **every step** of every turn, `Workspace.system_prompt()` rebuilds the system prompt from:
 
 1. a short fixed preamble ("you are a minion living in a project…"),
-2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `BOOTSTRAP`),
+2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `HEARTBEAT`, `BOOTSTRAP`),
 3. yesterday's and today's daily notes,
 4. a `<runtime>` block: paths, OS, date, current channel, and how to call its own CLI.
 
@@ -135,7 +137,32 @@ start right after that turn.
 3. With `pairing` on and no allowed users yet, the **first person to message the bot privately** becomes its only
    allowed user (`allowed_user_ids`). Everyone else is ignored.
 
-## 5. The garden layer
+## 5. The heartbeat
+
+`heartbeat.py` lets the minion act without being asked:
+
+```mermaid
+flowchart LR
+    tick["⏱ every N minutes"] --> on{"on, inside active hours,<br/>HEARTBEAT.md has checks?"}
+    on -- no --> skip["skip: no model call"]
+    on -- yes --> run["agent.run(heartbeat prompt)<br/>session 'heartbeat', fresh each beat"]
+    run --> ok{"reply == HEARTBEAT_OK?"}
+    ok -- yes --> quiet["stay quiet"]
+    ok -- no --> alert["deliver: terminal + Telegram + Discord webhook"]
+```
+
+- **Checklist:** `HEARTBEAT.md` (comments and headings ignored). It's also in the system prompt, so in normal chats
+  the minion knows its checks and edits them when asked ("keep an eye on…").
+- **Schedule:** `heartbeat.every_minutes` (minimum 1), `heartbeat.active_hours` (`"08:00-22:00"`, overnight ranges
+  wrap, `""` = all day, local time).
+- **Contract:** the minion replies exactly `HEARTBEAT_OK` when nothing needs attention; anything else is an alert.
+  The runtime delivers alerts itself (`tools.send_notification`), so delivery doesn't depend on the model calling a tool.
+- **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
+  each beat's context small; continuity comes from the daily note, where the minion logs what it checked and alerted.
+- **Where it runs:** a daemon thread (`Heartbeat`) inside `minion chat` and `minion serve`; `minion heartbeat --now`
+  and `/heartbeat` run a single beat on demand.
+
+## 6. The garden layer
 
 `garden.py` holds everything about the look, so channels stay simple:
 
@@ -146,7 +173,7 @@ start right after that turn.
 - `ChatStatus`: a live chat message (send → throttled edits → delete) used by Telegram and Discord.
 - `docs/logo-animated.svg` and `docs/banner.svg`: the animated logo, pure SVG + CSS (respects reduced motion).
 
-## 6. Security model
+## 7. Security model
 
 Deliberately simple, and **the user's responsibility**:
 
@@ -158,7 +185,7 @@ Deliberately simple, and **the user's responsibility**:
 - Content from the web, files and chats is untrusted; any agent can be prompt-injected. Run minions that face
   other people inside a VM or container.
 
-## 7. Extending
+## 8. Extending
 
 - **A tool:** `minion.agent.toolbox.add(Tool(name, description, json_schema, handler))`; `handler(ws, args) -> str`.
 - **A channel:** call `agent.run(text, session_id, channel, on_event)` from your adapter; use `garden.ChatStatus`

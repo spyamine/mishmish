@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import garden
 from .help import topic as help_topic
 from .workspace import DEFAULT_MODELS, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
@@ -210,7 +211,7 @@ def cmd_chat(args) -> int:
     MANAGER.attach(agent)  # lets the minion start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
         MANAGER.start_enabled()
-    run_terminal(agent)
+    run_terminal(agent)  # starts the heartbeat too, when it's on
     return 0
 
 
@@ -220,14 +221,27 @@ def cmd_serve(args) -> int:
 
     from .channels.manager import MANAGER
 
+    from .heartbeat import Heartbeat, describe
+
     ws = _load(args)
-    MANAGER.attach(_agent(ws))
+    agent = _agent(ws)
+    MANAGER.attach(agent)
     started = MANAGER.start_enabled()
-    if not started:
-        print("No channels enabled. Run `minion setup telegram` or `minion setup discord` first.")
+    beating = bool(ws.config["heartbeat"].get("enabled"))
+    if not started and not beating:
+        print("Nothing to serve: no channels and no heartbeat. Run `minion setup telegram` or `minion heartbeat --on`.")
         return 1
-    print(f"{ws.name} is serving on: {', '.join(started)} (Ctrl-C to stop)")
-    while any(MANAGER.is_running(name) for name in started):
+
+    def log(result) -> None:
+        stamp = time.strftime("%H:%M")
+        print(f"[{stamp}] heartbeat {result.status}: {result.message}"
+              + (f" (sent via {', '.join(result.delivered_to)})" if result.delivered_to else ""), flush=True)
+
+    if beating:
+        Heartbeat(agent, on_result=log).start()
+    parts = started + ([f"heartbeat ({describe(ws)})"] if beating else [])
+    print(f"{ws.name} is serving: {', '.join(parts)} (Ctrl-C to stop)")
+    while (any(MANAGER.is_running(name) for name in started)) or (beating and not started):
         time.sleep(1)
     return 1
 
@@ -297,6 +311,9 @@ def cmd_status(args) -> int:
         elif st["waiting_for_pairing"] and st["enabled"]:
             state += ", waiting for pairing"
         print(f"{name + ':':<12}{state}")
+    from .heartbeat import describe
+
+    print(f"{'heartbeat:':<12}{describe(ws)}")
     sessions = sorted(p.stem for p in ws.sessions_dir.glob("*.json"))
     print(f"sessions:   {', '.join(sessions) or '-'}")
     return 0
@@ -336,6 +353,52 @@ def cmd_reset(args) -> int:
         print("Sessions cleared and BOOTSTRAP.md restored: the minion will be reborn on next chat.")
     else:
         print("All conversation sessions cleared (memory files kept).")
+    return 0
+
+
+def cmd_heartbeat(args) -> int:
+    from . import heartbeat as hb
+
+    ws = _load(args)
+    updates: dict = {}
+    if args.on:
+        updates["enabled"] = True
+    if args.off:
+        updates["enabled"] = False
+    if args.every is not None:
+        if args.every < hb.MIN_MINUTES:
+            print(f"The heartbeat can't beat more often than every {hb.MIN_MINUTES} minute.")
+            return 1
+        updates["every_minutes"] = args.every
+    if args.hours is not None:
+        hours = "" if args.hours.lower() in ("all", "always", "") else args.hours
+        try:
+            hb.parse_active_hours(hours)
+        except ValueError as e:
+            print(e)
+            return 1
+        updates["active_hours"] = hours
+    if updates:
+        ws.save_config({"heartbeat": updates})
+    path = ws.ensure_heartbeat_file()
+
+    if args.now:
+        print(garden.dim("  Checking on the garden…"))
+        result = hb.beat(_agent(ws), force=True)
+        icon = {"ok": "🌿", "alert": "🌼", "skipped": "·", "error": "🥀"}[result.status]
+        print(f"{icon} {result.status}: {result.message}")
+        if result.delivered_to:
+            print(garden.dim(f"  sent via {', '.join(result.delivered_to)}"))
+        return 0 if result.status != "error" else 1
+
+    print(f"💓 heartbeat: {hb.describe(ws)}")
+    print(garden.dim(f"   checklist: {path}"))
+    if not hb.checklist(ws):
+        print(garden.dim("   Add checks to HEARTBEAT.md (or ask your minion: \"keep an eye on …\"); until then beats are skipped."))
+    if ws.config["heartbeat"].get("enabled"):
+        print(garden.dim("   It beats while `minion chat` or `minion serve` is running. Try one now: minion heartbeat --now"))
+    else:
+        print(garden.dim("   Turn it on with: minion heartbeat --on"))
     return 0
 
 
@@ -393,6 +456,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("help", help="guides: start, commands, chat, channels, memory, config, tools, security, troubleshooting")
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
+
+    s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")
+    s.add_argument("--on", action="store_true", help="turn the heartbeat on")
+    s.add_argument("--off", action="store_true", help="turn the heartbeat off")
+    s.add_argument("--every", type=int, metavar="MIN", help="minutes between beats")
+    s.add_argument("--hours", metavar="HH:MM-HH:MM", help="active hours, local time ('all' for all day)")
+    s.add_argument("--now", action="store_true", help="run one beat right now")
+    s.set_defaults(func=cmd_heartbeat)
 
     s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend
     s.set_defaults(func=cmd_mcp)

@@ -14,6 +14,7 @@
   <a href="#-meet-your-minion">Meet your minion</a> ·
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-quick-start">Quick start</a> ·
+  <a href="#-the-heartbeat">Heartbeat</a> ·
   <a href="#-the-garden">The garden</a> ·
   <a href="#-reference">Reference</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
@@ -136,6 +137,7 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 | 🧠 **Remember you** | Long-term memory, daily notes and your preferences, in plain files it maintains itself. |
 | 📱 **Follow you around** | Terminal, Telegram and Discord at the same time, sharing one memory. |
 | 🔔 **Ping you first** | "Backup finished", "tests are green": it messages your phone when long work is done. |
+| 💓 **Check in on its own** | A heartbeat: every few minutes it runs your checklist (`HEARTBEAT.md`) and only speaks up when something needs you. |
 | 📎 **Take files** | Send it a photo, PDF or voice note on Telegram; it lands in `.minion/inbox/`. |
 | 🪄 **Set itself up** | It walks you through connecting Telegram/Discord and installs Codex for you (asking first). |
 | ❓ **Explain itself** | `minion help`, `/help` in any chat, or just ask it: "how do I change your model?" |
@@ -165,6 +167,29 @@ minion chat
 
 **No API key?** Choose **ChatGPT sign-in** during `minion init`. If OpenAI's Codex CLI isn't installed, the minion
 detects your system and offers to install it. It always asks first.
+
+## 💓 The heartbeat
+
+A minion doesn't only answer: it can **check in on its own**. Tell it what to keep an eye on:
+
+```text
+you › keep an eye on the tests and tell me if they fail. Also remind me on Fridays after 4pm to write the weekly update.
+🌼 Kevin › On it! I added both to my heartbeat checklist and turned it on (every 30 min, 08:00–22:00).
+```
+
+Every 30 minutes it wakes up, reads `HEARTBEAT.md`, does the checks that are due, and then:
+
+- **all quiet:** it stays silent (no message, no noise);
+- **something's up:** you get a short message in the terminal *and* on Telegram/Discord:
+  > 🌿 Kevin: Heads up: 2 tests fail in test_cart.py since the last commit.
+
+```bash
+minion heartbeat                         # status and where the checklist is
+minion heartbeat --on --every 30 --hours 08:00-22:00
+minion heartbeat --now                   # run one check right now (or /heartbeat in the chat)
+```
+
+It runs while `minion chat` or `minion serve` is running. While the checklist is empty, beats are skipped and cost nothing.
 
 ## 🌸 The garden
 
@@ -250,6 +275,7 @@ your-project/
     ├── USER.md           ← who you are
     ├── TOOLS.md          ← notes it keeps about your machine/project
     ├── MEMORY.md         ← curated long-term memory
+    ├── HEARTBEAT.md      ← checklist for scheduled check-ins
     ├── memory/           ← daily notes (YYYY-MM-DD.md)
     ├── inbox/            ← files you send it on Telegram
     ├── sessions/         ← conversation history per channel
@@ -317,7 +343,8 @@ Both validate the token, store it, enable the channel, then pair on the first me
 |---|---|
 | `minion init` | create a minion in `./.minion`, pick a brain, meet it |
 | `minion chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
-| `minion serve` | run Telegram/Discord without a terminal (servers) |
+| `minion serve` | run Telegram/Discord and the heartbeat without a terminal (servers) |
+| `minion heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
 | `minion telegram` / `minion discord` | run a single channel |
 | `minion ask "…"` | one-shot question (also reads stdin) |
 | `minion setup telegram\|discord` | connect a channel by hand |
@@ -327,7 +354,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `minion reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `minion help [topic]` | the built-in guide |
 
-In the terminal chat: `/help [topic]`, `/new`, `/status`, `/exit`.
+In the terminal chat: `/help [topic]`, `/new`, `/status`, `/heartbeat`, `/exit`.
 
 </details>
 
@@ -389,7 +416,7 @@ The full tour is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 Ideas, not promises:
 
-- [ ] Heartbeats: the minion checks in on a schedule ("anything to water today?")
+- [x] Heartbeats: the minion checks in on a schedule ("anything to water today?")
 - [ ] More channels: Slack, WhatsApp, email
 - [ ] Voice notes → text on Telegram
 - [ ] An optional "ask before acting" mode and a container sandbox

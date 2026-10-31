@@ -18,7 +18,8 @@ Re-run the ritual any time:  minion reset --rebirth"""),
   minion init                  create a minion in ./.minion and onboard it
   minion chat                  talk in the terminal (connected channels run alongside)
       --no-channels            terminal only
-  minion serve                 run Telegram/Discord without a terminal (servers)
+  minion serve                 run Telegram/Discord (and the heartbeat) without a terminal
+  minion heartbeat [--on|--off|--now]   scheduled check-ins (see: minion help heartbeat)
   minion telegram | discord    run a single channel
   minion ask "..."             one-shot question (also reads stdin)
   minion setup telegram|discord   connect a channel by hand
@@ -34,7 +35,8 @@ Global option:  --home PATH  (or MINION_HOME) to pick a workspace explicitly."""
 Terminal:
   /help [topic]   this help
   /new            fresh conversation (memory files are kept)
-  /status         provider, model and channels
+  /status         provider, model, channels and heartbeat
+  /heartbeat      run one heartbeat check now
   /exit           quit (Ctrl-D works too)
 
 Telegram and Discord:
@@ -72,6 +74,23 @@ No browser on this machine? Sign-in prints a link/code to finish on another devi
 Claude.ai Pro/Max subscriptions can't be used by third-party tools; use 1 or 2.
 With ChatGPT sign-in the minion runs on Codex (`codex exec`), so ChatGPT usage limits apply.
 Check what's active: minion status"""),
+
+    "heartbeat": ("Heartbeat: scheduled check-ins", """\
+The minion wakes up on its own every few minutes, reads HEARTBEAT.md, does the checks
+listed there, and only messages you when something needs your attention.
+
+  minion heartbeat                    show status and where the checklist is
+  minion heartbeat --on / --off       turn it on or off
+  minion heartbeat --every 30         minutes between beats
+  minion heartbeat --hours 08:00-22:00   only during these hours ("all" = all day)
+  minion heartbeat --now              run one beat right now
+  /heartbeat                          the same, from the terminal chat
+
+Easiest: just tell your minion "keep an eye on the tests and tell me if they fail".
+It writes the check into HEARTBEAT.md and turns the heartbeat on.
+
+It beats while `minion chat` or `minion serve` is running. Alerts go to the terminal
+and to Telegram / Discord. While HEARTBEAT.md has no checks, beats are skipped (no cost)."""),
 
     "memory": ("Memory & workspace", """\
 Everything the minion is lives in .minion/ as plain files. You can read and edit them:
@@ -131,7 +150,7 @@ ALIASES = {
     "cli": "commands", "login": "auth", "oauth": "auth", "signin": "auth", "chatgpt": "auth",
     "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
     "files": "memory", "workspace": "memory", "settings": "config",
-    "safety": "security", "faq": "troubleshooting", "problems": "troubleshooting",
+    "safety": "security", "schedule": "heartbeat", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your minion. Just talk to me normally: ask questions, give me tasks,

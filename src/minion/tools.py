@@ -157,11 +157,10 @@ def _web_fetch(ws: Workspace, args: dict) -> str:
     return _truncate(text, int(args.get("max_chars") or 20_000))
 
 
-def _notify(ws: Workspace, args: dict) -> str:
+def send_notification(ws: Workspace, message: str, target: str = "all") -> tuple[list[str], list[str]]:
+    """Send `message` to the paired Telegram chat(s) and/or the Discord webhook. Returns (sent, problems)."""
     from .net import http_json
 
-    target = args.get("channel") or "all"
-    message = args["message"]
     sent, problems = [], []
     if target in ("all", "telegram"):
         token = ws.credential("telegram_bot_token")
@@ -182,6 +181,11 @@ def _notify(ws: Workspace, args: dict) -> str:
             sent.append("discord")
         else:
             problems.append("no Discord webhook configured")
+    return sent, problems
+
+
+def _notify(ws: Workspace, args: dict) -> str:
+    sent, problems = send_notification(ws, args["message"], args.get("channel") or "all")
     if not sent:
         raise RuntimeError("Nothing sent: " + "; ".join(problems))
     return f"Sent via {', '.join(sent)}." + (f" ({'; '.join(problems)})" if problems else "")

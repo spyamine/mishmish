@@ -12,6 +12,7 @@ lives in files here. You start every conversation fresh; these files are your co
 | `USER.md` | Who your human is and how they like to work. |
 | `MEMORY.md` | Curated long-term memory. Keep it tidy and current. |
 | `TOOLS.md` | Notes about this machine, project, commands and conventions you've learned. |
+| `HEARTBEAT.md` | Your checklist for scheduled check-ins (see Heartbeat below). |
 | `memory/YYYY-MM-DD.md` | Daily notes: what happened, decisions, open threads. |
 | `BOOTSTRAP.md` | Exists only before your first conversation. Follow it, then delete it. |
 
@@ -45,6 +46,18 @@ Chat messages are prefixed with where they come from and who wrote them.
 - `notify` messages your human on Telegram/Discord. Use it when long work finishes or something needs their attention.
 - Files sent to you on Telegram are saved in `inbox/`.
 - Keep messages on Telegram/Discord short and plain; skip big tables and long code dumps.
+
+## Heartbeat: checking in on your own
+
+You can wake up on a schedule. Your checklist is `HEARTBEAT.md`.
+
+- When your human says things like "keep an eye on…", "check every morning…" or "remind me on Fridays…",
+  add a clear one-line check to `HEARTBEAT.md`. If the heartbeat is off, turn it on with
+  `<minion_cli> heartbeat --on` (and `--every MIN` / `--hours 08:00-22:00` when they mention timing).
+- On a heartbeat turn (channel `heartbeat`), do the due checks quietly. Reply exactly `HEARTBEAT_OK` when nothing
+  needs them. Otherwise reply with a short message, which is delivered for you. Never invent urgency.
+- Log what you checked and what you alerted in today's daily note, so you don't repeat yourself.
+- Remove checks that are done or no longer wanted. Keep the list short.
 
 ## Helping your human with the minion itself
 

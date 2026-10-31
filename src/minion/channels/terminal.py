@@ -84,6 +84,31 @@ def _start_new_channels(agent: Agent) -> None:
         MANAGER.start_enabled()
 
 
+def _show_beat(agent: Agent, result, quiet_ok: bool = True) -> None:
+    if result.status == "alert":
+        sent = f" · sent via {', '.join(result.delivered_to)}" if result.delivered_to else ""
+        print(f"\n  {garden.paint('❀', 'sunflower')} {garden.dim('heartbeat' + sent)}\n"
+              f"{_minion_prefix(agent)} {result.message}\n")
+    elif result.status == "error":
+        print(f"\n  {garden.paint('✗', 'poppy')} {garden.dim('heartbeat failed: ' + result.message)}")
+    elif not quiet_ok:
+        print(f"  {garden.paint('✿', 'leaf')} {garden.dim(f'heartbeat: all quiet ({result.message})')}")
+
+
+def _start_heartbeat(agent: Agent):
+    """Beats in the background while the terminal is open; only alerts and errors are shown."""
+    if not agent.ws.config["heartbeat"].get("enabled"):
+        return None
+    from ..heartbeat import Heartbeat
+
+    def on_result(result) -> None:
+        _show_beat(agent, result)
+        if result.status in ("alert", "error"):
+            print(_you_prompt(), end="", flush=True)  # re-show the prompt we interrupted
+
+    return Heartbeat(agent, on_result=on_result).start()
+
+
 def _channels_line(agent: Agent) -> str:
     from .manager import MANAGER, channel_status
 
@@ -100,7 +125,9 @@ def run_terminal(agent: Agent) -> None:
         tools.SECRET_PROMPT = getpass.getpass  # lets setup_channel ask for tokens without them entering the chat
 
     details = " · ".join(filter(None, [
-        f"{ws.config['provider']}/{ws.config['model'] or 'default'}", _channels_line(agent), "/help",
+        f"{ws.config['provider']}/{ws.config['model'] or 'default'}", _channels_line(agent),
+        f"heartbeat: {ws.config['heartbeat'].get('every_minutes', 30)} min" if ws.config["heartbeat"].get("enabled") else "",
+        "/help",
     ]))
     if ws.is_bootstrapping and not agent.sessions.exists(SESSION):
         print(garden.banner("A new minion", details))
@@ -109,6 +136,7 @@ def run_terminal(agent: Agent) -> None:
     else:
         print(garden.banner(ws.name, details))
         print(garden.dim(f"  {garden.pun('idle')}\n"))
+    _start_heartbeat(agent)
 
     while True:
         try:
@@ -123,7 +151,15 @@ def run_terminal(agent: Agent) -> None:
             return
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(garden.dim("More: /help start | commands | channels | memory | config | tools | security | troubleshooting"))
+            print(garden.dim("More: /help start | commands | channels | heartbeat | memory | config | tools | security | troubleshooting"))
+            continue
+        if text == "/heartbeat":
+            from ..heartbeat import beat
+
+            spinner = garden.Spinner("working").start()
+            result = beat(agent, force=True)
+            spinner.stop()
+            _show_beat(agent, result, quiet_ok=False)
             continue
         if text == "/new":
             agent.reset(SESSION)
@@ -136,5 +172,8 @@ def run_terminal(agent: Agent) -> None:
             for name, st in channel_status(ws, MANAGER).items():
                 print(f"  {name}: {'running' if st['running'] else 'enabled' if st['enabled'] else 'off'}"
                       f"{', paired' if st['paired_user_ids'] else ''}")
+            from ..heartbeat import describe
+
+            print(f"  heartbeat: {describe(ws)}")
             continue
         _turn(agent, text)
