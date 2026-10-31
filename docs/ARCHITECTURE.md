@@ -15,6 +15,7 @@ src/minion/
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
+├── safety.py          ask before acting: modes, risk rules, "always allow" rules, approval requests
 ├── auth.py            browser sign-in through `ant` and `codex`
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
 ├── mcp_server.py      exposes minion-only tools to Codex over MCP
@@ -175,10 +176,31 @@ flowchart LR
 
 ## 7. Security model
 
-Deliberately simple, and **the user's responsibility**:
+Simple, and in the end **the user's responsibility**:
 
-- Tools run with the user's permissions, without confirmation prompts. Relative paths resolve inside `.minion/`,
-  but absolute paths and shell commands can reach anything.
+- Tools run with the user's permissions. Relative paths resolve inside `.minion/`, but absolute paths and shell
+  commands can reach anything.
+- **Ask before acting** (`safety.py`) gates every tool call in `ToolBox.run`:
+
+  ```mermaid
+  flowchart LR
+      call["tool call"] --> mode{"mode for this channel"}
+      mode -- free --> run["run it"]
+      mode -- careful / strict --> risky{"risky? (or not reading, in strict)"}
+      risky -- no --> run
+      risky -- yes --> rule{"an 'always' rule matches?"}
+      rule -- yes --> run
+      rule -- no --> ask["channel approver:<br/>terminal prompt · Telegram/Discord buttons"]
+      ask -- allow / always --> run
+      ask -- deny / timeout / nobody --> refuse["refusal returned to the model:<br/>'don't retry, explain or ask'"]
+  ```
+
+  The approver travels with the turn (`agent.run(..., approver=…)` → a thread-local), so each channel answers its own
+  requests: the terminal prompts (pausing the spinner), Telegram sends an inline keyboard and waits for the
+  `callback_query`, Discord sends a `discord.ui.View`. Only the person who asked (or an allowed user) can answer.
+  Heartbeats pass no approver, so risky steps are refused with "nobody can approve". Shell commands with operators
+  (`; & | > < $( \``) never match the safe list or a rule. For Codex, the mode maps to Codex's `--sandbox`, and the
+  MCP server asks on `/dev/tty`.
 - Who can talk to it is controlled by pairing / `allowed_user_ids` per channel.
 - Credentials live in `credentials.json` (`chmod 600`, git-ignored) or environment variables. Sign-in tokens for
   Claude (`ant`) and ChatGPT (`codex`) never touch the minion's files.

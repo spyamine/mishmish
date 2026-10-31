@@ -20,6 +20,7 @@ MAX_OUTPUT_CHARS = 50_000
 # Per-thread info about the turn being run (set by the agent), e.g. RUNTIME.channel == "terminal".
 RUNTIME = threading.local()
 RUNTIME.channel = None
+RUNTIME.approver = None  # safety.Approver for this turn (set by the channel), None = nobody to ask
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
 
@@ -354,6 +355,12 @@ class ToolBox:
         tool = self.tools.get(name)
         if tool is None:
             return ToolResult(f"Unknown tool: {name}", is_error=True)
+        from .safety import check
+
+        blocked = check(self.workspace, name, args or {}, getattr(RUNTIME, "channel", None),
+                        getattr(RUNTIME, "approver", None))
+        if blocked:
+            return ToolResult(blocked, is_error=True)
         try:
             return ToolResult(tool.handler(self.workspace, args or {}))
         except Exception as e:  # tool failures are reported to the model, never raised

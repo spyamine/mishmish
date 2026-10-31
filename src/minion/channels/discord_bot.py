@@ -123,12 +123,31 @@ class MinionBot(discord.Client):
                 line = f"-# ⚙ {event.data['name']} {args[:180]}"
                 asyncio.run_coroutine_threadsafe(channel.send(line), loop)
 
+        allowed_ids = {message.author.id, *map(int, self.cfg.get("allowed_user_ids") or [])}
+
+        def approve(request) -> str:
+            # Ask before acting: a message with ✅ / ❌ / ♾️ buttons; waits in this worker thread.
+            from .. import safety
+
+            timeout = float(self.agent.ws.config["safety"].get("timeout_seconds") or 600)
+            text = f"✋ **{request.headline(self.agent.ws.name)}**:\n```\n{request.detail[:1800]}\n```Allow?"
+
+            async def send():
+                view = ApprovalView(allowed_ids, timeout, request.always_label)
+                view.message = await channel.send(text, view=view)
+                return view
+
+            view = on_loop(send())
+            if not view.done.wait(timeout + 5) or view.answer is None:
+                return "timed out"
+            return view.answer if view.answer in (safety.ALLOW, safety.ALWAYS) else safety.DENY
+
         def run_turn() -> str:
             # Runs in a worker thread, so the status helper can wait on the event loop safely.
             if status:
                 status.start()
             try:
-                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event)
+                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve)
             finally:
                 if status:
                     status.finish()
@@ -143,6 +162,51 @@ class MinionBot(discord.Client):
             reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         for chunk in split_message(reply):
             await channel.send(chunk)
+
+
+class ApprovalView(discord.ui.View):
+    """✅ Allow / ❌ Deny / ♾️ Always buttons for one "ask before acting" request."""
+
+    def __init__(self, allowed_ids: set[int], timeout: float, always_label: str):
+        super().__init__(timeout=timeout)
+        self.allowed_ids = allowed_ids
+        self.answer: str | None = None
+        self.done = threading.Event()
+        self.message = None
+        self.always.label = f"Always: {always_label}"[:80]
+
+    async def _decide(self, interaction: discord.Interaction, answer: str, label: str) -> None:
+        if interaction.user.id not in self.allowed_ids:
+            await interaction.response.send_message("This isn't yours to approve.", ephemeral=True)
+            return
+        self.answer = answer
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(content=f"{interaction.message.content}\n→ {label}", view=self)
+        self.done.set()
+        self.stop()
+
+    @discord.ui.button(label="Allow", emoji="✅", style=discord.ButtonStyle.success)
+    async def allow(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "allow", "✅ allowed")
+
+    @discord.ui.button(label="Deny", emoji="❌", style=discord.ButtonStyle.danger)
+    async def deny(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "deny", "❌ denied")
+
+    @discord.ui.button(label="Always", emoji="♾️", style=discord.ButtonStyle.secondary)
+    async def always(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "always", "♾️ always allowed")
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            item.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(content=f"{self.message.content}\n→ ⏰ no answer, so I didn't do it", view=self)
+            except Exception:
+                pass
+        self.done.set()
 
 
 def run_discord(agent: Agent, token: str) -> None:

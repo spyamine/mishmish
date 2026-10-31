@@ -18,7 +18,8 @@ class FakeAgent:
         self.runs = []
         self.resets = []
 
-    def run(self, text, session_id, channel, on_event=None):
+    def run(self, text, session_id, channel, on_event=None, approver=None):
+        self.approver = approver
         self.runs.append((text, session_id, channel))
         return self.reply
 

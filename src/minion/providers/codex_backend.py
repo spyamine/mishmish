@@ -44,7 +44,14 @@ class CodexBackend:
         args = ["--json", "--skip-git-repo-check", "-C", str(self.ws.shell_cwd)]
         if self.ws.config.get("model"):
             args += ["-m", self.ws.config["model"]]
-        if cfg.get("bypass_sandbox", True):
+        from ..safety import mode_for
+
+        mode = mode_for(self.ws, channel)
+        if mode == "strict":
+            args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
+        elif mode == "careful":
+            args += ["--sandbox", "workspace-write"]  # writes stay inside its working folder
+        elif cfg.get("bypass_sandbox", True):
             args.append("--dangerously-bypass-approvals-and-sandbox")
         else:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]

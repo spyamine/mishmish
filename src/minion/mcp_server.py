@@ -49,6 +49,7 @@ class MCPServer:
         self.ws = ws
         self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in EXPOSED_TOOLS])
         self.channel = channel
+        self.approver = None  # set by run_mcp when a terminal is attached
 
     def handle(self, msg: dict) -> dict | None:
         method, msg_id = msg.get("method"), msg.get("id")
@@ -78,6 +79,7 @@ class MCPServer:
             ]}
         if method == "tools/call":
             tools.RUNTIME.channel = self.channel
+            tools.RUNTIME.approver = self.approver
             self.ws.reload()
             result = self.toolbox.run(params["name"], params.get("arguments") or {})
             return {"content": [{"type": "text", "text": result.content}], "isError": result.is_error}
@@ -105,6 +107,29 @@ class _MethodNotFound(Exception):
 
 def run_mcp(ws: Workspace) -> None:
     channel = os.environ.get("MINION_CHANNEL") or None
+    server = MCPServer(ws, channel)
     if channel == "terminal" and os.path.exists("/dev/tty"):
         tools.SECRET_PROMPT = _tty_prompt
-    MCPServer(ws, channel).serve()
+        server.approver = _tty_approver(ws)
+    server.serve()
+
+
+def _tty_approver(ws: Workspace):
+    """Ask before acting from inside the MCP process: prompt on the terminal directly."""
+    from . import safety
+
+    def approve(request) -> str:
+        with open("/dev/tty", "r+") as tty:
+            tty.write(f"\n  ✋ {request.headline(ws.name)}\n     {request.detail}\n")
+            while True:
+                tty.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › ")
+                tty.flush()
+                answer = tty.readline().strip().lower()
+                if answer in ("y", "yes"):
+                    return safety.ALLOW
+                if answer in ("a", "always"):
+                    return safety.ALWAYS
+                if answer in ("n", "no", ""):
+                    return safety.DENY
+
+    return approve

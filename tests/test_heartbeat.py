@@ -16,7 +16,7 @@ class FakeAgent:
         self.ws, self.reply, self.error = ws, reply, error
         self.runs, self.resets = [], []
 
-    def run(self, text, session_id="terminal", channel="terminal", on_event=None):
+    def run(self, text, session_id="terminal", channel="terminal", on_event=None, approver=None):
         if self.error:
             raise self.error
         self.runs.append((text, session_id, channel))

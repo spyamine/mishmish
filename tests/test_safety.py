@@ -1,0 +1,301 @@
+"""Ask before acting: modes, risk rules, always-allow rules, approvers per channel."""
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from minion import safety, tools
+from minion.agent import Agent
+from minion.cli import main
+from minion.providers.anthropic_provider import AnthropicProvider
+from minion.providers.codex_backend import CodexBackend
+from minion.tools import ToolBox
+
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from test_providers import FakeAnthropic, _beta_message  # noqa: E402
+
+
+def run_tool(ws, name, args, channel="terminal", approver=None):
+    tools.RUNTIME.channel = channel
+    tools.RUNTIME.approver = approver
+    try:
+        return ToolBox(ws).run(name, args)
+    finally:
+        tools.RUNTIME.approver = None
+
+
+class Recorder:
+    def __init__(self, answer):
+        self.answer, self.requests = answer, []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        return self.answer
+
+
+# ----------------------------------------------------------------------------- the rules
+@pytest.mark.parametrize("command,safe", [
+    ("ls -la", True), ("git status", True), ("pytest -q tests/", True), ("python -m pytest", True),
+    ("git push", False), ("rm -rf build", False), ("ls; rm -rf /", False), ("cat x | sh", False),
+    ("echo hi > file", False), ("echo $(whoami)", False), ("", False), ("pytest'", False),
+])
+def test_safe_commands(command, safe):
+    assert safety.is_safe_command(command, safety.DEFAULT_SAFE_COMMANDS) is safe
+
+
+def test_careful_rules(ws):
+    careful = lambda tool, args: safety.needs_approval(ws, tool, args, "careful")  # noqa: E731
+    assert careful("read_file", {"path": "/etc/passwd"}) is None
+    assert careful("bash", {"command": "git status"}) is None
+    assert careful("bash", {"command": "git push"}) == "shell command"
+    assert careful("write_file", {"path": "MEMORY.md"}) is None  # its own memory
+    assert careful("write_file", {"path": "../src/app.py"}) == "changes a file outside the minion's own folder"
+    assert careful("write_file", {"path": "../.minion-evil/x"}) is not None  # prefix trick doesn't count as inside
+    assert careful("delete_file", {"path": "BOOTSTRAP.md"}) is None  # the birth ritual
+    assert careful("delete_file", {"path": "notes.md"}) == "deletes a file"
+    assert careful("notify", {"message": "hi"}) is None
+    assert careful("setup_channel", {"channel": "telegram"}) == "connects a new chat channel"
+    assert careful("deploy", {}) == "'deploy' is not a built-in tool"
+
+
+def test_strict_and_free(ws):
+    assert safety.needs_approval(ws, "write_file", {"path": "MEMORY.md"}, "strict") is not None
+    assert safety.needs_approval(ws, "bash", {"command": "ls"}, "strict") is not None
+    assert safety.needs_approval(ws, "list_dir", {}, "strict") is None
+    assert safety.needs_approval(ws, "bash", {"command": "rm -rf /"}, "free") is None
+
+
+def test_mode_per_channel_and_unknown_fails_safe(ws):
+    assert safety.mode_for(ws, "terminal") == "free"
+    ws.save_config({"safety": {"mode": "careful", "channels": {"terminal": "free"}}})
+    assert safety.mode_for(ws, "terminal") == "free"
+    assert safety.mode_for(ws, "telegram") == "careful"
+    ws.save_config({"safety": {"mode": "yolo"}})
+    assert safety.mode_for(ws, "telegram") == "careful"
+
+
+# ----------------------------------------------------------------------------- the gate
+def test_free_mode_never_asks(ws):
+    ask = Recorder(safety.DENY)
+    assert not run_tool(ws, "bash", {"command": "echo hi"}, approver=ask).is_error
+    assert ask.requests == []
+
+
+def test_denied_action_does_not_run(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    ask = Recorder(safety.DENY)
+    target = ws.project_root / "victim.txt"
+    target.write_text("keep me")
+    result = run_tool(ws, "delete_file", {"path": str(target)}, approver=ask)
+    assert result.is_error and "did not approve" in result.content
+    assert target.exists()
+    request = ask.requests[0]
+    assert request.reason == "deletes a file" and "victim.txt" in request.detail
+
+
+def test_allowed_action_runs(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    result = run_tool(ws, "bash", {"command": "echo approved && echo twice"}, approver=Recorder(safety.ALLOW))
+    assert not result.is_error and "approved" in result.content
+
+
+def test_always_saves_a_rule_and_stops_asking(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    first = Recorder(safety.ALWAYS)
+    assert not run_tool(ws, "bash", {"command": "touch one.txt"}, approver=first).is_error
+    assert safety.rules(ws) == [{"tool": "bash", "prefix": "touch"}]
+    second = Recorder(safety.DENY)
+    assert not run_tool(ws, "bash", {"command": "touch two.txt"}, approver=second).is_error
+    assert second.requests == []  # remembered
+    assert (ws.root / "two.txt").exists()
+    assert run_tool(ws, "bash", {"command": "touch x; rm y"}, approver=second).is_error  # chaining still asks
+
+
+def test_path_rule(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    (ws.project_root / "src").mkdir()
+    run_tool(ws, "write_file", {"path": str(ws.project_root / "src" / "a.py"), "content": "x"},
+             approver=Recorder(safety.ALWAYS))
+    assert safety.rules(ws) == [{"tool": "write_file", "path": "src/*"}]
+    ask = Recorder(safety.DENY)
+    assert not run_tool(ws, "write_file", {"path": str(ws.project_root / "src" / "b.py"), "content": "y"},
+                        approver=ask).is_error
+    assert run_tool(ws, "write_file", {"path": str(ws.project_root / "other.py"), "content": "z"},
+                    approver=ask).is_error
+
+
+def test_nobody_to_ask(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    result = run_tool(ws, "bash", {"command": "git push"}, channel="heartbeat", approver=None)
+    assert result.is_error and "Nobody can approve" in result.content
+
+
+def test_timeouts_and_crashing_approvers_deny(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    assert "timed out" in run_tool(ws, "bash", {"command": "git push"}, approver=Recorder("timed out")).content
+
+    def boom(request):
+        raise RuntimeError("chat down")
+
+    assert "chat down" in run_tool(ws, "bash", {"command": "git push"}, approver=boom).content
+
+
+def test_agent_passes_the_approver_through(ws):
+    ws.save_config({"safety": {"mode": "careful"}})
+    fake = FakeAnthropic([
+        _beta_message([{"type": "tool_use", "id": "t1", "name": "bash", "input": {"command": "git push"}}], "tool_use"),
+        _beta_message([{"type": "text", "text": "Okay, I won't push."}], "end_turn"),
+    ])
+    ask = Recorder(safety.DENY)
+    reply = Agent(ws, provider=AnthropicProvider("k", "m", options={}, client=fake)).run("push it", approver=ask)
+    assert reply == "Okay, I won't push."
+    tool_result = fake.calls[1]["messages"][2]["content"][0]
+    assert tool_result["is_error"] and "did not approve" in tool_result["content"]
+
+
+# ----------------------------------------------------------------------------- channels
+def test_terminal_approver(ws, capsys):
+    from minion.channels.terminal import terminal_approver
+    from minion.garden import Spinner
+
+    answers = iter(["maybe", "a"])
+    approve = terminal_approver(SimpleNamespace(ws=ws), Spinner(), ask=lambda p: next(answers))
+    request = safety.build_request(ws, "bash", {"command": "make deploy"}, "shell command")
+    assert approve(request) == safety.ALWAYS
+    out = capsys.readouterr().out
+    assert "make deploy" in out and "Please answer y, n or a." in out
+
+
+def test_telegram_buttons(ws):
+    import threading
+
+    from minion.channels.telegram_bot import TelegramBot
+
+    class API:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, method, http_timeout=30, **params):
+            self.calls.append((method, params))
+            return {"message_id": 7} if method == "sendMessage" else True
+
+    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}, "safety": {"timeout_seconds": 5}})
+    bot = TelegramBot(SimpleNamespace(ws=ws), "tok", api=API())
+    approve = bot.approver_for(chat_id=42, user_id=42)
+    request = safety.build_request(ws, "bash", {"command": "git push"}, "shell command")
+    result = {}
+    worker = threading.Thread(target=lambda: result.setdefault("answer", approve(request)))
+    worker.start()
+    import time
+
+    deadline = time.monotonic() + 2
+    while not any(m == "sendMessage" for m, _ in bot.api.calls) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    sent = next(p for m, p in bot.api.calls if m == "sendMessage")
+    assert "git push" in sent["text"]
+    buttons = [b["callback_data"] for row in sent["reply_markup"]["inline_keyboard"] for b in row]
+    assert buttons == [f"ok:{request.id}", f"no:{request.id}", f"always:{request.id}"]
+    # a stranger can't approve
+    bot.handle_callback({"id": "c1", "data": f"ok:{request.id}", "from": {"id": 7}, "message": {}})
+    assert worker.is_alive()
+    bot.handle_callback({"id": "c2", "data": f"ok:{request.id}", "from": {"id": 42},
+                         "message": {"message_id": 7, "chat": {"id": 42}, "text": sent["text"]}})
+    worker.join(2)
+    assert result["answer"] == safety.ALLOW
+    assert any(m == "editMessageText" and p["text"].endswith("✅ Allowed") for m, p in bot.api.calls)
+
+
+def test_telegram_timeout(ws):
+    from minion.channels.telegram_bot import TelegramBot
+
+    class API:
+        def call(self, method, http_timeout=30, **params):
+            return {"message_id": 7} if method == "sendMessage" else True
+
+    ws.save_config({"safety": {"timeout_seconds": 0.05}})
+    bot = TelegramBot(SimpleNamespace(ws=ws), "tok", api=API())
+    request = safety.build_request(ws, "bash", {"command": "git push"}, "shell command")
+    assert bot.approver_for(42, 42)(request) == "timed out"
+    assert bot._approvals == {}
+
+
+def test_codex_sandbox_follows_mode(ws):
+    def args_for(channel):
+        return CodexBackend(ws).build_command("prompt", channel, None)
+
+    assert "--dangerously-bypass-approvals-and-sandbox" in args_for("terminal")
+    ws.save_config({"safety": {"mode": "careful", "channels": {"telegram": "strict"}}})
+    careful, strict = args_for("terminal"), args_for("telegram")
+    assert careful[careful.index("--sandbox") + 1] == "workspace-write"
+    assert strict[strict.index("--sandbox") + 1] == "read-only"
+    assert "--dangerously-bypass-approvals-and-sandbox" not in careful + strict
+
+
+# ----------------------------------------------------------------------------- CLI
+def test_cli_safety_and_rules(tmp_path, monkeypatch, capsys):
+    from minion.workspace import Workspace
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MINION_HOME", raising=False)
+    assert main(["init", "--no-auth"]) == 0
+    assert main(["safety", "careful"]) == 0
+    assert main(["safety", "strict", "--channel", "telegram"]) == 0
+    assert main(["safety", "--timeout", "120"]) == 0
+    ws = Workspace.load()
+    assert ws.config["safety"]["mode"] == "careful"
+    assert ws.config["safety"]["channels"] == {"telegram": "strict"}
+    assert main(["safety", "default", "--channel", "telegram"]) == 0
+    assert Workspace.load().config["safety"]["channels"] == {}
+    safety.add_rule(ws, {"tool": "bash", "prefix": "make"})
+    safety.add_rule(ws, {"tool": "write_file", "path": "src/*"})
+    capsys.readouterr()
+    assert main(["rules"]) == 0
+    out = capsys.readouterr().out
+    assert '1. bash: commands starting with "make"' in out and "2. write_file: files matching src/*" in out
+    assert main(["rules", "--remove", "1"]) == 0
+    assert safety.rules(Workspace.load()) == [{"tool": "write_file", "path": "src/*"}]
+    assert main(["rules", "--clear"]) == 0 and safety.rules(Workspace.load()) == []
+    assert main(["status"]) == 0
+    assert "safety:     careful" in capsys.readouterr().out
+
+
+def test_discord_buttons():
+    import asyncio
+
+    from minion.channels.discord_bot import ApprovalView
+
+    class Response:
+        def __init__(self):
+            self.calls = []
+
+        async def send_message(self, *a, **k):
+            self.calls.append(("send", a, k))
+
+        async def edit_message(self, *a, **k):
+            self.calls.append(("edit", a, k))
+
+    async def scenario():
+        view = ApprovalView({42}, 5, 'commands starting with "git"')
+        assert [b.label for b in view.children] == ["Allow", "Deny", 'Always: commands starting with "git"']
+        stranger = Response()
+        await view.allow.callback(SimpleNamespace(user=SimpleNamespace(id=7), response=stranger,
+                                                  message=SimpleNamespace(content="✋")))
+        assert view.answer is None and stranger.calls[0][0] == "send"
+        owner = Response()
+        await view.deny.callback(SimpleNamespace(user=SimpleNamespace(id=42), response=owner,
+                                                 message=SimpleNamespace(content="✋")))
+        assert view.answer == safety.DENY and view.done.is_set()
+        assert all(b.disabled for b in view.children)
+
+    asyncio.run(scenario())
+
+
+def test_always_rule_keeps_the_subcommand(ws):
+    push = safety.build_request(ws, "bash", {"command": "git push origin main"}, "shell command")
+    assert push.rule == {"tool": "bash", "prefix": "git push"}
+    assert push.headline("Kevin") == "Kevin asks before digging in the soil (shell command)"
+    assert safety.build_request(ws, "bash", {"command": "rm -rf build"}, "x").rule["prefix"] == "rm"
+    safety.add_rule(ws, push.rule)
+    assert safety.needs_approval(ws, "bash", {"command": "git push origin dev"}, "careful") is None
+    assert safety.needs_approval(ws, "bash", {"command": "git reset --hard"}, "careful") == "shell command"

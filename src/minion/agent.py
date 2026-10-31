@@ -105,11 +105,16 @@ class Agent:
         session_id: str = "terminal",
         channel: str = "terminal",
         on_event: EventHandler | None = None,
+        approver=None,
     ) -> str:
-        """Run one user turn to completion and return the minion's final reply."""
+        """Run one user turn to completion and return the minion's final reply.
+
+        `approver` answers "ask before acting" requests for this turn (see safety.py); None = nobody to ask.
+        """
         emit = on_event or (lambda e: None)
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
+            tools.RUNTIME.approver = approver
             if hasattr(self.provider, "run_turn"):
                 return self._run_backend_turn(user_text, session_id, channel, emit)
             messages = self.sessions.load(session_id, self.provider.name)

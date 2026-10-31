@@ -38,6 +38,37 @@ def _you_prompt() -> str:
     return garden.bold("you ›") + " "
 
 
+def _is_refusal(content: str) -> bool:
+    """Approval refusals are already shown by the prompt: don't show them again as an error."""
+    return content.startswith(("Your human did not approve", "Nobody can approve"))
+
+
+def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
+    """Ask before acting, in the terminal: y / n / a(lways). The terminal waits for you (no timeout)."""
+    from .. import safety
+
+    def approve(request: "safety.ApprovalRequest") -> str:
+        with spinner.paused():
+            print(f"\n  {garden.paint('✋', 'marigold')} {garden.bold(request.headline(agent.ws.name))}")
+            print(f"     {garden.bold(request.detail)}")
+            while True:
+                try:
+                    answer = (ask or input)(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = "n"
+                if answer in ("y", "yes"):
+                    return safety.ALLOW
+                if answer in ("a", "always"):
+                    print(garden.dim(f"  ♾️  saved: {safety.describe_rule(request.rule)} (see `minion rules`)"))
+                    return safety.ALWAYS
+                if answer in ("n", "no", ""):
+                    print(garden.dim("  🚫 not allowed: the minion will explain or find another way"))
+                    return safety.DENY
+                print(garden.dim("  Please answer y, n or a."))
+
+    return approve
+
+
 def _turn(agent: Agent, text: str, mood: str = "working") -> None:
     spinner = garden.Spinner(mood).start()
 
@@ -49,7 +80,7 @@ def _turn(agent: Agent, text: str, mood: str = "working") -> None:
                 f"  {garden.paint(glyph, color)} {garden.dim(f'{verb:<26}')} "
                 f"{event.data['name']} {garden.dim(_args_preview(event.data.get('args') or {}))}"
             )
-        elif event.kind == "tool_result" and event.data.get("is_error"):
+        elif event.kind == "tool_result" and event.data.get("is_error") and not _is_refusal(event.data["content"]):
             label = garden.paint(f"{garden.pun('oops'):<26}", "poppy")
             spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")
         elif event.kind == "text" and event.data.get("text"):
@@ -57,7 +88,8 @@ def _turn(agent: Agent, text: str, mood: str = "working") -> None:
 
     started = time.monotonic()
     try:
-        agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event)
+        agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event,
+                  approver=terminal_approver(agent, spinner))
         _start_new_channels(agent)
     except KeyboardInterrupt:
         spinner.stop()
@@ -151,13 +183,13 @@ def run_terminal(agent: Agent) -> None:
             return
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(garden.dim("More: /help start | commands | channels | heartbeat | memory | config | tools | security | troubleshooting"))
+            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | memory | config | tools | security | troubleshooting"))
             continue
         if text == "/heartbeat":
             from ..heartbeat import beat
 
             spinner = garden.Spinner("working").start()
-            result = beat(agent, force=True)
+            result = beat(agent, force=True, approver=terminal_approver(agent, spinner))
             spinner.stop()
             _show_beat(agent, result, quiet_ok=False)
             continue

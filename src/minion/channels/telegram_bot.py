@@ -56,6 +56,8 @@ class TelegramBot:
         self.me: dict = {}
         self.stop_event = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="minion-telegram")
+        self._approvals: dict[str, dict] = {}  # request id -> {"event", "answer", "chat_id", "user_id"}
+        self._approvals_lock = threading.Lock()
 
     @property
     def cfg(self) -> dict:
@@ -180,7 +182,8 @@ class TelegramBot:
         if status:
             status.start()
         try:
-            reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event)
+            reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event,
+                                   approver=self.approver_for(chat_id, int(user.get("id", 0))))
         except Exception as e:
             reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         finally:
@@ -189,6 +192,66 @@ class TelegramBot:
                 status.finish()
         for chunk in split_message(reply or "(no reply)"):
             self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+
+    # ---------------------------------------------------------------- ask before acting
+    def approver_for(self, chat_id: int, user_id: int):
+        """Approval requests become a message with ✅ / ❌ / ♾️ buttons in this chat."""
+
+        def approve(request) -> str:
+            from .. import safety
+
+            timeout = float(self.ws.config["safety"].get("timeout_seconds") or 600)
+            pending = {"event": threading.Event(), "answer": None, "chat_id": chat_id, "user_id": user_id}
+            with self._approvals_lock:
+                self._approvals[request.id] = pending
+            text = f"✋ {request.headline(self.ws.name)}:\n\n{request.detail}\n\nAllow?"
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Allow", "callback_data": f"ok:{request.id}"},
+                {"text": "❌ Deny", "callback_data": f"no:{request.id}"},
+            ], [{"text": f"♾️ Always: {request.always_label}"[:60], "callback_data": f"always:{request.id}"}]]}
+            try:
+                sent = self.api.call("sendMessage", chat_id=chat_id, text=text, reply_markup=keyboard)
+                answered = pending["event"].wait(timeout)
+                if not answered:
+                    self.api.call("editMessageText", chat_id=chat_id, message_id=sent["message_id"],
+                                  text=f"{text}\n\n⏰ No answer, so I didn't do it.")
+                    return "timed out"
+                return pending["answer"] or safety.DENY
+            finally:
+                with self._approvals_lock:
+                    self._approvals.pop(request.id, None)
+
+        return approve
+
+    def handle_callback(self, cq: dict) -> None:
+        from .. import safety
+
+        action, _, request_id = (cq.get("data") or "").partition(":")
+        user_id = int((cq.get("from") or {}).get("id", 0))
+        with self._approvals_lock:
+            pending = self._approvals.get(request_id)
+        if pending is None:
+            self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired.")
+            return
+        allowed = {pending["user_id"], *map(int, self.cfg.get("allowed_user_ids") or [])}
+        if user_id not in allowed:
+            self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="This isn't yours to approve.")
+            return
+        answer, label = {"ok": (safety.ALLOW, "✅ Allowed"), "always": (safety.ALWAYS, "♾️ Always allowed"),
+                         }.get(action, (safety.DENY, "❌ Denied"))
+        pending["answer"] = answer
+        pending["event"].set()
+        self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text=label)
+        message = cq.get("message") or {}
+        if message.get("message_id"):
+            self.api.call("editMessageText", chat_id=message["chat"]["id"], message_id=message["message_id"],
+                          text=f"{message.get('text', '')}\n\n{label}")
+
+    def _safe_callback(self, cq: dict) -> None:
+        try:
+            self.handle_callback(cq)
+        except Exception as e:
+            print(f"[telegram] error handling a button: {type(e).__name__}: {e}")
 
     def _safe_handle(self, msg: dict) -> None:
         try:
@@ -212,7 +275,7 @@ class TelegramBot:
         while not self.stop_event.is_set():
             try:
                 updates = self.api.call(
-                    "getUpdates", http_timeout=70, timeout=50, offset=offset, allowed_updates=["message"]
+                    "getUpdates", http_timeout=70, timeout=50, offset=offset, allowed_updates=["message", "callback_query"]
                 )
             except HTTPError as e:
                 if e.status == 409:
@@ -232,6 +295,8 @@ class TelegramBot:
                 offset = update["update_id"] + 1
                 if "message" in update:
                     self.pool.submit(self._safe_handle, update["message"])
+                elif "callback_query" in update:
+                    self.pool.submit(self._safe_callback, update["callback_query"])
 
     def stop(self) -> None:
         self.stop_event.set()

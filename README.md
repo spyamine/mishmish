@@ -15,6 +15,7 @@
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-the-heartbeat">Heartbeat</a> ·
+  <a href="#-ask-before-acting">Ask first</a> ·
   <a href="#-the-garden">The garden</a> ·
   <a href="#-reference">Reference</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
@@ -137,6 +138,7 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 | 🧠 **Remember you** | Long-term memory, daily notes and your preferences, in plain files it maintains itself. |
 | 📱 **Follow you around** | Terminal, Telegram and Discord at the same time, sharing one memory. |
 | 🔔 **Ping you first** | "Backup finished", "tests are green": it messages your phone when long work is done. |
+| ✋ **Ask first, if you like** | Three safety modes (`free`, `careful`, `strict`) with Allow / Deny / Always buttons on your phone. |
 | 💓 **Check in on its own** | A heartbeat: every few minutes it runs your checklist (`HEARTBEAT.md`) and only speaks up when something needs you. |
 | 📎 **Take files** | Send it a photo, PDF or voice note on Telegram; it lands in `.minion/inbox/`. |
 | 🪄 **Set itself up** | It walks you through connecting Telegram/Discord and installs Codex for you (asking first). |
@@ -248,11 +250,47 @@ disappears when the answer arrives:
 All the puns and flower verbs live in [`src/minion/garden.py`](src/minion/garden.py), so you can add your own.
 The terminal uses truecolor and respects `NO_COLOR`.
 
+## ✋ Ask before acting
+
+By default a minion acts on its own. Choose how much it may do without you:
+
+| Mode | It asks before… | Good for |
+|---|---|---|
+| 🌿 **`free`** *(default)* | nothing | your own machine, when you trust it |
+| 🌼 **`careful`** | risky actions: shell commands (except safe ones like `ls`, `git status`, `pytest`), changing project files, deleting files, connecting channels | everyday use |
+| 🛡️ **`strict`** | everything except reading | new minions, shared bots, sensitive projects |
+
+```text
+  ✋ Kevin asks before digging in the soil (shell command)
+     git push origin main
+  Allow? [y]es · [n]o · [a]lways allow commands starting with "git push" › n
+  🚫 not allowed: the minion will explain or find another way
+
+🌼 Kevin › Okay, I didn't push. Want me to open a pull request instead?
+```
+
+- **In the terminal** you answer y / n / a. **On Telegram and Discord** you tap ✅ Allow · ❌ Deny · ♾️ Always
+  (only you can tap them). Nobody answering within 10 minutes means **no**.
+- **"Always"** saves a rule (`commands starting with "pytest"`, `files matching src/*`), so it asks less over time.
+  Chained commands (`;`, `&&`, `|`, `>`) always ask again. `minion rules` lists and removes rules.
+- **Heartbeats** have nobody to ask, so risky steps are skipped and mentioned in the alert.
+- **Different mode per channel:** e.g. relaxed in the terminal, careful on your phone.
+
+```bash
+minion safety careful                      # or free / strict
+minion safety strict --channel telegram    # stricter on one channel
+minion rules                               # your "always allow" rules
+```
+
+With ChatGPT sign-in, Codex runs commands itself, so `careful` and `strict` switch it to Codex's own sandbox
+(`workspace-write` and `read-only`), and approval prompts cover the minion's own tools.
+
 ## ⚠️ Read this: security is yours
 
-A minion is powerful on purpose: it runs **with your user's permissions and doesn't ask before acting**. It can
-run any command and touch any file you can, and anyone it accepts on Telegram or Discord can ask it to.
+A minion is powerful on purpose: in the default `free` mode it runs **with your user's permissions and doesn't ask
+before acting**. It can run any command and touch any file you can, and anyone it accepts on Telegram or Discord can ask it to.
 
+- 🌼 **Turn on `careful` mode** when you want a say before risky actions (see above).
 - 🪴 **Plant it somewhere safe:** a VM, a container or a dedicated user account for anything sensitive.
 - 🤝 **Keep pairing on:** the first person to message the bot becomes its only allowed user.
 - 🔑 **Paste tokens in the hidden terminal prompt**, not in chat messages (chat goes to the model provider).
@@ -345,6 +383,8 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `minion chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
 | `minion serve` | run Telegram/Discord and the heartbeat without a terminal (servers) |
 | `minion heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
+| `minion safety [free\|careful\|strict] [--channel C] [--timeout S]` | ask before acting |
+| `minion rules [--remove N\|--clear]` | "always allow" rules |
 | `minion telegram` / `minion discord` | run a single channel |
 | `minion ask "…"` | one-shot question (also reads stdin) |
 | `minion setup telegram\|discord` | connect a channel by hand |
@@ -419,7 +459,8 @@ Ideas, not promises:
 - [x] Heartbeats: the minion checks in on a schedule ("anything to water today?")
 - [ ] More channels: Slack, WhatsApp, email
 - [ ] Voice notes → text on Telegram
-- [ ] An optional "ask before acting" mode and a container sandbox
+- [x] An optional "ask before acting" mode (`free` / `careful` / `strict`)
+- [ ] A container sandbox for shell commands
 - [ ] A TypeScript runtime that reads the same `.minion/` folders
 
 ---

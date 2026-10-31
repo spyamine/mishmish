@@ -97,8 +97,12 @@ def deliver(ws: Workspace, message: str) -> tuple[str, ...]:
 
 
 def beat(agent, now: dt.datetime | None = None, force: bool = False,
-         send: Callable[[Workspace, str], tuple[str, ...]] = deliver) -> BeatResult:
-    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist)."""
+         send: Callable[[Workspace, str], tuple[str, ...]] = deliver, approver=None) -> BeatResult:
+    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist).
+
+    Scheduled beats have nobody to ask, so in careful/strict mode risky steps are skipped and the minion
+    mentions them in its alert. A manual beat (`/heartbeat`) can pass the terminal's approver.
+    """
     ws = agent.ws
     ws.reload()
     cfg = ws.config["heartbeat"]
@@ -112,7 +116,7 @@ def beat(agent, now: dt.datetime | None = None, force: bool = False,
     if cfg.get("fresh_session", True):
         agent.reset(SESSION)
     try:
-        reply = agent.run(build_prompt(now), session_id=SESSION, channel="heartbeat")
+        reply = agent.run(build_prompt(now), session_id=SESSION, channel="heartbeat", approver=approver)
     except Exception as e:
         return BeatResult("error", f"{type(e).__name__}: {e}")
     if is_ok(reply):

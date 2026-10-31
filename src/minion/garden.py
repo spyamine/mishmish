@@ -5,6 +5,7 @@ Shared by the terminal, Telegram and Discord so every surface speaks the same ga
 
 from __future__ import annotations
 
+import contextlib
 import os
 import random
 import sys
@@ -141,6 +142,7 @@ class Spinner:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._paused = False
         self._caption = pun(mood)
         self._started = 0.0
         self._frame = 0
@@ -172,6 +174,8 @@ class Spinner:
         last_caption = time.monotonic()
         while not self._stop.wait(self.interval):
             with self._lock:
+                if self._paused:
+                    continue
                 self._frame += 1
                 if time.monotonic() - last_caption > self.caption_every:
                     self._caption = pun(self.mood)
@@ -179,12 +183,26 @@ class Spinner:
                 self.stream.write("\r\033[2K" + self._render())
                 self.stream.flush()
 
+    @contextlib.contextmanager
+    def paused(self):
+        """Hide the spinner while something else uses the terminal (e.g. an approval prompt)."""
+        with self._lock:
+            self._paused = True
+            if self.enabled:
+                self.stream.write("\r\033[2K")
+                self.stream.flush()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._paused = False
+
     def print_above(self, line: str) -> None:
         with self._lock:
             if self.enabled:
                 self.stream.write("\r\033[2K")
             self.stream.write(line + "\n")
-            if self.enabled and self._thread and not self._stop.is_set():
+            if self.enabled and self._thread and not self._stop.is_set() and not self._paused:
                 self.stream.write(self._render())
             self.stream.flush()
 

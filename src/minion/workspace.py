@@ -54,6 +54,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "sandbox": "workspace-write",
         "extra_args": [],
     },
+    # Ask before acting: "free" (never asks), "careful" (risky actions), "strict" (everything but reading).
+    "safety": {
+        "mode": "free",
+        "channels": {},  # per-channel overrides, e.g. {"telegram": "careful"}
+        "timeout_seconds": 600,  # no answer in time = no
+        "safe_commands": None,  # None = built-in list (ls, cat, git status, pytest…)
+        "rules": [],  # "always allow" rules, added from approval prompts
+    },
     # Scheduled check-ins: every N minutes the minion reads HEARTBEAT.md and only speaks up when needed.
     "heartbeat": {
         "enabled": False,
@@ -292,9 +300,15 @@ class Workspace:
             f"todays_daily_note: memory/{today.isoformat()}.md\n"
             f"channel: {channel}\n"
             f"minion_cli: {sys.executable} -m minion\n"
+            f"safety_mode: {self._safety_mode(channel)}\n"
             "</runtime>"
         )
         return "\n\n".join(parts)
+
+    def _safety_mode(self, channel: str) -> str:
+        from .safety import mode_for
+
+        return mode_for(self, channel)
 
     def ensure_heartbeat_file(self) -> Path:
         """Older minions were born without HEARTBEAT.md: add the template when needed."""

@@ -312,8 +312,11 @@ def cmd_status(args) -> int:
             state += ", waiting for pairing"
         print(f"{name + ':':<12}{state}")
     from .heartbeat import describe
+    from .safety import mode_for
 
     print(f"{'heartbeat:':<12}{describe(ws)}")
+    overrides = ", ".join(f"{c}: {m}" for c, m in sorted((ws.config['safety'].get('channels') or {}).items()))
+    print(f"{'safety:':<12}{mode_for(ws, None)}" + (f" ({overrides})" if overrides else ""))
     sessions = sorted(p.stem for p in ws.sessions_dir.glob("*.json"))
     print(f"sessions:   {', '.join(sessions) or '-'}")
     return 0
@@ -402,6 +405,68 @@ def cmd_heartbeat(args) -> int:
     return 0
 
 
+def cmd_safety(args) -> int:
+    from . import safety
+
+    ws = _load(args)
+    if args.mode:
+        if args.channel:
+            channels = dict(ws.config["safety"].get("channels") or {})
+            if args.mode == "default":
+                channels.pop(args.channel, None)
+            else:
+                channels[args.channel] = args.mode
+            ws.save_config({"safety": {"channels": None}})  # replace, not merge, so removals stick
+            ws.save_config({"safety": {"channels": channels}})
+        elif args.mode == "default":
+            print("Use `default` with --channel to remove a channel's own mode.")
+            return 1
+        else:
+            ws.save_config({"safety": {"mode": args.mode}})
+    if args.timeout is not None:
+        ws.save_config({"safety": {"timeout_seconds": args.timeout}})
+
+    cfg = ws.config["safety"]
+    icons = {"free": "🌿", "careful": "🌼", "strict": "🛡️"}
+    print(f"{icons[safety.mode_for(ws, None)]} safety: {safety.mode_for(ws, None)}"
+          f"  {garden.dim('(free = never asks · careful = asks before risky actions · strict = asks before everything but reading)')}")
+    for channel, mode in sorted((cfg.get("channels") or {}).items()):
+        print(f"   {channel}: {mode}")
+    print(garden.dim(f"   unanswered requests are denied after {int(cfg.get('timeout_seconds') or 600)}s · "
+                     f"{len(safety.rules(ws))} 'always allow' rule(s): minion rules"))
+    if ws.config["provider"] == "codex" and safety.mode_for(ws, None) != "free":
+        print(garden.dim("   ChatGPT/Codex: careful = Codex's workspace-write sandbox, strict = read-only; "
+                         "approval prompts cover the minion's own tools."))
+    return 0
+
+
+def cmd_rules(args) -> int:
+    from . import safety
+
+    ws = _load(args)
+    current = safety.rules(ws)
+    if args.clear:
+        ws.save_config({"safety": {"rules": []}})
+        print(f"Removed {len(current)} rule(s).")
+        return 0
+    if args.remove is not None:
+        if not 1 <= args.remove <= len(current):
+            print(f"No rule #{args.remove}. See `minion rules`.")
+            return 1
+        removed = current.pop(args.remove - 1)
+        ws.save_config({"safety": {"rules": current}})
+        print(f"Removed: {safety.describe_rule(removed)}")
+        return 0
+    if not current:
+        print("No 'always allow' rules yet. Answer \"always\" to an approval request to add one.")
+        return 0
+    print("Always allowed (without asking):")
+    for i, rule in enumerate(current, 1):
+        print(f"  {i}. {safety.describe_rule(rule)}")
+    print(garden.dim("Remove one with `minion rules --remove N`, or all with `minion rules --clear`."))
+    return 0
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -464,6 +529,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--hours", metavar="HH:MM-HH:MM", help="active hours, local time ('all' for all day)")
     s.add_argument("--now", action="store_true", help="run one beat right now")
     s.set_defaults(func=cmd_heartbeat)
+
+    s = sub.add_parser("safety", help="ask before acting: free | careful | strict (optionally per channel)")
+    s.add_argument("mode", nargs="?", choices=("free", "careful", "strict", "default"))
+    s.add_argument("--channel", choices=("terminal", "telegram", "discord", "heartbeat", "cli", "python-api"),
+                   help="set the mode for one channel only ('default' removes it)")
+    s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
+    s.set_defaults(func=cmd_safety)
+
+    s = sub.add_parser("rules", help="list or remove 'always allow' rules")
+    s.add_argument("--remove", type=int, metavar="N")
+    s.add_argument("--clear", action="store_true")
+    s.set_defaults(func=cmd_rules)
 
     s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend
     s.set_defaults(func=cmd_mcp)

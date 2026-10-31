@@ -20,6 +20,8 @@ Re-run the ritual any time:  minion reset --rebirth"""),
       --no-channels            terminal only
   minion serve                 run Telegram/Discord (and the heartbeat) without a terminal
   minion heartbeat [--on|--off|--now]   scheduled check-ins (see: minion help heartbeat)
+  minion safety [free|careful|strict]   ask before acting (see: minion help safety)
+  minion rules                 "always allow" rules
   minion telegram | discord    run a single channel
   minion ask "..."             one-shot question (also reads stdin)
   minion setup telegram|discord   connect a channel by hand
@@ -75,6 +77,29 @@ Claude.ai Pro/Max subscriptions can't be used by third-party tools; use 1 or 2.
 With ChatGPT sign-in the minion runs on Codex (`codex exec`), so ChatGPT usage limits apply.
 Check what's active: minion status"""),
 
+    "safety": ("Ask before acting", """\
+Choose how much your minion may do on its own:
+
+  free      never asks (the default)
+  careful   asks before risky actions: shell commands (except safe ones like ls, git status,
+            pytest), changing project files, deleting files, connecting channels
+  strict    asks before everything except reading
+
+  minion safety careful                     set the mode
+  minion safety strict --channel telegram   a stricter mode for one channel
+  minion safety default --channel telegram  back to the main mode on that channel
+  minion safety --timeout 300               deny requests nobody answers within 5 minutes
+  minion rules                              list "always allow" rules (--remove N, --clear)
+
+How you answer:
+  terminal            y / n / a(lways) prompt, showing the exact command or file
+  Telegram, Discord   ✅ Allow · ❌ Deny · ♾️ Always buttons (only you can tap them)
+  heartbeat           nobody's watching: risky steps are skipped and mentioned in the alert
+
+"Always" saves a rule, e.g. commands starting with "pytest" or files matching src/*.
+Chained commands (;, &&, |, >) always ask again.
+With ChatGPT sign-in (Codex): careful = Codex's workspace-write sandbox, strict = read-only."""),
+
     "heartbeat": ("Heartbeat: scheduled check-ins", """\
 The minion wakes up on its own every few minutes, reads HEARTBEAT.md, does the checks
 listed there, and only messages you when something needs your attention.
@@ -126,8 +151,9 @@ DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
 Add your own tools from Python:  Minion.load().agent.toolbox.add(Tool(...))"""),
 
     "security": ("Security", """\
-The minion has NO safety prompts: it can run any command and touch any file your user can.
-Anyone it accepts on Telegram/Discord can ask it to do so. You are responsible for:
+By default (safety mode "free") the minion asks nothing: it can run any command and touch any
+file your user can, and anyone it accepts on Telegram/Discord can ask it to.
+Want a check first? `minion safety careful` (see: minion help safety). You are responsible for:
   - where it runs (VM, container, dedicated user)
   - who can reach it (pairing / allowed_user_ids)
   - credentials.json (chmod 600, git-ignored; never commit it)
@@ -150,7 +176,8 @@ ALIASES = {
     "cli": "commands", "login": "auth", "oauth": "auth", "signin": "auth", "chatgpt": "auth",
     "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
     "files": "memory", "workspace": "memory", "settings": "config",
-    "safety": "security", "schedule": "heartbeat", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
+    "approval": "safety", "approve": "safety", "ask": "safety", "permissions": "safety", "rules": "safety",
+    "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your minion. Just talk to me normally: ask questions, give me tasks,
