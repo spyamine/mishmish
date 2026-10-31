@@ -24,7 +24,7 @@ your-project/
 ## Quick start
 
 ```bash
-pip install git+https://github.com/spyamine/minion-monster-.git   # or: pip install -e . from a clone
+pip install git+https://github.com/spyamine/Minion-monster-.git   # or: pip install -e . from a clone
 
 cd your-project
 minion init          # creates .minion/ and asks for provider, model, API key, Discord (optional)
