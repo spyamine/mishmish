@@ -16,7 +16,8 @@
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-the-garden">The garden</a> ·
   <a href="#-reference">Reference</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a>
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/DEVELOPING.md">Develop</a>
 </p>
 
 ---
@@ -157,6 +158,8 @@ minion init          # pick a brain, then meet your minion
 minion chat
 ```
 
+> 🔒 The repository is private: you need access to it and a signed-in Git (for example `gh auth login`).
+>
 > 💡 Want `minion` available everywhere without activating an environment?
 > `pipx install "git+https://github.com/spyamine/Minion-monster-.git"`
 
@@ -371,9 +374,12 @@ kevin.ask("ship it to staging")
 
 ```bash
 git clone https://github.com/spyamine/Minion-monster-.git && cd Minion-monster-
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
 ```
+
+The step-by-step guide (playground minion, test bots, VS Code, Git workflow) is in **[docs/DEVELOPING.md](docs/DEVELOPING.md)**.
 
 Code map: `workspace.py` (files, config, prompt) · `agent.py` (loop, sessions) · `tools.py` · `providers/`
 (Claude, OpenAI, Codex) · `channels/` (terminal, Telegram, Discord) · `garden.py` (the look) · `cli.py`.
@@ -393,5 +399,6 @@ Ideas, not promises:
 
 <p align="center">
   <img src="docs/logo-animated.svg" width="72" alt=""><br>
-  <sub>Plant a minion. Watch it grow. 🌱</sub>
+  <sub>Plant a minion. Watch it grow. 🌱</sub><br>
+  <sub>Proprietary software. All rights reserved.</sub>
 </p>

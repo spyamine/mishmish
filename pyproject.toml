@@ -5,10 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "minion-monster"
 version = "0.1.0"
-description = "A tiny, portable agent harness: drop a minion into any project and talk to it from the terminal or Discord."
+description = "A tiny AI agent that lives inside your project and talks to you from the terminal, Telegram or Discord."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "Proprietary. All rights reserved." }
+classifiers = [
+  "License :: Other/Proprietary License",
+  "Private :: Do Not Upload",  # PyPI rejects packages with this classifier: no accidental public release
+]
 dependencies = [
   "anthropic>=2.0",
   "openai>=2.0",
