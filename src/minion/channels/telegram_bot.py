@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ..agent import Agent, Event
+from ..help import chat_help
 from ..net import HTTPError, http_download, http_json
 
 API = os.environ.get("MINION_TELEGRAM_API", "https://api.telegram.org")
@@ -136,6 +137,9 @@ class TelegramBot:
         if username:
             text = re.sub(rf"@{re.escape(username)}\b", "", text, flags=re.I).strip()
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+        if command == "/help":
+            self.api.call("sendMessage", chat_id=chat_id, text=chat_help(self.ws.name, self.ws.emoji))
+            return
         if command == "/new":
             self.agent.reset(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="🧹 Fresh conversation started.")
@@ -178,6 +182,13 @@ class TelegramBot:
     # ---------------------------------------------------------------- polling loop
     def run(self) -> None:
         self.me = self.api.call("getMe")
+        try:  # shows /help and /new in Telegram's command menu
+            self.api.call("setMyCommands", commands=[
+                {"command": "help", "description": "What I can do"},
+                {"command": "new", "description": "Start a fresh conversation"},
+            ])
+        except Exception:
+            pass
         print(f"[telegram] {self.ws.name} is online as @{self.me.get('username')}")
         offset = None
         backoff = 1.0

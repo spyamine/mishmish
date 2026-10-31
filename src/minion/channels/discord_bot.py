@@ -16,6 +16,7 @@ import threading
 import discord
 
 from ..agent import Agent, Event
+from ..help import chat_help
 
 log = logging.getLogger("minion.discord")
 MAX_LEN = 2000
@@ -85,6 +86,9 @@ class MinionBot(discord.Client):
             return
         text = self._clean_content(message)
         if not text:
+            return
+        if text.strip().lower() in ("/help", "!help"):
+            await message.channel.send(chat_help(self.agent.ws.name, self.agent.ws.emoji))
             return
         if text.strip().lower() in ("/new", "!new"):
             self.agent.reset(f"discord-{message.channel.id}")

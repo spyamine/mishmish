@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import sys
 import threading
 from importlib import resources
 from pathlib import Path
@@ -265,6 +266,7 @@ class Workspace:
             f"today: {today.isoformat()} ({today.strftime('%A')})\n"
             f"todays_daily_note: memory/{today.isoformat()}.md\n"
             f"channel: {channel}\n"
+            f"minion_cli: {sys.executable} -m minion\n"
             "</runtime>"
         )
         return "\n\n".join(parts)

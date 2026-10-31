@@ -148,3 +148,10 @@ def test_discord_pairing(ws):
 
     import asyncio
     asyncio.run(go())
+
+
+def test_telegram_help_command(bot, ws):
+    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
+    bot.handle(_msg("/help"))
+    assert bot.agent.runs == []
+    assert "/new" in bot.api.sent()[-1] and ws.name in bot.api.sent()[-1]

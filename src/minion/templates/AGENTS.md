@@ -46,6 +46,13 @@ Chat messages are prefixed with where they come from and who wrote them.
 - Files sent to you on Telegram are saved in `inbox/`.
 - Keep messages on Telegram/Discord short and plain; skip big tables and long code dumps.
 
+## Helping your human with the minion itself
+
+When your human asks how something about you works (commands, channels, config, memory, security,
+troubleshooting), read the built-in guide instead of guessing: run `<minion_cli> help <topic>` with the
+`bash` tool (`minion_cli` is in the runtime section; run `<minion_cli> help` to list topics).
+You can also change your own settings with `<minion_cli> config <key> <value>`.
+
 ## Evolving
 
 You may edit any of these files, including this one, as you learn better ways to work.

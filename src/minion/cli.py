@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from .help import topic as help_topic
 from .workspace import DEFAULT_MODELS, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
 PROVIDERS = ("anthropic", "openai")
@@ -252,10 +253,15 @@ def cmd_reset(args) -> int:
     return 0
 
 
+def cmd_help(args) -> int:
+    print(help_topic(args.topic))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="minion", description="A tiny agent that lives inside your project.")
     p.add_argument("--home", help="workspace folder (default: nearest .minion/ or $MINION_HOME)")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
 
     s = sub.add_parser("init", help="create a new minion workspace (./.minion by default)")
     s.add_argument("--dir", help="where to create the workspace")
@@ -298,6 +304,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("value", nargs="?")
     s.set_defaults(func=cmd_config)
 
+    s = sub.add_parser("help", help="guides: start, commands, chat, channels, memory, config, tools, security, troubleshooting")
+    s.add_argument("topic", nargs="?")
+    s.set_defaults(func=cmd_help)
+
     s = sub.add_parser("reset", help="clear conversation sessions")
     s.add_argument("--rebirth", action="store_true", help="also restore BOOTSTRAP.md")
     s.set_defaults(func=cmd_reset)
@@ -306,6 +316,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command is None:
+        print(help_topic(None))
+        return 0
     try:
         return args.func(args) or 0
     except WorkspaceError as e:

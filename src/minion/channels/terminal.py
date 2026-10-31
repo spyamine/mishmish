@@ -8,6 +8,7 @@ import sys
 
 from .. import tools
 from ..agent import Agent, Event
+from ..help import topic as help_topic
 
 DIM, BOLD, RED, CYAN, RESET = "\033[2m", "\033[1m", "\033[31m", "\033[36m", "\033[0m"
 if not sys.stdout.isatty():
@@ -16,10 +17,6 @@ if not sys.stdout.isatty():
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
 
-HELP = """Commands:
-  /new      start a fresh conversation (memory files are kept)
-  /status   show provider, model, workspace and channels
-  /exit     quit (Ctrl-D works too)"""
 
 
 def _short(value, limit: int = 160) -> str:
@@ -67,8 +64,9 @@ def run_terminal(agent: Agent) -> None:
             continue
         if text in ("/exit", "/quit"):
             return
-        if text == "/help":
-            print(HELP)
+        if text == "/help" or text.startswith("/help "):
+            print(help_topic(text[5:].strip() or "chat"))
+            print(f"{DIM}More: /help start | commands | channels | memory | config | tools | security | troubleshooting{RESET}")
             continue
         if text == "/new":
             agent.reset(SESSION)

@@ -111,7 +111,7 @@ minion config telegram.show_tool_calls true    # post "⚙ tool" lines in chat (
 minion config max_steps 100                   # tool-call steps per turn
 ```
 
-Other commands: `minion status`, `minion auth` (change provider/key), `minion setup telegram|discord`, `minion reset` (clear conversations),
+Other commands: `minion help [topic]` (built-in guide, also `/help` in any chat), `minion status`, `minion auth` (change provider/key), `minion setup telegram|discord`, `minion reset` (clear conversations),
 `minion reset --rebirth` (also restore BOOTSTRAP.md so the minion is born again).
 `--home PATH` or `MINION_HOME` picks a workspace explicitly; otherwise the nearest `.minion/` up the tree is used.
 

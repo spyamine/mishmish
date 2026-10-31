@@ -22,3 +22,15 @@ def test_split_message():
     assert all(len(c) <= 2000 for c in chunks)
     assert "".join(c + "\n" for c in chunks).count("line") == 1000
     assert split_message("x" * 4500) == ["x" * 2000, "x" * 2000, "x" * 500]
+
+
+def test_help_command(capsys):
+    from minion.help import TOPICS
+
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert all(key in out for key in TOPICS)
+    assert main(["help", "telegram"]) == 0  # alias -> channels
+    assert "@BotFather" in capsys.readouterr().out
+    assert main(["help", "nope"]) == 0
+    assert "Unknown help topic" in capsys.readouterr().out

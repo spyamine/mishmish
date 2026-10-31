@@ -1,0 +1,148 @@
+"""Built-in help: `minion help [topic]`, `/help` in the terminal, Telegram and Discord."""
+
+from __future__ import annotations
+
+TOPICS: dict[str, tuple[str, str]] = {
+    "start": ("Getting started", """\
+  pip install git+https://github.com/spyamine/Minion-monster-.git
+  cd your-project
+  minion init        create .minion/, enter your API key, wake the minion up
+
+On first launch the minion runs its birth ritual (BOOTSTRAP.md): you choose its name,
+personality and emoji together, then it offers to connect Telegram or Discord.
+Afterwards just run `minion chat`.
+
+Re-run the ritual any time:  minion reset --rebirth"""),
+
+    "commands": ("Commands", """\
+  minion init                  create a minion in ./.minion and onboard it
+  minion chat                  talk in the terminal (connected channels run alongside)
+      --no-channels            terminal only
+  minion serve                 run Telegram/Discord without a terminal (servers)
+  minion telegram | discord    run a single channel
+  minion ask "..."             one-shot question (also reads stdin)
+  minion setup telegram|discord   connect a channel by hand
+  minion auth                  change provider, model or API key
+  minion status                identity, model, credentials, channels
+  minion config [key] [value]  show or change settings
+  minion reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
+  minion help [topic]          this help
+
+Global option:  --home PATH  (or MINION_HOME) to pick a workspace explicitly."""),
+
+    "chat": ("Chat commands", """\
+Terminal:
+  /help [topic]   this help
+  /new            fresh conversation (memory files are kept)
+  /status         provider, model and channels
+  /exit           quit (Ctrl-D works too)
+
+Telegram and Discord:
+  /help           short help
+  /new            fresh conversation for this chat
+Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
+
+Just talk normally for everything else, e.g. "connect Telegram",
+"remember that I deploy on Fridays", "what's in the TODO file?"."""),
+
+    "channels": ("Telegram & Discord", """\
+Easiest: ask your minion "connect Telegram" (or Discord) in `minion chat`. It guides you,
+asks for the token in a hidden prompt, starts the bot and pairs it with you.
+Manual:  minion setup telegram   /   minion setup discord
+
+Telegram: message @BotFather, send /newbot, copy the token. You don't need a public URL.
+Discord:  discord.com/developers/applications > New Application > Bot > Reset Token,
+          and turn ON "Message Content Intent". Setup prints the invite URL.
+
+Pairing: the first person to message the bot privately becomes its only allowed user.
+Re-pair:  minion config telegram.allowed_user_ids []  &&  minion config telegram.pairing true
+Answer every message in a group/channel:
+          minion config telegram.chat_ids [-1001234]   /   minion config discord.channel_ids [1234]"""),
+
+    "memory": ("Memory & workspace", """\
+Everything the minion is lives in .minion/ as plain files. You can read and edit them:
+  IDENTITY.md   name, emoji, vibe        SOUL.md     personality, values
+  USER.md       about you                 MEMORY.md   long-term memory
+  TOOLS.md      notes on your machine     AGENTS.md   how it operates
+  memory/YYYY-MM-DD.md  daily notes       inbox/      files sent on Telegram
+  sessions/     conversation history      config.json / credentials.json
+
+Say "remember ..." and it writes it down. Conversations are per channel; memory is shared."""),
+
+    "config": ("Configuration", """\
+  minion config                                show everything
+  minion config model claude-sonnet-5-5        switch model
+  minion auth                                  switch provider / API key
+  minion config anthropic.effort xhigh         low | medium | high | xhigh | max
+  minion config openai.base_url http://localhost:11434/v1   OpenAI-compatible servers
+  minion config shell.cwd project              run commands from the project root
+  minion config shell.timeout 600
+  minion config max_steps 100                  tool steps per message
+  minion config telegram.show_tool_calls true  show "⚙ tool" lines in chat
+
+Env vars override stored keys: ANTHROPIC_API_KEY, OPENAI_API_KEY, TELEGRAM_BOT_TOKEN,
+DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
+
+    "tools": ("What the minion can do", """\
+  read_file, write_file, edit_file, delete_file, list_dir   files (relative to .minion/)
+  bash             any shell command, with your user's permissions
+  web_fetch        download a web page
+  notify           message you on Telegram / Discord webhook
+  setup_channel, channel_status   connect and inspect chat channels
+
+Add your own tools from Python:  Minion.load().agent.toolbox.add(Tool(...))"""),
+
+    "security": ("Security", """\
+The minion has NO safety prompts: it can run any command and touch any file your user can.
+Anyone it accepts on Telegram/Discord can ask it to do so. You are responsible for:
+  - where it runs (VM, container, dedicated user)
+  - who can reach it (pairing / allowed_user_ids)
+  - credentials.json (chmod 600, git-ignored; never commit it)
+Paste bot tokens in the hidden terminal prompt, not in chat messages."""),
+
+    "troubleshooting": ("Troubleshooting", """\
+  "No minion found here"         run `minion init`, or cd into the project, or use --home
+  "No Anthropic/OpenAI API key"  run `minion auth` or export the env var
+  Telegram bot silent            `minion status`: enabled? paired with someone else? Is another
+                                 instance running? (only one process can poll a bot)
+  Discord bot silent             enable "Message Content Intent"; invite the bot; @mention it
+  Minion acts confused           /new for a fresh conversation; check MEMORY.md
+  Start over completely          minion reset --rebirth"""),
+}
+
+ALIASES = {
+    "getting-started": "start", "init": "start", "onboarding": "start",
+    "cli": "commands", "telegram": "channels", "discord": "channels", "channel": "channels",
+    "files": "memory", "workspace": "memory", "settings": "config", "auth": "config",
+    "safety": "security", "faq": "troubleshooting", "problems": "troubleshooting",
+}
+
+CHAT_HELP = """I'm {name} {emoji}, your minion. Just talk to me normally: ask questions, give me tasks,
+or tell me things to remember.
+
+/new   start a fresh conversation in this chat
+/help  this message
+
+From the terminal, `minion help` has the full guide."""
+
+
+def overview() -> str:
+    lines = ["👾 minion: a tiny agent that lives in your project", "", "Help topics (minion help <topic>):"]
+    for key, (title, _) in TOPICS.items():
+        lines.append(f"  {key:<16}{title}")
+    lines += ["", "Quick start:  minion init   then   minion chat"]
+    return "\n".join(lines)
+
+
+def topic(name: str | None) -> str:
+    if not name:
+        return overview()
+    key = ALIASES.get(name.lower(), name.lower())
+    if key not in TOPICS:
+        return f"Unknown help topic {name!r}.\n\n{overview()}"
+    title, body = TOPICS[key]
+    return f"{title}\n{'─' * len(title)}\n{body}"
+
+
+def chat_help(name: str, emoji: str) -> str:
+    return CHAT_HELP.format(name=name, emoji=emoji)
