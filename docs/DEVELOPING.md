@@ -24,7 +24,6 @@ an [SSH key](https://docs.github.com/en/authentication/connecting-to-github-with
 ```bash
 git clone https://github.com/spyamine/Minion-monster-.git
 cd Minion-monster-
-git switch claude/minion-python-core    # the development branch (until it's merged into main)
 ```
 
 ## 3. Create an environment and install in editable mode
@@ -109,7 +108,7 @@ Add a test next to the feature you change; look at `tests/test_channels.py` for 
 ## 7. Day-to-day Git workflow
 
 ```bash
-git switch claude/minion-python-core && git pull     # start from the latest
+git switch main && git pull                          # start from the latest
 git switch -c feature/sunflower-mode                 # a branch per change
 # … edit, try it in the playground, run pytest …
 git add -A
@@ -117,7 +116,7 @@ git commit -m "Add sunflower mode"
 git push -u origin feature/sunflower-mode
 ```
 
-Then open a pull request on GitHub into the development branch (or `main` once merged).
+Then open a pull request on GitHub into `main`.
 
 ## 8. VS Code setup (optional)
 
