@@ -15,6 +15,7 @@ src/minion/
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
+├── gitsetup.py        travel with the project: .gitignore checks and fixes via `git check-ignore`
 ├── safety.py          ask before acting: modes, risk rules, "always allow" rules, approval requests
 ├── auth.py            browser sign-in through `ant` and `codex`
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
@@ -37,9 +38,20 @@ folder**, and the code is just the runtime that brings it to life:
 | `MEMORY.md` · `memory/DATE.md` | the minion | Curated long-term memory and daily notes. |
 | `TOOLS.md` | the minion | Notes about your machine and project. |
 | `HEARTBEAT.md` | you or the minion | Checklist for scheduled check-ins (see §5). |
-| `config.json` | you (`minion config`) | Brain, model, channel settings. |
+| `config.json` | you (`minion config`) | Brain, model, safety, heartbeat. Travels with the project. |
+| `config.local.json` | the runtime | This computer only: Codex path, Telegram/Discord settings and pairing. Ignored by git. |
+| `.gitignore` | `minion init` / `minion git` | Keeps `credentials.json`, `config.local.json`, `sessions/`, `inbox/` out of git. |
 | `credentials.json` | `minion auth` / `setup` | API keys and bot tokens, `chmod 600`, git-ignored. |
 | `sessions/*.json` | the runtime | One conversation per channel. |
+
+### Travelling with the project (git)
+
+`Workspace.save_config()` splits every update: `telegram`, `discord` and `codex.command` go to `config.local.json`,
+everything else to `config.json`, and reads merge defaults → `config.json` → `config.local.json`. So the whole
+`.minion/` folder can be committed except a short private list (`.minion/.gitignore`). `gitsetup.py` checks the result
+with `git check-ignore --no-index` (so every rule counts, global excludes included), finds project `.gitignore` lines
+that hide the folder, explains other blocking rules (`git check-ignore -v`), flags secrets that were already committed
+(`git ls-files`), and applies fixes only after the user agrees. It never commits.
 
 ### Prompt assembly
 

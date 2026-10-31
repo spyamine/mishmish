@@ -17,7 +17,16 @@ from typing import Any
 
 WORKSPACE_DIRNAME = ".minion"
 CONFIG_FILE = "config.json"
+LOCAL_CONFIG_FILE = "config.local.json"
 CREDENTIALS_FILE = "credentials.json"
+
+# Settings that only make sense on this computer. They are saved in config.local.json (git-ignored), so the
+# minion can travel with the project without carrying one machine's paths or one person's chat pairing.
+LOCAL_SECTIONS = ("telegram", "discord")
+LOCAL_KEYS = (("codex", "command"),)
+
+# What stays on this computer when the minion travels with the project (written to .minion/.gitignore).
+PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "*.tmp"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -62,6 +71,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "safe_commands": None,  # None = built-in list (ls, cat, git status, pytest…)
         "rules": [],  # "always allow" rules, added from approval prompts
     },
+    # How the minion lives in git: "travel" (committed with the project, secrets ignored) or "local" (all ignored).
+    "git": {"mode": "travel"},
     # Scheduled check-ins: every N minutes the minion reads HEARTBEAT.md and only speaks up when needed.
     "heartbeat": {
         "enabled": False,
@@ -119,6 +130,33 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def split_local(updates: dict) -> tuple[dict, dict]:
+    """Split a config update into (shared, local) parts."""
+    shared, local = {}, {}
+    for key, value in updates.items():
+        if key in LOCAL_SECTIONS:
+            local[key] = value
+            continue
+        nested = [sub for top, sub in LOCAL_KEYS if top == key]
+        if nested and isinstance(value, dict):
+            value = dict(value)
+            for sub in nested:
+                if sub in value:
+                    local.setdefault(key, {})[sub] = value.pop(sub)
+            if not value:
+                continue
+        shared[key] = value
+    return shared, local
+
+
+def write_private_gitignore(root: Path) -> Path:
+    """`.minion/.gitignore`: keys, chats and machine settings never leave this computer."""
+    path = Path(root) / ".gitignore"
+    header = "# Stays on this computer. Everything else in .minion/ can travel with the project.\n"
+    path.write_text(header + "\n".join(PRIVATE_PATTERNS) + "\n")
+    return path
+
+
 def find_workspace(start: Path | None = None) -> Path | None:
     """Locate a workspace: $MINION_HOME, else the nearest `.minion/` walking up from `start`."""
     env = os.environ.get("MINION_HOME")
@@ -138,7 +176,7 @@ class Workspace:
         self._lock = threading.RLock()
         if not (self.root / CONFIG_FILE).is_file():
             raise WorkspaceError(f"No minion workspace at {self.root} (missing {CONFIG_FILE}). Run `minion init`.")
-        self.config = _deep_merge(DEFAULT_CONFIG, json.loads((self.root / CONFIG_FILE).read_text()))
+        self.config = self._read_config()
 
     # ---------------------------------------------------------------- creation
     @classmethod
@@ -154,7 +192,7 @@ class Workspace:
                 target.write_text(templates.joinpath(name).read_text(encoding="utf-8"), encoding="utf-8")
         for sub in ("memory", "sessions"):
             (root / sub).mkdir(exist_ok=True)
-        (root / ".gitignore").write_text(f"{CREDENTIALS_FILE}\nsessions/\n")
+        write_private_gitignore(root)
         config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider)}
         (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         return cls(root)
@@ -190,17 +228,43 @@ class Workspace:
         return p if p.is_absolute() else (self.root / p)
 
     # ---------------------------------------------------------------- config
+    def _read_json(self, name: str) -> dict:
+        path = self.root / name
+        return json.loads(path.read_text()) if path.is_file() else {}
+
+    def _read_config(self) -> dict:
+        """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
+        return _deep_merge(_deep_merge(DEFAULT_CONFIG, self._read_json(CONFIG_FILE)), self._read_json(LOCAL_CONFIG_FILE))
+
     def reload(self) -> None:
-        """Re-read config.json (another process, e.g. the MCP server, may have changed it)."""
+        """Re-read the config files (another process, e.g. the MCP server, may have changed them)."""
         with self._lock:
-            self.config = _deep_merge(DEFAULT_CONFIG, json.loads((self.root / CONFIG_FILE).read_text()))
+            self.config = self._read_config()
 
     def save_config(self, updates: dict) -> None:
+        """Save settings; machine-specific ones (LOCAL_SECTIONS / LOCAL_KEYS) go to config.local.json."""
+        shared, local = split_local(updates)
         with self._lock:  # channels run in threads and may save config concurrently
-            current = json.loads((self.root / CONFIG_FILE).read_text())
-            merged = _deep_merge(current, updates)
-            (self.root / CONFIG_FILE).write_text(json.dumps(merged, indent=2) + "\n")
-            self.config = _deep_merge(DEFAULT_CONFIG, merged)
+            for name, part in ((CONFIG_FILE, shared), (LOCAL_CONFIG_FILE, local)):
+                if part:
+                    merged = _deep_merge(self._read_json(name), part)
+                    (self.root / name).write_text(json.dumps(merged, indent=2) + "\n")
+            self.config = self._read_config()
+
+    def move_local_settings(self) -> list[str]:
+        """Move machine-specific settings out of config.json (older minions kept everything there)."""
+        with self._lock:
+            shared = self._read_json(CONFIG_FILE)
+            keep, local = split_local(shared)
+            if not local:
+                return []
+            merged_local = _deep_merge(local, self._read_json(LOCAL_CONFIG_FILE))  # existing local values win
+            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(merged_local, indent=2) + "\n")
+            (self.root / CONFIG_FILE).write_text(json.dumps(keep, indent=2) + "\n")
+            self.config = self._read_config()
+        moved = [k for k in local if k in LOCAL_SECTIONS]
+        moved += [".".join(path) for path in LOCAL_KEYS if path[1] in (local.get(path[0]) or {})]
+        return moved
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:
@@ -301,6 +365,7 @@ class Workspace:
             f"channel: {channel}\n"
             f"minion_cli: {sys.executable} -m minion\n"
             f"safety_mode: {self._safety_mode(channel)}\n"
+            f"git_mode: {self.config.get('git', {}).get('mode', 'travel')}\n"
             "</runtime>"
         )
         return "\n\n".join(parts)

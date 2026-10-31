@@ -6,7 +6,8 @@ TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Getting started", """\
   pip install git+https://github.com/spyamine/Minion-monster-.git
   cd your-project
-  minion init        create .minion/, sign in or enter an API key, wake the minion up
+  minion init        create .minion/, choose whether it travels with the project (git),
+                     sign in or enter an API key, wake the minion up
 
 On first launch the minion runs its birth ritual (BOOTSTRAP.md): you choose its name,
 personality and emoji together, then it offers to connect Telegram or Discord.
@@ -26,6 +27,7 @@ Re-run the ritual any time:  minion reset --rebirth"""),
   minion ask "..."             one-shot question (also reads stdin)
   minion setup telegram|discord   connect a channel by hand
   minion auth                  sign in again / switch brain (Claude or ChatGPT)
+  minion git [--travel|--local]   travel with the project, or stay local (see: minion help git)
   minion status                identity, model, credentials, channels
   minion config [key] [value]  show or change settings
   minion reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
@@ -76,6 +78,23 @@ No browser on this machine? Sign-in prints a link/code to finish on another devi
 Claude.ai Pro/Max subscriptions can't be used by third-party tools; use 1 or 2.
 With ChatGPT sign-in the minion runs on Codex (`codex exec`), so ChatGPT usage limits apply.
 Check what's active: minion status"""),
+
+    "git": ("Git: travel with the project", """\
+A minion can travel with your project: commit .minion/ with the code, and it comes along
+when the repo is cloned on another computer or shared with a teammate.
+
+  travels (committed)      IDENTITY · SOUL · USER · AGENTS · TOOLS · MEMORY · HEARTBEAT,
+                           daily notes, config.json (brain, safety, rules, heartbeat)
+  stays here (ignored)     credentials.json, sessions/, inbox/,
+                           config.local.json (this computer: Codex path, Telegram/Discord pairing)
+
+  minion git                 check that git agrees, and offer fixes (asks first, never commits)
+  minion git --travel        the minion travels with the project (recommended)
+  minion git --local         the whole minion stays on this computer
+  minion init --travel|--local   choose up front
+
+On a new computer after cloning: run `minion auth` (keys never travel), then `minion chat`.
+The minion never writes secrets into its files, because they're committed."""),
 
     "safety": ("Ask before acting", """\
 Choose how much your minion may do on its own:
@@ -177,7 +196,7 @@ ALIASES = {
     "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
     "files": "memory", "workspace": "memory", "settings": "config",
     "approval": "safety", "approve": "safety", "ask": "safety", "permissions": "safety", "rules": "safety",
-    "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
+    "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your minion. Just talk to me normally: ask questions, give me tasks,

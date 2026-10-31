@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#-the-idea">The idea</a> ·
   <a href="#-meet-your-minion">Meet your minion</a> ·
+  <a href="#-it-travels-with-your-project">Travels</a> ·
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-the-heartbeat">Heartbeat</a> ·
@@ -58,6 +59,10 @@ Most AI assistants live somewhere else: a website, a cloud service, a server you
 $ minion init
 👾 A minion egg was laid in ~/projects/shop/.minion
 
+Should your minion travel with the project?  [Y/n] ⏎
+  ✓ wrote .minion/.gitignore
+  ✓ Git agrees: your minion travels with the project; keys, chats and machine settings stay here.
+
 How should your minion think?
   1) Claude:  sign in with your browser
   2) Claude:  paste an API key
@@ -89,6 +94,23 @@ Paste your telegram bot token (input hidden): ********
 ```
 
 From then on, run `minion chat` in the terminal, or just message it on Telegram.
+
+## 🧳 It travels with your project
+
+Your minion can be **part of the repository**. `minion init` asks whether it should travel with the project,
+checks your `.gitignore` with git itself, and offers fixes (it asks first and never commits for you):
+
+| Travels with the code (committed) | Stays on this computer (ignored) |
+|---|---|
+| name, personality, memory, daily notes, heartbeat checklist, shared settings (`config.json`) | keys (`credentials.json`), chats (`sessions/`), files you sent (`inbox/`), this machine's settings (`config.local.json`) |
+
+Clone the project on another computer, or share it with a teammate, and the **same minion** shows up. Run
+`minion auth` there (keys never travel), then `minion chat`. When someone new talks to it, it asks who they are.
+
+```bash
+minion git            # check that git agrees (and fix it)
+minion git --local    # or keep the whole minion off git
+```
 
 ## 🌿 How it works
 
@@ -317,8 +339,10 @@ your-project/
     ├── memory/           ← daily notes (YYYY-MM-DD.md)
     ├── inbox/            ← files you send it on Telegram
     ├── sessions/         ← conversation history per channel
-    ├── config.json       ← provider, model, options
-    └── credentials.json  ← API key and bot tokens (chmod 600, git-ignored)
+    ├── config.json       ← brain, safety, heartbeat… (travels with the project)
+    ├── config.local.json ← this computer only: Codex path, Telegram/Discord pairing (ignored)
+    ├── .gitignore        ← keeps keys, chats and machine settings out of git
+    └── credentials.json  ← API keys and bot tokens (chmod 600, ignored)
 ```
 
 `minion` finds the nearest `.minion/` from the current folder upward; `--home PATH` or `MINION_HOME` picks one explicitly.
@@ -389,6 +413,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `minion ask "…"` | one-shot question (also reads stdin) |
 | `minion setup telegram\|discord` | connect a channel by hand |
 | `minion auth` | sign in again or switch brain |
+| `minion git [--travel\|--local] [--yes]` | check and fix how git treats the minion |
 | `minion status` | identity, brain, channels, sessions |
 | `minion config [key] [value]` | show or change settings |
 | `minion reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |

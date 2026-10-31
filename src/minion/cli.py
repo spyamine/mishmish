@@ -164,6 +164,7 @@ def cmd_init(args) -> int:
         return 1
     print(f"👾 A minion egg was laid in {ws.root}")
     hatch = "minion chat" + (f" --home {ws.root}" if args.dir else "")
+    _git_flow(ws, mode=args.git_mode, interactive=sys.stdin.isatty() and not args.no_auth)
     if args.no_auth or not sys.stdin.isatty():
         print(f"\nNext: `minion auth` to add an API key, then `{hatch}`.")
         return 0
@@ -179,6 +180,71 @@ def cmd_init(args) -> int:
         return cmd_chat(args)
     print(f"\nWake it up later with:  {hatch}")
     return 0
+
+
+TRAVEL_EXPLAINER = """Should your minion travel with the project?
+  Yes (recommended): its name, personality, memory and heartbeat checklist are committed with the code,
+       so it comes along when the project is cloned on another computer or shared with a teammate.
+       Keys, chats and this computer's settings always stay here.
+  No:  the whole minion stays on this computer (git ignores .minion/)."""
+
+
+def _git_flow(ws: Workspace, mode: str | None = None, interactive: bool = True, assume_yes: bool = False) -> bool:
+    """Check (and offer to fix) how git treats the minion. Returns True when git agrees with the chosen mode."""
+    from . import gitsetup
+
+    report = gitsetup.check(ws, mode or ws.config.get("git", {}).get("mode"))
+    if not report.in_git:
+        ws.save_config({"git": {"mode": mode or "travel"}})
+        print(garden.dim("  🌱 This folder isn't a git project, so there's nothing to set up for git. "
+                         "If you add git later, run `minion git`."))
+        return True
+    if mode is None and interactive:
+        print("\n" + TRAVEL_EXPLAINER)
+        mode = "travel" if _yes("Travel with the project?") else "local"
+        report = gitsetup.check(ws, mode)
+    mode = report.mode
+
+    if report.fixes:
+        print("\nTo make that work, I'd like to:")
+        for fix in report.fixes:
+            print(f"  • {fix}")
+        if assume_yes or (interactive and _yes("OK to make these changes?")):
+            for line in gitsetup.apply_fixes(ws, report):
+                print(f"  {garden.paint('✓', 'leaf')} {line}")
+            report = gitsetup.check(ws, mode)
+        else:
+            ws.save_config({"git": {"mode": mode}})
+            print(garden.dim("  Nothing changed. Run `minion git` whenever you're ready."))
+            return False
+
+    if report.tracked_secrets:
+        print(f"\n  {garden.paint('⚠', 'poppy')} Already committed to git (anyone with the repo can read them):")
+        for path in report.tracked_secrets:
+            print(f"     {path}")
+        if assume_yes or (interactive and _yes("Stop tracking them? (they stay on disk; commit afterwards)")):
+            gitsetup.untrack(ws, report)
+            print(f"  {garden.paint('✓', 'leaf')} untracked. Consider changing any key or token they contained.")
+            report = gitsetup.check(ws, mode)
+
+    for problem in report.problems:
+        print(f"  {garden.paint('⚠', 'poppy')} {problem}")
+    if report.ok:
+        where = ("travels with the project; keys, chats and machine settings stay here" if mode == "travel"
+                 else "stays on this computer (ignored by git)")
+        print(f"  {garden.paint('✓', 'leaf')} Git agrees: your minion {where}.")
+        print(garden.dim(f"    When you're ready: {gitsetup.commit_hint(ws, report)}"))
+    return report.ok
+
+
+def cmd_git(args) -> int:
+    ws = _load(args)
+    mode = "travel" if args.travel else "local" if args.local else None
+    chosen_before = "git" in ws._read_json("config.json")
+    if mode is None and (chosen_before or not sys.stdin.isatty()):
+        mode = ws.config["git"].get("mode") or "travel"  # keep the earlier choice; pass --travel/--local to change
+    ok = _git_flow(ws, mode=mode, interactive=sys.stdin.isatty(), assume_yes=args.yes)
+    return 0 if ok else 1
 
 
 def _load(args) -> Workspace:
@@ -482,7 +548,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--provider", choices=PROVIDERS)
     s.add_argument("--model")
     s.add_argument("--no-auth", action="store_true", help="skip the interactive credential setup")
-    s.set_defaults(func=cmd_init)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--travel", dest="git_mode", action="store_const", const="travel",
+                   help="commit the minion with the project (keys and chats stay local)")
+    g.add_argument("--local", dest="git_mode", action="store_const", const="local",
+                   help="keep the whole minion out of git")
+    s.set_defaults(func=cmd_init, git_mode=None)
+
+    s = sub.add_parser("git", help="check how git treats the minion: travel with the project, or stay local")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--travel", action="store_true", help="the minion travels with the project")
+    g.add_argument("--local", action="store_true", help="the minion stays on this computer")
+    s.add_argument("--yes", action="store_true", help="apply the fixes without asking")
+    s.set_defaults(func=cmd_git)
 
     s = sub.add_parser("auth", help="sign in (Claude or ChatGPT) or set an API key")
     s.add_argument("--provider", choices=PROVIDERS)

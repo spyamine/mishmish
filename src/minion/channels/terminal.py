@@ -183,7 +183,7 @@ def run_terminal(agent: Agent) -> None:
             return
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | memory | config | tools | security | troubleshooting"))
+            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | security | troubleshooting"))
             continue
         if text == "/heartbeat":
             from ..heartbeat import beat
