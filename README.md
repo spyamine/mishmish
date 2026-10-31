@@ -1,7 +1,7 @@
 # 👾 minion-monster
 
 A tiny, portable agent harness. Drop a **minion** into any project, let it pick its own name and
-personality on first launch, then talk to it from the **terminal** or **Discord**. It lives in a folder
+personality on first launch, then talk to it from the **terminal**, **Telegram** or **Discord**. It lives in a folder
 inside your project, keeps its memory in plain Markdown files, and can read and write files, run shell
 commands and fetch web pages.
 
@@ -16,9 +16,10 @@ your-project/
     ├── TOOLS.md          ← notes it keeps about your machine/project
     ├── MEMORY.md         ← curated long-term memory
     ├── memory/           ← daily notes (YYYY-MM-DD.md)
+    ├── inbox/            ← files you send it on Telegram
     ├── sessions/         ← conversation history per channel
     ├── config.json       ← provider, model, options
-    └── credentials.json  ← API keys / Discord tokens (chmod 600, git-ignored)
+    └── credentials.json  ← API key and bot tokens (chmod 600, git-ignored)
 ```
 
 ## Quick start
@@ -27,35 +28,58 @@ your-project/
 pip install git+https://github.com/spyamine/Minion-monster-.git   # or: pip install -e . from a clone
 
 cd your-project
-minion init          # creates .minion/ and asks for provider, model, API key, Discord (optional)
-minion chat          # the minion wakes up, runs BOOTSTRAP.md and asks who it should be
+minion init          # creates .minion/, asks for provider, model and API key, then wakes the minion
 ```
+
+`minion init` only asks you for the model API key. Then the minion wakes up in your terminal and takes
+over the onboarding itself (driven by `BOOTSTRAP.md`):
+
+1. It says hello and works out with you its **name, vibe and emoji**, plus who you are and what it's for.
+2. It offers to connect **Telegram** and/or **Discord**, and walks you through creating the bot one
+   step at a time (@BotFather, or the Discord developer portal).
+3. When it needs the bot token, the terminal shows a **hidden prompt**, so the token goes straight to
+   `credentials.json` and never into the conversation or the model.
+4. It validates the token, starts the channel immediately and gives you the link (`t.me/...`, or the Discord invite).
+5. You message the bot once to **pair**: the first person to do so becomes the only user it obeys.
+   It confirms the pairing, records everything in its memory files and deletes `BOOTSTRAP.md`.
+
+Later, `minion chat` starts the terminal plus every channel you connected.
 
 ## Talking to your minion
 
 | How | Command |
 |---|---|
-| Terminal REPL | `minion chat` (`/new` fresh conversation, `/status`, `/exit`) |
-| Discord bot | `minion discord` |
-| Both at once | `minion chat --discord` |
+| Terminal (+ connected channels in the background) | `minion chat` (`/new`, `/status`, `/exit`; `--no-channels` for terminal only) |
+| Telegram and/or Discord, no terminal (servers) | `minion serve` |
+| A single channel | `minion telegram` / `minion discord` |
 | One-shot / scripts | `minion ask "summarize the TODOs"` or `echo "..." \| minion ask` |
 | From Python | `from minion import Minion; print(Minion.load().ask("hi"))` |
 
-Each channel has its own conversation (`terminal`, `discord-<channel id>`, …), but they all share the
+Each channel has its own conversation (`terminal`, `telegram-<chat id>`, `discord-<channel id>`, …), but they all share the
 same workspace files, so what the minion writes to memory in one channel it knows in the others.
 
-### Discord setup
+### Connecting Telegram or Discord
 
-A Discord **webhook can only send** messages, so two-way chat needs a **bot token**. You can use both:
+Ask your minion ("connect Telegram") and it guides you, or run `minion setup telegram` / `minion setup discord`.
+Both use the same steps: validate the token, store it, enable the channel, then pair on the first message.
 
-1. Go to <https://discord.com/developers/applications>, create a **New Application**, open **Bot** and copy the token.
-2. On the same page, enable **Message Content Intent**.
-3. Go to **OAuth2 → URL Generator**, pick the `bot` scope and the permissions *View Channels*, *Send Messages* and *Read Message History*. Open the URL to invite the bot.
-4. Run `minion auth` and paste the bot token (and optionally a webhook URL).
+**Telegram** is the quickest (about a minute, from your phone): in Telegram, message **@BotFather**,
+send `/newbot`, and copy the token. It uses long polling, so you don't need a public URL or open port.
+The bot answers private chats; in groups it answers @mentions, replies to its messages, and every message
+in `telegram.chat_ids`. Photos, documents and voice notes you send are saved to `.minion/inbox/`.
 
-The bot answers DMs, @mentions, and every message in the channels listed in `discord.channel_ids`.
-`discord.allowed_user_ids` limits who it obeys (empty = anyone). Type `/new` in a channel to reset that conversation.
-With a webhook configured, the minion also gets a `discord_notify` tool to message you on its own, for example when a long job finishes.
+**Discord**: create an application at <https://discord.com/developers/applications>, copy the token from
+the **Bot** page, and turn on **Message Content Intent**. The setup prints an invite URL for your server.
+The bot answers DMs, @mentions, and every message in `discord.channel_ids`. A Discord webhook can only
+*send*, so it's optional: give one to let the minion post notifications there.
+
+**Pairing**: while `allowed_user_ids` is empty, the first person to message the bot (in a private chat)
+becomes its owner, and everyone else is ignored. To pair someone else, run
+`minion config telegram.allowed_user_ids []` and `minion config telegram.pairing true` (same for `discord`).
+Set `pairing` to `false` with an empty list to let *anyone* talk to it. Type `/new` in a chat to reset that conversation.
+
+The minion's `notify` tool sends you messages on its own, on Telegram (in the paired chat) and/or through the
+Discord webhook, for example when a long job finishes.
 
 ## Models and auth
 
@@ -65,7 +89,8 @@ With a webhook configured, the minion also gets a `discord_notify` tool to messa
 | `openai` | OpenAI API key (`OPENAI_API_KEY` or `minion auth`) | `gpt-5` |
 | `openai` + `base_url` | any OpenAI-compatible server (Ollama, vLLM, OpenRouter, …) | your choice |
 
-Environment variables always override `credentials.json`. Subscription logins ("Sign in with ChatGPT",
+Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
+`DISCORD_WEBHOOK_URL`) always override `credentials.json`. Subscription logins ("Sign in with ChatGPT",
 Claude.ai plans) are **not** supported: they are meant for each vendor's own apps. Use API keys.
 
 Claude requests use adaptive thinking, an `effort` level, prompt caching, server-side context
@@ -82,17 +107,18 @@ minion config anthropic.effort xhigh          # low | medium | high | xhigh | ma
 minion config openai.base_url http://localhost:11434/v1
 minion config shell.cwd project               # run shell commands from the project root instead of .minion/
 minion config shell.timeout 600
-minion config discord.show_tool_calls true
+minion config telegram.show_tool_calls true    # post "⚙ tool" lines in chat (also discord.*)
 minion config max_steps 100                   # tool-call steps per turn
 ```
 
-Other commands: `minion status`, `minion auth`, `minion reset` (clear conversations),
+Other commands: `minion status`, `minion auth` (change provider/key), `minion setup telegram|discord`, `minion reset` (clear conversations),
 `minion reset --rebirth` (also restore BOOTSTRAP.md so the minion is born again).
 `--home PATH` or `MINION_HOME` picks a workspace explicitly; otherwise the nearest `.minion/` up the tree is used.
 
 ## Tools
 
-`read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `bash`, `web_fetch`, `discord_notify`.
+`read_file`, `write_file`, `edit_file`, `delete_file`, `list_dir`, `bash`, `web_fetch`,
+`notify`, `setup_channel`, `channel_status`.
 Relative paths resolve inside the workspace. Absolute paths and shell commands can reach anything your user account can.
 
 Add your own from Python:
@@ -113,9 +139,11 @@ bob.ask("ship it to staging")
 ## ⚠️ Security is your responsibility
 
 By design, the minion runs **with your user's full permissions and no confirmation prompts**: it can
-run any shell command and read or write any file you can. Anyone who can message it on Discord can
-tell it to do those things. Prompt injection from web pages or messages is possible. Decide where it
-runs (a VM, a container, a dedicated user account) and who can reach it (`discord.allowed_user_ids`).
+run any shell command and read or write any file you can. Anyone it accepts on Telegram or Discord can
+tell it to do those things. Prompt injection from web pages, files or messages is possible. Decide where it
+runs (a VM, a container, a dedicated user account) and who can reach it (pairing / `allowed_user_ids`).
+A bot token pasted in the hidden terminal prompt stays local. A token pasted *into a chat message* is sent
+to the model provider as part of the conversation.
 
 ## Development
 
@@ -125,4 +153,4 @@ pytest
 ```
 
 Layout: `workspace.py` (files, config, credentials, system prompt) · `agent.py` (loop + sessions) ·
-`tools.py` · `providers/` (Anthropic, OpenAI) · `channels/` (terminal, Discord) · `cli.py`.
+`tools.py` · `providers/` (Anthropic, OpenAI) · `channels/` (terminal, Telegram, Discord, setup/manager) · `cli.py`.

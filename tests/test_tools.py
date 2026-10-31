@@ -38,4 +38,4 @@ def test_errors_are_reported_not_raised(ws):
     tb = ToolBox(ws)
     assert tb.run("read_file", {"path": "missing.txt"}).is_error
     assert tb.run("nope", {}).is_error
-    assert "webhook" in tb.run("discord_notify", {"message": "hi"}).content
+    assert "Nothing sent" in tb.run("notify", {"message": "hi"}).content

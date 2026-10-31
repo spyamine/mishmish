@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import sys
 
+from .. import tools
 from ..agent import Agent, Event
 
 DIM, BOLD, RED, CYAN, RESET = "\033[2m", "\033[1m", "\033[31m", "\033[36m", "\033[0m"
@@ -16,7 +18,7 @@ SESSION = "terminal"
 
 HELP = """Commands:
   /new      start a fresh conversation (memory files are kept)
-  /status   show provider, model and workspace
+  /status   show provider, model, workspace and channels
   /exit     quit (Ctrl-D works too)"""
 
 
@@ -47,6 +49,8 @@ def _turn(agent: Agent, text: str) -> None:
 
 def run_terminal(agent: Agent) -> None:
     ws = agent.ws
+    if sys.stdin.isatty():
+        tools.SECRET_PROMPT = getpass.getpass  # lets setup_channel ask for tokens without them entering the chat
     print(f"{DIM}minion workspace: {ws.root}  ·  {ws.config['provider']}/{ws.config['model']}  ·  /help for commands{RESET}")
 
     if ws.is_bootstrapping and not agent.sessions.load(SESSION, agent.provider.name):
@@ -71,6 +75,11 @@ def run_terminal(agent: Agent) -> None:
             print(f"{DIM}(fresh conversation){RESET}")
             continue
         if text == "/status":
+            from .manager import MANAGER, channel_status
+
             print(f"{ws.name} · {ws.config['provider']}/{ws.config['model']} · {ws.root}")
+            for name, st in channel_status(ws, MANAGER).items():
+                print(f"  {name}: {'running' if st['running'] else 'enabled' if st['enabled'] else 'off'}"
+                      f"{', paired' if st['paired_user_ids'] else ''}")
             continue
         _turn(agent, text)

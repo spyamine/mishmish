@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -15,6 +16,12 @@ from typing import Any, Callable
 from .workspace import Workspace
 
 MAX_OUTPUT_CHARS = 50_000
+
+# Per-thread info about the turn being run (set by the agent), e.g. RUNTIME.channel == "terminal".
+RUNTIME = threading.local()
+RUNTIME.channel = None
+# Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
+SECRET_PROMPT: Callable[[str], str] | None = None
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -150,18 +157,71 @@ def _web_fetch(ws: Workspace, args: dict) -> str:
     return _truncate(text, int(args.get("max_chars") or 20_000))
 
 
-def _discord_notify(ws: Workspace, args: dict) -> str:
-    url = ws.credential("discord_webhook_url")
-    if not url:
-        raise RuntimeError("No Discord webhook configured. Ask your human to run `minion auth`.")
-    content = args["message"]
-    for start in range(0, max(len(content), 1), 2000):
-        body = json.dumps({"content": content[start : start + 2000], "username": ws.name}).encode()
-        req = urllib.request.Request(
-            url, data=body, headers={"Content-Type": "application/json", "User-Agent": "minion-monster/0.1"}
-        )
-        urllib.request.urlopen(req, timeout=30).read()
-    return "Posted to Discord."
+def _notify(ws: Workspace, args: dict) -> str:
+    from .net import http_json
+
+    target = args.get("channel") or "all"
+    message = args["message"]
+    sent, problems = [], []
+    if target in ("all", "telegram"):
+        token = ws.credential("telegram_bot_token")
+        chats = ws.config["telegram"].get("notify_chat_ids") or []
+        if token and chats:
+            for chat_id in chats:
+                for start in range(0, max(len(message), 1), 4096):
+                    http_json("POST", f"https://api.telegram.org/bot{token}/sendMessage",
+                              {"chat_id": chat_id, "text": message[start : start + 4096]})
+            sent.append("telegram")
+        else:
+            problems.append("telegram is not set up or not paired yet")
+    if target in ("all", "discord"):
+        url = ws.credential("discord_webhook_url")
+        if url:
+            for start in range(0, max(len(message), 1), 2000):
+                http_json("POST", url, {"content": message[start : start + 2000], "username": ws.name})
+            sent.append("discord")
+        else:
+            problems.append("no Discord webhook configured")
+    if not sent:
+        raise RuntimeError("Nothing sent: " + "; ".join(problems))
+    return f"Sent via {', '.join(sent)}." + (f" ({'; '.join(problems)})" if problems else "")
+
+
+def _setup_channel(ws: Workspace, args: dict) -> str:
+    from .channels.manager import MANAGER, SetupError, configure_channel
+
+    channel = args["channel"]
+    token = (args.get("token") or "").strip()
+    if not token:
+        if RUNTIME.channel != "terminal" or SECRET_PROMPT is None:
+            raise RuntimeError("No token given. Ask your human to paste the bot token.")
+        token = SECRET_PROMPT(f"Paste your {channel} bot token (input hidden): ").strip()
+        if not token:
+            return "The human didn't enter a token. Ask whether they want to try again or skip."
+    try:
+        info = configure_channel(ws, channel, token, args.get("webhook_url"))
+    except SetupError as e:
+        return f"Setup failed: {e}"
+    started = MANAGER.start(channel)
+    lines = [f"{channel} configured: bot @{info['username']}. {started}"]
+    if channel == "telegram":
+        lines.append(f"Chat link: {info['link']}")
+        if info["pairing"]:
+            lines.append("Pairing is ON: tell your human to open the link and press Start (or send any message) "
+                         "in a PRIVATE chat. The first person to do so becomes your only allowed user.")
+    else:
+        lines.append(f"Invite URL (your human must open it and add the bot to a server): {info['invite_url']}")
+        if info["pairing"]:
+            lines.append("Pairing is ON: tell your human to DM the bot (or @mention it in a server). "
+                         "The first person to do so becomes your only allowed user.")
+    lines.append("Call channel_status afterwards to confirm the pairing worked.")
+    return "\n".join(lines)
+
+
+def _channel_status(ws: Workspace, args: dict) -> str:
+    from .channels.manager import MANAGER, channel_status
+
+    return json.dumps(channel_status(ws, MANAGER), indent=2)
 
 
 # ----------------------------------------------------------------------------- registry
@@ -233,10 +293,36 @@ BUILTIN_TOOLS: list[Tool] = [
         _web_fetch,
     ),
     Tool(
-        "discord_notify",
-        "Post a message to your human's Discord webhook. Use it to report results of long-running work.",
-        _schema({"message": {"type": "string"}}, ["message"]),
-        _discord_notify,
+        "notify",
+        "Send your human a message on Telegram (paired chat) and/or Discord (webhook), e.g. to report "
+        "that long-running work finished. channel: telegram | discord | all (default).",
+        _schema(
+            {"message": {"type": "string"}, "channel": {"type": "string", "enum": ["all", "telegram", "discord"]}},
+            ["message"],
+        ),
+        _notify,
+    ),
+    Tool(
+        "setup_channel",
+        "Connect a chat channel (telegram or discord) with a bot token: validates the token, saves it, "
+        "enables the channel and starts it right away. In the terminal, OMIT `token` and your human will be "
+        "prompted to paste it securely (it never enters the conversation). Only pass `token` if your human "
+        "already pasted it in chat. Optional webhook_url for Discord notifications.",
+        _schema(
+            {
+                "channel": {"type": "string", "enum": ["telegram", "discord"]},
+                "token": {"type": "string"},
+                "webhook_url": {"type": "string"},
+            },
+            ["channel"],
+        ),
+        _setup_channel,
+    ),
+    Tool(
+        "channel_status",
+        "Show which chat channels are configured, running and paired.",
+        _schema({}, []),
+        _channel_status,
     ),
 ]
 

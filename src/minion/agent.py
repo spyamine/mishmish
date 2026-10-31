@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .providers import Provider, make_provider
-from .tools import ToolBox, ToolResult
+from . import tools
+from .tools import ToolBox
 from .workspace import Workspace
 
 
@@ -82,6 +83,7 @@ class Agent:
         """Run one user turn to completion and return the minion's final reply."""
         emit = on_event or (lambda e: None)
         with self._lock(session_id):
+            tools.RUNTIME.channel = channel
             messages = self.sessions.load(session_id, self.provider.name)
             self.provider.repair(messages)
             self.provider.add_user_message(messages, user_text)

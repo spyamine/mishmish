@@ -1,0 +1,150 @@
+"""Telegram bot, channel setup/pairing and notify, against fakes (no network)."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from minion import tools
+from minion.channels import manager as mgr
+from minion.channels.telegram_bot import TelegramBot
+from minion.tools import ToolBox
+
+
+class FakeAgent:
+    def __init__(self, ws, reply="hello from minion"):
+        self.ws = ws
+        self.reply = reply
+        self.runs = []
+        self.resets = []
+
+    def run(self, text, session_id, channel, on_event=None):
+        self.runs.append((text, session_id, channel))
+        return self.reply
+
+    def reset(self, session_id):
+        self.resets.append(session_id)
+
+
+class FakeTelegramAPI:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, http_timeout=30, **params):
+        self.calls.append((method, params))
+        return {"id": 999, "username": "kevin_bot"} if method == "getMe" else True
+
+    def sent(self):
+        return [p["text"] for m, p in self.calls if m == "sendMessage"]
+
+
+def _msg(text, user_id=42, chat_id=42, chat_type="private", **extra):
+    return {"message_id": 1, "from": {"id": user_id, "first_name": "Amine", "is_bot": False},
+            "chat": {"id": chat_id, "type": chat_type, "title": "g"}, "text": text, **extra}
+
+
+@pytest.fixture
+def bot(ws):
+    b = TelegramBot(FakeAgent(ws), "tok", api=FakeTelegramAPI())
+    b.me = {"id": 999, "username": "kevin_bot"}
+    return b
+
+
+def test_telegram_pairing_then_lockout(bot, ws):
+    bot.handle(_msg("hi"))
+    assert ws.config["telegram"]["allowed_user_ids"] == [42]
+    assert ws.config["telegram"]["notify_chat_ids"] == [42]
+    assert ws.config["telegram"]["pairing"] is False
+    assert any("Paired" in t for t in bot.api.sent())
+    assert bot.agent.runs[-1][1:] == ("telegram-42", "telegram")
+    assert "hello from minion" in bot.api.sent()
+
+    bot.handle(_msg("let me in", user_id=7, chat_id=7))  # stranger is ignored
+    assert len(bot.agent.runs) == 1
+
+
+def test_telegram_no_pairing_in_groups(bot, ws):
+    bot.handle(_msg("@kevin_bot hi", chat_id=-100, chat_type="group"))
+    assert bot.agent.runs == [] and ws.config["telegram"]["allowed_user_ids"] == []
+
+
+def test_telegram_group_requires_mention(bot, ws):
+    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
+    bot.handle(_msg("just chatting", chat_id=-100, chat_type="group"))
+    assert bot.agent.runs == []
+    bot.handle(_msg("@kevin_bot what's up", chat_id=-100, chat_type="group"))
+    assert bot.agent.runs[-1][0].endswith(": what's up")
+    assert bot.agent.runs[-1][1] == "telegram--100"
+
+
+def test_telegram_new_command_and_long_reply(bot, ws):
+    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
+    bot.handle(_msg("/new"))
+    assert bot.agent.resets == ["telegram-42"]
+    bot.agent.reply = "x" * 5000
+    bot.handle(_msg("long please"))
+    assert [len(t) for t in bot.api.sent()[-2:]] == [4096, 904]
+
+
+def test_setup_channel_uses_hidden_prompt_and_starts(ws, monkeypatch):
+    monkeypatch.setattr(mgr, "validate_telegram", lambda t: {"username": "kevin_bot", "id": 1, "link": "https://t.me/kevin_bot"})
+    monkeypatch.setitem(mgr.VALIDATORS, "telegram", mgr.validate_telegram)
+    started = []
+    monkeypatch.setattr(mgr.MANAGER, "start", lambda name: started.append(name) or f"{name} started.")
+    prompts = []
+    monkeypatch.setattr(tools, "SECRET_PROMPT", lambda p: prompts.append(p) or "123:SECRET")
+    tools.RUNTIME.channel = "terminal"
+
+    out = ToolBox(ws).run("setup_channel", {"channel": "telegram"}).content
+    assert prompts and started == ["telegram"]
+    assert "https://t.me/kevin_bot" in out and "Pairing is ON" in out
+    assert "SECRET" not in out  # the token never goes back to the model
+    assert ws.credential("telegram_bot_token") == "123:SECRET"
+    assert ws.config["telegram"]["enabled"] is True
+
+    status = json.loads(ToolBox(ws).run("channel_status", {}).content)
+    assert status["telegram"]["enabled"] and status["telegram"]["waiting_for_pairing"]
+
+
+def test_setup_channel_off_terminal_needs_token(ws, monkeypatch):
+    monkeypatch.setattr(tools, "SECRET_PROMPT", lambda p: "nope")
+    tools.RUNTIME.channel = "telegram"
+    assert ToolBox(ws).run("setup_channel", {"channel": "telegram"}).is_error
+
+
+def test_setup_channel_bad_token(ws, monkeypatch):
+    def bad(token):
+        raise mgr.SetupError("Telegram rejected this token.")
+
+    monkeypatch.setitem(mgr.VALIDATORS, "telegram", bad)
+    tools.RUNTIME.channel = "telegram"
+    out = ToolBox(ws).run("setup_channel", {"channel": "telegram", "token": "x"}).content
+    assert "rejected" in out and not ws.credential("telegram_bot_token")
+
+
+def test_notify_telegram_and_discord(ws, monkeypatch):
+    posted = []
+    monkeypatch.setattr("minion.net.http_json", lambda method, url, payload=None, **kw: posted.append((url, payload)))
+    ws.save_credentials(telegram_bot_token="T", discord_webhook_url="https://discord.test/hook")
+    ws.save_config({"telegram": {"notify_chat_ids": [42]}})
+    out = ToolBox(ws).run("notify", {"message": "done!"}).content
+    assert out.startswith("Sent via telegram, discord")
+    assert posted[0] == ("https://api.telegram.org/botT/sendMessage", {"chat_id": 42, "text": "done!"})
+    assert posted[1][0] == "https://discord.test/hook"
+
+
+def test_discord_pairing(ws):
+    from minion.channels.discord_bot import MinionBot
+
+    async def go():
+        b = MinionBot(FakeAgent(ws))
+        b._connection.user = SimpleNamespace(id=1, mentioned_in=lambda m: "<@1>" in m.content)
+        m = lambda uid, content: SimpleNamespace(author=SimpleNamespace(bot=False, id=uid), channel=SimpleNamespace(id=5),
+                                                content=content, mention_everyone=False, attachments=[])
+        assert b._should_answer(m(42, "<@1> hi"))
+        assert ws.config["discord"]["allowed_user_ids"] == [42]
+        assert not b._should_answer(m(7, "<@1> me too"))
+        assert not b._should_answer(m(42, "not addressed"))
+
+    import asyncio
+    asyncio.run(go())

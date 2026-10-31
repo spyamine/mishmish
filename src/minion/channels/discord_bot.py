@@ -1,10 +1,7 @@
 """Talk to your minion on Discord.
 
-Two-way chat needs a bot token (a webhook can only *send* messages). Setup:
-  1. https://discord.com/developers/applications -> New Application -> Bot -> copy the token.
-  2. On the Bot page enable "Message Content Intent".
-  3. OAuth2 -> URL Generator: scope `bot`, permissions: View Channels, Send Messages, Read Message History.
-     Open the URL to invite the bot to your server.
+Two-way chat needs a bot token (a webhook can only *send* messages). Run `minion setup discord`
+(or ask your minion): it validates the token and prints the invite URL for your server.
 
 The minion answers in DMs, when @mentioned, and to every message in `discord.channel_ids` (config.json).
 """
@@ -44,10 +41,22 @@ class MinionBot(discord.Client):
         intents.message_content = True
         super().__init__(intents=intents)
         self.agent = agent
-        cfg = agent.ws.config["discord"]
-        self.allowed_users = {int(x) for x in cfg.get("allowed_user_ids") or []}
-        self.channel_ids = {int(x) for x in cfg.get("channel_ids") or []}
-        self.show_tool_calls = bool(cfg.get("show_tool_calls"))
+        self._just_paired: set[int] = set()
+
+    @property
+    def cfg(self) -> dict:
+        return self.agent.ws.config["discord"]  # read live: pairing can change it at runtime
+
+    def _authorize(self, message: discord.Message) -> bool:
+        allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
+        if allowed:
+            return message.author.id in allowed
+        if self.cfg.get("pairing", True):
+            self.agent.ws.save_config({"discord": {"allowed_user_ids": [message.author.id], "pairing": False}})
+            self._just_paired.add(message.channel.id)
+            print(f"\n[discord] paired with {message.author} (user id {message.author.id}). "
+                  "Only they can talk to me there now.")
+        return True
 
     async def on_ready(self) -> None:
         print(f"[discord] {self.agent.ws.name} is online as {self.user} (id {self.user.id})")
@@ -55,13 +64,12 @@ class MinionBot(discord.Client):
     def _should_answer(self, message: discord.Message) -> bool:
         if message.author.bot or message.author == self.user:
             return False
-        if self.allowed_users and message.author.id not in self.allowed_users:
-            return False
-        if isinstance(message.channel, discord.DMChannel):
-            return True
-        if message.channel.id in self.channel_ids:
-            return True
-        return self.user is not None and self.user.mentioned_in(message) and not message.mention_everyone
+        addressed = (
+            isinstance(message.channel, discord.DMChannel)
+            or message.channel.id in {int(x) for x in self.cfg.get("channel_ids") or []}
+            or (self.user is not None and self.user.mentioned_in(message) and not message.mention_everyone)
+        )
+        return addressed and self._authorize(message)
 
     def _clean_content(self, message: discord.Message) -> str:
         text = message.content
@@ -85,9 +93,12 @@ class MinionBot(discord.Client):
 
         loop = asyncio.get_running_loop()
         channel = message.channel
+        if channel.id in self._just_paired:
+            self._just_paired.discard(channel.id)
+            await channel.send(f"🤝 Paired! I'm {self.agent.ws.name}. I'll only listen to you here.")
 
         def on_event(event: Event) -> None:
-            if event.kind == "tool_call" and self.show_tool_calls:
+            if event.kind == "tool_call" and self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)
                 line = f"-# ⚙ {event.data['name']} {args[:180]}"
                 asyncio.run_coroutine_threadsafe(channel.send(line), loop)

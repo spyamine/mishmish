@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import threading
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -46,9 +47,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "timeout": 300,
         "cwd": "workspace",  # "workspace" or "project"
     },
+    # Chat channels. `enabled` channels start automatically with `minion chat` / `minion serve`.
+    # `pairing`: while no allowed user is set, the first person to message the bot becomes its owner.
     "discord": {
+        "enabled": False,
+        "pairing": True,
         "allowed_user_ids": [],
         "channel_ids": [],
+        "show_tool_calls": False,
+    },
+    "telegram": {
+        "enabled": False,
+        "pairing": True,
+        "allowed_user_ids": [],
+        "chat_ids": [],
+        "notify_chat_ids": [],
         "show_tool_calls": False,
     },
 }
@@ -59,6 +72,7 @@ CREDENTIAL_ENV = {
     "openai_api_key": "OPENAI_API_KEY",
     "discord_bot_token": "DISCORD_BOT_TOKEN",
     "discord_webhook_url": "DISCORD_WEBHOOK_URL",
+    "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
 }
 
 
@@ -92,6 +106,7 @@ def find_workspace(start: Path | None = None) -> Path | None:
 class Workspace:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
+        self._lock = threading.RLock()
         if not (self.root / CONFIG_FILE).is_file():
             raise WorkspaceError(f"No minion workspace at {self.root} (missing {CONFIG_FILE}). Run `minion init`.")
         self.config = _deep_merge(DEFAULT_CONFIG, json.loads((self.root / CONFIG_FILE).read_text()))
@@ -147,10 +162,11 @@ class Workspace:
 
     # ---------------------------------------------------------------- config
     def save_config(self, updates: dict) -> None:
-        current = json.loads((self.root / CONFIG_FILE).read_text())
-        merged = _deep_merge(current, updates)
-        (self.root / CONFIG_FILE).write_text(json.dumps(merged, indent=2) + "\n")
-        self.config = _deep_merge(DEFAULT_CONFIG, merged)
+        with self._lock:  # channels run in threads and may save config concurrently
+            current = json.loads((self.root / CONFIG_FILE).read_text())
+            merged = _deep_merge(current, updates)
+            (self.root / CONFIG_FILE).write_text(json.dumps(merged, indent=2) + "\n")
+            self.config = _deep_merge(DEFAULT_CONFIG, merged)
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:
@@ -164,6 +180,10 @@ class Workspace:
         return self._read_credentials().get(name) or None
 
     def save_credentials(self, **values: str | None) -> None:
+        with self._lock:
+            self._save_credentials(values)
+
+    def _save_credentials(self, values: dict) -> None:
         data = self._read_credentials()
         for key, value in values.items():
             if value:
@@ -220,8 +240,9 @@ class Workspace:
         ]
         if self.is_bootstrapping:
             parts.append(
-                "IMPORTANT: BOOTSTRAP.md exists, which means this is your first awakening. "
-                "Follow BOOTSTRAP.md before anything else."
+                "IMPORTANT: BOOTSTRAP.md exists, which means you are still being born. Follow BOOTSTRAP.md. "
+                "Onboarding may already be under way in another channel (e.g. the terminal): check IDENTITY.md "
+                "and USER.md for what's already decided and continue from there instead of starting over."
             )
         for name in TEMPLATE_FILES:
             content = self._read(name)

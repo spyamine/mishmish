@@ -1,0 +1,213 @@
+"""Talk to your minion on Telegram, using long polling (no public URL or open port needed).
+
+Setup: message @BotFather in Telegram, send /newbot, copy the token, then run `minion setup telegram`
+(or let your minion walk you through it during onboarding).
+
+The minion answers private chats, and in groups: messages that mention it or reply to it,
+plus every message in `telegram.chat_ids`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from ..agent import Agent, Event
+from ..net import HTTPError, http_download, http_json
+
+API = os.environ.get("MINION_TELEGRAM_API", "https://api.telegram.org")
+MAX_LEN = 4096
+
+
+def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
+    from .discord_bot import split_message as _split
+
+    return _split(text, limit)
+
+
+class TelegramAPI:
+    def __init__(self, token: str):
+        self.token = token
+
+    def call(self, method: str, http_timeout: float = 30, **params: Any) -> Any:
+        payload = {k: v for k, v in params.items() if v is not None}
+        data = http_json("POST", f"{API}/bot{self.token}/{method}", payload, timeout=http_timeout)
+        if not data or not data.get("ok"):
+            raise RuntimeError(f"Telegram {method} failed: {data}")
+        return data["result"]
+
+    def download(self, file_id: str) -> bytes:
+        info = self.call("getFile", file_id=file_id)
+        return http_download(f"{API}/file/bot{self.token}/{info['file_path']}")
+
+
+class TelegramBot:
+    def __init__(self, agent: Agent, token: str, api: TelegramAPI | None = None):
+        self.agent = agent
+        self.ws = agent.ws
+        self.api = api or TelegramAPI(token)
+        self.me: dict = {}
+        self.stop_event = threading.Event()
+        self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="minion-telegram")
+
+    @property
+    def cfg(self) -> dict:
+        return self.ws.config["telegram"]  # read live: pairing can change it at runtime
+
+    # ---------------------------------------------------------------- access control
+    def _authorize(self, msg: dict) -> bool:
+        user = msg.get("from") or {}
+        if user.get("is_bot"):
+            return False
+        allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
+        if allowed:
+            return int(user.get("id", 0)) in allowed
+        if self.cfg.get("pairing", True):
+            if msg["chat"]["type"] != "private":
+                return False  # pair in a private chat only
+            self._pair(msg)
+        return True
+
+    def _pair(self, msg: dict) -> None:
+        user, chat = msg["from"], msg["chat"]
+        self.ws.save_config({
+            "telegram": {
+                "allowed_user_ids": [int(user["id"])],
+                "notify_chat_ids": sorted({*self.cfg.get("notify_chat_ids", []), int(chat["id"])}),
+                "pairing": False,
+            }
+        })
+        name = user.get("first_name") or user.get("username") or user["id"]
+        print(f"\n[telegram] paired with {name} (user id {user['id']}). Only they can talk to me there now.")
+        self.api.call("sendMessage", chat_id=chat["id"], text=f"🤝 Paired! I'm {self.ws.name}. I'll only listen to you here.")
+
+    def _addressed(self, msg: dict) -> bool:
+        chat = msg["chat"]
+        if chat["type"] == "private" or int(chat["id"]) in {int(x) for x in self.cfg.get("chat_ids") or []}:
+            return True
+        username = self.me.get("username", "")
+        text = msg.get("text") or msg.get("caption") or ""
+        reply_to = (msg.get("reply_to_message") or {}).get("from") or {}
+        return (username and f"@{username}".lower() in text.lower()) or reply_to.get("id") == self.me.get("id")
+
+    # ---------------------------------------------------------------- message handling
+    def _save_attachments(self, msg: dict) -> list[str]:
+        found = []
+        if msg.get("document"):
+            doc = msg["document"]
+            found.append((doc["file_id"], doc.get("file_name") or f"{doc['file_unique_id']}"))
+        if msg.get("photo"):
+            photo = msg["photo"][-1]  # largest size
+            found.append((photo["file_id"], f"photo_{photo['file_unique_id']}.jpg"))
+        if msg.get("voice"):
+            voice = msg["voice"]
+            found.append((voice["file_id"], f"voice_{voice['file_unique_id']}.ogg"))
+        saved = []
+        inbox = self.ws.root / "inbox"
+        for file_id, name in found:
+            try:
+                inbox.mkdir(exist_ok=True)
+                path = inbox / re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+                path.write_bytes(self.api.download(file_id))
+                saved.append(str(path.relative_to(self.ws.root)))
+            except Exception as e:
+                saved.append(f"(failed to download {name}: {e})")
+        return saved
+
+    def _keep_typing(self, chat_id: int, done: threading.Event) -> None:
+        while not done.is_set():
+            try:
+                self.api.call("sendChatAction", chat_id=chat_id, action="typing", http_timeout=10)
+            except Exception:
+                pass
+            done.wait(4.5)
+
+    def handle(self, msg: dict) -> None:
+        chat_id = msg["chat"]["id"]
+        if not self._addressed(msg) or not self._authorize(msg):
+            return
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        username = self.me.get("username")
+        if username:
+            text = re.sub(rf"@{re.escape(username)}\b", "", text, flags=re.I).strip()
+        command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+        if command == "/new":
+            self.agent.reset(f"telegram-{chat_id}")
+            self.api.call("sendMessage", chat_id=chat_id, text="🧹 Fresh conversation started.")
+            return
+        if command == "/start" and len(text.split()) == 1:
+            text = "(The user just opened our Telegram chat. Say hi briefly.)"
+
+        files = self._save_attachments(msg)
+        if files:
+            text += "\n" + "\n".join(f"[attachment saved to {f}]" for f in files)
+        if not text:
+            return
+
+        user = msg.get("from") or {}
+        where = "private chat" if msg["chat"]["type"] == "private" else f"group {msg['chat'].get('title', chat_id)}"
+        prompt = f"[Telegram, {where}] {user.get('first_name', '')} (id {user.get('id')}): {text}"
+
+        def on_event(event: Event) -> None:
+            if event.kind == "tool_call" and self.cfg.get("show_tool_calls"):
+                args = json.dumps(event.data["args"], ensure_ascii=False)[:180]
+                self.api.call("sendMessage", chat_id=chat_id, text=f"⚙ {event.data['name']} {args}")
+
+        done = threading.Event()
+        threading.Thread(target=self._keep_typing, args=(chat_id, done), daemon=True).start()
+        try:
+            reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event)
+        except Exception as e:
+            reply = f"⚠️ {type(e).__name__}: {e}"
+        finally:
+            done.set()
+        for chunk in split_message(reply or "(no reply)"):
+            self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+
+    def _safe_handle(self, msg: dict) -> None:
+        try:
+            self.handle(msg)
+        except Exception as e:
+            print(f"[telegram] error handling message: {type(e).__name__}: {e}")
+
+    # ---------------------------------------------------------------- polling loop
+    def run(self) -> None:
+        self.me = self.api.call("getMe")
+        print(f"[telegram] {self.ws.name} is online as @{self.me.get('username')}")
+        offset = None
+        backoff = 1.0
+        while not self.stop_event.is_set():
+            try:
+                updates = self.api.call(
+                    "getUpdates", http_timeout=70, timeout=50, offset=offset, allowed_updates=["message"]
+                )
+            except HTTPError as e:
+                if e.status == 409:
+                    print("[telegram] another instance is polling this bot (or a webhook is set). Retrying…")
+                elif e.status == 401:
+                    print("[telegram] invalid bot token; stopping.")
+                    return
+                time.sleep(min(backoff, 30))
+                backoff *= 2
+                continue
+            except Exception:
+                time.sleep(min(backoff, 30))
+                backoff *= 2
+                continue
+            backoff = 1.0
+            for update in updates:
+                offset = update["update_id"] + 1
+                if "message" in update:
+                    self.pool.submit(self._safe_handle, update["message"])
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+
+def run_telegram(agent: Agent, token: str) -> None:
+    TelegramBot(agent, token).run()

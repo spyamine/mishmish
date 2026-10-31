@@ -40,9 +40,9 @@ def test_system_prompt_contains_files_and_runtime(ws):
     assert '<workspace_file name="BOOTSTRAP.md">' in prompt
     assert "did a thing today" in prompt
     assert "channel: discord" in prompt
-    assert "first awakening" in prompt
+    assert "still being born" in prompt
     (ws.root / "BOOTSTRAP.md").unlink()
-    assert "first awakening" not in ws.system_prompt()
+    assert "still being born" not in ws.system_prompt()
 
 
 def test_credentials_file_and_env_override(ws, monkeypatch):

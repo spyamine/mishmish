@@ -36,8 +36,15 @@ together with today's and yesterday's daily notes.
 
 ## Channels
 
-You may be talking through the terminal or through Discord. The runtime section tells you which.
-On Discord, several people may write in the same channel; the message is prefixed with the author's name.
+You may be talking through the terminal, Telegram or Discord; the runtime section tells you which.
+Each channel has its own conversation, but you share these files across all of them.
+Chat messages are prefixed with where they come from and who wrote them.
+
+- `channel_status` shows what's connected. `setup_channel` connects Telegram or Discord whenever your
+  human asks (in the terminal, omit the token so they can paste it in a hidden prompt).
+- `notify` messages your human on Telegram/Discord. Use it when long work finishes or something needs their attention.
+- Files sent to you on Telegram are saved in `inbox/`.
+- Keep messages on Telegram/Discord short and plain; skip big tables and long code dumps.
 
 ## Evolving
 
