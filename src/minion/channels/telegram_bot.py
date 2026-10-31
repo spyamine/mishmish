@@ -17,6 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from .. import garden
 from ..agent import Agent, Event
 from ..help import chat_help
 from ..net import HTTPError, http_download, http_json
@@ -85,7 +86,7 @@ class TelegramBot:
         })
         name = user.get("first_name") or user.get("username") or user["id"]
         print(f"\n[telegram] paired with {name} (user id {user['id']}). Only they can talk to me there now.")
-        self.api.call("sendMessage", chat_id=chat["id"], text=f"🤝 Paired! I'm {self.ws.name}. I'll only listen to you here.")
+        self.api.call("sendMessage", chat_id=chat["id"], text=f"🌱 Paired! I'm {self.ws.name}, and I'll only listen to you here. Let's grow something.")
 
     def _addressed(self, msg: dict) -> bool:
         chat = msg["chat"]
@@ -142,7 +143,7 @@ class TelegramBot:
             return
         if command == "/new":
             self.agent.reset(f"telegram-{chat_id}")
-            self.api.call("sendMessage", chat_id=chat_id, text="🧹 Fresh conversation started.")
+            self.api.call("sendMessage", chat_id=chat_id, text="🌱 Fresh soil: new conversation started (I still remember you).")
             return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
@@ -157,19 +158,35 @@ class TelegramBot:
         where = "private chat" if msg["chat"]["type"] == "private" else f"group {msg['chat'].get('title', chat_id)}"
         prompt = f"[Telegram, {where}] {user.get('first_name', '')} (id {user.get('id')}): {text}"
 
+        status = None
+        if self.cfg.get("status_messages", True):
+            status = garden.ChatStatus(
+                send=lambda t: self.api.call("sendMessage", chat_id=chat_id, text=t)["message_id"],
+                edit=lambda mid, t: self.api.call("editMessageText", chat_id=chat_id, message_id=mid, text=t),
+                delete=lambda mid: self.api.call("deleteMessage", chat_id=chat_id, message_id=mid),
+            )
+
         def on_event(event: Event) -> None:
-            if event.kind == "tool_call" and self.cfg.get("show_tool_calls"):
+            if event.kind != "tool_call":
+                return
+            if status:
+                status.tool(event.data["name"])
+            if self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)[:180]
                 self.api.call("sendMessage", chat_id=chat_id, text=f"⚙ {event.data['name']} {args}")
 
         done = threading.Event()
         threading.Thread(target=self._keep_typing, args=(chat_id, done), daemon=True).start()
+        if status:
+            status.start()
         try:
             reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event)
         except Exception as e:
-            reply = f"⚠️ {type(e).__name__}: {e}"
+            reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         finally:
             done.set()
+            if status:
+                status.finish()
         for chunk in split_message(reply or "(no reply)"):
             self.api.call("sendMessage", chat_id=chat_id, text=chunk)
 

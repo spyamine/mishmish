@@ -1,38 +1,78 @@
-"""Chat with your minion in the terminal."""
+"""Chat with your minion in the terminal, with the flower spinner and garden talk."""
 
 from __future__ import annotations
 
 import getpass
 import json
 import sys
+import time
 
-from .. import tools
+from .. import garden, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
 
-DIM, BOLD, RED, CYAN, RESET = "\033[2m", "\033[1m", "\033[31m", "\033[36m", "\033[0m"
-if not sys.stdout.isatty():
-    DIM = BOLD = RED = CYAN = RESET = ""
-
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
+CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom" line
 
 
-
-def _short(value, limit: int = 160) -> str:
+def _short(value, limit: int = 120) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     text = text.replace("\n", " ⏎ ")
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _print_event(agent: Agent, event: Event) -> None:
-    if event.kind == "tool_call":
-        print(f"{DIM}  ⚙ {event.data['name']} {_short(event.data['args'])}{RESET}")
-    elif event.kind == "tool_result" and event.data["is_error"]:
-        print(f"{DIM}{RED}  ✗ {_short(event.data['content'])}{RESET}")
-    elif event.kind == "text" and event.data.get("text"):
-        ws = agent.ws
-        print(f"\n{BOLD}{CYAN}{ws.emoji} {ws.name}{RESET} › {event.data['text']}\n")
+def _args_preview(args: dict) -> str:
+    for key in ("command", "path", "url", "query", "channel", "files"):
+        if args.get(key):
+            return _short(args[key])
+    return _short(args) if args else ""
+
+
+def _minion_prefix(agent: Agent) -> str:
+    ws = agent.ws
+    return garden.paint(f"{ws.emoji} {ws.name} ›", "sky", bold=True)
+
+
+def _you_prompt() -> str:
+    return garden.bold("you ›") + " "
+
+
+def _turn(agent: Agent, text: str, mood: str = "working") -> None:
+    spinner = garden.Spinner(mood).start()
+
+    def on_event(event: Event) -> None:
+        if event.kind == "tool_call":
+            verb, glyph, color = garden.tool_verb(event.data["name"])
+            spinner.set_mood("working")
+            spinner.print_above(
+                f"  {garden.paint(glyph, color)} {garden.dim(f'{verb:<26}')} "
+                f"{event.data['name']} {garden.dim(_args_preview(event.data.get('args') or {}))}"
+            )
+        elif event.kind == "tool_result" and event.data.get("is_error"):
+            label = garden.paint(f"{garden.pun('oops'):<26}", "poppy")
+            spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")
+        elif event.kind == "text" and event.data.get("text"):
+            spinner.print_above(f"\n{_minion_prefix(agent)} {event.data['text']}\n")
+
+    started = time.monotonic()
+    try:
+        agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event)
+        _start_new_channels(agent)
+    except KeyboardInterrupt:
+        spinner.stop()
+        print(garden.dim("  (interrupted: the garden will wait)"))
+        return
+    except Exception as e:  # API/network errors shouldn't kill the REPL
+        spinner.stop()
+        print(f"  {garden.paint('✗', 'poppy')} {garden.paint(garden.pun('oops'), 'poppy', bold=True)} "
+              f"{type(e).__name__}: {e}")
+        return
+    spinner.stop()
+    elapsed = time.monotonic() - started
+    if elapsed >= CELEBRATE_AFTER:
+        print(f"  {garden.paint('❁', 'sunflower')} {garden.paint(garden.pun('done'), 'leaf', bold=True)} "
+              f"{garden.dim(f'· done in {int(elapsed)}s')}\n")
 
 
 def _start_new_channels(agent: Agent) -> None:
@@ -44,48 +84,55 @@ def _start_new_channels(agent: Agent) -> None:
         MANAGER.start_enabled()
 
 
-def _turn(agent: Agent, text: str) -> None:
-    try:
-        agent.run(text, session_id=SESSION, channel="terminal", on_event=lambda e: _print_event(agent, e))
-        _start_new_channels(agent)
-    except KeyboardInterrupt:
-        print(f"{DIM}(interrupted){RESET}")
-    except Exception as e:  # API/network errors shouldn't kill the REPL
-        print(f"{RED}error: {type(e).__name__}: {e}{RESET}")
+def _channels_line(agent: Agent) -> str:
+    from .manager import MANAGER, channel_status
+
+    parts = []
+    for name, st in channel_status(agent.ws, MANAGER).items():
+        if st["enabled"]:
+            parts.append(f"{name}: {'on' if st['running'] else 'ready'}")
+    return " · ".join(parts)
 
 
 def run_terminal(agent: Agent) -> None:
     ws = agent.ws
     if sys.stdin.isatty():
         tools.SECRET_PROMPT = getpass.getpass  # lets setup_channel ask for tokens without them entering the chat
-    print(f"{DIM}minion workspace: {ws.root}  ·  {ws.config['provider']}/{ws.config['model'] or 'default'}  ·  /help for commands{RESET}")
 
+    details = " · ".join(filter(None, [
+        f"{ws.config['provider']}/{ws.config['model'] or 'default'}", _channels_line(agent), "/help",
+    ]))
     if ws.is_bootstrapping and not agent.sessions.exists(SESSION):
-        print(f"{DIM}A new minion is waking up…{RESET}")
-        _turn(agent, WAKE_UP_MESSAGE)
+        print(garden.banner("A new minion", details))
+        print()
+        _turn(agent, WAKE_UP_MESSAGE, mood="waking")
+    else:
+        print(garden.banner(ws.name, details))
+        print(garden.dim(f"  {garden.pun('idle')}\n"))
 
     while True:
         try:
-            text = input(f"{BOLD}you{RESET} › ").strip()
+            text = input(_you_prompt()).strip()
         except (EOFError, KeyboardInterrupt):
-            print()
+            print(garden.dim(f"\n  {ws.name} goes back to soaking up the sun. Bye!"))
             return
         if not text:
             continue
         if text in ("/exit", "/quit"):
+            print(garden.dim(f"  {ws.name} goes back to soaking up the sun. Bye!"))
             return
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(f"{DIM}More: /help start | commands | channels | memory | config | tools | security | troubleshooting{RESET}")
+            print(garden.dim("More: /help start | commands | channels | memory | config | tools | security | troubleshooting"))
             continue
         if text == "/new":
             agent.reset(SESSION)
-            print(f"{DIM}(fresh conversation){RESET}")
+            print(f"  {garden.paint('⸙', 'leaf')} {garden.dim('Fresh soil: new conversation (memories kept).')}")
             continue
         if text == "/status":
             from .manager import MANAGER, channel_status
 
-            print(f"{ws.name} · {ws.config['provider']}/{ws.config['model'] or 'default'} · {ws.root}")
+            print(f"{ws.emoji} {ws.name} · {ws.config['provider']}/{ws.config['model'] or 'default'} · {ws.root}")
             for name, st in channel_status(ws, MANAGER).items():
                 print(f"  {name}: {'running' if st['running'] else 'enabled' if st['enabled'] else 'off'}"
                       f"{', paired' if st['paired_user_ids'] else ''}")

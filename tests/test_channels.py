@@ -32,7 +32,11 @@ class FakeTelegramAPI:
 
     def call(self, method, http_timeout=30, **params):
         self.calls.append((method, params))
-        return {"id": 999, "username": "kevin_bot"} if method == "getMe" else True
+        if method == "getMe":
+            return {"id": 999, "username": "kevin_bot"}
+        if method == "sendMessage":
+            return {"message_id": len(self.calls)}
+        return True
 
     def sent(self):
         return [p["text"] for m, p in self.calls if m == "sendMessage"]
@@ -155,3 +159,14 @@ def test_telegram_help_command(bot, ws):
     bot.handle(_msg("/help"))
     assert bot.agent.runs == []
     assert "/new" in bot.api.sent()[-1] and ws.name in bot.api.sent()[-1]
+
+
+def test_telegram_status_message_grows_and_disappears(bot, ws):
+    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
+    bot.handle(_msg("do things"))
+    methods = [m for m, _ in bot.api.calls]
+    first_send = next(p for m, p in bot.api.calls if m == "sendMessage")
+    assert first_send["text"].startswith("🌱")  # sprouting status first
+    assert "deleteMessage" in methods  # status removed before the answer
+    assert methods.index("deleteMessage") < len(methods) - 1
+    assert bot.api.sent()[-1] == "hello from minion"

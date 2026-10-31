@@ -214,6 +214,13 @@ def _setup_channel(ws: Workspace, args: dict) -> str:
         if info["pairing"]:
             lines.append("Pairing is ON: tell your human to DM the bot (or @mention it in a server). "
                          "The first person to do so becomes your only allowed user.")
+    from .garden import LOGO_PNG
+
+    if channel == "telegram":
+        lines.append(f"Optional, cute: the bot can wear the minion logo. In @BotFather send /setuserpic, pick the bot, "
+                     f"then send this image: {LOGO_PNG}")
+    else:
+        lines.append(f"Optional, cute: on the Discord developer portal's Bot page, upload {LOGO_PNG} as the bot's icon.")
     lines.append("Call channel_status afterwards to confirm the pairing worked.")
     return "\n".join(lines)
 

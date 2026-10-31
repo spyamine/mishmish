@@ -1,4 +1,6 @@
-# 👾 minion-monster
+<p align="center"><img src="docs/logo-animated.svg" width="200" alt="minion flower logo"></p>
+
+# minion-monster
 
 A tiny, portable agent harness. Drop a **minion** into any project, let it pick its own name and
 personality on first launch, then talk to it from the **terminal**, **Telegram** or **Discord**. It lives in a folder
@@ -80,6 +82,25 @@ Set `pairing` to `false` with an empty list to let *anyone* talk to it. Type `/n
 
 The minion's `notify` tool sends you messages on its own, on Telegram (in the paired chat) and/or through the
 Discord webhook, for example when a long job finishes.
+
+## The garden 🌸
+
+The minion is a little bouquet, and it grows while it works:
+
+- **Terminal:** a flower bouquet greets you, and while the minion thinks, a flower spinner cycles
+  (`· ✽ ✿ ❀ ❁ ✾`) with rotating garden puns: *Flowering…*, *Photosynthesizing…*, *Pollinating ideas…*
+- **Every tool gets a flower verb:** `✾ digging in the soil  bash pytest`, `✿ smelling the roses  read_file`,
+  `❀ planting a seed  write_file`, `✂ pruning  edit_file`. Errors wilt gently (`✗ Oops, a weed.`), and long
+  tasks end with `❁ Blooming marvellous! · done in 42s`.
+- **Telegram & Discord:** a live status message (`🌱 Sprouting…` → `🌸 Flowering… · Digging in the soil · bash`)
+  updates as it works and disappears when the answer arrives. Turn it off with
+  `minion config telegram.status_messages false` (or `discord.…`).
+- **Bot picture:** `src/minion/assets/logo.png` is ready to upload as your bot's avatar (the minion tells you how
+  when it connects a channel).
+
+Colors: Ink `#3A2A26`, Petal White `#FFFFFF`, Sky `#1B9BD8`, Marigold `#F7A21B`, Sunflower `#FFC414`,
+Poppy `#EF4B2C`, Leaf `#2C9F4B`. The terminal uses them in truecolor and respects `NO_COLOR`.
+All the words live in `src/minion/garden.py`: add your own puns there.
 
 ## Models and auth
 

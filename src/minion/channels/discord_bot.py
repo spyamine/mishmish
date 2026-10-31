@@ -15,6 +15,7 @@ import threading
 
 import discord
 
+from .. import garden
 from ..agent import Agent, Event
 from ..help import chat_help
 
@@ -92,31 +93,54 @@ class MinionBot(discord.Client):
             return
         if text.strip().lower() in ("/new", "!new"):
             self.agent.reset(f"discord-{message.channel.id}")
-            await message.channel.send("🧹 Fresh conversation started.")
+            await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
             return
 
         loop = asyncio.get_running_loop()
         channel = message.channel
         if channel.id in self._just_paired:
             self._just_paired.discard(channel.id)
-            await channel.send(f"🤝 Paired! I'm {self.agent.ws.name}. I'll only listen to you here.")
+            await channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
+
+        def on_loop(coro):  # run a coroutine on the bot's loop from the worker thread and wait for it
+            return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=15)
+
+        status = None
+        if self.cfg.get("status_messages", True):
+            status = garden.ChatStatus(
+                send=lambda t: on_loop(channel.send(t)),
+                edit=lambda msg, t: on_loop(msg.edit(content=t)),
+                delete=lambda msg: on_loop(msg.delete()),
+            )
 
         def on_event(event: Event) -> None:
-            if event.kind == "tool_call" and self.cfg.get("show_tool_calls"):
+            if event.kind != "tool_call":
+                return
+            if status:
+                status.tool(event.data["name"])
+            if self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)
                 line = f"-# ⚙ {event.data['name']} {args[:180]}"
                 asyncio.run_coroutine_threadsafe(channel.send(line), loop)
+
+        def run_turn() -> str:
+            # Runs in a worker thread, so the status helper can wait on the event loop safely.
+            if status:
+                status.start()
+            try:
+                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event)
+            finally:
+                if status:
+                    status.finish()
 
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
         prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
         try:
             async with channel.typing():
-                reply = await asyncio.to_thread(
-                    self.agent.run, prompt, f"discord-{channel.id}", "discord", on_event
-                )
+                reply = await asyncio.to_thread(run_turn)
         except Exception as e:
             log.exception("agent turn failed")
-            reply = f"⚠️ {type(e).__name__}: {e}"
+            reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         for chunk in split_message(reply):
             await channel.send(chunk)
 

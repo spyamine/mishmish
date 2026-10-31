@@ -1,0 +1,69 @@
+import io
+
+from minion import garden
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_tool_verbs_and_puns():
+    assert garden.tool_verb("bash")[0] == "digging in the soil"
+    assert garden.tool_verb("mystery")[0] == "tending the garden"
+    assert garden.tool_status("edit_file") == "Pruning · edit_file"
+    for mood in ("waking", "working", "done", "oops", "idle"):
+        assert garden.pun(mood) in garden.PUNS[mood]
+
+
+def test_paint_respects_no_color(monkeypatch):
+    assert garden.paint("hi", "sky", enabled=True) == "\033[38;2;27;155;216mhi\033[0m"
+    assert garden.paint("hi", "sky", enabled=False) == "hi"
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not garden.colors_enabled(io.StringIO())
+
+
+def test_banner_plain_text():
+    text = garden.banner("Kevin", "codex · /help", color=False)
+    assert "Kevin is awake" in text and "✿" in text and "\033" not in text
+
+
+def test_spinner_on_pipe_just_prints_lines():
+    out = io.StringIO()
+    spinner = garden.Spinner(stream=out).start()
+    spinner.print_above("  ✾ digging in the soil  bash ls")
+    spinner.stop()
+    assert out.getvalue() == "  ✾ digging in the soil  bash ls\n"
+
+
+def test_chat_status_lifecycle_and_throttle():
+    clock = Clock()
+    sent, edits, deleted = [], [], []
+    status = garden.ChatStatus(
+        send=lambda t: sent.append(t) or "msg-1",
+        edit=lambda h, t: edits.append((h, t)),
+        delete=lambda h: deleted.append(h),
+        min_interval=2.5, refresh=0, clock=clock,
+    ).start()
+    assert sent[0].startswith("🌱") and sent[0][2:] in garden.PUNS["waking"]
+    status.tool("bash")  # too soon after start: throttled
+    assert edits == []
+    clock.t = 3
+    status.tool("read_file")
+    assert len(edits) == 1 and edits[0][1].endswith("Smelling the roses · read_file")
+    status.finish()
+    assert deleted == ["msg-1"]
+    status.update(force=True)  # nothing after finish
+    assert len(edits) == 1
+
+
+def test_chat_status_survives_send_failure():
+    def boom(t):
+        raise RuntimeError("chat down")
+
+    status = garden.ChatStatus(send=boom, edit=lambda h, t: None, delete=lambda h: None, refresh=0).start()
+    status.tool("bash")
+    status.finish()  # no exception

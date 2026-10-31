@@ -65,6 +65,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "pairing": True,
         "allowed_user_ids": [],
         "channel_ids": [],
+        "status_messages": True,
         "show_tool_calls": False,
     },
     "telegram": {
@@ -73,6 +74,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "allowed_user_ids": [],
         "chat_ids": [],
         "notify_chat_ids": [],
+        "status_messages": True,  # live "🌸 Flowering…" status message while working
         "show_tool_calls": False,
     },
 }
