@@ -13,7 +13,7 @@ def test_cli_init_status_config(tmp_path, monkeypatch, capsys):
     assert Workspace.load().shell_cwd == tmp_path
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    assert "openai / gpt-5" in out and "BOOTSTRAP.md pending" in out
+    assert "OpenAI via API key (missing)" in out and "gpt-5" in out and "BOOTSTRAP.md pending" in out
 
 
 def test_split_message():

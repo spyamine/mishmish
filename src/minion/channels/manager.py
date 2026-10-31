@@ -100,7 +100,9 @@ class ChannelManager:
 
     def start(self, name: str) -> str:
         if self.agent is None:
-            return "Channels can't be started from here; restart with `minion chat` or `minion serve`."
+            # e.g. inside the MCP server used by Codex: the main minion process starts enabled
+            # channels after each reply, so it goes live right after this turn.
+            return f"{name} will go live as soon as this reply finishes."
         if self.is_running(name):
             return f"{name} is already running."
         token = self.agent.ws.credential(TOKEN_CREDENTIAL[name])

@@ -11,7 +11,14 @@ from pathlib import Path
 from .help import topic as help_topic
 from .workspace import DEFAULT_MODELS, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
-PROVIDERS = ("anthropic", "openai")
+PROVIDERS = ("anthropic", "openai", "codex")
+
+AUTH_MENU = """How should your minion think?
+  1) Claude:  sign in with your browser   (Claude Console account, no API key to copy)
+  2) Claude:  paste an API key
+  3) ChatGPT: sign in with your ChatGPT account   (uses OpenAI's Codex CLI)
+  4) OpenAI:  paste an API key   (or any OpenAI-compatible server, e.g. Ollama)"""
+AUTH_CHOICES = {"1": ("anthropic", "oauth"), "2": ("anthropic", "api_key"), "3": ("codex", "oauth"), "4": ("openai", "api_key")}
 
 
 def _ask(prompt: str, default: str | None = None, secret: bool = False) -> str:
@@ -21,32 +28,83 @@ def _ask(prompt: str, default: str | None = None, secret: bool = False) -> str:
     return value or (default or "")
 
 
-def _choose_provider(default: str = "anthropic") -> str:
+def _yes(prompt: str, default: bool = True) -> bool:
+    answer = _ask(f"{prompt} [{'Y/n' if default else 'y/N'}]").lower()
+    return default if not answer else answer.startswith("y")
+
+
+def _choose_auth(provider: str | None) -> tuple[str, str]:
+    if provider == "codex":
+        return "codex", "oauth"
+    if provider == "openai":
+        return "openai", "api_key"
+    print(AUTH_MENU if provider is None else AUTH_MENU.split("\n  3)")[0])
     while True:
-        value = _ask("Model provider (anthropic / openai)", default).lower()
-        if value in PROVIDERS:
-            return value
-        print("  Please type 'anthropic' or 'openai'.")
+        choice = _ask("Choose", "1")
+        if choice in AUTH_CHOICES and (provider is None or AUTH_CHOICES[choice][0] == provider):
+            return AUTH_CHOICES[choice]
+        print("  Please pick one of the numbers above.")
 
 
-def _auth_flow(ws: Workspace, provider: str | None = None) -> None:
-    provider = provider or _choose_provider(ws.config["provider"])
-    model_default = ws.config["model"] if provider == ws.config["provider"] else DEFAULT_MODELS[provider]
-    model = _ask("Model", model_default)
-    updates: dict = {"provider": provider, "model": model}
+def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
+    """Set provider, model and credentials. Returns True when the minion can think."""
+    from . import auth
 
-    if provider == "anthropic":
+    provider, method = _choose_auth(provider)
+    same = provider == ws.config["provider"]
+    updates: dict = {"provider": provider}
+
+    if provider == "anthropic" and method == "oauth":
+        profile = ws.config["anthropic"].get("profile") or "minion"
+        if auth.anthropic_profile_exists(profile) and _yes(f"Already signed in (Anthropic profile '{profile}'). Use it?"):
+            ok = True
+        else:
+            print("\nOpening the Claude sign-in page. Choose the organization and workspace whose usage "
+                  "the minion should be billed to.")
+            ok = auth.anthropic_login(profile, no_browser=auth.is_headless())
+        if not ok:
+            print("✗ Not signed in. Nothing was changed.")
+            return False
+        updates["anthropic"] = {"auth": "oauth", "profile": profile}
+    elif provider == "anthropic":
         key = _ask("Anthropic API key (sk-ant-..., blank to keep current)", secret=True)
         if key:
             ws.save_credentials(anthropic_api_key=key)
+        elif not ws.credential("anthropic_api_key"):
+            print("✗ No API key given. Nothing was changed.")
+            return False
+        updates["anthropic"] = {"auth": "api_key"}
+    elif provider == "codex":
+        command = ws.config["codex"].get("command") or "codex"
+        if not auth.codex_path(command):
+            print(auth.CODEX_INSTALL)
+            return False
+        if auth.codex_logged_in(command) and _yes("Codex is already signed in. Use that account?"):
+            ok = True
+        else:
+            print("\nSigning in to Codex. Choose 'Sign in with ChatGPT'.")
+            ok = auth.codex_login(command, device_auth=auth.is_headless())
+        if not ok:
+            print("✗ Codex is not signed in. Nothing was changed.")
+            return False
     else:
         base_url = _ask("OpenAI-compatible base URL (blank for api.openai.com)", ws.config["openai"].get("base_url") or "")
         updates["openai"] = {"base_url": base_url or None}
         key = _ask("OpenAI API key (sk-..., blank to keep current)", secret=True)
         if key:
             ws.save_credentials(openai_api_key=key)
+        elif not ws.credential("openai_api_key") and not base_url:
+            print("✗ No API key given. Nothing was changed.")
+            return False
+
+    default_model = ws.config["model"] if same else DEFAULT_MODELS[provider]
+    if provider == "codex":
+        updates["model"] = _ask("Model (blank = Codex's default for your plan)", default_model or "") or None
+    else:
+        updates["model"] = _ask("Model", default_model)
     ws.save_config(updates)
-    print(f"Saved. Credentials live in {ws.root / 'credentials.json'} (env vars override them).")
+    print("✓ Saved. Your minion can think now.")
+    return True
 
 
 CHANNEL_GUIDES = {
@@ -102,8 +160,10 @@ def cmd_init(args) -> int:
     if args.no_auth or not sys.stdin.isatty():
         print(f"\nNext: `minion auth` to add an API key, then `{hatch}`.")
         return 0
-    print("\nFirst, let's connect it to a model.")
-    _auth_flow(ws, provider)
+    print("\nFirst, let's give it a brain.\n")
+    if not _auth_flow(ws, provider):
+        print(f"\nRun `minion auth` when you're ready, then `{hatch}`.")
+        return 1
     print("\nYour minion will take it from here: it will choose a name with you and help you connect "
           "Telegram or Discord.")
     if not _ask("Wake it up now? [Y/n]").lower().startswith("n"):
@@ -119,7 +179,13 @@ def _load(args) -> Workspace:
 
 
 def cmd_auth(args) -> int:
-    _auth_flow(_load(args), args.provider)
+    return 0 if _auth_flow(_load(args), args.provider) else 1
+
+
+def cmd_mcp(args) -> int:
+    from .mcp_server import run_mcp
+
+    run_mcp(_load(args))
     return 0
 
 
@@ -199,11 +265,25 @@ def cmd_status(args) -> int:
     ws = _load(args)
     from .channels.manager import channel_status
 
-    creds = {name: bool(ws.credential(name)) for name in ("anthropic_api_key", "openai_api_key")}
+    from . import auth
+
+    provider = ws.config["provider"]
+    if provider == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
+        profile = ws.config["anthropic"].get("profile")
+        signed = "signed in" if auth.anthropic_profile_exists(profile) else "NOT signed in"
+        brain = f"Claude via browser sign-in (profile '{profile}', {signed})"
+    elif provider == "anthropic":
+        brain = f"Claude via API key ({'set' if ws.credential('anthropic_api_key') else 'missing'})"
+    elif provider == "codex":
+        cmd = ws.config["codex"].get("command") or "codex"
+        state = ("signed in" if auth.codex_logged_in(cmd) else "NOT signed in") if auth.codex_path(cmd) else "codex CLI not installed"
+        brain = f"ChatGPT via Codex CLI ({state})"
+    else:
+        brain = f"OpenAI via API key ({'set' if ws.credential('openai_api_key') else 'missing'})"
     print(f"name:       {ws.emoji} {ws.name}{'  (not born yet: BOOTSTRAP.md pending)' if ws.is_bootstrapping else ''}")
     print(f"workspace:  {ws.root}")
-    print(f"provider:   {ws.config['provider']} / {ws.config['model']}")
-    print("credentials: " + ", ".join(f"{k}={'set' if v else '-'}" for k, v in creds.items()))
+    print(f"brain:      {brain}")
+    print(f"model:      {ws.config['model'] or 'default'}")
     for name, st in channel_status(ws).items():
         state = "enabled" if st["enabled"] else ("token set" if st["token_set"] else "not set up")
         if st["paired_user_ids"]:
@@ -270,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-auth", action="store_true", help="skip the interactive credential setup")
     s.set_defaults(func=cmd_init)
 
-    s = sub.add_parser("auth", help="set the model provider and API key")
+    s = sub.add_parser("auth", help="sign in (Claude or ChatGPT) or set an API key")
     s.add_argument("--provider", choices=PROVIDERS)
     s.set_defaults(func=cmd_auth)
 
@@ -307,6 +387,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("help", help="guides: start, commands, chat, channels, memory, config, tools, security, troubleshooting")
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
+
+    s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend
+    s.set_defaults(func=cmd_mcp)
 
     s = sub.add_parser("reset", help="clear conversation sessions")
     s.add_argument("--rebirth", action="store_true", help="also restore BOOTSTRAP.md")

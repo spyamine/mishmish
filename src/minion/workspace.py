@@ -26,6 +26,7 @@ TEMPLATE_FILES = CONTEXT_FILES + ["BOOTSTRAP.md"]
 DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-5",
+    "codex": None,  # None = Codex's own default model for your ChatGPT plan
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -34,6 +35,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_tokens": 64000,
     "max_steps": 60,
     "anthropic": {
+        "auth": "api_key",  # "api_key" or "oauth" (browser sign-in via `ant auth login`)
+        "profile": "minion",  # Anthropic OAuth profile name used when auth = "oauth"
         "thinking": True,
         "effort": "high",
         "server_fallbacks": True,
@@ -43,6 +46,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "base_url": None,
         "reasoning_effort": None,
         "max_history_chars": 400000,
+    },
+    # OpenAI via the Codex CLI with ChatGPT sign-in (provider = "codex").
+    "codex": {
+        "command": "codex",
+        "bypass_sandbox": True,  # full access, like the built-in tools; False -> use `sandbox`
+        "sandbox": "workspace-write",
+        "extra_args": [],
     },
     "shell": {
         "timeout": 300,
@@ -127,7 +137,7 @@ class Workspace:
         for sub in ("memory", "sessions"):
             (root / sub).mkdir(exist_ok=True)
         (root / ".gitignore").write_text(f"{CREDENTIALS_FILE}\nsessions/\n")
-        config = {"provider": provider, "model": model or DEFAULT_MODELS[provider]}
+        config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider)}
         (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         return cls(root)
 
@@ -162,6 +172,11 @@ class Workspace:
         return p if p.is_absolute() else (self.root / p)
 
     # ---------------------------------------------------------------- config
+    def reload(self) -> None:
+        """Re-read config.json (another process, e.g. the MCP server, may have changed it)."""
+        with self._lock:
+            self.config = _deep_merge(DEFAULT_CONFIG, json.loads((self.root / CONFIG_FILE).read_text()))
+
     def save_config(self, updates: dict) -> None:
         with self._lock:  # channels run in threads and may save config concurrently
             current = json.loads((self.root / CONFIG_FILE).read_text())

@@ -6,7 +6,7 @@ TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Getting started", """\
   pip install git+https://github.com/spyamine/Minion-monster-.git
   cd your-project
-  minion init        create .minion/, enter your API key, wake the minion up
+  minion init        create .minion/, sign in or enter an API key, wake the minion up
 
 On first launch the minion runs its birth ritual (BOOTSTRAP.md): you choose its name,
 personality and emoji together, then it offers to connect Telegram or Discord.
@@ -22,7 +22,7 @@ Re-run the ritual any time:  minion reset --rebirth"""),
   minion telegram | discord    run a single channel
   minion ask "..."             one-shot question (also reads stdin)
   minion setup telegram|discord   connect a channel by hand
-  minion auth                  change provider, model or API key
+  minion auth                  sign in again / switch brain (Claude or ChatGPT)
   minion status                identity, model, credentials, channels
   minion config [key] [value]  show or change settings
   minion reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
@@ -58,6 +58,19 @@ Pairing: the first person to message the bot privately becomes its only allowed 
 Re-pair:  minion config telegram.allowed_user_ids []  &&  minion config telegram.pairing true
 Answer every message in a group/channel:
           minion config telegram.chat_ids [-1001234]   /   minion config discord.channel_ids [1234]"""),
+
+    "auth": ("Signing in / brains", """\
+  minion auth     pick one:
+    1) Claude, browser sign-in   needs a Claude Console account + the `ant` CLI
+                                 (brew install anthropics/tap/ant, or GitHub releases)
+    2) Claude, API key           sk-ant-...
+    3) ChatGPT sign-in           needs a ChatGPT plan + the Codex CLI (npm install -g @openai/codex)
+    4) OpenAI, API key           sk-..., or a local OpenAI-compatible server (Ollama...)
+
+No browser on this machine? Sign-in prints a link/code to finish on another device.
+Claude.ai Pro/Max subscriptions can't be used by third-party tools; use 1 or 2.
+With ChatGPT sign-in the minion runs on Codex (`codex exec`), so ChatGPT usage limits apply.
+Check what's active: minion status"""),
 
     "memory": ("Memory & workspace", """\
 Everything the minion is lives in .minion/ as plain files. You can read and edit them:
@@ -103,6 +116,8 @@ Paste bot tokens in the hidden terminal prompt, not in chat messages."""),
     "troubleshooting": ("Troubleshooting", """\
   "No minion found here"         run `minion init`, or cd into the project, or use --home
   "No Anthropic/OpenAI API key"  run `minion auth` or export the env var
+  "Not signed in to Claude"      run `minion auth` (option 1); sign-ins expire eventually
+  Codex errors / not signed in   run `codex login`, or `minion auth` (option 3)
   Telegram bot silent            `minion status`: enabled? paired with someone else? Is another
                                  instance running? (only one process can poll a bot)
   Discord bot silent             enable "Message Content Intent"; invite the bot; @mention it
@@ -112,8 +127,9 @@ Paste bot tokens in the hidden terminal prompt, not in chat messages."""),
 
 ALIASES = {
     "getting-started": "start", "init": "start", "onboarding": "start",
-    "cli": "commands", "telegram": "channels", "discord": "channels", "channel": "channels",
-    "files": "memory", "workspace": "memory", "settings": "config", "auth": "config",
+    "cli": "commands", "login": "auth", "oauth": "auth", "signin": "auth", "chatgpt": "auth",
+    "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
+    "files": "memory", "workspace": "memory", "settings": "config",
     "safety": "security", "faq": "troubleshooting", "problems": "troubleshooting",
 }
 

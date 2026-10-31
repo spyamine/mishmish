@@ -28,10 +28,10 @@ your-project/
 pip install git+https://github.com/spyamine/Minion-monster-.git   # or: pip install -e . from a clone
 
 cd your-project
-minion init          # creates .minion/, asks for provider, model and API key, then wakes the minion
+minion init          # creates .minion/, signs you in (Claude or ChatGPT) or takes an API key, then wakes the minion
 ```
 
-`minion init` only asks you for the model API key. Then the minion wakes up in your terminal and takes
+`minion init` only sets up the brain (browser sign-in or API key, see [Models and auth](#models-and-auth)). Then the minion wakes up in your terminal and takes
 over the onboarding itself (driven by `BOOTSTRAP.md`):
 
 1. It says hello and works out with you its **name, vibe and emoji**, plus who you are and what it's for.
@@ -83,15 +83,31 @@ Discord webhook, for example when a long job finishes.
 
 ## Models and auth
 
-| Provider | Auth | Default model |
-|---|---|---|
-| `anthropic` | Anthropic API key (`ANTHROPIC_API_KEY` or `minion auth`) | `claude-opus-5-5` |
-| `openai` | OpenAI API key (`OPENAI_API_KEY` or `minion auth`) | `gpt-5` |
-| `openai` + `base_url` | any OpenAI-compatible server (Ollama, vLLM, OpenRouter, …) | your choice |
+`minion init` and `minion auth` offer four ways to give the minion a brain:
+
+| Choice | What you need | How it works | Billing |
+|---|---|---|---|
+| **1. Claude: browser sign-in** | a free [Claude Console](https://platform.claude.com) account with credits, plus the Anthropic CLI `ant` | runs `ant auth login`; the SDK reads and refreshes the OAuth profile (`~/.config/anthropic/`) | pay-as-you-go on your Console account |
+| **2. Claude: API key** | an `sk-ant-...` key | stored in `credentials.json` or `ANTHROPIC_API_KEY` | pay-as-you-go |
+| **3. ChatGPT: sign-in** | a ChatGPT plan, plus the Codex CLI (`npm install -g @openai/codex`) | runs `codex login`; each message runs `codex exec`, which uses OpenAI's own client and login | your ChatGPT plan's Codex usage |
+| **4. OpenAI: API key** | an `sk-...` key, or any OpenAI-compatible server (Ollama, vLLM, OpenRouter…) | stored in `credentials.json` or `OPENAI_API_KEY` | pay-as-you-go (or free, locally) |
+
+The minion never reads or stores your sign-in tokens: `ant` and `codex` keep them in their own places.
+On a machine without a browser, the sign-in switches to a code you paste (`--no-browser` / `--device-auth`).
+
+What's not possible: Claude.ai **Pro/Max subscriptions** can't power third-party tools like this one
+(Anthropic's terms); use option 1 or 2. Option 1 avoids handling an API key, but it's still usage-based billing.
+
+**With ChatGPT sign-in, Codex is the brain.** It uses its own shell and file tools, and reaches the
+minion's extras (`notify`, `setup_channel`, `channel_status`) through a small built-in MCP server
+(`minion mcp`). It reads the minion's memory files as developer instructions on every message, and each chat
+is one Codex thread. It runs with `--dangerously-bypass-approvals-and-sandbox` by default (full access, like the
+other providers); `minion config codex.bypass_sandbox false` switches to Codex's `workspace-write` sandbox.
+Claude-specific settings (`effort`, compaction…) don't apply in this mode.
 
 Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
-`DISCORD_WEBHOOK_URL`) always override `credentials.json`. Subscription logins ("Sign in with ChatGPT",
-Claude.ai plans) are **not** supported: they are meant for each vendor's own apps. Use API keys.
+`DISCORD_WEBHOOK_URL`) override `credentials.json`. With Claude browser sign-in, the profile is used even if
+`ANTHROPIC_API_KEY` is set.
 
 Claude requests use adaptive thinking, an `effort` level, prompt caching, server-side context
 compaction for long conversations, and automatic server-side fallback on refusals. All of these can be
@@ -111,7 +127,7 @@ minion config telegram.show_tool_calls true    # post "⚙ tool" lines in chat (
 minion config max_steps 100                   # tool-call steps per turn
 ```
 
-Other commands: `minion help [topic]` (built-in guide, also `/help` in any chat), `minion status`, `minion auth` (change provider/key), `minion setup telegram|discord`, `minion reset` (clear conversations),
+Other commands: `minion help [topic]` (built-in guide, also `/help` in any chat), `minion status`, `minion auth` (sign in again or switch brain), `minion setup telegram|discord`, `minion reset` (clear conversations),
 `minion reset --rebirth` (also restore BOOTSTRAP.md so the minion is born again).
 `--home PATH` or `MINION_HOME` picks a workspace explicitly; otherwise the nearest `.minion/` up the tree is used.
 

@@ -55,6 +55,23 @@ class SessionStore:
     def reset(self, session_id: str) -> None:
         self._path(session_id).unlink(missing_ok=True)
 
+    def exists(self, session_id: str) -> bool:
+        return self._path(session_id).is_file()
+
+    def load_state(self, session_id: str, provider: str) -> dict:
+        path = self._path(session_id)
+        try:
+            data = json.loads(path.read_text()) if path.is_file() else {}
+        except json.JSONDecodeError:
+            data = {}
+        return dict(data.get("state") or {}) if data.get("provider") == provider else {}
+
+    def save_state(self, session_id: str, provider: str, state: dict) -> None:
+        path = self._path(session_id)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"provider": provider, "state": state}, ensure_ascii=False))
+        os.replace(tmp, path)
+
 
 class Agent:
     def __init__(self, workspace: Workspace, provider: Provider | None = None, toolbox: ToolBox | None = None):
@@ -73,6 +90,15 @@ class Agent:
         with self._lock(session_id):
             self.sessions.reset(session_id)
 
+    def _run_backend_turn(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
+        """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
+        state = self.sessions.load_state(session_id, self.provider.name)
+        try:
+            reply = self.provider.run_turn(user_text, state, channel, lambda kind, data: emit(Event(kind, data)))
+        finally:
+            self.sessions.save_state(session_id, self.provider.name, state)
+        return reply
+
     def run(
         self,
         user_text: str,
@@ -84,6 +110,8 @@ class Agent:
         emit = on_event or (lambda e: None)
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
+            if hasattr(self.provider, "run_turn"):
+                return self._run_backend_turn(user_text, session_id, channel, emit)
             messages = self.sessions.load(session_id, self.provider.name)
             self.provider.repair(messages)
             self.provider.add_user_message(messages, user_text)
