@@ -139,6 +139,8 @@ def test_mcp_server_over_stdio(ws):
     replies = [json.loads(line) for line in proc.stdout.splitlines()]
     assert [r["id"] for r in replies] == [1, 2, 3, 4]
     assert replies[0]["result"]["serverInfo"]["name"] == "minion"
-    assert {t["name"] for t in replies[1]["result"]["tools"]} == {"notify", "setup_channel", "channel_status"}
+    assert {t["name"] for t in replies[1]["result"]["tools"]} == {
+        "notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson", "recall_lessons",
+        "share_experience"}
     assert '"telegram"' in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["error"]["code"] == -32601

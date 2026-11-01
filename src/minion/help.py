@@ -31,6 +31,9 @@ Re-run the ritual any time:  minion reset --rebirth"""),
   minion status                identity, model, credentials, channels
   minion config [key] [value]  show or change settings
   minion reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
+  minion skills [show|new|install|share|remove]   skills it knows (see: minion help skills)
+  minion experience [search|share|export|import|forget]   lessons and level (see: minion help experience)
+  minion dashboard             open the web dashboard (see: minion help dashboard)
   minion help [topic]          this help
 
 Global option:  --home PATH  (or MINION_HOME) to pick a workspace explicitly."""),
@@ -166,6 +169,9 @@ DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
   web_fetch        download a web page
   notify           message you on Telegram / Discord webhook
   setup_channel, channel_status   connect and inspect chat channels
+  use_skill, create_skill          open or save a skill
+  record_lesson, recall_lessons    learn from work, and remember it next time
+  share_experience                 share lessons/skills with the hive (careful mode asks first)
 
 Add your own tools from Python:  Minion.load().agent.toolbox.add(Tool(...))"""),
 
@@ -177,6 +183,55 @@ Want a check first? `minion safety careful` (see: minion help safety). You are r
   - who can reach it (pairing / allowed_user_ids)
   - credentials.json (chmod 600, git-ignored; never commit it)
 Paste bot tokens in the hidden terminal prompt, not in chat messages."""),
+
+    "skills": ("Skills: procedures it can repeat", """\
+A skill is a folder with a SKILL.md: a name, a one-line description, then the steps.
+Your minion sees each skill's name and description, and opens the full steps when a task matches.
+
+  .minion/skills/deploy-preview/SKILL.md    (plus any scripts the steps use)
+
+Easiest: after it works something out, say "save that as a skill".
+  minion skills                       list (own skills, then hive skills)
+  minion skills show NAME             print one
+  minion skills new NAME --description "what and when"
+  minion skills install SOURCE        from a folder, another project, a git URL, or a hive skill name
+  minion skills share NAME            put it in the hive for every minion on this computer
+  minion skills remove NAME
+
+Skills travel with the project like the rest of the minion, so teammates get them too."""),
+
+    "experience": ("Experience: lessons, growth and the hive", """\
+Memory is what's true; experience is what works. After a task teaches it something (a pitfall,
+a trick, what finally fixed it), the minion records a short lesson in .minion/experience/.
+Matching lessons are added to your next messages automatically, so it doesn't repeat mistakes.
+
+  minion experience                   level, XP and recent lessons
+  minion experience search WORDS      find lessons
+  minion experience share [IDS]       share lessons with the hive (private ones never leave)
+  minion experience export [FILE]     a .zip of lessons and skills another minion can import
+  minion experience import SOURCE     learn from a .zip, another project's minion, or a hive folder
+  minion experience forget ID
+  minion config experience.auto_recall false   stop adding lessons automatically
+
+The hive: a folder every minion on this computer learns from (default ~/.minion-hive).
+Point it at a synced or git folder to let a team's minions learn from each other:
+  minion config experience.hive ~/Dropbox/minion-hive      (or set MINION_HIVE)
+
+Growth: lesson +10 XP, skill +25, lesson shared +5, lesson recalled +2, lesson imported +3.
+Seed → Sprout → Seedling → Bud → Bloom → Bouquet → Garden.
+Lessons that look like they contain secrets are refused."""),
+
+    "dashboard": ("The web dashboard", """\
+  minion dashboard                 open it in your browser (http://127.0.0.1:7766/?t=…)
+  minion dashboard --channels      also run Telegram/Discord and the heartbeat
+  minion dashboard --port 7777     another port   ·   --no-open: don't open a browser
+
+What's there: growth and level, brain, safety mode, heartbeat and channels; the memory files
+(editable); skills; lessons and the hive; past conversations; and a chat box. When the minion
+asks before acting, Allow / Deny / Always buttons appear right in the chat.
+
+It only listens on this computer, and the link carries a secret token: anyone with the link
+can talk to your minion, so don't share it. --host 0.0.0.0 opens it to your network."""),
 
     "troubleshooting": ("Troubleshooting", """\
   "No minion found here"         run `minion init`, or cd into the project, or use --home
@@ -197,6 +252,8 @@ ALIASES = {
     "files": "memory", "workspace": "memory", "settings": "config",
     "approval": "safety", "approve": "safety", "ask": "safety", "permissions": "safety", "rules": "safety",
     "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
+    "skill": "skills", "lessons": "experience", "lesson": "experience", "hive": "experience", "xp": "experience",
+    "level": "experience", "growth": "experience", "web": "dashboard", "ui": "dashboard",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your minion. Just talk to me normally: ask questions, give me tasks,

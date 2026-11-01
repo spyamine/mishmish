@@ -26,7 +26,7 @@ LOCAL_SECTIONS = ("telegram", "discord")
 LOCAL_KEYS = (("codex", "command"),)
 
 # What stays on this computer when the minion travels with the project (written to .minion/.gitignore).
-PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "*.tmp"]
+PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -81,6 +81,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "notify": True,  # send alerts to Telegram / Discord as well as the terminal
         "fresh_session": True,  # start each beat with a clean conversation (cheaper; memory files still apply)
     },
+    # Lessons learned from work (see experience.py). auto_recall adds the best matches to each message.
+    "experience": {
+        "auto_recall": True,
+        "recall_limit": 3,
+        "min_score": 3,
+        "hive": None,  # shared folder for every minion on this computer; None = ~/.minion-hive ($MINION_HIVE wins)
+    },
+    "dashboard": {"port": 7766},
     "shell": {
         "timeout": 300,
         "cwd": "workspace",  # "workspace" or "project"
@@ -335,6 +343,9 @@ class Workspace:
             "memories are described in the workspace files below. Embody them.",
             "You have tools to read/write files, run shell commands and fetch web pages. "
             "Act with them rather than only describing what you would do.",
+            "You grow with experience: when a task matches one of your <skills>, open it with use_skill and follow "
+            "it; when work teaches you something reusable, save it with record_lesson (or create_skill for a "
+            "whole procedure); before unfamiliar or error-prone work, check recall_lessons.",
         ]
         if self.is_bootstrapping:
             parts.append(
@@ -346,6 +357,12 @@ class Workspace:
             content = self._read(name)
             if content is not None:
                 parts.append(f'<workspace_file name="{name}">\n{content.strip()}\n</workspace_file>')
+
+        from . import skills
+
+        skills_block = skills.prompt_block(self)
+        if skills_block:
+            parts.append(skills_block)
 
         today = dt.date.today()
         for day in (today - dt.timedelta(days=1), today):
@@ -366,9 +383,18 @@ class Workspace:
             f"minion_cli: {sys.executable} -m minion\n"
             f"safety_mode: {self._safety_mode(channel)}\n"
             f"git_mode: {self.config.get('git', {}).get('mode', 'travel')}\n"
+            f"experience: {self._growth()}\n"
             "</runtime>"
         )
         return "\n\n".join(parts)
+
+    def _growth(self) -> str:
+        from .experience import describe
+
+        try:
+            return describe(self)
+        except Exception:  # never let a broken lesson file break the prompt
+            return "unknown"
 
     def _safety_mode(self, channel: str) -> str:
         from .safety import mode_for

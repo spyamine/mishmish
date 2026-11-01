@@ -15,7 +15,8 @@ from . import tools
 from .tools import ToolBox
 from .workspace import Workspace
 
-EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status")
+EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
+                 "recall_lessons", "share_experience")
 DEFAULT_PROTOCOL = "2025-06-18"
 
 

@@ -90,6 +90,15 @@ class Agent:
         with self._lock(session_id):
             self.sessions.reset(session_id)
 
+    def _with_experience(self, text: str) -> str:
+        """Add lessons from past work that match this message (see experience.auto_recall)."""
+        from .experience import auto_recall
+
+        try:
+            return auto_recall(self.ws, text)
+        except Exception:  # experience must never stop the minion from answering
+            return text
+
     def _run_backend_turn(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
         state = self.sessions.load_state(session_id, self.provider.name)
@@ -115,6 +124,7 @@ class Agent:
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
             tools.RUNTIME.approver = approver
+            user_text = self._with_experience(user_text)
             if hasattr(self.provider, "run_turn"):
                 return self._run_backend_turn(user_text, session_id, channel, emit)
             messages = self.sessions.load(session_id, self.provider.name)

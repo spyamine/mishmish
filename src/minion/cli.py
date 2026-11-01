@@ -383,6 +383,9 @@ def cmd_status(args) -> int:
     print(f"{'heartbeat:':<12}{describe(ws)}")
     overrides = ", ".join(f"{c}: {m}" for c, m in sorted((ws.config['safety'].get('channels') or {}).items()))
     print(f"{'safety:':<12}{mode_for(ws, None)}" + (f" ({overrides})" if overrides else ""))
+    from .experience import describe as growth
+
+    print(f"{'growth:':<12}{growth(ws)}")
     sessions = sorted(p.stem for p in ws.sessions_dir.glob("*.json"))
     print(f"sessions:   {', '.join(sessions) or '-'}")
     return 0
@@ -533,6 +536,104 @@ def cmd_rules(args) -> int:
     return 0
 
 
+def cmd_skills(args) -> int:
+    from . import skills
+
+    ws = _load(args)
+    try:
+        if args.action == "new":
+            if not args.target:
+                print("Usage: minion skills new NAME --description \"what it does and when to use it\"")
+                return 1
+            skill = skills.create(ws, args.target, args.description or "")
+            print(f"{garden.paint('✓', 'leaf')} New skill: {skill.file}")
+            print(garden.dim("   Write the steps in SKILL.md (or ask your minion to). Helper scripts go in the same folder."))
+        elif args.action == "show":
+            skill = skills.get(ws, args.target or "")
+            print(skill.read().rstrip())
+            print(garden.dim(f"\n   {skill.path}" + (f"  · files: {', '.join(skill.files())}" if skill.files() else "")))
+        elif args.action == "install":
+            if not args.target:
+                print("Usage: minion skills install PATH | GIT_URL | HIVE_SKILL_NAME")
+                return 1
+            for name in skills.install(ws, args.target, overwrite=args.force):
+                print(f"{garden.paint('✓', 'leaf')} installed {name}")
+        elif args.action == "remove":
+            print(f"Removed {skills.remove(ws, args.target or '')}")
+        elif args.action == "share":
+            print(f"{garden.paint('✓', 'leaf')} shared with the hive: {skills.share(ws, args.target or '')}")
+        else:
+            found = skills.all_skills(ws)
+            if not found:
+                print("No skills yet. Ask your minion to \"save that as a skill\", or: minion skills new NAME")
+                return 0
+            width = max(len(s.name) for s in found)
+            for s in found:
+                where = garden.dim(" (hive)") if s.source == "hive" else ""
+                print(f"  {garden.paint('✿', 'leaf')} {s.name:<{width}}  {s.description}{where}")
+            print(garden.dim("\n   minion skills show NAME · new · install · share · remove"))
+    except skills.SkillError as e:
+        print(f"✗ {e}")
+        return 1
+    return 0
+
+
+def cmd_experience(args) -> int:
+    from . import experience as xp
+
+    ws = _load(args)
+    try:
+        if args.action == "share":
+            shared, skipped = xp.share(ws, args.ids or None)
+            print(f"{garden.paint('✓', 'leaf')} shared {len(shared)} lesson(s) with the hive at {xp.hive_root(ws)}")
+            for s in skipped:
+                print(f"  · skipped {s}")
+        elif args.action == "export":
+            target = Path(args.ids[0]) if args.ids else Path(f"{ws.name.lower()}-experience.zip")
+            print(f"{garden.paint('✓', 'leaf')} wrote {xp.export(ws, target)}")
+        elif args.action == "import":
+            if not args.ids:
+                print("Usage: minion experience import FILE.zip | path/to/other-project | path/to/hive")
+                return 1
+            lessons, new_skills = xp.import_from(ws, args.ids[0])
+            print(f"{garden.paint('✓', 'leaf')} learned {lessons} lesson(s)"
+                  + (f" and {len(new_skills)} skill(s): {', '.join(new_skills)}" if new_skills else ""))
+        elif args.action == "search":
+            hits = xp.search(ws, " ".join(args.ids))
+            if not hits:
+                print("No lessons match.")
+            for score, lesson in hits:
+                origin = f" · {lesson.source}" if lesson.where == "hive" else ""
+                print(f"  [{lesson.kind}] {garden.bold(lesson.title)}{garden.dim(origin)}\n    {lesson.body.splitlines()[0][:140]}")
+        elif args.action == "forget":
+            for lesson_id in args.ids:
+                xp.forget(ws, lesson_id)
+                print(f"Forgot {lesson_id}")
+        else:
+            print(f"{ws.emoji} {ws.name}: {xp.describe(ws)}")
+            lessons = xp.own_lessons(ws)
+            for lesson in lessons[-15:]:
+                lock = " 🔒" if lesson.private else ""
+                print(f"  [{lesson.kind}] {lesson.title}{lock}  {garden.dim(lesson.id)}")
+            if len(lessons) > 15:
+                print(garden.dim(f"  … {len(lessons) - 15} older"))
+            hive = len(xp.hive_lessons(ws))
+            print(garden.dim(f"\n   hive: {xp.hive_root(ws)} ({hive} shared lesson(s))"))
+            print(garden.dim("   minion experience search WORDS · share · export [FILE] · import SOURCE · forget ID"))
+    except (xp.ExperienceError, OSError) as e:
+        print(f"✗ {e}")
+        return 1
+    return 0
+
+
+def cmd_dashboard(args) -> int:
+    from .dashboard import run_dashboard
+
+    ws = _load(args)
+    return run_dashboard(ws, host=args.host, port=args.port or int(ws.config["dashboard"].get("port") or 7766),
+                         open_browser=not args.no_open, with_channels=args.channels)
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -610,7 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("safety", help="ask before acting: free | careful | strict (optionally per channel)")
     s.add_argument("mode", nargs="?", choices=("free", "careful", "strict", "default"))
-    s.add_argument("--channel", choices=("terminal", "telegram", "discord", "heartbeat", "cli", "python-api"),
+    s.add_argument("--channel", choices=("terminal", "telegram", "discord", "dashboard", "heartbeat", "cli", "python-api"),
                    help="set the mode for one channel only ('default' removes it)")
     s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
     s.set_defaults(func=cmd_safety)
@@ -619,6 +720,26 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--remove", type=int, metavar="N")
     s.add_argument("--clear", action="store_true")
     s.set_defaults(func=cmd_rules)
+
+    s = sub.add_parser("skills", help="skills your minion knows: list, show, new, install, share, remove")
+    s.add_argument("action", nargs="?", choices=("list", "show", "new", "install", "share", "remove"), default="list")
+    s.add_argument("target", nargs="?", help="skill name, or for install: a folder, git URL or hive skill name")
+    s.add_argument("--description", help="for `new`: what it does and when to use it")
+    s.add_argument("--force", action="store_true", help="for `install`: replace a skill with the same name")
+    s.set_defaults(func=cmd_skills)
+
+    s = sub.add_parser("experience", help="lessons learned and level: search, share, export, import, forget")
+    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget"),
+                   default="list")
+    s.add_argument("ids", nargs="*", help="lesson ids, search words, or a file/folder")
+    s.set_defaults(func=cmd_experience)
+
+    s = sub.add_parser("dashboard", help="open the web dashboard (local, private link)")
+    s.add_argument("--port", type=int)
+    s.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
+    s.add_argument("--no-open", action="store_true", help="don't open a browser")
+    s.add_argument("--channels", action="store_true", help="also run Telegram/Discord and the heartbeat")
+    s.set_defaults(func=cmd_dashboard)
 
     s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend
     s.set_defaults(func=cmd_mcp)

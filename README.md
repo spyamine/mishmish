@@ -18,6 +18,9 @@
   <a href="#-the-heartbeat">Heartbeat</a> ·
   <a href="#-ask-before-acting">Ask first</a> ·
   <a href="#-the-garden">The garden</a> ·
+  <a href="#-skills">Skills</a> ·
+  <a href="#-experience-and-the-hive">Experience</a> ·
+  <a href="#%EF%B8%8F-the-dashboard">Dashboard</a> ·
   <a href="#-reference">Reference</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/DEVELOPING.md">Develop</a>
@@ -165,6 +168,10 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 | 📎 **Take files** | Send it a photo, PDF or voice note on Telegram; it lands in `.minion/inbox/`. |
 | 🪄 **Set itself up** | It walks you through connecting Telegram/Discord and installs Codex for you (asking first). |
 | ❓ **Explain itself** | `minion help`, `/help` in any chat, or just ask it: "how do I change your model?" |
+| 🧰 **Learn skills** | Save a procedure once ("deploy a preview"), repeat it reliably. Install skills from other projects or git. |
+| 🌻 **Gain experience** | Records lessons from its work, recalls them before similar tasks, and grows from 🌰 Seed to 🏡 Garden. |
+| 🐝 **Learn from other minions** | Share lessons and skills through the hive, a folder every minion on your computer (or team) learns from. |
+| 🖥️ **Show you everything** | `minion dashboard`: growth, memory, skills, lessons, chats and a chat box with Allow / Deny buttons. |
 | 🐍 **Live in your code** | `from minion import Minion; Minion.load().ask("…")`, plus your own custom tools. |
 
 ## 🚀 Quick start
@@ -272,6 +279,68 @@ disappears when the answer arrives:
 All the puns and flower verbs live in [`src/minion/garden.py`](src/minion/garden.py), so you can add your own.
 The terminal uses truecolor and respects `NO_COLOR`.
 
+## 🧰 Skills
+
+Memory holds facts. **Skills hold procedures**: a folder with a `SKILL.md` (name, one-line description, steps) and
+any scripts it needs. The minion keeps only the names and descriptions in mind and opens the full steps when a task
+matches, so it can know many skills without a bloated prompt.
+
+```text
+you › that worked. save it as a skill
+🌼 Kevin › Saved "deploy-preview": build, push the preview, post the link. Next time just say "deploy a preview".
+  ❀ saving seeds for next season     create_skill deploy-preview
+```
+
+```bash
+minion skills                          # list
+minion skills install ../shop/.minion  # copy skills from another project's minion (or a folder, or a git URL)
+minion skills share deploy-preview     # give it to every minion on this computer (the hive)
+```
+
+## 🌻 Experience and the hive
+
+**Memory is what's true; experience is what works.** When a task teaches the minion something (it failed before it
+worked, a tool behaved oddly, there's a better way), it records a short **lesson** in `.minion/experience/`. The next
+time you ask for something similar, matching lessons are added to your message automatically, so it doesn't make
+the same mistake twice.
+
+```text
+🌼 Kevin › Fixed: the tests need the database migrated first. I'll remember that.
+  ❁ pressing a flower      record_lesson Migrations before tests
+  …a week later…
+you › run the test suite
+  (recalled: [success] Migrations before tests)
+🌼 Kevin › Migrated, then ran the suite: 31 passed.
+```
+
+**The hive** is a folder every minion on your computer learns from (`~/.minion-hive` by default). Share lessons and
+skills there and a new minion in another project starts out knowing them. Point it at a synced or git-backed folder
+(`minion config experience.hive ~/Dropbox/minion-hive`) and a whole team's minions learn from each other.
+Private lessons (`private: true`) never leave the minion, and anything that looks like a key or token is refused.
+
+**Growth:** lessons, skills, sharing and recalls earn XP, and the minion grows
+🌰 Seed → 🌱 Sprout → 🌿 Seedling → 🌷 Bud → 🌼 Bloom → 💐 Bouquet → 🏡 Garden.
+
+```bash
+minion experience                        # level, XP and recent lessons
+minion experience search docker build    # find lessons
+minion experience share                  # share with the hive
+minion experience export kevin.zip       # lessons + skills in one file
+minion experience import kevin.zip       # …that another minion can learn from
+```
+
+## 🖥️ The dashboard
+
+```bash
+minion dashboard              # opens http://127.0.0.1:7766/?t=… in your browser
+minion dashboard --channels   # and keeps Telegram/Discord and the heartbeat running
+```
+
+One page to tend your minion: its growth and level, brain, safety mode, heartbeat and channels; its memory files
+(editable); skills; lessons and the hive; every past conversation; and a chat box. When it asks before acting, the
+Allow / Deny / Always buttons show up right in the chat. It only listens on your computer, and the link carries a
+secret token, so other people and other web pages can't use it.
+
 ## ✋ Ask before acting
 
 By default a minion acts on its own. Choose how much it may do without you:
@@ -337,6 +406,8 @@ your-project/
     ├── MEMORY.md         ← curated long-term memory
     ├── HEARTBEAT.md      ← checklist for scheduled check-ins
     ├── memory/           ← daily notes (YYYY-MM-DD.md)
+    ├── skills/           ← procedures it can repeat (<name>/SKILL.md + scripts)
+    ├── experience/       ← lessons learned (one .md each; stats.json stays on this computer)
     ├── inbox/            ← files you send it on Telegram
     ├── sessions/         ← conversation history per channel
     ├── config.json       ← brain, safety, heartbeat… (travels with the project)
@@ -416,6 +487,9 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `minion git [--travel\|--local] [--yes]` | check and fix how git treats the minion |
 | `minion status` | identity, brain, channels, sessions |
 | `minion config [key] [value]` | show or change settings |
+| `minion skills [show\|new\|install\|share\|remove]` | skills the minion knows |
+| `minion experience [search\|share\|export\|import\|forget]` | lessons, level and the hive |
+| `minion dashboard [--channels] [--port N]` | the web dashboard |
 | `minion reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `minion help [topic]` | the built-in guide |
 

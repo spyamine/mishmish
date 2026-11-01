@@ -20,6 +20,9 @@ src/minion/
 ├── auth.py            browser sign-in through `ant` and `codex`
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
 ├── mcp_server.py      exposes minion-only tools to Codex over MCP
+├── skills.py          skills: SKILL.md folders, prompt index, install / share
+├── experience.py      lessons, auto-recall, the hive, XP and levels
+├── dashboard.py       `minion dashboard`: local web UI + JSON API (assets/dashboard.html)
 ├── help.py            the built-in guide
 └── templates/         the files a new minion is born with (BOOTSTRAP, SOUL, AGENTS…)
 ```
@@ -219,7 +222,26 @@ Simple, and in the end **the user's responsibility**:
 - Content from the web, files and chats is untrusted; any agent can be prompt-injected. Run minions that face
   other people inside a VM or container.
 
-## 8. Extending
+## 8. Skills, experience and the dashboard
+
+- **Skills** (`skills.py`): `.minion/skills/<name>/SKILL.md` with `name:`/`description:` frontmatter. Only the index
+  (name + description) goes into the system prompt, as a `<skills>` block after the workspace files (it changes
+  rarely, so caching holds). `use_skill` returns the full text and the folder's file list. Lookup order: the minion's
+  own skills, then the hive's `skills/`.
+- **Experience** (`experience.py`): one Markdown file per lesson in `.minion/experience/`. `Agent.run` passes each
+  user message through `auto_recall`, which keyword-scores lessons (title ×3, tags ×2, body ×1) and appends the best
+  matches inside `<experience>` to the message, not the system prompt, so the cached prefix is untouched.
+  Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn). XP and the level are computed
+  from files and counts; the runtime block shows them.
+- **The hive** is a plain folder (`~/.minion-hive`, `experience.hive`, or `$MINION_HIVE`) with `lessons/` and
+  `skills/`. Recall searches it alongside the minion's own lessons. Sharing refuses private lessons and anything that
+  matches a secret pattern.
+- **Dashboard** (`dashboard.py`): `ThreadingHTTPServer` on 127.0.0.1. Every API call needs the per-run token
+  (`X-Minion-Token`), and unexpected `Host` headers are refused (DNS rebinding). Files are limited to the context
+  files and daily notes. Chat runs `Agent.run` in a thread on channel `dashboard`; the page polls for events, and
+  approval requests wait in `Approvals` until a button is clicked (or the safety timeout passes).
+
+## 9. Extending
 
 - **A tool:** `minion.agent.toolbox.add(Tool(name, description, json_schema, handler))`; `handler(ws, args) -> str`.
 - **A channel:** call `agent.run(text, session_id, channel, on_event)` from your adapter; use `garden.ChatStatus`

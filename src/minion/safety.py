@@ -25,7 +25,8 @@ MODES = ("free", "careful", "strict")
 
 ALLOW, DENY, ALWAYS = "allow", "deny", "always"
 
-READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status"}
+READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons"}
+OWN_FOLDER_TOOLS = {"record_lesson", "create_skill"}  # only write inside the minion's own folder
 FILE_WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")
 
@@ -165,6 +166,10 @@ def needs_approval(ws: Workspace, tool: str, args: dict, mode: str) -> str | Non
         return "deletes a file"
     if tool == "notify":
         return None  # messaging *you* is fine
+    if tool in OWN_FOLDER_TOOLS:
+        return None  # like writing its own memory files
+    if tool == "share_experience":
+        return "shares lessons or skills with other minions (the hive)"
     if tool == "setup_channel":
         return "connects a new chat channel"
     return f"'{tool}' is not a built-in tool"

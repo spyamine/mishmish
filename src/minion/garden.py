@@ -81,6 +81,11 @@ TOOL_VERBS: dict[str, tuple[str, str, str]] = {
     "web_search": ("pollinating from the web", "❁", "sky"),
     "notify": ("sending a bee to your phone", "❀", "sunflower"),
     "setup_channel": ("planting a new path", "❀", "leaf"),
+    "use_skill": ("reading the seed packet", "✿", "sky"),
+    "create_skill": ("saving seeds for next season", "❀", "leaf"),
+    "record_lesson": ("pressing a flower", "❁", "sunflower"),
+    "recall_lessons": ("remembering past seasons", "✿", "leaf"),
+    "share_experience": ("sharing pollen with the hive", "❁", "marigold"),
     "channel_status": ("checking the flowerbeds", "✿", "leaf"),
 }
 DEFAULT_VERB = ("tending the garden", "✿", "leaf")

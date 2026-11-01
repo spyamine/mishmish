@@ -339,6 +339,15 @@ BUILTIN_TOOLS: list[Tool] = [
 ]
 
 
+def _growth_tools() -> list[Tool]:
+    from . import experience, skills
+
+    return skills.tools() + experience.tools()
+
+
+BUILTIN_TOOLS += _growth_tools()
+
+
 class ToolBox:
     def __init__(self, workspace: Workspace, tools: list[Tool] | None = None):
         self.workspace = workspace

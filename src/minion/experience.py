@@ -1,0 +1,494 @@
+"""Experience: lessons a minion learns from its work, recalls later, and shares with other minions.
+
+Memory says *what is true* ("Sam deploys on Fridays"). Experience says *what works* ("pytest here must run
+through `uv run`, plain `pytest` misses the deps"). After a task teaches it something, the minion records a
+short lesson. Before similar work, relevant lessons come back to it automatically.
+
+    .minion/experience/
+    ├── 2026-11-01-run-tests-through-uv-3f2a.md   ← one lesson per file (frontmatter + a few lines)
+    └── stats.json                                ← how often each lesson helped (stays on this computer)
+
+**The hive** is a folder shared by every minion on this computer (default `~/.minion-hive`, or `experience.hive`
+in the config, or $MINION_HIVE). Point it at a synced or git-backed folder and a whole team's minions learn
+from each other:
+
+    ~/.minion-hive/
+    ├── lessons/   lessons minions chose to share (secrets are refused)
+    └── skills/    skills minions chose to share (see skills.py)
+
+Every lesson and skill also earns the minion XP, and XP grows it from a seed into a garden.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .skills import parse_frontmatter
+from .workspace import Workspace
+
+KINDS = ("tip", "pitfall", "success")
+STATS_FILE = "stats.json"
+DEFAULT_HIVE = "~/.minion-hive"
+
+LEVELS = [  # (xp needed, name, flower)
+    (0, "Seed", "🌰"),
+    (50, "Sprout", "🌱"),
+    (150, "Seedling", "🌿"),
+    (300, "Bud", "🌷"),
+    (600, "Bloom", "🌼"),
+    (1000, "Bouquet", "💐"),
+    (2000, "Garden", "🏡"),
+]
+
+STOPWORDS = set("""the and for that this with from have has had was were are you your our how what when why who
+which into onto then than them they their there here about after before again also just only some more most
+can could should would will not but all any each its it's use using used make made run runs need needs
+please want like let get got does did done doing""".split())
+
+SECRET_PATTERNS = [
+    re.compile(p) for p in (
+        r"sk-[A-Za-z0-9_-]{16,}",  # OpenAI / Anthropic style keys
+        r"gh[pousr]_[A-Za-z0-9]{20,}",  # GitHub tokens
+        r"xox[abprs]-[A-Za-z0-9-]{10,}",  # Slack tokens
+        r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b",  # Telegram bot tokens
+        r"AKIA[0-9A-Z]{16}",  # AWS access keys
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+        r"(?i)\b(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{6,}",
+    )
+]
+
+
+class ExperienceError(ValueError):
+    pass
+
+
+@dataclass
+class Lesson:
+    id: str
+    title: str
+    body: str
+    kind: str = "tip"
+    tags: list[str] = field(default_factory=list)
+    source: str = ""  # the minion that learned it
+    created: str = ""
+    private: bool = False  # private lessons are never shared
+    path: Path | None = None
+    where: str = "own"  # "own" or "hive"
+
+    def to_markdown(self) -> str:
+        head = [
+            "---",
+            f"id: {self.id}",
+            f"title: {self.title}",
+            f"kind: {self.kind}",
+            f"tags: {', '.join(self.tags)}",
+            f"source: {self.source}",
+            f"created: {self.created}",
+        ]
+        if self.private:
+            head.append("private: true")
+        return "\n".join(head + ["---", "", self.body.strip(), ""])
+
+    def as_dict(self, uses: int = 0) -> dict:
+        return {"id": self.id, "title": self.title, "body": self.body, "kind": self.kind, "tags": self.tags,
+                "source": self.source, "created": self.created, "private": self.private, "where": self.where,
+                "uses": uses}
+
+
+# ----------------------------------------------------------------------------- places
+def own_dir(ws: Workspace) -> Path:
+    return ws.root / "experience"
+
+
+def hive_root(ws: Workspace) -> Path:
+    configured = os.environ.get("MINION_HIVE") or (ws.config.get("experience") or {}).get("hive") or DEFAULT_HIVE
+    return Path(configured).expanduser()
+
+
+def hive_lessons_dir(ws: Workspace) -> Path:
+    return hive_root(ws) / "lessons"
+
+
+# ----------------------------------------------------------------------------- reading
+def _parse(path: Path, where: str) -> Lesson | None:
+    try:
+        fields, body = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    if not fields.get("title"):
+        return None
+    tags = [t.strip().lower() for t in (fields.get("tags") or "").split(",") if t.strip()]
+    kind = fields.get("kind") if fields.get("kind") in KINDS else "tip"
+    return Lesson(fields.get("id") or path.stem, fields["title"], body.strip(), kind, tags, fields.get("source", ""),
+                  fields.get("created", ""), fields.get("private", "").lower() == "true", path, where)
+
+
+def _load(folder: Path, where: str) -> list[Lesson]:
+    if not folder.is_dir():
+        return []
+    return [l for l in (_parse(p, where) for p in sorted(folder.glob("*.md"))) if l]
+
+
+def own_lessons(ws: Workspace) -> list[Lesson]:
+    return _load(own_dir(ws), "own")
+
+
+def hive_lessons(ws: Workspace) -> list[Lesson]:
+    return _load(hive_lessons_dir(ws), "hive")
+
+
+def all_lessons(ws: Workspace, include_hive: bool = True) -> list[Lesson]:
+    own = own_lessons(ws)
+    if not include_hive:
+        return own
+    seen = {l.id for l in own}
+    return own + [l for l in hive_lessons(ws) if l.id not in seen]
+
+
+def get(ws: Workspace, lesson_id: str) -> Lesson:
+    for lesson in all_lessons(ws):
+        if lesson.id == lesson_id:
+            return lesson
+    raise ExperienceError(f"No lesson with id '{lesson_id}'.")
+
+
+# ----------------------------------------------------------------------------- stats (local only)
+def _stats_path(ws: Workspace) -> Path:
+    return own_dir(ws) / STATS_FILE
+
+
+def stats(ws: Workspace) -> dict:
+    try:
+        data = json.loads(_stats_path(ws).read_text())
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    data.setdefault("uses", {})
+    data.setdefault("shared", 0)
+    return data
+
+
+def _save_stats(ws: Workspace, data: dict) -> None:
+    path = _stats_path(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def _count_uses(ws: Workspace, ids: list[str]) -> None:
+    if not ids:
+        return
+    data = stats(ws)
+    for lesson_id in ids:
+        data["uses"][lesson_id] = int(data["uses"].get(lesson_id, 0)) + 1
+    _save_stats(ws, data)
+
+
+# ----------------------------------------------------------------------------- writing
+def scrub(text: str) -> str:
+    for pattern in SECRET_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text
+
+
+def has_secret(text: str) -> bool:
+    return scrub(text) != text
+
+
+def _make_id(title: str, day: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-") or "lesson"
+    digest = hashlib.sha1(f"{title}{day}{os.urandom(4).hex()}".encode()).hexdigest()[:4]
+    return f"{day}-{slug}-{digest}"
+
+
+def record(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[str] | str | None = None,
+           private: bool = False) -> Lesson:
+    title = " ".join(str(title).split())[:120]
+    body = str(body).strip()
+    if not title or not body:
+        raise ExperienceError("A lesson needs a title and a few words of what was learned.")
+    if has_secret(title + "\n" + body):
+        raise ExperienceError("That lesson looks like it contains a secret (a key, token or password). "
+                              "Rewrite it without the secret.")
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    tags = sorted({re.sub(r"[^a-z0-9.+#-]", "", t.strip().lower()) for t in (tags or []) if t.strip()} - {""})[:8]
+    kind = kind if kind in KINDS else "tip"
+    for existing in own_lessons(ws):  # same title = update instead of piling up near-duplicates
+        if existing.title.lower() == title.lower():
+            existing.body, existing.kind, existing.tags = body, kind, tags or existing.tags
+            existing.private = private or existing.private
+            existing.path.write_text(existing.to_markdown(), encoding="utf-8")
+            return existing
+    day = dt.date.today().isoformat()
+    lesson = Lesson(_make_id(title, day), title, body, kind, tags, ws.name, day, private)
+    folder = own_dir(ws)
+    folder.mkdir(parents=True, exist_ok=True)
+    lesson.path = folder / f"{lesson.id}.md"
+    lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
+    return lesson
+
+
+def forget(ws: Workspace, lesson_id: str) -> None:
+    lesson = get(ws, lesson_id)
+    if lesson.where != "own":
+        raise ExperienceError("That lesson lives in the hive; remove it from the hive folder itself.")
+    lesson.path.unlink()
+
+
+# ----------------------------------------------------------------------------- recall
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9][a-z0-9.+#-]{2,}", text.lower()) if w not in STOPWORDS}
+
+
+def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True) -> list[tuple[float, Lesson]]:
+    words = _words(query)
+    if not words:
+        return []
+    uses = stats(ws)["uses"]
+    scored = []
+    for lesson in all_lessons(ws, include_hive):
+        title, tags, body = _words(lesson.title), set(lesson.tags), _words(lesson.body)
+        score = 3 * len(words & title) + 2 * len(words & tags) + len(words & body)
+        if score:
+            score += min(int(uses.get(lesson.id, 0)), 10) * 0.1 + (0.5 if lesson.kind == "pitfall" else 0)
+            scored.append((score, lesson))
+    scored.sort(key=lambda pair: -pair[0])
+    return scored[:limit]
+
+
+def _format(lessons: list[Lesson], body_chars: int = 400) -> str:
+    out = []
+    for l in lessons:
+        origin = f" · from {l.source}" if l.where == "hive" and l.source else ""
+        body = l.body if len(l.body) <= body_chars else l.body[:body_chars].rstrip() + "…"
+        out.append(f"- [{l.kind}] {l.title}{origin} (id {l.id})\n  " + body.replace("\n", "\n  "))
+    return "\n".join(out)
+
+
+def auto_recall(ws: Workspace, text: str) -> str:
+    """The user's message plus the most relevant lessons, when there are good matches."""
+    cfg = ws.config.get("experience") or {}
+    if not cfg.get("auto_recall", True) or ws.is_bootstrapping or text.startswith("[Heartbeat"):
+        return text
+    hits = [l for score, l in search(ws, text, limit=int(cfg.get("recall_limit", 3)))
+            if score >= float(cfg.get("min_score", 3))]
+    if not hits:
+        return text
+    _count_uses(ws, [l.id for l in hits])
+    return (f"{text}\n\n<experience>\nLessons from past work that may apply (recalled automatically; ignore them if "
+            f"they don't fit):\n{_format(hits)}\n</experience>")
+
+
+# ----------------------------------------------------------------------------- sharing
+def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """Copy lessons to the hive. Returns (shared ids, skipped reasons). Private lessons are never shared."""
+    dest = hive_lessons_dir(ws)
+    dest.mkdir(parents=True, exist_ok=True)
+    shared, skipped = [], []
+    for lesson in own_lessons(ws):
+        if ids and lesson.id not in ids:
+            continue
+        if lesson.private:
+            if ids:  # only worth mentioning when it was asked for by id
+                skipped.append(f"{lesson.id}: private")
+            continue
+        if has_secret(lesson.title + lesson.body):
+            skipped.append(f"{lesson.id}: looks like it contains a secret")
+            continue
+        target = dest / f"{lesson.id}.md"
+        if target.exists() and target.read_text(encoding="utf-8") == lesson.to_markdown():
+            continue
+        target.write_text(lesson.to_markdown(), encoding="utf-8")
+        shared.append(lesson.id)
+    if shared:
+        data = stats(ws)
+        data["shared"] = int(data.get("shared", 0)) + len(shared)
+        _save_stats(ws, data)
+    return shared, skipped
+
+
+def export(ws: Workspace, target: Path, with_skills: bool = True) -> Path:
+    """A zip another minion can import: shareable lessons (and skills)."""
+    target = Path(target).expanduser()
+    if target.suffix != ".zip":
+        target = target.with_suffix(".zip")
+    from . import skills
+
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+        for lesson in own_lessons(ws):
+            if not lesson.private and not has_secret(lesson.title + lesson.body):
+                zf.writestr(f"lessons/{lesson.id}.md", lesson.to_markdown())
+        if with_skills:
+            for skill in skills.all_skills(ws):
+                if skill.source != "own":
+                    continue
+                for path in skill.path.rglob("*"):
+                    if path.is_file() and "__pycache__" not in path.parts:
+                        zf.write(path, f"skills/{skill.path.name}/{path.relative_to(skill.path).as_posix()}")
+    return target
+
+
+def import_from(ws: Workspace, source: str | Path) -> tuple[int, list[str]]:
+    """Learn from a zip (from `export`), another minion's `.minion/` folder, or a hive folder.
+
+    Returns (number of lessons added, skill names added)."""
+    source = Path(source).expanduser()
+    if source.suffix == ".zip" and source.is_file():
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(source) as zf:
+                for member in zf.namelist():
+                    if member.startswith("/") or ".." in Path(member).parts:
+                        raise ExperienceError(f"Unsafe path in archive: {member}")
+                zf.extractall(tmp)
+            return _import_folder(ws, Path(tmp))
+    if not source.is_dir():
+        raise ExperienceError(f"Nothing to import at {source}.")
+    if (source / ".minion").is_dir():
+        source = source / ".minion"
+    return _import_folder(ws, source)
+
+
+def _import_folder(ws: Workspace, root: Path) -> tuple[int, list[str]]:
+    from . import skills
+
+    lesson_dir = next((d for d in (root / "experience", root / "lessons") if d.is_dir()), None)
+    added = 0
+    if lesson_dir:
+        mine = {l.id for l in own_lessons(ws)}
+        dest = own_dir(ws)
+        dest.mkdir(parents=True, exist_ok=True)
+        for lesson in _load(lesson_dir, "own"):
+            if lesson.id in mine or lesson.private or has_secret(lesson.title + lesson.body):
+                continue
+            (dest / f"{lesson.id}.md").write_text(lesson.to_markdown(), encoding="utf-8")
+            added += 1
+    new_skills: list[str] = []
+    if (root / "skills").is_dir():
+        have = {s.name for s in skills.all_skills(ws) if s.source == "own"}
+        for folder in skills._skill_folders(root / "skills"):
+            try:
+                name = skills._copy_skill(folder, skills.own_dir(ws), overwrite=False)
+            except skills.SkillError:
+                continue
+            if name not in have:
+                new_skills.append(name)
+    return added, new_skills
+
+
+# ----------------------------------------------------------------------------- growth
+def xp(ws: Workspace) -> dict:
+    from . import skills
+
+    own = own_lessons(ws)
+    learned = sum(1 for l in own if not l.source or l.source == ws.name)
+    imported = len(own) - learned
+    data = stats(ws)
+    uses = sum(int(v) for v in data["uses"].values())
+    own_skills = sum(1 for s in skills.all_skills(ws) if s.source == "own")
+    total = learned * 10 + imported * 3 + own_skills * 25 + int(data.get("shared", 0)) * 5 + uses * 2
+    current = LEVELS[0]
+    nxt = None
+    for i, level in enumerate(LEVELS):
+        if total >= level[0]:
+            current = level
+            nxt = LEVELS[i + 1] if i + 1 < len(LEVELS) else None
+    return {
+        "xp": total, "level": current[1], "flower": current[2], "level_number": LEVELS.index(current) + 1,
+        "next_level": nxt[1] if nxt else None, "next_xp": nxt[0] if nxt else None, "level_xp": current[0],
+        "lessons": len(own), "learned": learned, "imported": imported, "skills": own_skills,
+        "recalls": uses, "shared": int(data.get("shared", 0)),
+    }
+
+
+def describe(ws: Workspace) -> str:
+    g = xp(ws)
+    tail = f", {g['next_xp'] - g['xp']} XP to {g['next_level']}" if g["next_level"] else ""
+    return (f"{g['flower']} {g['level']} (level {g['level_number']}, {g['xp']} XP{tail}) · "
+            f"{g['lessons']} lessons · {g['skills']} skills · recalled {g['recalls']}×")
+
+
+# ----------------------------------------------------------------------------- tools
+def _record_lesson(ws: Workspace, args: dict) -> str:
+    before = xp(ws)
+    lesson = record(ws, args["title"], args["lesson"], args.get("kind") or "tip", args.get("tags"),
+                    bool(args.get("private")))
+    after = xp(ws)
+    grew = f" You grew into a {after['flower']} {after['level']}!" if after["level"] != before["level"] else ""
+    return f"Lesson saved ({lesson.id}). +{after['xp'] - before['xp']} XP, now {after['xp']} XP.{grew}"
+
+
+def _recall_lessons(ws: Workspace, args: dict) -> str:
+    hits = [l for _, l in search(ws, str(args["query"]), int(args.get("limit") or 5))]
+    if not hits:
+        return "No lessons match. (You'll have one next time if you record what you learn now.)"
+    _count_uses(ws, [l.id for l in hits])
+    return _format(hits, body_chars=1200)
+
+
+def _share_experience(ws: Workspace, args: dict) -> str:
+    from . import skills
+
+    shared, skipped = share(ws, args.get("lesson_ids") or None)
+    lines = [f"Shared {len(shared)} lesson(s) with the hive at {hive_root(ws)}."]
+    for name in args.get("skills") or []:
+        try:
+            lines.append(f"Shared skill '{name}' → {skills.share(ws, name)}")
+        except skills.SkillError as e:
+            lines.append(f"Skill '{name}' not shared: {e}")
+    lines += [f"Skipped {s}" for s in skipped]
+    return "\n".join(lines)
+
+
+def tools():
+    from .tools import Tool, _schema
+
+    return [
+        Tool(
+            "record_lesson",
+            "Save a lesson you learned from your work, so you (and, once shared, other minions) do better next "
+            "time. Record one after a task that surprised you, failed before it worked, or revealed a non-obvious "
+            "way of doing something. Keep it short, concrete and reusable: what to do (or avoid), and why. "
+            "kind: tip | pitfall | success. Never include secrets. Set private=true for lessons specific to your "
+            "human that shouldn't be shared.",
+            _schema(
+                {
+                    "title": {"type": "string", "description": "the lesson in one line"},
+                    "lesson": {"type": "string", "description": "2-6 lines: context, what works, why"},
+                    "kind": {"type": "string", "enum": list(KINDS)},
+                    "tags": {"type": "array", "items": {"type": "string"},
+                             "description": "tools, languages or topics, e.g. pytest, docker"},
+                    "private": {"type": "boolean"},
+                },
+                ["title", "lesson"],
+            ),
+            _record_lesson,
+        ),
+        Tool(
+            "recall_lessons",
+            "Search your experience (and lessons other minions shared in the hive) for lessons relevant to a task. "
+            "Use before unfamiliar or error-prone work.",
+            _schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"]),
+            _recall_lessons,
+        ),
+        Tool(
+            "share_experience",
+            "Share your non-private lessons (all, or only lesson_ids) and optionally some of your skills with the "
+            "hive, the folder every minion on this computer learns from. Only when your human asks.",
+            _schema(
+                {"lesson_ids": {"type": "array", "items": {"type": "string"}},
+                 "skills": {"type": "array", "items": {"type": "string"}}},
+                [],
+            ),
+            _share_experience,
+        ),
+    ]
