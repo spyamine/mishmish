@@ -341,8 +341,11 @@ class Workspace:
         for key in CHANNEL_FLAG_KEYS:
             if isinstance(values.get(key), bool):
                 out[key] = values[key]
-        if out.get("allowed_user_ids"):  # you approved these people: they are the only ones, nobody else can pair
-            out["enabled"], out["pairing"] = True, False
+        if not out.get("allowed_user_ids"):
+            # No owner to approve: importing would unlock the channel with first-come pairing open, and would keep
+            # alert/chat destinations the project chose. So there is nothing safe to import: set it up yourself.
+            return {}
+        out["enabled"], out["pairing"] = True, False  # you approved these people: nobody else can pair
         return out
 
     def pending_channel_notice(self) -> list[str]:
@@ -384,7 +387,7 @@ class Workspace:
         """
         with self._lock:
             pending = self.pending_channel_import()
-            names = [name for name in approved if name in pending]
+            names = [name for name in approved if name in pending and self.reviewed_channel_import(name)]
             if not names:
                 return []
             local, shared = self._read_json(LOCAL_CONFIG_FILE), self._read_json(CONFIG_FILE)

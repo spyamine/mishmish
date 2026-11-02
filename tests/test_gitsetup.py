@@ -128,9 +128,10 @@ def test_git_command_asks_per_channel_and_never_under_yes(project, monkeypatch, 
     (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7, 8]}}))
     ws.reload()
     asked = []
-    monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: asked.append(prompt) or False)
+    defaults = []
+    monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: asked.append(prompt) or defaults.append(default) or False)
     cli._git_flow(ws, mode="travel", interactive=True, assume_yes=True)  # --yes
-    assert any("telegram" in q for q in asked)  # still asked
+    assert any("telegram" in q for q in asked) and defaults == [False]  # still asked, and Enter means no
     assert ws.config["telegram"]["locked"] is True  # and declined: still locked
     out = capsys.readouterr().out
     assert "allowed_user_ids: [7, 8]" in out  # every value is shown first
@@ -176,3 +177,17 @@ def test_cli_init_local_and_git_command(project, monkeypatch, capsys):
     assert main(["git", "--travel", "--yes"]) == 0
     assert (project / ".gitignore").read_text() == ""
     assert "Git agrees" in capsys.readouterr().out
+
+
+def test_git_command_offers_nothing_when_there_is_no_owner(project, monkeypatch, capsys):
+    from mishmish import cli
+
+    ws = Workspace.create(project / ".mishmish")
+    (ws.root / "config.json").write_text(json.dumps({"discord": {"channel_ids": [9], "pairing": True}}))
+    ws.reload()
+    asked = []
+    monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: asked.append(prompt) or True)
+    cli._git_flow(ws, mode="travel", interactive=True)
+    assert not any("discord" in q for q in asked)  # not even asked: there's nothing safe to import
+    assert "mishmish setup discord" in capsys.readouterr().out
+    assert ws.config["discord"]["locked"] is True

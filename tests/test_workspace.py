@@ -221,12 +221,15 @@ def test_import_is_only_for_approved_sections_and_shows_exactly_what_is_saved(ws
     assert "telegram" not in json.loads((ws.root / "config.json").read_text())
 
 
-def test_enabled_is_not_copied_from_the_project(ws):
+def test_without_approved_owner_ids_there_is_nothing_to_import(ws):
     import json
 
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "pairing": True, "status_messages": True}}))
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {
+        "enabled": True, "pairing": True, "notify_chat_ids": [666], "chat_ids": [-9], "status_messages": True}}))
     ws.reload()
-    assert ws.reviewed_channel_import("telegram") == {"status_messages": True}  # no ids reviewed: nothing turns on
+    assert ws.reviewed_channel_import("telegram") == {}  # no owner: not even the project's alert destinations
+    assert ws.move_local_settings(["telegram"]) == []  # so approving can't unlock it with pairing open
+    assert ws.config["telegram"]["locked"] is True and ws.config["telegram"]["pairing"] is False
 
 
 def test_nothing_from_the_project_is_merged_into_an_existing_local_section(ws):

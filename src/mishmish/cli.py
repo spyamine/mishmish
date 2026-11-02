@@ -249,10 +249,10 @@ def _review_channel_imports(ws: Workspace, interactive: bool) -> None:
         for key, value in reviewed.items():
             print(f"      {key}: {value}")
         if not reviewed:
-            print("      (nothing usable: no valid ids)")
-        if not interactive:
+            print(f"      (nothing safe to import: no user ids. Run `mishmish setup {name}` to set it up yourself)")
+        elif not interactive:
             print(garden.dim(f"    Run `mishmish git` in a terminal to decide, or `mishmish setup {name}`."))
-        elif _yes(f"Import these {name} settings? Only if you recognise every id"):
+        elif _yes(f"Import these {name} settings? Only if you recognise every id", default=False):
             ws.move_local_settings([name])
             print(f"  {garden.paint('✓', 'leaf')} imported {name} settings into this computer's settings.")
 
