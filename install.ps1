@@ -77,7 +77,7 @@
                 Ok 'GitHub reachable over HTTPS'
                 return "git+https://github.com/$Repo.git@$ref"
             }
-            $env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new'
+            $env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes'
             $viaSsh = Test-Native { git ls-remote "git@github.com:$Repo.git" }
             Remove-Item Env:GIT_SSH_COMMAND
             if ($viaSsh) {
@@ -182,9 +182,14 @@
         Say
         Write-Host '👾 Planting minion…'
         $uv = Ensure-Uv
+        # Work from the home folder: git would otherwise obey the current folder's .git/config.
+        # (A relative MINION_SOURCE is your own choice, so stay put for that.)
+        $startDir = (Get-Location).Path
+        if (-not $env:MINION_SOURCE) { Set-Location $HOME }
         $spec = Resolve-Source
         $bin = Install-Minion $uv $spec
         Ensure-Path $uv $bin
+        Set-Location $startDir
 
         Say
         Write-Host '     ✿' -ForegroundColor Green

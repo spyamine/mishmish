@@ -203,10 +203,10 @@ minion update        # get the newest minion (it also tells you when one is out)
 > [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
 >
 > ```bash
-> gh api repos/spyamine/Minion-monster-/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+> curl -fsSL -H "Authorization: token $(gh auth token)" https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
 > ```
 > ```powershell
-> gh api repos/spyamine/Minion-monster-/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
+> irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.ps1 | iex
 > ```
 
 <details>

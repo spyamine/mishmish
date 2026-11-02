@@ -95,7 +95,7 @@ resolve_source() {
       ok "GitHub reachable over HTTPS"
       return
     fi
-    if GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
+    if GIT_SSH_COMMAND="ssh -o BatchMode=yes" \
          git ls-remote "git@github.com:$REPO.git" >/dev/null 2>&1; then
       SPEC="git+ssh://git@github.com/$REPO.git@$ref"
       ok "GitHub reachable over SSH"
@@ -208,9 +208,14 @@ main() {
   say "${BOLD}👾 Planting minion…${RESET}"
   check_platform
   ensure_uv
+  # Work from the home folder: git would otherwise obey the current folder's .git/config.
+  # (A relative MINION_SOURCE is your own choice, so stay put for that.)
+  START_DIR=$(pwd)
+  [ -n "${MINION_SOURCE:-}" ] || cd "$HOME"
   resolve_source
   install_minion
   ensure_path
+  cd "$START_DIR"
 
   say ""
   say "${GREEN}     ✿${RESET}"

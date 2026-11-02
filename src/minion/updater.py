@@ -6,6 +6,10 @@ How it knows what's installed: pip and uv record where a package came from in `d
 
 Access: the repository may be private, so git runs without prompts and borrows the GitHub CLI's
 sign-in when `gh` is installed (through GIT_CONFIG_* environment variables: your git config is never changed).
+
+Safety: minion runs inside projects you may not trust, and this check starts on its own with `minion chat`.
+So programs are looked up without the current folder (Windows would otherwise run a project's own git.exe),
+and git runs from the home folder without GIT_DIR, so a project's .git/config can't run commands (uv too, as a precaution).
 """
 
 from __future__ import annotations
@@ -13,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -66,6 +69,27 @@ def short(sha: str | None) -> str:
     return (sha or "?")[:7]
 
 
+def find_program(name: str) -> str | None:
+    """Like shutil.which, but never from the current folder (on Windows, which() looks there first)."""
+    extensions = [""]
+    if os.name == "nt":
+        extensions = [e for e in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(os.pathsep) if e]
+    here = Path.cwd().resolve()
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isabs(folder) or Path(folder).resolve() == here:
+            continue
+        for extension in extensions:
+            candidate = Path(folder) / f"{name}{extension}"
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+def safe_cwd() -> str:
+    """Where to run git and uv: not the project, because git obeys the .git/config it finds there."""
+    return str(Path.home())
+
+
 # ----------------------------------------------------------------------------- what's installed
 def installed(read: Callable[[str], str | None] | None = None) -> Install:
     if read is None:
@@ -89,9 +113,11 @@ def installed(read: Callable[[str], str | None] | None = None) -> Install:
 
 
 # ----------------------------------------------------------------------------- talking to GitHub
-def git_env(base: dict | None = None, which: Callable[[str], str | None] = shutil.which) -> dict:
+def git_env(base: dict | None = None, which: Callable[[str], str | None] = find_program) -> dict:
     """Environment for git: never prompt, and use the GitHub CLI's sign-in when there is one."""
     env = dict(os.environ if base is None else base)
+    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):  # these would point git back at a project
+        env.pop(variable, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
     gh = which("gh")
@@ -108,10 +134,12 @@ def latest_commit(url: str, ref: str | None, run: Runner = subprocess.run) -> st
     ref = ref or "HEAD"
     if SHA.match(ref):
         return ref  # pinned to one commit: there is nothing newer to follow
-    if not shutil.which("git"):
+    git = find_program("git")
+    if not git:
         raise RuntimeError("git isn't installed, so I can't look for updates")
     try:
-        proc = run(["git", "ls-remote", url, ref], capture_output=True, text=True, timeout=20, env=git_env())
+        proc = run([git, "ls-remote", url, ref], capture_output=True, text=True, timeout=20, env=git_env(),
+                   cwd=safe_cwd())
     except subprocess.TimeoutExpired:
         raise RuntimeError("GitHub didn't answer in time") from None
     if proc.returncode != 0:
@@ -130,13 +158,13 @@ def latest_commit(url: str, ref: str | None, run: Runner = subprocess.run) -> st
 
 def changes(old: str, new: str, run: Runner = subprocess.run, limit: int = 10) -> list[str]:
     """First line of each new commit message, best effort (needs the GitHub CLI; empty list otherwise)."""
-    gh = shutil.which("gh")
+    gh = find_program("gh")
     if not gh:
         return []
     try:
         proc = run([gh, "api", f"repos/{REPO}/compare/{old}...{new}",
                     "--jq", '.commits[].commit.message | split("\\n")[0]'],
-                   capture_output=True, text=True, timeout=15)
+                   capture_output=True, text=True, timeout=15, cwd=safe_cwd())
     except (OSError, subprocess.TimeoutExpired):
         return []
     if proc.returncode != 0:
@@ -166,7 +194,7 @@ def spec_for(install: Install) -> str:
     return f"git+{REPO_URL}@{DEFAULT_REF}"
 
 
-def _uv(which: Callable[[str], str | None] = shutil.which) -> str | None:
+def _uv(which: Callable[[str], str | None] = find_program) -> str | None:
     found = which("uv")
     if found:
         return found
@@ -179,14 +207,14 @@ def _uv(which: Callable[[str], str | None] = shutil.which) -> str | None:
 
 def _uv_tool_dir(uv: str, run: Runner) -> Path | None:
     try:
-        proc = run([uv, "tool", "dir"], capture_output=True, text=True, timeout=10)
+        proc = run([uv, "tool", "dir"], capture_output=True, text=True, timeout=10, cwd=safe_cwd())
     except (OSError, subprocess.TimeoutExpired):
         return None
     return Path(proc.stdout.strip()).resolve() if proc.returncode == 0 and proc.stdout.strip() else None
 
 
 def upgrade_command(install: Install, run: Runner = subprocess.run, prefix: str | None = None,
-                    which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
+                    which: Callable[[str], str | None] = find_program) -> list[str] | None:
     """The command that reinstalls minion the same way it was installed (uv tool, or pip in a virtualenv)."""
     spec = spec_for(install)
     python = f"{sys.version_info.major}.{sys.version_info.minor}"  # keep the Python it runs on now
@@ -209,10 +237,10 @@ def run_upgrade(cmd: list[str], run: Runner = subprocess.run) -> int:
         line = subprocess.list2cmdline(cmd)
         script = f"timeout /t 2 /nobreak >nul & {line} & echo. & echo Done. Press any key to close. & pause >nul"
         # One string, not a list: cmd strips the outer quotes and runs the rest as written.
-        subprocess.Popen(f'cmd /c "{script}"', env=git_env(),
+        subprocess.Popen(f'cmd /c "{script}"', env=git_env(), cwd=safe_cwd(),
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         return 0
-    return run(cmd, env=git_env()).returncode
+    return run(cmd, env=git_env(), cwd=safe_cwd()).returncode
 
 
 # ----------------------------------------------------------------------------- "a new minion is available"

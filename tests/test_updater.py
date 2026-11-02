@@ -2,6 +2,7 @@
 and choosing the reinstall command (no network, nothing is installed)."""
 
 import json
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -46,10 +47,11 @@ def fake_git(stdout="", code=0, calls=None):
 
 
 def test_latest_commit_follows_branch_or_tag(monkeypatch):
-    monkeypatch.setattr(updater.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "git" else None)
+    monkeypatch.setattr(updater, "find_program", lambda name: f"/usr/bin/{name}" if name == "git" else None)
     calls = []
     assert updater.latest_commit("https://g/r.git", "main", run=fake_git(f"{NEW}\trefs/heads/main\n", calls=calls)) == NEW
-    assert calls[0][0] == ["git", "ls-remote", "https://g/r.git", "main"]
+    assert calls[0][0] == ["/usr/bin/git", "ls-remote", "https://g/r.git", "main"]
+    assert calls[0][1]["cwd"] == updater.safe_cwd()  # never inside a project: its .git/config could run commands
     assert calls[0][1]["env"]["GIT_TERMINAL_PROMPT"] == "0"  # never hangs on a password prompt
 
     tags = f"{OLD}\trefs/tags/v1\n{NEW}\trefs/tags/v1^{{}}\n"  # annotated tag: the peeled commit wins
@@ -60,6 +62,42 @@ def test_latest_commit_follows_branch_or_tag(monkeypatch):
         updater.latest_commit("u", "nope", run=fake_git(""))
     with pytest.raises(RuntimeError, match="gh auth login"):
         updater.latest_commit("u", "main", run=fake_git(code=128))
+
+
+def test_programs_are_never_taken_from_the_current_folder(tmp_path, monkeypatch):
+    project, tools = tmp_path / "project", tmp_path / "tools"
+    for folder in (project, tools):
+        folder.mkdir()
+        program = folder / "git"
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATHEXT", "")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(project), str(tools)]))
+    assert updater.find_program("git") == str(tools / "git")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(project)]))
+    assert updater.find_program("git") is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell script as the fake proxy")
+def test_project_git_config_cannot_run_commands(tmp_path, monkeypatch):
+    if not updater.find_program("git"):
+        pytest.skip("needs git")
+    home, project, marker, proxy = tmp_path / "home", tmp_path / "project", tmp_path / "ran", tmp_path / "proxy.sh"
+    home.mkdir()
+    project.mkdir()
+    proxy.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    proxy.chmod(0o755)
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    # core.gitProxy, because git_env's GIT_SSH_COMMAND already overrides core.sshCommand.
+    subprocess.run(["git", "config", "core.gitProxy", str(proxy)], cwd=project, check=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("GIT_DIR", str(project / ".git"))  # must not lead git back to the project either
+    monkeypatch.chdir(project)
+    with pytest.raises(RuntimeError):
+        updater.latest_commit("git://127.0.0.1:1/x/y.git", "main")
+    assert not marker.exists()
 
 
 def test_git_borrows_the_github_cli_sign_in():
