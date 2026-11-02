@@ -176,25 +176,58 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 
 ## 🚀 Quick start
 
-You need **Python 3.10+**.
+Open a terminal in your project and paste **one line**. It installs everything (even Python, if needed),
+puts `minion` on your PATH, asks where your minion should live and introduces you.
+
+**macOS · Linux · WSL**
 
 ```bash
-# 1. Install once (a virtual environment is recommended)
-python3 -m venv ~/minion-env && source ~/minion-env/bin/activate
-pip install "git+https://github.com/spyamine/Minion-monster-.git"
-
-# 2. Plant a minion in any project
-cd ~/projects/my-project
-minion init          # pick a brain, then meet your minion
-
-# 3. Next time, just chat
-minion chat
+curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
 ```
 
-> 🔒 The repository is private: you need access to it and a signed-in Git (for example `gh auth login`).
+**Windows** (PowerShell, no curl needed)
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.ps1 | iex"
+```
+
+After that, just chat:
+
+```bash
+minion chat          # in any project with a minion
+minion init          # plant a minion in another project
+minion update        # get the newest minion (it also tells you when one is out)
+```
+
+> 🔒 **While the repository is private**, the links above answer "404" unless you're signed in. With the
+> [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
 >
-> 💡 Want `minion` available everywhere without activating an environment?
-> `pipx install "git+https://github.com/spyamine/Minion-monster-.git"`
+> ```bash
+> gh api repos/spyamine/Minion-monster-/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+> ```
+> ```powershell
+> gh api repos/spyamine/Minion-monster-/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
+> ```
+
+<details>
+<summary>What the installer does, options and uninstalling</summary>
+
+Everything goes in your home folder, no admin rights:
+
+1. installs [uv](https://docs.astral.sh/uv) if it's missing (uv also downloads Python 3.10+ when needed);
+2. installs minion as an isolated tool: its own environment, your system Python is never touched;
+3. adds uv's tool folder (`~/.local/bin`) to your PATH;
+4. asks which project your minion should live in and runs `minion init` there.
+
+Options, set before the command (`curl … | MINION_REF=v0.2.0 sh`, or `$env:MINION_REF = "v0.2.0"` on Windows):
+`MINION_REF` (branch, tag or commit), `MINION_SOURCE` (a local checkout or URL), `MINION_NO_INIT=1` (install only),
+`MINION_NO_MODIFY_PATH=1` (leave your shell files alone).
+
+`minion chat` checks GitHub for a new version at most once a day, in the background; turn that off with
+`MINION_NO_UPDATE_CHECK=1`. Uninstall with `uv tool uninstall minion-monster` (your minions' `.minion/` folders stay).
+
+Prefer pip? `pip install "git+https://github.com/spyamine/Minion-monster-.git"` in a virtual environment works too.
+</details>
 
 **No API key?** Choose **ChatGPT sign-in** during `minion init`. If OpenAI's Codex CLI isn't installed, the minion
 detects your system and offers to install it. It always asks first.

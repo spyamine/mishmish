@@ -142,7 +142,25 @@ Then open a pull request on GitHub into `main`.
 }
 ```
 
-## 9. Troubleshooting
+## 9. Testing the installer and `minion update`
+
+`install.sh` / `install.ps1` install users' copies with `uv tool install`; `minion update` (in `src/minion/updater.py`)
+compares the installed commit with GitHub and reinstalls. To try both without touching your real setup, install a
+committed throwaway copy into a sandbox:
+
+```bash
+S=$(mktemp -d)
+rsync -a --exclude .venv ./ "$S/repo/" && git -C "$S/repo" add -A && git -C "$S/repo" commit -qm snapshot
+export UV_TOOL_DIR=$S/tools UV_TOOL_BIN_DIR=$S/bin XDG_CACHE_HOME=$S/cache MINION_NO_MODIFY_PATH=1
+MINION_SOURCE="git+file://$S/repo@main" MINION_NO_INIT=1 sh install.sh
+git -C "$S/repo" commit -q --allow-empty -m "new version"
+"$S/bin/minion" update --check           # → a new minion is available
+"$S/bin/minion" update                   # → reinstalls, then says you have the newest
+```
+
+Your editable dev install isn't affected: there, `minion update` just reminds you to `git pull`.
+
+## 10. Troubleshooting
 
 | Problem | Fix |
 |---|---|

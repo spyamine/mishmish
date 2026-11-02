@@ -1,0 +1,154 @@
+"""`minion update`: reading how minion was installed, asking GitHub for the newest commit, the cached notice,
+and choosing the reinstall command (no network, nothing is installed)."""
+
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from minion import cli, updater
+from minion.updater import Install, Status
+
+OLD = "a" * 40
+NEW = "b" * 40
+
+
+def direct_url(data):
+    return lambda name: json.dumps(data) if name == "direct_url.json" else None
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("MINION_NO_UPDATE_CHECK", raising=False)
+
+
+def test_reads_how_it_was_installed():
+    git = updater.installed(direct_url({"url": "https://github.com/spyamine/Minion-monster-.git",
+                                        "vcs_info": {"vcs": "git", "requested_revision": "main", "commit_id": OLD}}))
+    assert (git.kind, git.ref, git.commit) == ("git", "main", OLD)
+
+    editable = updater.installed(direct_url({"url": "file:///home/me/Minion-monster-", "dir_info": {"editable": True}}))
+    assert editable.kind == "editable" and editable.source_dir.name == "Minion-monster-"
+
+    assert updater.installed(direct_url({"url": "https://x/main.tar.gz", "archive_info": {}})).kind == "archive"
+    assert updater.installed(lambda name: None).kind == "unknown"  # from a package index
+
+
+def fake_git(stdout="", code=0, calls=None):
+    def run(cmd, **kwargs):
+        if calls is not None:
+            calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr="")
+    return run
+
+
+def test_latest_commit_follows_branch_or_tag(monkeypatch):
+    monkeypatch.setattr(updater.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "git" else None)
+    calls = []
+    assert updater.latest_commit("https://g/r.git", "main", run=fake_git(f"{NEW}\trefs/heads/main\n", calls=calls)) == NEW
+    assert calls[0][0] == ["git", "ls-remote", "https://g/r.git", "main"]
+    assert calls[0][1]["env"]["GIT_TERMINAL_PROMPT"] == "0"  # never hangs on a password prompt
+
+    tags = f"{OLD}\trefs/tags/v1\n{NEW}\trefs/tags/v1^{{}}\n"  # annotated tag: the peeled commit wins
+    assert updater.latest_commit("u", "v1", run=fake_git(tags)) == NEW
+    assert updater.latest_commit("u", OLD, run=fake_git()) == OLD  # pinned to a commit: nothing to follow
+
+    with pytest.raises(RuntimeError, match="doesn't exist"):
+        updater.latest_commit("u", "nope", run=fake_git(""))
+    with pytest.raises(RuntimeError, match="gh auth login"):
+        updater.latest_commit("u", "main", run=fake_git(code=128))
+
+
+def test_git_borrows_the_github_cli_sign_in():
+    env = updater.git_env({"GIT_CONFIG_COUNT": "1"}, which=lambda name: "/opt/bin/gh")
+    assert env["GIT_CONFIG_COUNT"] == "2"  # appended after the user's own GIT_CONFIG_* entries
+    assert env["GIT_CONFIG_KEY_1"] == "credential.https://github.com.helper"
+    assert env["GIT_CONFIG_VALUE_1"] == '!"/opt/bin/gh" auth git-credential'
+    assert "GIT_CONFIG_COUNT" not in updater.git_env({}, which=lambda name: None)
+
+
+def test_check_caches_and_the_notice_reads_the_cache(monkeypatch):
+    install = Install("git", "https://g/r.git", "main", OLD)
+    monkeypatch.setattr(updater, "latest_commit", lambda url, ref, run=None: NEW)
+    status = updater.check(install)
+    assert status.available and status.latest == NEW
+    assert "aaaaaaa → bbbbbbb" in updater.notice(install)
+    assert "minion update" in updater.notice(install)
+
+    assert updater.notice(Install("git", "u", "main", NEW)) is None  # already updated since the check
+    assert updater.notice(Install("editable", "file:///x")) is None
+    monkeypatch.setenv("MINION_NO_UPDATE_CHECK", "1")
+    assert updater.notice(install) is None
+
+
+def test_background_check_runs_at_most_once_a_day(monkeypatch):
+    install = Install("git", "u", "main", OLD)
+    monkeypatch.setattr(updater, "latest_commit", lambda url, ref, run=None: OLD)
+    thread = updater.refresh_in_background(install)
+    assert thread is not None
+    thread.join(5)
+    assert updater.refresh_in_background(install) is None  # fresh cache: no new check
+    assert updater.refresh_in_background(Install("editable")) is None
+
+
+def test_reinstalls_the_same_way_it_was_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))  # don't find the real ~/.local/bin/uv
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    tools = tmp_path / "uv-tools"
+    (tools / "minion-monster").mkdir(parents=True)
+    which = lambda name: "/bin/uv" if name == "uv" else None
+    uv_dir = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=f"{tools}\n")
+    install = Install("git", "https://github.com/spyamine/Minion-monster-.git", "main", OLD)
+
+    cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(tools / "minion-monster"), which=which)
+    assert cmd[:5] == ["/bin/uv", "tool", "install", "--reinstall-package", "minion-monster"]
+    assert cmd[-1] == "git+https://github.com/spyamine/Minion-monster-.git@main"
+
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(venv), which=lambda name: None)
+    assert cmd[:4] == [sys.executable, "-m", "pip", "install"]
+
+    pinned = Install("git", "https://g/r.git", OLD, OLD)
+    assert updater.spec_for(pinned) == "git+https://g/r.git"  # follow the default branch, not the old pin
+    assert updater.spec_for(Install("archive", "https://x.tar.gz")).endswith("Minion-monster-.git@main")
+
+
+def run_update(monkeypatch, capsys, install, status=None, **flags):
+    monkeypatch.setattr(updater, "installed", lambda: install)
+    monkeypatch.setattr(updater, "check", lambda i: status)
+    monkeypatch.setattr(updater, "changes", lambda old, new: ["Add sunflower mode"])
+    ran = []
+    monkeypatch.setattr(updater, "upgrade_command", lambda i: ["uv", "tool", "install", "x"])
+    monkeypatch.setattr(updater, "run_upgrade", lambda cmd: ran.append(cmd) or 0)
+    args = SimpleNamespace(**{"check": False, "force": False, **flags})
+    code = cli.cmd_update(args)
+    return code, capsys.readouterr().out, ran
+
+
+def test_update_command(monkeypatch, capsys):
+    install = Install("git", "u", "main", OLD)
+
+    code, out, ran = run_update(monkeypatch, capsys, install, Status(install, OLD))
+    assert code == 0 and "newest minion" in out and ran == []
+
+    code, out, ran = run_update(monkeypatch, capsys, install, Status(install, NEW), check=True)
+    assert code == 0 and "aaaaaaa → bbbbbbb" in out and "Add sunflower mode" in out and ran == []
+
+    code, out, ran = run_update(monkeypatch, capsys, install, Status(install, NEW))
+    assert code == 0 and ran and "Updated" in out
+
+    code, out, ran = run_update(monkeypatch, capsys, install, Status(install, error="can't reach u"))
+    assert code == 1 and "Can't reach u." in out and ran == []
+
+    code, out, ran = run_update(monkeypatch, capsys, Install("editable", "file:///home/me/repo"))
+    assert code == 0 and "git -C" in out and ran == []
+
+
+def test_update_is_listed():
+    args = cli.build_parser().parse_args(["update", "--check"])
+    assert args.func is cli.cmd_update and args.check

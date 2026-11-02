@@ -274,6 +274,7 @@ def cmd_chat(args) -> int:
 
     ws = _load(args)
     agent = _agent(ws)
+    _update_notice()
     MANAGER.attach(agent)  # lets the minion start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
         MANAGER.start_enabled()
@@ -634,6 +635,71 @@ def cmd_dashboard(args) -> int:
                          open_browser=not args.no_open, with_channels=args.channels)
 
 
+def _update_notice() -> None:
+    """Show the result of the last update check (instant), and refresh it in the background once a day."""
+    from . import updater
+
+    try:
+        message = updater.notice()
+        if message:
+            print(garden.dim(message))
+        updater.refresh_in_background()
+    except Exception:  # an update hint must never stop the minion from starting
+        pass
+
+
+def cmd_update(args) -> int:
+    from . import updater
+
+    install = updater.installed()
+    if install.kind == "editable":
+        where = install.source_dir or "your checkout"
+        print(f"🌿 This minion runs straight from the source code in {where}.")
+        print(f"   Update it with git:  git -C {where} pull")
+        return 0
+    if install.kind != "git" and not args.force:
+        print("🌱 I can't tell which version this is (it wasn't installed from GitHub with git).")
+        print("   Run `minion update --force` to reinstall the latest version from GitHub.")
+        return 1
+
+    if install.kind == "git":
+        print(f"🔍 Looking for a newer minion ({install.ref or updater.DEFAULT_REF} · {updater.short(install.commit)})…")
+        status = updater.check(install)
+        if status.error:
+            print(f"✗ {status.error[0].upper()}{status.error[1:]}.")
+            return 1
+        if not status.available and not args.force:
+            print(f"{garden.paint('✓', 'leaf')} You have the newest minion.")
+            return 0
+        if status.available:
+            print(f"🌸 A new minion is available: {updater.short(install.commit)} → {updater.short(status.latest)}")
+            for title in updater.changes(install.commit, status.latest):
+                print(f"   • {title}")
+        if args.check:
+            if status.available:
+                print("Run `minion update` to get it.")
+            return 0
+    elif args.check:
+        return 1
+
+    cmd = updater.upgrade_command(install)
+    if cmd is None:
+        print("✗ I don't know how this minion was installed, so I can't update it safely. Reinstall with:")
+        print('   curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh')
+        return 1
+    print(garden.dim(f"   {' '.join(cmd)}"), flush=True)  # flush: show this before the installer's own output
+    code = updater.run_upgrade(cmd)
+    if code != 0:
+        print("✗ The update didn't finish (see above). Your current minion still works.")
+        return code
+    if sys.platform == "win32" and "tool" in cmd:
+        print("✓ Updating in a new window. When it says Done, start minion again.")
+    else:
+        print(f"{garden.paint('✓', 'leaf')} Updated. Your minions keep their memories; restart any running "
+              "`minion chat` or `minion serve` to use the new version.")
+    return 0
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -740,6 +806,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-open", action="store_true", help="don't open a browser")
     s.add_argument("--channels", action="store_true", help="also run Telegram/Discord and the heartbeat")
     s.set_defaults(func=cmd_dashboard)
+
+    s = sub.add_parser("update", help="get the newest minion from GitHub (--check: only look)")
+    s.add_argument("--check", action="store_true", help="only say whether a new version exists")
+    s.add_argument("--force", action="store_true", help="reinstall even if already up to date")
+    s.set_defaults(func=cmd_update)
 
     s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend
     s.set_defaults(func=cmd_mcp)

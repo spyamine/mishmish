@@ -29,6 +29,7 @@ Re-run the ritual any time:  minion reset --rebirth"""),
   minion auth                  sign in again / switch brain (Claude or ChatGPT)
   minion git [--travel|--local]   travel with the project, or stay local (see: minion help git)
   minion status                identity, model, credentials, channels
+  minion update [--check]      get the newest minion from GitHub (memories are kept)
   minion config [key] [value]  show or change settings
   minion reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
   minion skills [show|new|install|share|remove]   skills it knows (see: minion help skills)
