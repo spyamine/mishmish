@@ -1,0 +1,230 @@
+"""Ask before acting: three safety modes, risk rules, "always allow" rules and approval requests.
+
+Modes (config `safety.mode`, per-channel overrides in `safety.channels`):
+- free     never asks (the default: the mishmish acts on its own)
+- careful  asks before risky actions: shell commands (except a safe list), project file changes,
+           deleting files, connecting channels, unknown tools
+- strict   asks before everything except reading
+
+Each channel answers approval requests its own way: a prompt in the terminal, buttons on Telegram and
+Discord. Nobody answering within `safety.timeout_seconds` means "no".
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import shlex
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from .workspace import Workspace
+
+MODES = ("free", "careful", "strict")
+
+ALLOW, DENY, ALWAYS = "allow", "deny", "always"
+
+READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons"}
+OWN_FOLDER_TOOLS = {"record_lesson", "create_skill"}  # only write inside the mishmish's own folder
+FILE_WRITE_TOOLS = {"write_file", "edit_file"}
+SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")
+
+DEFAULT_SAFE_COMMANDS = [
+    "ls", "cat", "head", "tail", "pwd", "echo", "wc", "grep", "rg", "which", "date", "whoami", "uname",
+    "df", "du", "tree", "env", "printenv",
+    "git status", "git diff", "git log", "git show", "git branch",
+    "pytest", "python -m pytest", "python3 -m pytest", "npm test", "make test",
+]
+
+
+# For these programs the second word matters ("git status" vs "git push"), so "always" remembers both.
+TWO_WORD_PROGRAMS = {"git", "npm", "pnpm", "yarn", "npx", "docker", "kubectl", "pip", "pip3", "uv", "cargo", "go",
+                     "make", "brew", "apt", "apt-get", "gh", "python", "python3", "node", "systemctl", "terraform"}
+
+
+@dataclass
+class ApprovalRequest:
+    tool: str
+    args: dict[str, Any]
+    summary: str  # one line, e.g. "digging in the soil: rm -rf build/"
+    verb: str  # garden verb, e.g. "digging in the soil"
+    detail: str  # the exact thing that will happen
+    reason: str  # why we ask
+    always_label: str  # what "always" would allow
+    rule: dict  # the rule saved on "always"
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+
+    def headline(self, name: str) -> str:
+        """e.g. "Mishmish asks before digging in the soil (shell command)"."""
+        return f"{name} asks before {self.verb} ({self.reason})"
+
+
+Approver = Callable[[ApprovalRequest], str]  # returns ALLOW | DENY | ALWAYS
+
+
+# ----------------------------------------------------------------------------- config helpers
+def mode_for(ws: Workspace, channel: str | None) -> str:
+    cfg = ws.config["safety"]
+    mode = (cfg.get("channels") or {}).get(channel or "") or cfg.get("mode") or "free"
+    return mode if mode in MODES else "careful"  # unknown values fail safe
+
+
+def safe_commands(ws: Workspace) -> list[str]:
+    return list(ws.config["safety"].get("safe_commands") or DEFAULT_SAFE_COMMANDS)
+
+
+def rules(ws: Workspace) -> list[dict]:
+    return list(ws.config["safety"].get("rules") or [])
+
+
+def add_rule(ws: Workspace, rule: dict) -> None:
+    current = rules(ws)
+    if rule not in current:
+        ws.save_config({"safety": {"rules": current + [rule]}})
+
+
+def describe_rule(rule: dict) -> str:
+    tool = rule.get("tool", "?")
+    if "prefix" in rule:
+        return f'{tool}: commands starting with "{rule["prefix"]}"'
+    if "path" in rule:
+        return f"{tool}: files matching {rule['path']}"
+    return f"{tool}: always"
+
+
+# ----------------------------------------------------------------------------- matching
+def _tokens(command: str) -> list[str] | None:
+    if any(op in command for op in SHELL_OPERATORS):
+        return None  # chained/redirected commands are never auto-approved
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return None
+
+
+def _starts_with(tokens: list[str], prefix: str) -> bool:
+    words = prefix.split()
+    return bool(words) and tokens[: len(words)] == words
+
+
+def is_safe_command(command: str, safe: list[str]) -> bool:
+    tokens = _tokens(command)
+    return bool(tokens) and any(_starts_with(tokens, entry) for entry in safe)
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        path.resolve().relative_to(folder.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _project_relative(ws: Workspace, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(ws.project_root.resolve()).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
+def rule_matches(ws: Workspace, rule: dict, tool: str, args: dict) -> bool:
+    if rule.get("tool") != tool:
+        return False
+    if "prefix" in rule:
+        tokens = _tokens(str(args.get("command", "")))
+        return bool(tokens) and _starts_with(tokens, rule["prefix"])
+    if "path" in rule:
+        if not args.get("path"):
+            return False
+        return fnmatch.fnmatch(_project_relative(ws, ws.resolve(str(args["path"]))), rule["path"])
+    return True
+
+
+# ----------------------------------------------------------------------------- the decision
+def needs_approval(ws: Workspace, tool: str, args: dict, mode: str) -> str | None:
+    """Why this call needs a human OK under `mode`, or None if it can run right away."""
+    if mode == "free" or tool in READ_ONLY_TOOLS:
+        return None
+    if any(rule_matches(ws, r, tool, args) for r in rules(ws)):
+        return None
+    if mode == "strict":
+        return "strict mode: every action except reading needs your OK"
+
+    # careful
+    if tool == "bash":
+        if is_safe_command(str(args.get("command", "")), safe_commands(ws)):
+            return None
+        return "shell command"
+    if tool in FILE_WRITE_TOOLS:
+        path = ws.resolve(str(args.get("path", "")))
+        return None if _inside(path, ws.root) else "changes a file outside the mishmish's own folder"
+    if tool == "delete_file":
+        path = ws.resolve(str(args.get("path", "")))
+        if path.resolve() == (ws.root / "BOOTSTRAP.md").resolve():
+            return None  # retiring the birth ritual is always fine
+        return "deletes a file"
+    if tool == "notify":
+        return None  # messaging *you* is fine
+    if tool in OWN_FOLDER_TOOLS:
+        return None  # like writing its own memory files
+    if tool == "share_experience":
+        return "shares lessons or skills with other mishmishes (the hive)"
+    if tool == "setup_channel":
+        return "connects a new chat channel"
+    return f"'{tool}' is not a built-in tool"
+
+
+def build_request(ws: Workspace, tool: str, args: dict, reason: str) -> ApprovalRequest:
+    from .garden import tool_verb
+
+    verb = tool_verb(tool)[0]
+    if tool == "bash":
+        command = str(args.get("command", ""))
+        tokens = _tokens(command) or command.split()[:1] or ["?"]
+        prefix = " ".join(tokens[:2]) if tokens[0] in TWO_WORD_PROGRAMS and len(tokens) > 1 else tokens[0]
+        detail = command
+        rule, always = {"tool": "bash", "prefix": prefix}, f'commands starting with "{prefix}"'
+    elif "path" in args:
+        path = ws.resolve(str(args["path"]))
+        rel = _project_relative(ws, path)
+        folder = rel.rsplit("/", 1)[0] + "/*" if "/" in rel else "*"
+        detail = f"{tool} {rel}"
+        rule, always = {"tool": tool, "path": folder}, f"{tool} for files matching {folder}"
+    else:
+        shown = ", ".join(f"{k}={str(v)[:60]}" for k, v in args.items() if k != "token")
+        detail = f"{tool} {shown}".strip()
+        rule, always = {"tool": tool}, f"{tool}, always"
+    return ApprovalRequest(tool, args, f"{verb}: {detail[:120]}", verb, detail, reason, always, rule)
+
+
+DENIED_MESSAGE = (
+    "Your human did not approve this action{why}. Don't retry it or work around it. Explain what you wanted "
+    "to do and why, or ask them how they'd like to proceed."
+)
+NOBODY_MESSAGE = (
+    "Nobody can approve actions right now ({why}). Don't do this now. If it matters, mention in your reply "
+    "that it needs your human's OK, with the exact command or file."
+)
+
+
+def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None) -> str | None:
+    """Gate one tool call. Returns None to proceed, or a message explaining why it was not run."""
+    mode = mode_for(ws, channel)
+    reason = needs_approval(ws, tool, args, mode)
+    if reason is None:
+        return None
+    request = build_request(ws, tool, args, reason)
+    if approver is None:
+        return NOBODY_MESSAGE.format(why=f"{mode} mode, no one to ask on '{channel or 'this channel'}'")
+    try:
+        answer = approver(request)
+    except Exception as e:
+        return DENIED_MESSAGE.format(why=f" (approval failed: {e})")
+    if answer == ALWAYS:
+        add_rule(ws, request.rule)
+        return None
+    if answer == ALLOW:
+        return None
+    return DENIED_MESSAGE.format(why="" if answer == DENY else f" ({answer})")
+

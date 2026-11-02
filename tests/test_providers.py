@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 from anthropic.types.beta import BetaMessage
 
-from minion.agent import Agent
-from minion.providers.anthropic_provider import AnthropicProvider
-from minion.providers.openai_provider import OpenAIProvider
-from minion.tools import ToolBox
+from mishmish.agent import Agent
+from mishmish.providers.anthropic_provider import AnthropicProvider
+from mishmish.providers.openai_provider import OpenAIProvider
+from mishmish.tools import ToolBox
 
 
 # ----------------------------------------------------------------------------- anthropic fake

@@ -5,12 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from minion import safety, tools
-from minion.agent import Agent
-from minion.cli import main
-from minion.providers.anthropic_provider import AnthropicProvider
-from minion.providers.codex_backend import CodexBackend
-from minion.tools import ToolBox
+from mishmish import safety, tools
+from mishmish.agent import Agent
+from mishmish.cli import main
+from mishmish.providers.anthropic_provider import AnthropicProvider
+from mishmish.providers.codex_backend import CodexBackend
+from mishmish.tools import ToolBox
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from test_providers import FakeAnthropic, _beta_message  # noqa: E402
@@ -50,8 +50,8 @@ def test_careful_rules(ws):
     assert careful("bash", {"command": "git status"}) is None
     assert careful("bash", {"command": "git push"}) == "shell command"
     assert careful("write_file", {"path": "MEMORY.md"}) is None  # its own memory
-    assert careful("write_file", {"path": "../src/app.py"}) == "changes a file outside the minion's own folder"
-    assert careful("write_file", {"path": "../.minion-evil/x"}) is not None  # prefix trick doesn't count as inside
+    assert careful("write_file", {"path": "../src/app.py"}) == "changes a file outside the mishmish's own folder"
+    assert careful("write_file", {"path": "../.mishmish-evil/x"}) is not None  # prefix trick doesn't count as inside
     assert careful("delete_file", {"path": "BOOTSTRAP.md"}) is None  # the birth ritual
     assert careful("delete_file", {"path": "notes.md"}) == "deletes a file"
     assert careful("notify", {"message": "hi"}) is None
@@ -156,8 +156,8 @@ def test_agent_passes_the_approver_through(ws):
 
 # ----------------------------------------------------------------------------- channels
 def test_terminal_approver(ws, capsys):
-    from minion.channels.terminal import terminal_approver
-    from minion.garden import Spinner
+    from mishmish.channels.terminal import terminal_approver
+    from mishmish.garden import Spinner
 
     answers = iter(["maybe", "a"])
     approve = terminal_approver(SimpleNamespace(ws=ws), Spinner(), ask=lambda p: next(answers))
@@ -170,7 +170,7 @@ def test_terminal_approver(ws, capsys):
 def test_telegram_buttons(ws):
     import threading
 
-    from minion.channels.telegram_bot import TelegramBot
+    from mishmish.channels.telegram_bot import TelegramBot
 
     class API:
         def __init__(self):
@@ -207,7 +207,7 @@ def test_telegram_buttons(ws):
 
 
 def test_telegram_timeout(ws):
-    from minion.channels.telegram_bot import TelegramBot
+    from mishmish.channels.telegram_bot import TelegramBot
 
     class API:
         def call(self, method, http_timeout=30, **params):
@@ -234,10 +234,10 @@ def test_codex_sandbox_follows_mode(ws):
 
 # ----------------------------------------------------------------------------- CLI
 def test_cli_safety_and_rules(tmp_path, monkeypatch, capsys):
-    from minion.workspace import Workspace
+    from mishmish.workspace import Workspace
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("MINION_HOME", raising=False)
+    monkeypatch.delenv("MISHMISH_HOME", raising=False)
     assert main(["init", "--no-auth"]) == 0
     assert main(["safety", "careful"]) == 0
     assert main(["safety", "strict", "--channel", "telegram"]) == 0
@@ -263,7 +263,7 @@ def test_cli_safety_and_rules(tmp_path, monkeypatch, capsys):
 def test_discord_buttons():
     import asyncio
 
-    from minion.channels.discord_bot import ApprovalView
+    from mishmish.channels.discord_bot import ApprovalView
 
     class Response:
         def __init__(self):
@@ -294,7 +294,7 @@ def test_discord_buttons():
 def test_always_rule_keeps_the_subcommand(ws):
     push = safety.build_request(ws, "bash", {"command": "git push origin main"}, "shell command")
     assert push.rule == {"tool": "bash", "prefix": "git push"}
-    assert push.headline("Kevin") == "Kevin asks before digging in the soil (shell command)"
+    assert push.headline("Mishmish") == "Mishmish asks before digging in the soil (shell command)"
     assert safety.build_request(ws, "bash", {"command": "rm -rf build"}, "x").rule["prefix"] == "rm"
     safety.add_rule(ws, push.rule)
     assert safety.needs_approval(ws, "bash", {"command": "git push origin dev"}, "careful") is None

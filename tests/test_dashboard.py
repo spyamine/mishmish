@@ -7,15 +7,15 @@ import time
 
 import pytest
 
-from minion import experience as xp
-from minion.agent import Agent
-from minion.dashboard import DashboardApp, render_session, serve
-from minion.providers.base import Provider, Step, ToolCall
+from mishmish import experience as xp
+from mishmish.agent import Agent
+from mishmish.dashboard import DashboardApp, render_session, serve
+from mishmish.providers.base import Provider, Step, ToolCall
 
 
 @pytest.fixture(autouse=True)
 def hive(tmp_path, monkeypatch):
-    monkeypatch.setenv("MINION_HIVE", str(tmp_path / "hive"))
+    monkeypatch.setenv("MISHMISH_HIVE", str(tmp_path / "hive"))
 
 
 class ScriptedProvider(Provider):
@@ -48,7 +48,7 @@ class ScriptedProvider(Provider):
 
 @pytest.fixture
 def server(ws):
-    app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("touch made-by-minion")), token="secret")
+    app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("touch made-by-mishmish")), token="secret")
     srv = serve(app, "127.0.0.1", 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield app, srv.server_address[1]
@@ -58,7 +58,7 @@ def server(ws):
 
 def call(port, method, path, body=None, token="secret", host=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    headers = {"X-Minion-Token": token, "Host": host or f"127.0.0.1:{port}"}
+    headers = {"X-Mishmish-Token": token, "Host": host or f"127.0.0.1:{port}"}
     payload = json.dumps(body).encode() if body is not None else None
     if payload:
         headers["Content-Type"] = "application/json"
@@ -76,7 +76,7 @@ def test_page_and_api_need_the_token(server):
     _, port = server
     assert call(port, "GET", "/")[0] == 403
     status, page = call(port, "GET", "/?t=secret")
-    assert status == 200 and "Minion Dashboard" in page
+    assert status == 200 and "Mishmish Dashboard" in page
     assert call(port, "GET", "/api/overview", token="wrong")[0] == 401
     assert call(port, "GET", "/api/overview", host="evil.example:80")[0] == 403  # DNS rebinding
 
@@ -90,7 +90,7 @@ def test_overview_and_settings(server, ws):
     assert ws.config["safety"]["mode"] == "strict"
 
 
-def test_files_are_limited_to_the_minions_mind(server, ws):
+def test_files_are_limited_to_the_mishmishes_mind(server, ws):
     _, port = server
     names = [f["name"] for f in call(port, "GET", "/api/files")[1]]
     assert "MEMORY.md" in names and "credentials.json" not in names
@@ -134,11 +134,11 @@ def test_chat_with_approval(server, ws):
     job = call(port, "POST", "/api/chat", {"text": "make a file"})[1]["job"]
     state = _wait(port, job, lambda s: s["approvals"])
     request = state["approvals"][0]
-    assert "touch made-by-minion" in request["detail"]
+    assert "touch made-by-mishmish" in request["detail"]
     assert call(port, "POST", f"/api/approvals/{request['id']}", {"answer": "allow"})[1] == {"ok": True}
     state = _wait(port, job, lambda s: s["done"])
     assert state["reply"] == "All done!" and not state["error"]
-    assert (ws.root / "made-by-minion").exists()
+    assert (ws.root / "made-by-mishmish").exists()
 
     bubbles = call(port, "GET", "/api/session?id=dashboard")[1]["messages"]
     assert bubbles[0] == {"role": "user", "text": "[dashboard] make a file", "tools": []}
@@ -153,7 +153,7 @@ def test_chat_denied(server, ws):
     request = _wait(port, job, lambda s: s["approvals"])["approvals"][0]
     call(port, "POST", f"/api/approvals/{request['id']}", {"answer": "deny"})
     _wait(port, job, lambda s: s["done"])
-    assert not (ws.root / "made-by-minion").exists()
+    assert not (ws.root / "made-by-mishmish").exists()
 
 
 def test_render_session_handles_both_formats():

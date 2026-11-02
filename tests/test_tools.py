@@ -1,4 +1,4 @@
-from minion.tools import ToolBox
+from mishmish.tools import ToolBox
 
 
 def test_file_roundtrip(ws):
@@ -6,8 +6,8 @@ def test_file_roundtrip(ws):
     assert not tb.run("write_file", {"path": "notes/a.txt", "content": "hello\nworld\n"}).is_error
     out = tb.run("read_file", {"path": "notes/a.txt"}).content
     assert "1\thello" in out and "2\tworld" in out
-    assert not tb.run("edit_file", {"path": "notes/a.txt", "old_text": "world", "new_text": "minion"}).is_error
-    assert (ws.root / "notes/a.txt").read_text() == "hello\nminion\n"
+    assert not tb.run("edit_file", {"path": "notes/a.txt", "old_text": "world", "new_text": "mishmish"}).is_error
+    assert (ws.root / "notes/a.txt").read_text() == "hello\nmishmish\n"
     assert "notes/" in tb.run("list_dir", {}).content
     assert not tb.run("delete_file", {"path": "notes/a.txt"}).is_error
     assert not (ws.root / "notes/a.txt").exists()

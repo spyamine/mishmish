@@ -1,0 +1,228 @@
+"""Talk to your mishmish on Discord.
+
+Two-way chat needs a bot token (a webhook can only *send* messages). Run `mishmish setup discord`
+(or ask your mishmish): it validates the token and prints the invite URL for your server.
+
+The mishmish answers in DMs, when @mentioned, and to every message in `discord.channel_ids` (config.json).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+
+import discord
+
+from .. import garden
+from ..agent import Agent, Event
+from ..help import chat_help
+
+log = logging.getLogger("mishmish.discord")
+MAX_LEN = 2000
+
+
+def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
+    """Split text into Discord-sized chunks, preferring line breaks."""
+    chunks: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut < limit // 2:
+            cut = limit
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    if text.strip():
+        chunks.append(text)
+    return chunks or ["(no reply)"]
+
+
+class MishmishBot(discord.Client):
+    def __init__(self, agent: Agent):
+        intents = discord.Intents.default()
+        intents.message_content = True
+        super().__init__(intents=intents)
+        self.agent = agent
+        self._just_paired: set[int] = set()
+
+    @property
+    def cfg(self) -> dict:
+        return self.agent.ws.config["discord"]  # read live: pairing can change it at runtime
+
+    def _authorize(self, message: discord.Message) -> bool:
+        allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
+        if allowed:
+            return message.author.id in allowed
+        if self.cfg.get("pairing", True):
+            self.agent.ws.save_config({"discord": {"allowed_user_ids": [message.author.id], "pairing": False}})
+            self._just_paired.add(message.channel.id)
+            print(f"\n[discord] paired with {message.author} (user id {message.author.id}). "
+                  "Only they can talk to me there now.")
+        return True
+
+    async def on_ready(self) -> None:
+        print(f"[discord] {self.agent.ws.name} is online as {self.user} (id {self.user.id})")
+
+    def _should_answer(self, message: discord.Message) -> bool:
+        if message.author.bot or message.author == self.user:
+            return False
+        addressed = (
+            isinstance(message.channel, discord.DMChannel)
+            or message.channel.id in {int(x) for x in self.cfg.get("channel_ids") or []}
+            or (self.user is not None and self.user.mentioned_in(message) and not message.mention_everyone)
+        )
+        return addressed and self._authorize(message)
+
+    def _clean_content(self, message: discord.Message) -> str:
+        text = message.content
+        if self.user:
+            text = text.replace(f"<@{self.user.id}>", "").replace(f"<@!{self.user.id}>", "")
+        text = text.strip()
+        if message.attachments:
+            text += "\n" + "\n".join(f"[attachment: {a.filename} {a.url}]" for a in message.attachments)
+        return text
+
+    async def on_message(self, message: discord.Message) -> None:
+        if not self._should_answer(message):
+            return
+        text = self._clean_content(message)
+        if not text:
+            return
+        if text.strip().lower() in ("/help", "!help"):
+            await message.channel.send(chat_help(self.agent.ws.name, self.agent.ws.emoji))
+            return
+        if text.strip().lower() in ("/new", "!new"):
+            self.agent.reset(f"discord-{message.channel.id}")
+            await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
+            return
+
+        loop = asyncio.get_running_loop()
+        channel = message.channel
+        if channel.id in self._just_paired:
+            self._just_paired.discard(channel.id)
+            await channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
+
+        def on_loop(coro):  # run a coroutine on the bot's loop from the worker thread and wait for it
+            return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=15)
+
+        status = None
+        if self.cfg.get("status_messages", True):
+            status = garden.ChatStatus(
+                send=lambda t: on_loop(channel.send(t)),
+                edit=lambda msg, t: on_loop(msg.edit(content=t)),
+                delete=lambda msg: on_loop(msg.delete()),
+            )
+
+        def on_event(event: Event) -> None:
+            if event.kind != "tool_call":
+                return
+            if status:
+                status.tool(event.data["name"])
+            if self.cfg.get("show_tool_calls"):
+                args = json.dumps(event.data["args"], ensure_ascii=False)
+                line = f"-# ⚙ {event.data['name']} {args[:180]}"
+                asyncio.run_coroutine_threadsafe(channel.send(line), loop)
+
+        allowed_ids = {message.author.id, *map(int, self.cfg.get("allowed_user_ids") or [])}
+
+        def approve(request) -> str:
+            # Ask before acting: a message with ✅ / ❌ / ♾️ buttons; waits in this worker thread.
+            from .. import safety
+
+            timeout = float(self.agent.ws.config["safety"].get("timeout_seconds") or 600)
+            text = f"✋ **{request.headline(self.agent.ws.name)}**:\n```\n{request.detail[:1800]}\n```Allow?"
+
+            async def send():
+                view = ApprovalView(allowed_ids, timeout, request.always_label)
+                view.message = await channel.send(text, view=view)
+                return view
+
+            view = on_loop(send())
+            if not view.done.wait(timeout + 5) or view.answer is None:
+                return "timed out"
+            return view.answer if view.answer in (safety.ALLOW, safety.ALWAYS) else safety.DENY
+
+        def run_turn() -> str:
+            # Runs in a worker thread, so the status helper can wait on the event loop safely.
+            if status:
+                status.start()
+            try:
+                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve)
+            finally:
+                if status:
+                    status.finish()
+
+        where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
+        prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
+        try:
+            async with channel.typing():
+                reply = await asyncio.to_thread(run_turn)
+        except Exception as e:
+            log.exception("agent turn failed")
+            reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
+        for chunk in split_message(reply):
+            await channel.send(chunk)
+
+
+class ApprovalView(discord.ui.View):
+    """✅ Allow / ❌ Deny / ♾️ Always buttons for one "ask before acting" request."""
+
+    def __init__(self, allowed_ids: set[int], timeout: float, always_label: str):
+        super().__init__(timeout=timeout)
+        self.allowed_ids = allowed_ids
+        self.answer: str | None = None
+        self.done = threading.Event()
+        self.message = None
+        self.always.label = f"Always: {always_label}"[:80]
+
+    async def _decide(self, interaction: discord.Interaction, answer: str, label: str) -> None:
+        if interaction.user.id not in self.allowed_ids:
+            await interaction.response.send_message("This isn't yours to approve.", ephemeral=True)
+            return
+        self.answer = answer
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(content=f"{interaction.message.content}\n→ {label}", view=self)
+        self.done.set()
+        self.stop()
+
+    @discord.ui.button(label="Allow", emoji="✅", style=discord.ButtonStyle.success)
+    async def allow(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "allow", "✅ allowed")
+
+    @discord.ui.button(label="Deny", emoji="❌", style=discord.ButtonStyle.danger)
+    async def deny(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "deny", "❌ denied")
+
+    @discord.ui.button(label="Always", emoji="♾️", style=discord.ButtonStyle.secondary)
+    async def always(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._decide(interaction, "always", "♾️ always allowed")
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            item.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(content=f"{self.message.content}\n→ ⏰ no answer, so I didn't do it", view=self)
+            except Exception:
+                pass
+        self.done.set()
+
+
+def run_discord(agent: Agent, token: str) -> None:
+    """Run the bot in the foreground (blocks)."""
+    MishmishBot(agent).run(token, log_handler=None)
+
+
+def start_discord_in_background(agent: Agent, token: str) -> threading.Thread:
+    """Run the bot on its own event loop in a daemon thread (used with the terminal REPL)."""
+
+    def _target() -> None:
+        try:
+            asyncio.run(MishmishBot(agent).start(token))
+        except Exception as e:
+            print(f"[discord] stopped: {type(e).__name__}: {e}")
+
+    thread = threading.Thread(target=_target, name="mishmish-discord", daemon=True)
+    thread.start()
+    return thread

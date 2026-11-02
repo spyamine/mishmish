@@ -1,8 +1,8 @@
-<p align="center"><img src="logo-animated.svg" width="90" alt="minion flower logo"></p>
+<p align="center"><img src="logo-animated.svg" width="90" alt="mishmish flower logo"></p>
 
-# Developing minion on your computer
+# Developing mishmish on your computer
 
-This guide gets you from zero to "I changed the code and my minion uses it" in about ten minutes.
+This guide gets you from zero to "I changed the code and my mishmish uses it" in about ten minutes.
 
 ## 1. What you need
 
@@ -11,7 +11,7 @@ This guide gets you from zero to "I changed the code and my minion uses it" in a
 | **Git** | `git --version` | macOS: `xcode-select --install` · Windows: [git-scm.com](https://git-scm.com) · Linux: your package manager |
 | **Python 3.10+** | `python3 --version` | [python.org](https://www.python.org/downloads/) or `brew install python` |
 | **An editor** | | [VS Code](https://code.visualstudio.com) with the Python extension works well |
-| *Optional:* Codex CLI | `codex --version` | only to test ChatGPT sign-in; `minion auth` offers to install it |
+| *Optional:* Codex CLI | `codex --version` | only to test ChatGPT sign-in; `mishmish auth` offers to install it |
 
 > **Windows:** use **WSL** (Ubuntu) and run everything inside it. The shell tool and the hidden-token prompt
 > expect a Unix terminal. Install WSL with `wsl --install` in an admin PowerShell, then follow this guide inside Ubuntu.
@@ -34,64 +34,64 @@ source .venv/bin/activate               # Windows (non-WSL): .venv\Scripts\activ
 pip install -e ".[dev]"
 ```
 
-`-e` (editable) means the `minion` command runs **your source files directly**: save a file and the next
-`minion …` command uses the change. No reinstall needed. (Reinstall only when you change `pyproject.toml`.)
+`-e` (editable) means the `mishmish` command runs **your source files directly**: save a file and the next
+`mishmish …` command uses the change. No reinstall needed. (Reinstall only when you change `pyproject.toml`.)
 
 Check it works:
 
 ```bash
-minion --help
+mishmish --help
 pytest                                   # should end with "51 passed" (or more)
 ```
 
 The tests use fake brains and fake chat APIs, so they need **no API keys and no internet**.
 
-## 4. Try your changes on a real minion
+## 4. Try your changes on a real mishmish
 
-Keep a **playground** folder outside the repo so test minions never end up in the code:
+Keep a **playground** folder outside the repo so test mishmishes never end up in the code:
 
 ```bash
-mkdir -p ~/minion-playground && cd ~/minion-playground
-minion init                              # pick a brain, meet your test minion
-minion chat
+mkdir -p ~/mishmish-playground && cd ~/mishmish-playground
+mishmish init                              # pick a brain, meet your test mishmish
+mishmish chat
 ```
 
 Useful while developing:
 
 | Command | Why |
 |---|---|
-| `minion reset --rebirth` | replay the whole birth ritual (BOOTSTRAP.md) |
-| `minion reset` | forget conversations, keep memories |
-| `rm -rf .minion && minion init` | start completely fresh |
-| `minion status` | which brain, which channels, which sessions |
-| `minion chat --no-channels` | terminal only, no Telegram/Discord |
-| `NO_COLOR=1 minion chat` | check the plain-text look |
-| `MINION_HOME=~/other/.minion minion chat` | use a specific minion from anywhere |
+| `mishmish reset --rebirth` | replay the whole birth ritual (BOOTSTRAP.md) |
+| `mishmish reset` | forget conversations, keep memories |
+| `rm -rf .mishmish && mishmish init` | start completely fresh |
+| `mishmish status` | which brain, which channels, which sessions |
+| `mishmish chat --no-channels` | terminal only, no Telegram/Discord |
+| `NO_COLOR=1 mishmish chat` | check the plain-text look |
+| `MISHMISH_HOME=~/other/.mishmish mishmish chat` | use a specific mishmish from anywhere |
 
-Your minion's files are plain text: open `~/minion-playground/.minion/` in your editor to watch it write
+Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in your editor to watch it write
 `MEMORY.md`, daily notes and its sessions (`sessions/*.json` shows exactly what was sent to the brain).
 
-> 💡 Use a **separate test bot** for Telegram/Discord while developing (BotFather → `/newbot` → "kevin_dev_bot"),
-> so your real minion and your dev minion don't fight over the same bot. Only one program can read a Telegram bot at a time.
+> 💡 Use a **separate test bot** for Telegram/Discord while developing (BotFather → `/newbot` → "mishmish_dev_bot"),
+> so your real mishmish and your dev mishmish don't fight over the same bot. Only one program can read a Telegram bot at a time.
 
 ## 5. Where things are
 
 | You want to change… | Edit |
 |---|---|
-| puns, flower verbs, colors, spinner | `src/minion/garden.py` |
-| the terminal chat | `src/minion/channels/terminal.py` |
-| Telegram / Discord behavior | `src/minion/channels/telegram_bot.py`, `discord_bot.py` |
-| what a new minion is born with | `src/minion/templates/*.md` |
-| the system prompt | `Workspace.system_prompt()` in `src/minion/workspace.py` |
-| tools the minion can use | `src/minion/tools.py` |
-| commands (`minion …`) | `src/minion/cli.py` |
-| sign-in and brains | `src/minion/auth.py`, `src/minion/providers/` |
-| the built-in help | `src/minion/help.py` |
+| puns, flower verbs, colors, spinner | `src/mishmish/garden.py` |
+| the terminal chat | `src/mishmish/channels/terminal.py` |
+| Telegram / Discord behavior | `src/mishmish/channels/telegram_bot.py`, `discord_bot.py` |
+| what a new mishmish is born with | `src/mishmish/templates/*.md` |
+| the system prompt | `Workspace.system_prompt()` in `src/mishmish/workspace.py` |
+| tools the mishmish can use | `src/mishmish/tools.py` |
+| commands (`mishmish …`) | `src/mishmish/cli.py` |
+| sign-in and brains | `src/mishmish/auth.py`, `src/mishmish/providers/` |
+| the built-in help | `src/mishmish/help.py` |
 
 The full tour is in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
-> Template changes only affect **newly born** minions (`templates/` is copied at `minion init`). To test them on
-> your playground minion, run `rm -rf .minion && minion init`.
+> Template changes only affect **newly born** mishmishes (`templates/` is copied at `mishmish init`). To test them on
+> your playground mishmish, run `rm -rf .mishmish && mishmish init`.
 
 ## 6. Tests
 
@@ -123,54 +123,54 @@ Then open a pull request on GitHub into `main`.
 1. `code .` in the repo folder.
 2. **Python: Select Interpreter** → pick `.venv`.
 3. The Testing panel (flask icon) finds the tests automatically; set it to **pytest**.
-4. To debug a command, add this to `.vscode/launch.json` and set breakpoints anywhere in `src/minion/`:
+4. To debug a command, add this to `.vscode/launch.json` and set breakpoints anywhere in `src/mishmish/`:
 
 ```json
 {
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "minion chat (playground)",
+      "name": "mishmish chat (playground)",
       "type": "debugpy",
       "request": "launch",
-      "module": "minion",
+      "module": "mishmish",
       "args": ["chat", "--no-channels"],
-      "cwd": "${userHome}/minion-playground",
+      "cwd": "${userHome}/mishmish-playground",
       "console": "integratedTerminal"
     }
   ]
 }
 ```
 
-## 9. Testing the installer and `minion update`
+## 9. Testing the installer and `mishmish update`
 
-`install.sh` / `install.ps1` install users' copies with `uv tool install`; `minion update` (in `src/minion/updater.py`)
+`install.sh` / `install.ps1` install users' copies with `uv tool install`; `mishmish update` (in `src/mishmish/updater.py`)
 compares the installed commit with GitHub and reinstalls. To try both without touching your real setup, install a
 committed throwaway copy into a sandbox:
 
 ```bash
 S=$(mktemp -d)
 rsync -a --exclude .venv ./ "$S/repo/" && git -C "$S/repo" add -A && git -C "$S/repo" commit -qm snapshot
-export UV_TOOL_DIR=$S/tools UV_TOOL_BIN_DIR=$S/bin XDG_CACHE_HOME=$S/cache MINION_NO_MODIFY_PATH=1
-MINION_SOURCE="git+file://$S/repo@main" MINION_NO_INIT=1 sh install.sh
+export UV_TOOL_DIR=$S/tools UV_TOOL_BIN_DIR=$S/bin XDG_CACHE_HOME=$S/cache MISHMISH_NO_MODIFY_PATH=1
+MISHMISH_SOURCE="git+file://$S/repo@main" MISHMISH_NO_INIT=1 sh install.sh
 git -C "$S/repo" commit -q --allow-empty -m "new version"
-"$S/bin/minion" update --check           # → a new minion is available
-"$S/bin/minion" update                   # → reinstalls, then says you have the newest
+"$S/bin/mishmish" update --check           # → a new mishmish is available
+"$S/bin/mishmish" update                   # → reinstalls, then says you have the newest
 ```
 
-Your editable dev install isn't affected: there, `minion update` just reminds you to `git pull`.
+Your editable dev install isn't affected: there, `mishmish update` just reminds you to `git pull`.
 
 ## 10. Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `minion: command not found` | activate the environment: `source .venv/bin/activate` |
+| `mishmish: command not found` | activate the environment: `source .venv/bin/activate` |
 | My code change isn't used | check `pip show minion-monster` says `Editable project location: …/Minion-monster-`; if not, run `pip install -e ".[dev]"` again |
-| `No minion found here` | `cd` into the playground (or any folder with `.minion/`), or set `MINION_HOME` |
-| Telegram bot silent | another `minion` is already running with the same bot; stop it or use a dev bot |
+| `No mishmish found here` | `cd` into the playground (or any folder with `.mishmish/`), or set `MISHMISH_HOME` |
+| Telegram bot silent | another `mishmish` is already running with the same bot; stop it or use a dev bot |
 | Weird boxes instead of flowers | your terminal font lacks the symbols; try a font such as JetBrains Mono or Cascadia Code |
-| ChatGPT sign-in problems | `codex login status`, then `minion auth` → option 3 |
+| ChatGPT sign-in problems | `codex login status`, then `mishmish auth` → option 3 |
 
 ---
 
-<sub>minion is proprietary software. All rights reserved. Don't publish it to PyPI or a public repository.</sub>
+<sub>mishmish is proprietary software. All rights reserved. Don't publish it to PyPI or a public repository.</sub>

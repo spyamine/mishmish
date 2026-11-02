@@ -4,16 +4,16 @@ import zipfile
 
 import pytest
 
-from minion import experience as xp
-from minion import safety, skills
-from minion.tools import ToolBox
-from minion.workspace import Workspace
+from mishmish import experience as xp
+from mishmish import safety, skills
+from mishmish.tools import ToolBox
+from mishmish.workspace import Workspace
 
 
 @pytest.fixture(autouse=True)
 def hive(tmp_path, monkeypatch):
     path = tmp_path / "hive"
-    monkeypatch.setenv("MINION_HIVE", str(path))
+    monkeypatch.setenv("MISHMISH_HIVE", str(path))
     return path
 
 
@@ -35,8 +35,8 @@ def test_skill_name_must_be_sane(ws):
     assert ToolBox(ws).run("use_skill", {"name": "nope"}).is_error
 
 
-def test_install_from_another_minion_and_share_to_hive(ws, tmp_path, hive):
-    other = Workspace.create(tmp_path / "other" / ".minion")
+def test_install_from_another_mishmish_and_share_to_hive(ws, tmp_path, hive):
+    other = Workspace.create(tmp_path / "other" / ".mishmish")
     skills.create(other, "release", "Cut a release")
     assert skills.install(ws, str(other.root)) == ["release"]
     with pytest.raises(skills.SkillError):
@@ -99,14 +99,14 @@ def test_share_import_export_and_hive_recall(ws, tmp_path, hive):
     shared, _ = xp.share(ws)
     assert len(shared) == 1 and len(list((hive / "lessons").glob("*.md"))) == 1
 
-    other = Workspace.create(tmp_path / "other" / ".minion")
+    other = Workspace.create(tmp_path / "other" / ".mishmish")
     assert [l.title for _, l in xp.search(other, "migrations tests")] == ["Migrations run before tests"]
 
     zip_path = xp.export(ws, tmp_path / "pack")
     assert zip_path.suffix == ".zip"
     with zipfile.ZipFile(zip_path) as zf:
         assert all("Lea" not in zf.read(n).decode() for n in zf.namelist())
-    third = Workspace.create(tmp_path / "third" / ".minion")
+    third = Workspace.create(tmp_path / "third" / ".mishmish")
     assert xp.import_from(third, zip_path) == (1, [])
     assert xp.import_from(third, zip_path) == (0, [])  # already known
     assert xp.import_from(third, tmp_path / "other")[0] == 0

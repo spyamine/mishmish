@@ -4,8 +4,8 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-from minion import cli, installer
-from minion.installer import SystemInfo, install_codex, install_methods
+from mishmish import cli, installer
+from mishmish.installer import SystemInfo, install_codex, install_methods
 
 
 def info(os_name, **tools):
@@ -66,7 +66,7 @@ def test_find_codex_outside_path(tmp_path, monkeypatch):
 
 
 def test_auth_flow_installs_codex_then_signs_in(ws, tmp_path, monkeypatch):
-    """`minion auth` -> ChatGPT -> Codex missing -> user agrees -> installed -> sign in -> path saved."""
+    """`mishmish auth` -> ChatGPT -> Codex missing -> user agrees -> installed -> sign in -> path saved."""
     fake = tmp_path / "bin" / "codex"
 
     def fake_install(ask):
@@ -77,7 +77,7 @@ def test_auth_flow_installs_codex_then_signs_in(ws, tmp_path, monkeypatch):
         return str(fake)
 
     monkeypatch.setattr(installer, "install_codex", fake_install)
-    monkeypatch.setattr("minion.auth.codex_path", lambda command="codex": command if command == str(fake) and fake.exists() else None)
+    monkeypatch.setattr("mishmish.auth.codex_path", lambda command="codex": command if command == str(fake) and fake.exists() else None)
     answers = iter(["3", "y", "y", ""])  # ChatGPT, allow install, reuse login, default model
     monkeypatch.setattr("builtins.input", lambda p="": next(answers))
     assert cli._auth_flow(ws) is True
@@ -86,7 +86,7 @@ def test_auth_flow_installs_codex_then_signs_in(ws, tmp_path, monkeypatch):
 
 
 def test_auth_flow_install_refused(ws, monkeypatch):
-    monkeypatch.setattr("minion.auth.codex_path", lambda command="codex": None)
+    monkeypatch.setattr("mishmish.auth.codex_path", lambda command="codex": None)
     monkeypatch.setattr(installer, "find_codex", lambda i, which=None: None)
     monkeypatch.setattr(installer, "detect_system", lambda: info("linux", curl="c", sh="s"))
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))

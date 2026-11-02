@@ -1,14 +1,14 @@
-<p align="center"><img src="logo-animated.svg" width="110" alt="minion flower logo"></p>
+<p align="center"><img src="logo-animated.svg" width="110" alt="mishmish flower logo"></p>
 
-# How a minion works
+# How a mishmish works
 
 A tour of the code for the curious and for contributors. The short version: **a folder of Markdown files, an
 agent loop, a few tools, and adapters for each place you can talk to it.**
 
 ```
-src/minion/
-├── cli.py             the `minion` command (init, auth, chat, serve, setup, help…)
-├── workspace.py       the .minion/ folder: files, config, credentials, the system prompt
+src/mishmish/
+├── cli.py             the `mishmish` command (init, auth, chat, serve, setup, help…)
+├── workspace.py       the .mishmish/ folder: files, config, credentials, the system prompt
 ├── agent.py           the agent loop + per-channel session storage
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in)
@@ -19,39 +19,39 @@ src/minion/
 ├── safety.py          ask before acting: modes, risk rules, "always allow" rules, approval requests
 ├── auth.py            browser sign-in through `ant` and `codex`
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
-├── mcp_server.py      exposes minion-only tools to Codex over MCP
+├── mcp_server.py      exposes mishmish-only tools to Codex over MCP
 ├── skills.py          skills: SKILL.md folders, prompt index, install / share
 ├── experience.py      lessons, auto-recall, the hive, XP and levels
-├── dashboard.py       `minion dashboard`: local web UI + JSON API (assets/dashboard.html)
+├── dashboard.py       `mishmish dashboard`: local web UI + JSON API (assets/dashboard.html)
 ├── help.py            the built-in guide
-└── templates/         the files a new minion is born with (BOOTSTRAP, SOUL, AGENTS…)
+└── templates/         the files a new mishmish is born with (BOOTSTRAP, SOUL, AGENTS…)
 ```
 
-## 1. The workspace is the minion
+## 1. The workspace is the mishmish
 
-`minion init` copies `templates/` into `.minion/`. From then on, **everything the minion is lives in that
+`mishmish init` copies `templates/` into `.mishmish/`. From then on, **everything the mishmish is lives in that
 folder**, and the code is just the runtime that brings it to life:
 
 | File | Who writes it | Purpose |
 |---|---|---|
-| `BOOTSTRAP.md` | template | The birth ritual. While it exists the minion is "being born"; it deletes the file when done. |
-| `AGENTS.md` | template, then the minion | Operating manual: memory habits, channels, how to use its tools. |
-| `SOUL.md` · `IDENTITY.md` | the minion, with you | Personality, values, name, emoji. |
-| `USER.md` | the minion | Who you are and how you like to work. |
-| `MEMORY.md` · `memory/DATE.md` | the minion | Curated long-term memory and daily notes. |
-| `TOOLS.md` | the minion | Notes about your machine and project. |
-| `HEARTBEAT.md` | you or the minion | Checklist for scheduled check-ins (see §5). |
-| `config.json` | you (`minion config`) | Brain, model, safety, heartbeat. Travels with the project. |
+| `BOOTSTRAP.md` | template | The birth ritual. While it exists the mishmish is "being born"; it deletes the file when done. |
+| `AGENTS.md` | template, then the mishmish | Operating manual: memory habits, channels, how to use its tools. |
+| `SOUL.md` · `IDENTITY.md` | the mishmish, with you | Personality, values, name, emoji. |
+| `USER.md` | the mishmish | Who you are and how you like to work. |
+| `MEMORY.md` · `memory/DATE.md` | the mishmish | Curated long-term memory and daily notes. |
+| `TOOLS.md` | the mishmish | Notes about your machine and project. |
+| `HEARTBEAT.md` | you or the mishmish | Checklist for scheduled check-ins (see §5). |
+| `config.json` | you (`mishmish config`) | Brain, model, safety, heartbeat. Travels with the project. |
 | `config.local.json` | the runtime | This computer only: Codex path, Telegram/Discord settings and pairing. Ignored by git. |
-| `.gitignore` | `minion init` / `minion git` | Keeps `credentials.json`, `config.local.json`, `sessions/`, `inbox/` out of git. |
-| `credentials.json` | `minion auth` / `setup` | API keys and bot tokens, `chmod 600`, git-ignored. |
+| `.gitignore` | `mishmish init` / `mishmish git` | Keeps `credentials.json`, `config.local.json`, `sessions/`, `inbox/` out of git. |
+| `credentials.json` | `mishmish auth` / `setup` | API keys and bot tokens, `chmod 600`, git-ignored. |
 | `sessions/*.json` | the runtime | One conversation per channel. |
 
 ### Travelling with the project (git)
 
 `Workspace.save_config()` splits every update: `telegram`, `discord` and `codex.command` go to `config.local.json`,
 everything else to `config.json`, and reads merge defaults → `config.json` → `config.local.json`. So the whole
-`.minion/` folder can be committed except a short private list (`.minion/.gitignore`). `gitsetup.py` checks the result
+`.mishmish/` folder can be committed except a short private list (`.mishmish/.gitignore`). `gitsetup.py` checks the result
 with `git check-ignore --no-index` (so every rule counts, global excludes included), finds project `.gitignore` lines
 that hide the folder, explains other blocking rules (`git check-ignore -v`), flags secrets that were already committed
 (`git ls-files`), and applies fixes only after the user agrees. It never commits.
@@ -60,12 +60,12 @@ that hide the folder, explains other blocking rules (`git check-ignore -v`), fla
 
 On **every step** of every turn, `Workspace.system_prompt()` rebuilds the system prompt from:
 
-1. a short fixed preamble ("you are a minion living in a project…"),
+1. a short fixed preamble ("you are a mishmish living in a project…"),
 2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `HEARTBEAT`, `BOOTSTRAP`),
 3. yesterday's and today's daily notes,
 4. a `<runtime>` block: paths, OS, date, current channel, and how to call its own CLI.
 
-Because it's rebuilt each step, when the minion edits `MEMORY.md` mid-task, the very next step already sees it.
+Because it's rebuilt each step, when the mishmish edits `MEMORY.md` mid-task, the very next step already sees it.
 The fixed order keeps the prompt prefix stable, which keeps prompt caching effective.
 
 ## 2. The agent loop
@@ -114,20 +114,20 @@ backends (Codex) implement `run_turn` instead, and the agent hands them the whol
 
 ### The Codex bridge (ChatGPT sign-in)
 
-ChatGPT accounts can only be used through OpenAI's own clients, so the minion **drives the Codex CLI** rather than
+ChatGPT accounts can only be used through OpenAI's own clients, so the mishmish **drives the Codex CLI** rather than
 calling an API itself:
 
 ```
-minion ──▶ codex exec --json -C <cwd> -c developer_instructions="<minion system prompt>"
-                     -c mcp_servers.minion.command=python -m minion mcp
+mishmish ──▶ codex exec --json -C <cwd> -c developer_instructions="<mishmish system prompt>"
+                     -c mcp_servers.mishmish.command=python -m mishmish mcp
                      [resume <thread_id>] -
         ◀── JSONL events: thread.started · item.started/completed · turn.completed
 ```
 
-- The minion's whole system prompt (soul, memory, runtime) goes in as `developer_instructions` on every run.
-- Each minion session maps to one Codex thread (`resume <thread_id>`).
-- Codex brings its own shell and file tools. The minion-only tools (`notify`, `setup_channel`, `channel_status`)
-  are served to it by a tiny stdio **MCP server** (`minion mcp`). That server asks for secrets on `/dev/tty`,
+- The mishmish's whole system prompt (soul, memory, runtime) goes in as `developer_instructions` on every run.
+- Each mishmish session maps to one Codex thread (`resume <thread_id>`).
+- Codex brings its own shell and file tools. The mishmish-only tools (`notify`, `setup_channel`, `channel_status`)
+  are served to it by a tiny stdio **MCP server** (`mishmish mcp`). That server asks for secrets on `/dev/tty`,
   because its stdin/stdout carry the protocol.
 - Login tokens stay inside Codex. `installer.py` can install Codex (official installer → Homebrew → npm), always
   asking first.
@@ -139,15 +139,15 @@ minion ──▶ codex exec --json -C <cwd> -c developer_instructions="<minion s
 | Terminal | `input()` loop | `terminal` |
 | Telegram | long polling `getUpdates` (no public URL needed), stdlib HTTP only | `telegram-<chat id>` |
 | Discord | `discord.py` gateway client | `discord-<channel id>` |
-| Python | `Minion.ask()` | `api` (or your own) |
+| Python | `Mishmish.ask()` | `api` (or your own) |
 
-`ChannelManager` runs Telegram and Discord in background threads next to the terminal REPL (`minion chat`) or on
-their own (`minion serve`). Channels the minion enables during a conversation, even from the Codex MCP process,
+`ChannelManager` runs Telegram and Discord in background threads next to the terminal REPL (`mishmish chat`) or on
+their own (`mishmish serve`). Channels the mishmish enables during a conversation, even from the Codex MCP process,
 start right after that turn.
 
 ### Setup and pairing
 
-1. `setup_channel` (a tool the minion calls during onboarding) or `minion setup …` validates the token with the
+1. `setup_channel` (a tool the mishmish calls during onboarding) or `mishmish setup …` validates the token with the
    platform (`getMe` / `users/@me`), stores it in `credentials.json` and enables the channel.
 2. In the terminal the token is read from a **hidden prompt** (`getpass`), so it never enters the conversation.
 3. With `pairing` on and no allowed users yet, the **first person to message the bot privately** becomes its only
@@ -155,7 +155,7 @@ start right after that turn.
 
 ## 5. The heartbeat
 
-`heartbeat.py` lets the minion act without being asked:
+`heartbeat.py` lets the mishmish act without being asked:
 
 ```mermaid
 flowchart LR
@@ -168,14 +168,14 @@ flowchart LR
 ```
 
 - **Checklist:** `HEARTBEAT.md` (comments and headings ignored). It's also in the system prompt, so in normal chats
-  the minion knows its checks and edits them when asked ("keep an eye on…").
+  the mishmish knows its checks and edits them when asked ("keep an eye on…").
 - **Schedule:** `heartbeat.every_minutes` (minimum 1), `heartbeat.active_hours` (`"08:00-22:00"`, overnight ranges
   wrap, `""` = all day, local time).
-- **Contract:** the minion replies exactly `HEARTBEAT_OK` when nothing needs attention; anything else is an alert.
+- **Contract:** the mishmish replies exactly `HEARTBEAT_OK` when nothing needs attention; anything else is an alert.
   The runtime delivers alerts itself (`tools.send_notification`), so delivery doesn't depend on the model calling a tool.
 - **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
-  each beat's context small; continuity comes from the daily note, where the minion logs what it checked and alerted.
-- **Where it runs:** a daemon thread (`Heartbeat`) inside `minion chat` and `minion serve`; `minion heartbeat --now`
+  each beat's context small; continuity comes from the daily note, where the mishmish logs what it checked and alerted.
+- **Where it runs:** a daemon thread (`Heartbeat`) inside `mishmish chat` and `mishmish serve`; `mishmish heartbeat --now`
   and `/heartbeat` run a single beat on demand.
 
 ## 6. The garden layer
@@ -193,7 +193,7 @@ flowchart LR
 
 Simple, and in the end **the user's responsibility**:
 
-- Tools run with the user's permissions. Relative paths resolve inside `.minion/`, but absolute paths and shell
+- Tools run with the user's permissions. Relative paths resolve inside `.mishmish/`, but absolute paths and shell
   commands can reach anything.
 - **Ask before acting** (`safety.py`) gates every tool call in `ToolBox.run`:
 
@@ -218,32 +218,32 @@ Simple, and in the end **the user's responsibility**:
   MCP server asks on `/dev/tty`.
 - Who can talk to it is controlled by pairing / `allowed_user_ids` per channel.
 - Credentials live in `credentials.json` (`chmod 600`, git-ignored) or environment variables. Sign-in tokens for
-  Claude (`ant`) and ChatGPT (`codex`) never touch the minion's files.
-- Content from the web, files and chats is untrusted; any agent can be prompt-injected. Run minions that face
+  Claude (`ant`) and ChatGPT (`codex`) never touch the mishmish's files.
+- Content from the web, files and chats is untrusted; any agent can be prompt-injected. Run mishmishes that face
   other people inside a VM or container.
 
 ## 8. Skills, experience and the dashboard
 
-- **Skills** (`skills.py`): `.minion/skills/<name>/SKILL.md` with `name:`/`description:` frontmatter. Only the index
+- **Skills** (`skills.py`): `.mishmish/skills/<name>/SKILL.md` with `name:`/`description:` frontmatter. Only the index
   (name + description) goes into the system prompt, as a `<skills>` block after the workspace files (it changes
-  rarely, so caching holds). `use_skill` returns the full text and the folder's file list. Lookup order: the minion's
+  rarely, so caching holds). `use_skill` returns the full text and the folder's file list. Lookup order: the mishmish's
   own skills, then the hive's `skills/`.
-- **Experience** (`experience.py`): one Markdown file per lesson in `.minion/experience/`. `Agent.run` passes each
+- **Experience** (`experience.py`): one Markdown file per lesson in `.mishmish/experience/`. `Agent.run` passes each
   user message through `auto_recall`, which keyword-scores lessons (title ×3, tags ×2, body ×1) and appends the best
   matches inside `<experience>` to the message, not the system prompt, so the cached prefix is untouched.
   Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn). XP and the level are computed
   from files and counts; the runtime block shows them.
-- **The hive** is a plain folder (`~/.minion-hive`, `experience.hive`, or `$MINION_HIVE`) with `lessons/` and
-  `skills/`. Recall searches it alongside the minion's own lessons. Sharing refuses private lessons and anything that
+- **The hive** is a plain folder (`~/.mishmish-hive`, `experience.hive`, or `$MISHMISH_HIVE`) with `lessons/` and
+  `skills/`. Recall searches it alongside the mishmish's own lessons. Sharing refuses private lessons and anything that
   matches a secret pattern.
 - **Dashboard** (`dashboard.py`): `ThreadingHTTPServer` on 127.0.0.1. Every API call needs the per-run token
-  (`X-Minion-Token`), and unexpected `Host` headers are refused (DNS rebinding). Files are limited to the context
+  (`X-Mishmish-Token`), and unexpected `Host` headers are refused (DNS rebinding). Files are limited to the context
   files and daily notes. Chat runs `Agent.run` in a thread on channel `dashboard`; the page polls for events, and
   approval requests wait in `Approvals` until a button is clicked (or the safety timeout passes).
 
 ## 9. Extending
 
-- **A tool:** `minion.agent.toolbox.add(Tool(name, description, json_schema, handler))`; `handler(ws, args) -> str`.
+- **A tool:** `mishmish.agent.toolbox.add(Tool(name, description, json_schema, handler))`; `handler(ws, args) -> str`.
 - **A channel:** call `agent.run(text, session_id, channel, on_event)` from your adapter; use `garden.ChatStatus`
   for the live status message. See `channels/telegram_bot.py`, which is about 200 lines.
 - **A brain:** implement the four step methods of `providers/base.py::Provider`, or `run_turn` for a turn-based

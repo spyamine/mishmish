@@ -4,9 +4,9 @@ import datetime as dt
 
 import pytest
 
-from minion import heartbeat as hb
-from minion.cli import main
-from minion.workspace import Workspace
+from mishmish import heartbeat as hb
+from mishmish.cli import main
+from mishmish.workspace import Workspace
 
 NOON = dt.datetime(2026, 10, 30, 12, 0)  # a Friday
 
@@ -31,7 +31,7 @@ def add_checks(ws, *lines):
     path.write_text(path.read_text() + "\n" + "\n".join(f"- {line}" for line in lines) + "\n")
 
 
-def test_new_minion_has_an_empty_checklist(ws):
+def test_new_mishmish_has_an_empty_checklist(ws):
     assert (ws.root / "HEARTBEAT.md").is_file()
     assert hb.checklist(ws) == ""  # only comments and a heading
     assert '<workspace_file name="HEARTBEAT.md">' in ws.system_prompt()
@@ -39,7 +39,7 @@ def test_new_minion_has_an_empty_checklist(ws):
     assert hb.checklist(ws) == "- Run pytest -q and tell me if it fails."
 
 
-def test_older_minion_gets_the_file(ws):
+def test_older_mishmish_gets_the_file(ws):
     (ws.root / "HEARTBEAT.md").unlink()
     assert hb.checklist(ws) == ""
     assert ws.ensure_heartbeat_file().is_file()
@@ -124,12 +124,12 @@ def test_errors_are_reported(ws):
 
 def test_deliver_uses_notification_channels(ws, monkeypatch):
     posted = []
-    monkeypatch.setattr("minion.net.http_json", lambda method, url, payload=None, **kw: posted.append((url, payload)))
+    monkeypatch.setattr("mishmish.net.http_json", lambda method, url, payload=None, **kw: posted.append((url, payload)))
     assert hb.deliver(ws, "hi") == ()  # nothing set up: nothing sent, no error
     ws.save_credentials(telegram_bot_token="T")
     ws.save_config({"telegram": {"notify_chat_ids": [42]}})
     assert hb.deliver(ws, "disk is full") == ("telegram",)
-    assert posted[0][1] == {"chat_id": 42, "text": "🌿 minion: disk is full"}
+    assert posted[0][1] == {"chat_id": 42, "text": "🌿 mishmish: disk is full"}
 
 
 def test_scheduler_tick_reports_only_real_beats(ws):
@@ -144,7 +144,7 @@ def test_scheduler_tick_reports_only_real_beats(ws):
 
 def test_cli_heartbeat(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("MINION_HOME", raising=False)
+    monkeypatch.delenv("MISHMISH_HOME", raising=False)
     assert main(["init", "--no-auth"]) == 0
     assert main(["heartbeat", "--on", "--every", "15", "--hours", "07:30-23:00"]) == 0
     cfg = Workspace.load().config["heartbeat"]

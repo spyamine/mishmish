@@ -1,4 +1,4 @@
-"""`minion update`: reading how minion was installed, asking GitHub for the newest commit, the cached notice,
+"""`mishmish update`: reading how mishmish was installed, asking GitHub for the newest commit, the cached notice,
 and choosing the reinstall command (no network, nothing is installed)."""
 
 import json
@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from minion import cli, updater
-from minion.updater import Install, Status
+from mishmish import cli, updater
+from mishmish.updater import Install, Status
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -23,7 +23,7 @@ def direct_url(data):
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.delenv("MINION_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.delenv("MISHMISH_NO_UPDATE_CHECK", raising=False)
 
 
 def test_reads_how_it_was_installed():
@@ -114,11 +114,11 @@ def test_check_caches_and_the_notice_reads_the_cache(monkeypatch):
     status = updater.check(install)
     assert status.available and status.latest == NEW
     assert "aaaaaaa → bbbbbbb" in updater.notice(install)
-    assert "minion update" in updater.notice(install)
+    assert "mishmish update" in updater.notice(install)
 
     assert updater.notice(Install("git", "u", "main", NEW)) is None  # already updated since the check
     assert updater.notice(Install("editable", "file:///x")) is None
-    monkeypatch.setenv("MINION_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("MISHMISH_NO_UPDATE_CHECK", "1")
     assert updater.notice(install) is None
 
 
@@ -172,7 +172,7 @@ def test_update_command(monkeypatch, capsys):
     install = Install("git", "u", "main", OLD)
 
     code, out, ran = run_update(monkeypatch, capsys, install, Status(install, OLD))
-    assert code == 0 and "newest minion" in out and ran == []
+    assert code == 0 and "newest mishmish" in out and ran == []
 
     code, out, ran = run_update(monkeypatch, capsys, install, Status(install, NEW), check=True)
     assert code == 0 and "aaaaaaa → bbbbbbb" in out and "Add sunflower mode" in out and ran == []

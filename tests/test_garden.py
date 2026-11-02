@@ -1,6 +1,6 @@
 import io
 
-from minion import garden
+from mishmish import garden
 
 
 class Clock:
@@ -27,8 +27,8 @@ def test_paint_respects_no_color(monkeypatch):
 
 
 def test_banner_plain_text():
-    text = garden.banner("Kevin", "codex · /help", color=False)
-    assert "Kevin is awake" in text and "✿" in text and "\033" not in text
+    text = garden.banner("Mishmish", "codex · /help", color=False)
+    assert "Mishmish is awake" in text and "✿" in text and "\033" not in text
 
 
 def test_spinner_on_pipe_just_prints_lines():

@@ -1,11 +1,11 @@
-from minion.channels.discord_bot import split_message
-from minion.cli import main
-from minion.workspace import Workspace
+from mishmish.channels.discord_bot import split_message
+from mishmish.cli import main
+from mishmish.workspace import Workspace
 
 
 def test_cli_init_status_config(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("MINION_HOME", raising=False)
+    monkeypatch.delenv("MISHMISH_HOME", raising=False)
     assert main(["init", "--no-auth", "--provider", "openai"]) == 0
     ws = Workspace.load()
     assert ws.config["provider"] == "openai" and ws.config["model"] == "gpt-5"
@@ -25,7 +25,7 @@ def test_split_message():
 
 
 def test_help_command(capsys):
-    from minion.help import TOPICS
+    from mishmish.help import TOPICS
 
     assert main([]) == 0
     out = capsys.readouterr().out

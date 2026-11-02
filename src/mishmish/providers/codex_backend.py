@@ -1,0 +1,137 @@
+"""Use the official OpenAI Codex CLI as the mishmish's brain ("Sign in with ChatGPT").
+
+Codex runs its own agent loop with its own shell and file tools. Each message becomes one
+`codex exec --json` run:
+- the mishmish's system prompt (identity, memory files, runtime) is passed as `developer_instructions`,
+  rebuilt on every run so memory edits are picked up;
+- each mishmish session (terminal, telegram-<id>, …) maps to one Codex thread, continued with `resume`;
+- the mishmish-only tools (notify, setup_channel, channel_status) are exposed through `mishmish mcp`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from typing import Any, Callable
+
+from ..workspace import Workspace
+
+MAX_INLINE_INSTRUCTIONS = 100_000  # stay below the per-argument limit on Linux (128 KiB)
+
+
+def toml_string(value: str) -> str:
+    # JSON string escapes are valid TOML basic-string escapes (ensure_ascii=False avoids \\uD83D surrogates).
+    return json.dumps(value, ensure_ascii=False)
+
+
+class CodexError(RuntimeError):
+    pass
+
+
+class CodexBackend:
+    """Turn-based backend: the whole tool loop happens inside Codex."""
+
+    name = "codex"
+
+    def __init__(self, ws: Workspace, runner: Callable[..., Any] | None = None):
+        self.ws = ws
+        self.runner = runner or subprocess.Popen
+
+    # ---------------------------------------------------------------- command line
+    def _base_args(self, system_prompt: str, channel: str) -> list[str]:
+        cfg = self.ws.config["codex"]
+        args = ["--json", "--skip-git-repo-check", "-C", str(self.ws.shell_cwd)]
+        if self.ws.config.get("model"):
+            args += ["-m", self.ws.config["model"]]
+        from ..safety import mode_for
+
+        mode = mode_for(self.ws, channel)
+        if mode == "strict":
+            args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
+        elif mode == "careful":
+            args += ["--sandbox", "workspace-write"]  # writes stay inside its working folder
+        elif cfg.get("bypass_sandbox", True):
+            args.append("--dangerously-bypass-approvals-and-sandbox")
+        else:
+            args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]
+        overrides = {
+            "mcp_servers.mishmish.command": toml_string(sys.executable),
+            "mcp_servers.mishmish.args": json.dumps(["-m", "mishmish", "--home", str(self.ws.root), "mcp"]),
+            "mcp_servers.mishmish.env": "{ MISHMISH_CHANNEL = %s }" % toml_string(channel),
+            "mcp_servers.mishmish.tool_timeout_sec": "600",
+        }
+        if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
+            overrides["developer_instructions"] = toml_string(system_prompt)
+        for key, value in overrides.items():
+            args += ["-c", f"{key}={value}"]
+        return args + list(cfg.get("extra_args") or [])
+
+    def build_command(self, system_prompt: str, channel: str, thread_id: str | None) -> list[str]:
+        exe = self.ws.config["codex"].get("command") or "codex"
+        cmd = [exe, "exec", *self._base_args(system_prompt, channel)]
+        if thread_id:
+            cmd += ["resume", thread_id]
+        return cmd + ["-"]  # the prompt is sent on stdin
+
+    # ---------------------------------------------------------------- running
+    def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
+        system_prompt = self.ws.system_prompt(channel)
+        if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
+            prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
+        cmd = self.build_command(system_prompt, channel, state.get("thread_id"))
+        proc = self.runner(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+        )
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+
+        replies: list[str] = []
+        failure: str | None = None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind = event.get("type")
+            if kind == "thread.started" and event.get("thread_id"):
+                state["thread_id"] = event["thread_id"]
+            elif kind in ("item.started", "item.completed"):
+                self._handle_item(kind, event.get("item") or {}, replies, emit)
+            elif kind in ("turn.failed", "error"):
+                err = event.get("error")
+                failure = (err.get("message") if isinstance(err, dict) else err) or event.get("message") or json.dumps(event)
+        stderr = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+
+        if failure and not replies:
+            raise CodexError(f"Codex failed: {failure}")
+        if code != 0 and not replies:
+            tail = "\n".join(stderr.strip().splitlines()[-5:])
+            hint = " Is Codex signed in? Run `mishmish auth`." if "login" in stderr.lower() or "auth" in stderr.lower() else ""
+            raise CodexError(f"codex exited with code {code}.{hint}\n{tail}".strip())
+        return replies[-1] if replies else ""
+
+    @staticmethod
+    def _handle_item(kind: str, item: dict, replies: list[str], emit: Callable[[str, dict], None]) -> None:
+        itype = item.get("type")
+        if kind == "item.completed" and itype == "agent_message" and item.get("text"):
+            replies.append(item["text"])
+            emit("text", {"text": item["text"], "final": False})
+        elif kind == "item.started" and itype == "command_execution":
+            emit("tool_call", {"name": "shell", "args": {"command": item.get("command", "")}})
+        elif kind == "item.completed" and itype == "command_execution":
+            code = item.get("exit_code")
+            if code not in (None, 0):
+                emit("tool_result", {"name": "shell", "content": f"exit code {code}", "is_error": True})
+        elif kind == "item.completed" and itype == "file_change":
+            paths = [c.get("path") for c in item.get("changes") or [] if isinstance(c, dict)]
+            emit("tool_call", {"name": "edit", "args": {"files": paths} if paths else {}})
+        elif kind == "item.started" and itype == "mcp_tool_call":
+            emit("tool_call", {"name": item.get("tool") or "mcp", "args": item.get("arguments") or {}})
+        elif kind == "item.started" and itype == "web_search":
+            emit("tool_call", {"name": "web_search", "args": {"query": item.get("query", "")}})

@@ -1,20 +1,20 @@
 #!/bin/sh
-# minion installer for macOS, Linux and WSL.
+# mishmish installer for macOS, Linux and WSL.
 #
 #   curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
 #
 # What it does (in your home folder, no sudo):
 #   1. installs uv (https://docs.astral.sh/uv) if you don't have it; uv fetches Python 3.10+ if needed
-#   2. installs minion as an isolated tool (its own environment, nothing touches your system Python)
-#   3. puts the `minion` command on your PATH
-#   4. asks which project your first minion should live in and runs `minion init` there
-# Later, `minion update` fetches new versions (running this installer again works too).
+#   2. installs mishmish as an isolated tool (its own environment, nothing touches your system Python)
+#   3. puts the `mishmish` command on your PATH
+#   4. asks which project your first mishmish should live in and runs `mishmish init` there
+# Later, `mishmish update` fetches new versions (running this installer again works too).
 #
 # Options (environment variables):
-#   MINION_REF=<branch|tag|commit>   install a specific version (default: main)
-#   MINION_SOURCE=<path|url>         install from a local checkout or any pip-style URL instead of GitHub
-#   MINION_NO_INIT=1                 install only, don't ask questions or plant a minion
-#   MINION_NO_MODIFY_PATH=1          don't touch your shell startup files
+#   MISHMISH_REF=<branch|tag|commit>   install a specific version (default: main)
+#   MISHMISH_SOURCE=<path|url>         install from a local checkout or any pip-style URL instead of GitHub
+#   MISHMISH_NO_INIT=1                 install only, don't ask questions or plant a mishmish
+#   MISHMISH_NO_MODIFY_PATH=1          don't touch your shell startup files
 #   NO_COLOR=1                       plain output
 #
 # Uninstall:  uv tool uninstall minion-monster
@@ -47,7 +47,7 @@ check_platform() {
     MINGW*|MSYS*|CYGWIN*)
       die "This is the macOS/Linux installer. On Windows, run in PowerShell:
   powershell -ExecutionPolicy ByPass -c \"irm https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex\"" ;;
-    *) die "Unsupported system: $(uname -s). minion runs on macOS, Linux, WSL and Windows." ;;
+    *) die "Unsupported system: $(uname -s). mishmish runs on macOS, Linux, WSL and Windows." ;;
   esac
 }
 
@@ -78,13 +78,13 @@ ensure_uv() {
   ok "uv installed"
 }
 
-# Decide where to install minion from; sets SPEC (what uv installs).
+# Decide where to install mishmish from; sets SPEC (what uv installs).
 # The repository may be private, so try every way this computer might already be signed in to GitHub.
 resolve_source() {
-  ref="${MINION_REF:-main}"
+  ref="${MISHMISH_REF:-main}"
 
-  if [ -n "${MINION_SOURCE:-}" ]; then
-    SPEC="$MINION_SOURCE"
+  if [ -n "${MISHMISH_SOURCE:-}" ]; then
+    SPEC="$MISHMISH_SOURCE"
     ok "installing from $SPEC"
     return
   fi
@@ -103,7 +103,7 @@ resolve_source() {
     fi
     if has gh && gh auth status >/dev/null 2>&1; then
       # Lend the GitHub CLI's sign-in to git for this install only (your git config is not changed).
-      # `minion update` does the same, so updates keep working.
+      # `mishmish update` does the same, so updates keep working.
       GIT_CONFIG_COUNT=1
       GIT_CONFIG_KEY_0="credential.https://github.com.helper"
       GIT_CONFIG_VALUE_0="!\"$(command -v gh)\" auth git-credential"
@@ -131,14 +131,14 @@ resolve_source() {
   then run this installer again."
 }
 
-install_minion() {
-  step "Installing minion…"
+install_mishmish() {
+  step "Installing mishmish…"
   "$UV" tool install --reinstall --quiet --python "$PYTHON_REQUEST" "$SPEC" \
     || die "Installation failed (see the messages above)."
   BIN_DIR=$("$UV" tool dir --bin)
-  [ -x "$BIN_DIR/minion" ] || die "minion was installed but $BIN_DIR/minion is missing."
-  "$BIN_DIR/minion" --help >/dev/null 2>&1 || die "minion was installed but doesn't start. Try: $BIN_DIR/minion --help"
-  ok "minion installed in $BIN_DIR"
+  [ -x "$BIN_DIR/mishmish" ] || die "mishmish was installed but $BIN_DIR/mishmish is missing."
+  "$BIN_DIR/mishmish" --help >/dev/null 2>&1 || die "mishmish was installed but doesn't start. Try: $BIN_DIR/mishmish --help"
+  ok "mishmish installed in $BIN_DIR"
 }
 
 ensure_path() {
@@ -147,36 +147,36 @@ ensure_path() {
     *) PATH_READY=0 ;;
   esac
   # Adds BIN_DIR to your shell's startup file (bash, zsh, fish…) if it isn't there yet. Safe to repeat.
-  if [ -z "${MINION_NO_MODIFY_PATH:-}" ]; then
+  if [ -z "${MISHMISH_NO_MODIFY_PATH:-}" ]; then
     "$UV" tool update-shell >/dev/null 2>&1 || warn "couldn't update your shell startup file; add $BIN_DIR to PATH yourself"
   fi
 
-  found=$(command -v minion 2>/dev/null || true)
-  if [ "$PATH_READY" = 1 ] && [ -n "$found" ] && [ "$found" != "$BIN_DIR/minion" ]; then
-    warn "another minion comes first on your PATH: $found"
+  found=$(command -v mishmish 2>/dev/null || true)
+  if [ "$PATH_READY" = 1 ] && [ -n "$found" ] && [ "$found" != "$BIN_DIR/mishmish" ]; then
+    warn "another mishmish comes first on your PATH: $found"
     warn "remove it (or deactivate its virtual environment) so the new one is used"
   fi
 }
 
 # `curl … | sh` feeds this script through stdin, so questions are read from the terminal itself.
-can_ask() { [ -z "${MINION_NO_INIT:-}" ] && { : </dev/tty; } 2>/dev/null; }
+can_ask() { [ -z "${MISHMISH_NO_INIT:-}" ] && { : </dev/tty; } 2>/dev/null; }
 ask() { printf '%s' "$1" >/dev/tty; IFS= read -r REPLY </dev/tty || REPLY=""; }
 
-# Ask where the first minion should live, then hand over to `minion init`
-# (which asks the rest: git, which brain, sign-in, and wakes the minion up).
-plant_first_minion() {
+# Ask where the first mishmish should live, then hand over to `mishmish init`
+# (which asks the rest: git, which brain, sign-in, and wakes the mishmish up).
+plant_first_mishmish() {
   PLANTED=0
   can_ask || return 0
 
   here=$(pwd)
   if [ "$here" = "$HOME" ] || [ "$here" = "/" ]; then
     say ""
-    say "  A minion lives inside a project folder (it creates a ${BOLD}.minion/${RESET} folder there)."
+    say "  A mishmish lives inside a project folder (it creates a ${BOLD}.mishmish/${RESET} folder there)."
     ask "  Which project should it live in? (folder path, Enter to skip) › "
     target=$REPLY
   else
     say ""
-    ask "  Plant your first minion in ${BOLD}$here${RESET}? [Y/n, or type another folder] › "
+    ask "  Plant your first mishmish in ${BOLD}$here${RESET}? [Y/n, or type another folder] › "
     case "$REPLY" in
       ""|y|Y|yes|Yes) target=$here ;;
       n|N|no|No) target="" ;;
@@ -193,11 +193,11 @@ plant_first_minion() {
   fi
 
   say ""
-  if [ -d "$target/.minion" ]; then
-    ok "a minion already lives in $target, waking it up"
-    (cd "$target" && "$BIN_DIR/minion" chat </dev/tty) || true
+  if [ -d "$target/.mishmish" ]; then
+    ok "a mishmish already lives in $target, waking it up"
+    (cd "$target" && "$BIN_DIR/mishmish" chat </dev/tty) || true
   else
-    if (cd "$target" && "$BIN_DIR/minion" init </dev/tty); then PLANTED=1; else PLANTED=2; fi
+    if (cd "$target" && "$BIN_DIR/mishmish" init </dev/tty); then PLANTED=1; else PLANTED=2; fi
     return 0
   fi
   PLANTED=1
@@ -205,39 +205,39 @@ plant_first_minion() {
 
 main() {
   say ""
-  say "${BOLD}👾 Planting minion…${RESET}"
+  say "${BOLD}👾 Planting mishmish…${RESET}"
   check_platform
   ensure_uv
   # Work from the home folder: git would otherwise obey the current folder's .git/config.
-  # (A relative MINION_SOURCE is your own choice, so stay put for that.)
+  # (A relative MISHMISH_SOURCE is your own choice, so stay put for that.)
   START_DIR=$(pwd)
-  [ -n "${MINION_SOURCE:-}" ] || cd "$HOME"
+  [ -n "${MISHMISH_SOURCE:-}" ] || cd "$HOME"
   resolve_source
-  install_minion
+  install_mishmish
   ensure_path
   cd "$START_DIR"
 
   say ""
   say "${GREEN}     ✿${RESET}"
-  say "${GREEN}  ❀  │  ✾${RESET}   ${BOLD}minion is installed${RESET}"
+  say "${GREEN}  ❀  │  ✾${RESET}   ${BOLD}mishmish is installed${RESET}"
   say "${GREEN}   ╲ │ ╱${RESET}"
   say "${GREEN}  ◥◣╲│╱◢◤${RESET}"
 
-  plant_first_minion
+  plant_first_mishmish
 
   say ""
   if [ "$PATH_READY" = 0 ]; then
-    say "  ${BOLD}Open a new terminal${RESET} so the \`minion\` command is found"
+    say "  ${BOLD}Open a new terminal${RESET} so the \`mishmish\` command is found"
     say "  ${DIM}(or right now: export PATH=\"$BIN_DIR:\$PATH\")${RESET}"
   fi
   if [ "$PLANTED" = 0 ]; then
-    say "  Next:  ${BOLD}cd your-project && minion init${RESET}   ${DIM}# pick a brain and meet your minion${RESET}"
+    say "  Next:  ${BOLD}cd your-project && mishmish init${RESET}   ${DIM}# pick a brain and meet your mishmish${RESET}"
   elif [ "$PLANTED" = 2 ]; then
-    say "  Almost there:  ${BOLD}cd \"$target\" && minion auth${RESET}   ${DIM}# give your minion a brain, then: minion chat${RESET}"
+    say "  Almost there:  ${BOLD}cd \"$target\" && mishmish auth${RESET}   ${DIM}# give your mishmish a brain, then: mishmish chat${RESET}"
   else
-    say "  Next time:  ${BOLD}cd your-project && minion chat${RESET}"
+    say "  Next time:  ${BOLD}cd your-project && mishmish chat${RESET}"
   fi
-  say "  ${DIM}Get new versions: minion update · Uninstall: uv tool uninstall $PACKAGE${RESET}"
+  say "  ${DIM}Get new versions: mishmish update · Uninstall: uv tool uninstall $PACKAGE${RESET}"
   say ""
 }
 

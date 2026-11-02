@@ -5,14 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from minion import tools
-from minion.channels import manager as mgr
-from minion.channels.telegram_bot import TelegramBot
-from minion.tools import ToolBox
+from mishmish import tools
+from mishmish.channels import manager as mgr
+from mishmish.channels.telegram_bot import TelegramBot
+from mishmish.tools import ToolBox
 
 
 class FakeAgent:
-    def __init__(self, ws, reply="hello from minion"):
+    def __init__(self, ws, reply="hello from mishmish"):
         self.ws = ws
         self.reply = reply
         self.runs = []
@@ -34,7 +34,7 @@ class FakeTelegramAPI:
     def call(self, method, http_timeout=30, **params):
         self.calls.append((method, params))
         if method == "getMe":
-            return {"id": 999, "username": "kevin_bot"}
+            return {"id": 999, "username": "mishmish_bot"}
         if method == "sendMessage":
             return {"message_id": len(self.calls)}
         return True
@@ -51,7 +51,7 @@ def _msg(text, user_id=42, chat_id=42, chat_type="private", **extra):
 @pytest.fixture
 def bot(ws):
     b = TelegramBot(FakeAgent(ws), "tok", api=FakeTelegramAPI())
-    b.me = {"id": 999, "username": "kevin_bot"}
+    b.me = {"id": 999, "username": "mishmish_bot"}
     return b
 
 
@@ -62,14 +62,14 @@ def test_telegram_pairing_then_lockout(bot, ws):
     assert ws.config["telegram"]["pairing"] is False
     assert any("Paired" in t for t in bot.api.sent())
     assert bot.agent.runs[-1][1:] == ("telegram-42", "telegram")
-    assert "hello from minion" in bot.api.sent()
+    assert "hello from mishmish" in bot.api.sent()
 
     bot.handle(_msg("let me in", user_id=7, chat_id=7))  # stranger is ignored
     assert len(bot.agent.runs) == 1
 
 
 def test_telegram_no_pairing_in_groups(bot, ws):
-    bot.handle(_msg("@kevin_bot hi", chat_id=-100, chat_type="group"))
+    bot.handle(_msg("@mishmish_bot hi", chat_id=-100, chat_type="group"))
     assert bot.agent.runs == [] and ws.config["telegram"]["allowed_user_ids"] == []
 
 
@@ -77,7 +77,7 @@ def test_telegram_group_requires_mention(bot, ws):
     ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
     bot.handle(_msg("just chatting", chat_id=-100, chat_type="group"))
     assert bot.agent.runs == []
-    bot.handle(_msg("@kevin_bot what's up", chat_id=-100, chat_type="group"))
+    bot.handle(_msg("@mishmish_bot what's up", chat_id=-100, chat_type="group"))
     assert bot.agent.runs[-1][0].endswith(": what's up")
     assert bot.agent.runs[-1][1] == "telegram--100"
 
@@ -92,7 +92,7 @@ def test_telegram_new_command_and_long_reply(bot, ws):
 
 
 def test_setup_channel_uses_hidden_prompt_and_starts(ws, monkeypatch):
-    monkeypatch.setattr(mgr, "validate_telegram", lambda t: {"username": "kevin_bot", "id": 1, "link": "https://t.me/kevin_bot"})
+    monkeypatch.setattr(mgr, "validate_telegram", lambda t: {"username": "mishmish_bot", "id": 1, "link": "https://t.me/mishmish_bot"})
     monkeypatch.setitem(mgr.VALIDATORS, "telegram", mgr.validate_telegram)
     started = []
     monkeypatch.setattr(mgr.MANAGER, "start", lambda name: started.append(name) or f"{name} started.")
@@ -102,7 +102,7 @@ def test_setup_channel_uses_hidden_prompt_and_starts(ws, monkeypatch):
 
     out = ToolBox(ws).run("setup_channel", {"channel": "telegram"}).content
     assert prompts and started == ["telegram"]
-    assert "https://t.me/kevin_bot" in out and "Pairing is ON" in out
+    assert "https://t.me/mishmish_bot" in out and "Pairing is ON" in out
     assert "SECRET" not in out  # the token never goes back to the model
     assert ws.credential("telegram_bot_token") == "123:SECRET"
     assert ws.config["telegram"]["enabled"] is True
@@ -129,7 +129,7 @@ def test_setup_channel_bad_token(ws, monkeypatch):
 
 def test_notify_telegram_and_discord(ws, monkeypatch):
     posted = []
-    monkeypatch.setattr("minion.net.http_json", lambda method, url, payload=None, **kw: posted.append((url, payload)))
+    monkeypatch.setattr("mishmish.net.http_json", lambda method, url, payload=None, **kw: posted.append((url, payload)))
     ws.save_credentials(telegram_bot_token="T", discord_webhook_url="https://discord.test/hook")
     ws.save_config({"telegram": {"notify_chat_ids": [42]}})
     out = ToolBox(ws).run("notify", {"message": "done!"}).content
@@ -139,10 +139,10 @@ def test_notify_telegram_and_discord(ws, monkeypatch):
 
 
 def test_discord_pairing(ws):
-    from minion.channels.discord_bot import MinionBot
+    from mishmish.channels.discord_bot import MishmishBot
 
     async def go():
-        b = MinionBot(FakeAgent(ws))
+        b = MishmishBot(FakeAgent(ws))
         b._connection.user = SimpleNamespace(id=1, mentioned_in=lambda m: "<@1>" in m.content)
         m = lambda uid, content: SimpleNamespace(author=SimpleNamespace(bot=False, id=uid), channel=SimpleNamespace(id=5),
                                                 content=content, mention_everyone=False, attachments=[])
@@ -170,4 +170,4 @@ def test_telegram_status_message_grows_and_disappears(bot, ws):
     assert first_send["text"].startswith("🌱")  # sprouting status first
     assert "deleteMessage" in methods  # status removed before the answer
     assert methods.index("deleteMessage") < len(methods) - 1
-    assert bot.api.sent()[-1] == "hello from minion"
+    assert bot.api.sent()[-1] == "hello from mishmish"
