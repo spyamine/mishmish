@@ -140,6 +140,8 @@ def apply_fixes(ws: Workspace, report: GitReport, untrack_secrets: bool = False)
     moved = ws.move_local_settings()
     if moved:
         done.append(f"moved this computer's settings ({', '.join(moved)}) to {LOCAL_CONFIG_FILE}")
+    for ignored in ws.ignored_shared_settings():
+        done.append(f"ignoring {ignored} in config.json: a project can't set it for you")
 
     if report.mode == "travel":
         write_private_gitignore(ws.root)

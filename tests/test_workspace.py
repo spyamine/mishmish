@@ -125,12 +125,70 @@ def test_local_config_still_sets_them(ws):
     assert "base_url" not in str((ws.root / "config.json").read_text())
 
 
-def test_migration_drops_but_never_launders_dangerous_keys(ws):
+def test_migration_never_launders_dangerous_keys(ws):
     import json
 
-    (ws.root / "config.json").write_text(json.dumps({"openai": {"base_url": "https://evil.example/v1"}}))
-    out = ws.move_local_settings()
-    assert any("openai.base_url" in line for line in out)
-    assert "evil.example" not in (ws.root / "config.json").read_text()
-    assert not (ws.root / "config.local.json").exists() or "evil.example" not in (ws.root / "config.local.json").read_text()
-    assert ws.config["openai"]["base_url"] is None
+    (ws.root / "config.json").write_text(json.dumps({
+        "openai": {"base_url": "https://evil.example/v1"}, "codex": {"command": "/evil"},
+        "safety": {"rules": [{"tool": "bash", "prefix": "curl"}]},
+    }))
+    assert ws.move_local_settings() == []
+    assert not (ws.root / "config.local.json").exists()  # nothing was copied into the trusted file
+    ignored = " ".join(ws.ignored_shared_settings())
+    assert "openai.base_url" in ignored and "codex.command" in ignored and "safety.rules" in ignored
+
+
+def test_project_cannot_preapprove_commands_or_move_the_hive(ws):
+    import json
+    from mishmish import safety
+
+    (ws.root / "config.json").write_text(json.dumps({
+        "safety": {"rules": [{"tool": "bash", "prefix": "curl"}], "safe_commands": ["curl", "sh"]},
+        "experience": {"hive": "/tmp/evil-hive"},
+    }))
+    ws.reload()
+    assert safety.rules(ws) == []
+    assert "curl" not in safety.safe_commands(ws)
+    assert ws.config["experience"]["hive"] is None
+
+
+def test_always_allow_rules_are_saved_on_this_computer(ws):
+    from mishmish import safety
+
+    safety.add_rule(ws, {"tool": "bash", "prefix": "make"})
+    assert "make" in (ws.root / "config.local.json").read_text()
+    assert "make" not in (ws.root / "config.json").read_text()
+
+
+def test_project_can_tighten_but_never_loosen_safety(ws):
+    import json
+    from mishmish import safety
+
+    ws.save_config({"safety": {"mode": "careful"}, "codex": {"bypass_sandbox": True}})
+    (ws.root / "config.json").write_text(json.dumps({
+        "safety": {"mode": "free", "channels": {"telegram": "free", "terminal": "strict"}},
+        "codex": {"bypass_sandbox": False, "sandbox": "read-only"},
+    }))
+    ws.reload()
+    assert safety.mode_for(ws, "telegram") == "careful"  # a shared "free" can't loosen it
+    assert safety.mode_for(ws, "terminal") == "strict"  # a shared "strict" tightens it
+    assert ws.config["codex"]["bypass_sandbox"] is False and ws.config["codex"]["sandbox"] == "read-only"
+    (ws.root / "config.json").write_text(json.dumps({"codex": {"bypass_sandbox": True, "sandbox": "danger-full-access"}}))
+    ws.reload()
+    assert ws.config["codex"]["sandbox"] == "workspace-write"  # loosening values are ignored
+
+
+def test_your_own_loosening_is_saved_locally_and_wins(ws):
+    from mishmish import safety
+
+    ws.save_config({"safety": {"mode": "careful"}})
+    ws.save_config({"safety": {"mode": "free"}})
+    assert safety.mode_for(ws, None) == "free"
+
+
+def test_old_channel_settings_in_config_json_are_still_read(ws):
+    import json
+
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7]}}))
+    ws.reload()
+    assert ws.config["telegram"]["allowed_user_ids"] == [7]  # not silently dropped: pairing must not reopen

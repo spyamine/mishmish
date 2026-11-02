@@ -111,11 +111,13 @@ def test_older_mishmish_settings_move_to_local(project):
     report = gitsetup.check(ws, "travel")
     assert any(".mishmish/.gitignore" in fix for fix in report.fixes)
     done = gitsetup.apply_fixes(ws, report)
-    assert any("telegram" in line and "codex.command" in line for line in done)
+    assert any("moved" in line and "telegram" in line for line in done)
+    assert any("ignoring codex.command" in line for line in done)  # it's never copied into the trusted local file
     shared = json.loads((ws.root / "config.json").read_text())
-    assert any("dropped codex.sandbox" in line for line in done)  # execution settings never travel with the project
-    assert shared == {"provider": "codex", "git": {"mode": "travel"}}
-    assert ws.config["telegram"]["allowed_user_ids"] == [7] and ws.config["codex"]["command"] == "/x/codex"
+    assert shared == {"provider": "codex", "codex": {"command": "/x/codex", "sandbox": "read-only"}, "git": {"mode": "travel"}}
+    assert ws.config["telegram"]["allowed_user_ids"] == [7]
+    assert ws.config["codex"]["command"] != "/x/codex"  # a project can't choose which program gets run
+    assert ws.config["codex"]["sandbox"] == "read-only"  # but it may ask for something stricter
 
 
 def test_mishmish_travels_to_a_clone(project, tmp_path):

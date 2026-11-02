@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import copy
 import json
 import os
 import platform
@@ -26,17 +27,24 @@ CREDENTIALS_FILE = "credentials.json"
 # mishmish can travel with the project without carrying one machine's paths or one person's chat pairing.
 LOCAL_SECTIONS = ("telegram", "discord")
 LOCAL_KEYS = (
+    # These decide what gets executed, what is approved without asking, or where data and keys go. A project's
+    # committed config.json must never control them (a hostile repo could add flags to Codex, lift its sandbox,
+    # pre-approve commands or point your key at its own server), so they are only honoured from config.local.json.
     ("codex", "command"),
-    # These decide what gets executed or where your API key is sent. A project's committed config.json must never
-    # control them (a hostile repo could add flags to Codex, lift its sandbox or point your key at its own server),
-    # so they are only honoured from config.local.json.
     ("codex", "extra_args"),
     ("codex", "bypass_sandbox"),
     ("codex", "sandbox"),
     ("openai", "base_url"),
+    ("safety", "rules"),
+    ("safety", "safe_commands"),
+    ("experience", "hive"),
+    # (safety.mode and safety.channels are special: a shared value may only make things stricter, see _tighten.)
+    ("safety", "mode"),
+    ("safety", "channels"),
 )
-# Older versions kept only this one in config.json on purpose; the others above are never moved, only dropped.
-MOVABLE_LOCAL_KEYS = (("codex", "command"),)
+SAFETY_RANK = {"free": 0, "careful": 1, "strict": 2}  # unknown values count as "careful", like safety.mode_for
+# Shared values for these are honoured only when they make things stricter (see _tighten), so they aren't "ignored".
+TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sandbox"), ("codex", "sandbox")}
 
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp"]
@@ -151,6 +159,42 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _without(config: dict, keys: tuple) -> dict:
+    """A copy of `config` minus the given (section, key) pairs."""
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in config.items()}
+    for top, sub in keys:
+        if isinstance(out.get(top), dict):
+            out[top].pop(sub, None)
+    return out
+
+
+def _rank(mode: object) -> int:
+    return SAFETY_RANK.get(mode, 1) if isinstance(mode, str) else 1
+
+
+def _tighten(config: dict, shared: dict) -> dict:
+    """A project may ask for stricter safety (it can't loosen it): stricter modes and sandboxes are honoured."""
+    safety, codex = config["safety"], config["codex"]
+    asked_safety = shared.get("safety") if isinstance(shared.get("safety"), dict) else {}
+    asked_codex = shared.get("codex") if isinstance(shared.get("codex"), dict) else {}
+
+    if _rank(asked_safety.get("mode")) > _rank(safety.get("mode")) and "mode" in asked_safety:
+        safety["mode"] = asked_safety["mode"]
+    channels = dict(safety.get("channels") or {})
+    asked_channels = asked_safety.get("channels")
+    for channel, mode in (asked_channels.items() if isinstance(asked_channels, dict) else ()):
+        if _rank(mode) > _rank(channels.get(channel) or safety.get("mode")):
+            channels[channel] = mode
+    safety["channels"] = channels
+
+    if asked_codex.get("bypass_sandbox") is False:
+        codex["bypass_sandbox"] = False
+    strength = {"read-only": 2, "workspace-write": 1}
+    if strength.get(asked_codex.get("sandbox"), 0) > strength.get(codex.get("sandbox"), 0):
+        codex["sandbox"] = asked_codex["sandbox"]
+    return config
+
+
 def split_local(updates: dict) -> tuple[dict, dict]:
     """Split a config update into (shared, local) parts."""
     shared, local = {}, {}
@@ -163,7 +207,10 @@ def split_local(updates: dict) -> tuple[dict, dict]:
             value = dict(value)
             for sub in nested:
                 if sub in value:
-                    local.setdefault(key, {})[sub] = value.pop(sub)
+                    if (key, sub) in TIGHTEN_ONLY:  # saved in both: your choice wins here, the project copy can only tighten
+                        local.setdefault(key, {})[sub] = copy.deepcopy(value[sub])
+                    else:
+                        local.setdefault(key, {})[sub] = value.pop(sub)
             if not value:
                 continue
         shared[key] = value
@@ -256,8 +303,17 @@ class Workspace:
 
     def _read_config(self) -> dict:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
-        shared, _ = split_local(self._read_json(CONFIG_FILE))  # machine-local settings are ignored when they come from the project
-        return _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), self._read_json(LOCAL_CONFIG_FILE))
+        raw = self._read_json(CONFIG_FILE)
+        shared = _without(raw, LOCAL_KEYS)  # the project can't set these; telegram/discord are read as they always were
+        config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), self._read_json(LOCAL_CONFIG_FILE))
+        return _tighten(config, raw)
+
+    def ignored_shared_settings(self) -> list[str]:
+        """Settings found in the project's config.json that only this computer may set (so they are ignored)."""
+        raw = self._read_json(CONFIG_FILE)
+        found = [".".join(path) for path in LOCAL_KEYS
+                 if path not in TIGHTEN_ONLY and path[1] in (raw.get(path[0]) or {})]
+        return [f"{key} (set it on this computer with `mishmish config {key} ...`)" for key in found]
 
     def reload(self) -> None:
         """Re-read the config files (another process, e.g. the MCP server, may have changed them)."""
@@ -275,29 +331,22 @@ class Workspace:
             self.config = self._read_config()
 
     def move_local_settings(self) -> list[str]:
-        """Move machine-specific settings out of config.json (older mishmishes kept everything there)."""
+        """Move the channel sections (telegram, discord) out of config.json (older mishmishes kept everything there).
+
+        Nothing that controls execution, approvals or where keys go is ever copied into config.local.json: a project
+        you didn't write could have put it in config.json. Those settings are ignored there (see ignored_shared_settings).
+        """
         with self._lock:
             shared = self._read_json(CONFIG_FILE)
-            keep, local = split_local(shared)
+            local = {k: shared[k] for k in LOCAL_SECTIONS if k in shared}
             if not local:
                 return []
-            dropped = [".".join(path) for path in LOCAL_KEYS
-                       if path not in MOVABLE_LOCAL_KEYS and path[1] in (local.get(path[0]) or {})]
-            for top, sub in LOCAL_KEYS:
-                if (top, sub) not in MOVABLE_LOCAL_KEYS:  # never copy these into the trusted local file
-                    (local.get(top) or {}).pop(sub, None)
-            local = {k: v for k, v in local.items() if v}
-            if not local:
-                (self.root / CONFIG_FILE).write_text(json.dumps(keep, indent=2) + "\n")
-                self.config = self._read_config()
-                return [f"dropped {key} (set it on this computer with `mishmish config`)" for key in dropped]
+            keep = {k: v for k, v in shared.items() if k not in LOCAL_SECTIONS}
             merged_local = _deep_merge(local, self._read_json(LOCAL_CONFIG_FILE))  # existing local values win
             (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(merged_local, indent=2) + "\n")
             (self.root / CONFIG_FILE).write_text(json.dumps(keep, indent=2) + "\n")
             self.config = self._read_config()
-        moved = [k for k in local if k in LOCAL_SECTIONS]
-        moved += [".".join(path) for path in LOCAL_KEYS if path[1] in (local.get(path[0]) or {})]
-        return moved + [f"dropped {key} (set it on this computer with `mishmish config`)" for key in dropped]
+        return list(local)
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:
