@@ -27,6 +27,11 @@ REPO="spyamine/Minion-monster-"
 PACKAGE="minion-monster"
 PYTHON_REQUEST=">=3.10"
 
+# The old names (from when this was called minion) still work.
+for _v in REF SOURCE NO_INIT NO_MODIFY_PATH; do
+  eval "[ -n \"\${MISHMISH_$_v:-}\" ] || { [ -z \"\${MINION_$_v:-}\" ] || MISHMISH_$_v=\"\$MINION_$_v\"; }"
+done
+
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   GREEN=$(printf '\033[32m'); YELLOW=$(printf '\033[33m'); RED=$(printf '\033[31m')
   BOLD=$(printf '\033[1m'); DIM=$(printf '\033[2m'); RESET=$(printf '\033[0m')

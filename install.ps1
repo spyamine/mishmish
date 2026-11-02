@@ -25,6 +25,14 @@
     $Package = 'minion-monster'
     $PythonRequest = '>=3.10'
 
+    # The old names (from when this was called minion) still work.
+    foreach ($name in 'REF', 'SOURCE', 'NO_INIT', 'NO_MODIFY_PATH') {
+        $old = [Environment]::GetEnvironmentVariable("MINION_$name")
+        if ($old -and -not [Environment]::GetEnvironmentVariable("MISHMISH_$name")) {
+            [Environment]::SetEnvironmentVariable("MISHMISH_$name", $old)
+        }
+    }
+
     function Say([string]$Text = '') { Write-Host $Text }
     function Step([string]$Text) { Write-Host '✾ ' -ForegroundColor Green -NoNewline; Write-Host $Text }
     function Ok([string]$Text) { Write-Host '  ✓ ' -ForegroundColor Green -NoNewline; Write-Host $Text }
