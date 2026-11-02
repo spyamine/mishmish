@@ -101,12 +101,6 @@ def check(ws: Workspace, mode: str | None = None) -> GitReport:
     elif not is_ignored(root, rel("SOUL.md")):
         report.fixes.append("add '.mishmish/' to the project's .gitignore (the mishmish stays on this computer)")
 
-    for name, values in ws.pending_channel_import().items():  # never imported without showing who gets access
-        people = values.get("allowed_user_ids") or []
-        where = (values.get("notify_chat_ids") or []) + (values.get("chat_ids") or []) + (values.get("channel_ids") or [])
-        report.fixes.append(f"import {name} settings from config.json (users {people}" + (f", alerts to {where}" if where else "")
-                            + "): only if these are yours, the project could have added them")
-
     # 2. Problems that remain even after those fixes (checked only when no fix is pending)
     if not report.fixes:
         leaks = [name for name in SECRETS if not is_ignored(root, rel(name))]
@@ -143,9 +137,6 @@ def apply_fixes(ws: Workspace, report: GitReport, untrack_secrets: bool = False)
     if root is None:
         return done
     ws.save_config({"git": {"mode": report.mode}})
-    moved = ws.move_local_settings()
-    if moved:
-        done.append(f"moved this computer's settings ({', '.join(moved)}) to {LOCAL_CONFIG_FILE}")
     for ignored in ws.ignored_shared_settings():
         done.append(f"ignoring {ignored} in config.json: a project can't set it for you")
 

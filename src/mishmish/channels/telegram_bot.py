@@ -67,7 +67,7 @@ class TelegramBot:
     # ---------------------------------------------------------------- access control
     def _authorize(self, msg: dict) -> bool:
         user = msg.get("from") or {}
-        if user.get("is_bot"):
+        if user.get("is_bot") or self.cfg.get("locked"):  # locked: the project's channel settings aren't imported yet
             return False
         allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
         if allowed:

@@ -218,6 +218,8 @@ def _git_flow(ws: Workspace, mode: str | None = None, interactive: bool = True, 
             print(garden.dim("  Nothing changed. Run `mishmish git` whenever you're ready."))
             return False
 
+    _review_channel_imports(ws, interactive)  # always its own question: never covered by --yes
+
     if report.tracked_secrets:
         print(f"\n  {garden.paint('⚠', 'poppy')} Already committed to git (anyone with the repo can read them):")
         for path in report.tracked_secrets:
@@ -235,6 +237,24 @@ def _git_flow(ws: Workspace, mode: str | None = None, interactive: bool = True, 
         print(f"  {garden.paint('✓', 'leaf')} Git agrees: your mishmish {where}.")
         print(garden.dim(f"    When you're ready: {gitsetup.commit_hint(ws, report)}"))
     return report.ok
+
+
+def _review_channel_imports(ws: Workspace, interactive: bool) -> None:
+    """Telegram/Discord settings found in config.json came with the project (anyone could have written them)."""
+    for name in ws.pending_channel_import():
+        reviewed = ws.reviewed_channel_import(name)
+        print(f"\n  {garden.paint('⚠', 'poppy')} config.json has {name} settings that came with the project. "
+              f"Until you import them, {name} is locked: nobody can talk to it.")
+        print("    Importing would save exactly this on this computer:")
+        for key, value in reviewed.items():
+            print(f"      {key}: {value}")
+        if not reviewed:
+            print("      (nothing usable: no valid ids)")
+        if not interactive:
+            print(garden.dim(f"    Run `mishmish git` in a terminal to decide, or `mishmish setup {name}`."))
+        elif _yes(f"Import these {name} settings? Only if you recognise every id"):
+            ws.move_local_settings([name])
+            print(f"  {garden.paint('✓', 'leaf')} imported {name} settings into this computer's settings.")
 
 
 def cmd_git(args) -> int:
@@ -317,8 +337,9 @@ def cmd_telegram(args) -> int:
     from .channels.telegram_bot import run_telegram
 
     ws = _load(args)
-    for warning in ws.pending_channel_notice():
-        print(f"⚠ {warning}")
+    if "telegram" in ws.pending_channel_import():
+        print(f"⚠ {ws.pending_channel_notice()[0]}")
+        return 1
     token = ws.credential("telegram_bot_token")
     if not token:
         print("No Telegram bot token. Run `mishmish setup telegram` or set TELEGRAM_BOT_TOKEN.")
@@ -335,8 +356,9 @@ def cmd_discord(args) -> int:
     from .channels.discord_bot import run_discord
 
     ws = _load(args)
-    for warning in ws.pending_channel_notice():
-        print(f"⚠ {warning}")
+    if "discord" in ws.pending_channel_import():
+        print(f"⚠ {ws.pending_channel_notice()[-1]}")
+        return 1
     token = ws.credential("discord_bot_token")
     if not token:
         print("No Discord bot token. Run `mishmish setup discord` or set DISCORD_BOT_TOKEN.")

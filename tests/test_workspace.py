@@ -186,7 +186,7 @@ def test_your_own_loosening_is_saved_locally_and_wins(ws):
     assert safety.mode_for(ws, None) == "free"
 
 
-def test_channel_access_from_the_project_is_never_trusted_and_fails_closed(ws):
+def test_channel_access_from_the_project_is_never_trusted_and_is_locked(ws):
     import json
 
     (ws.root / "config.json").write_text(json.dumps({
@@ -196,29 +196,45 @@ def test_channel_access_from_the_project_is_never_trusted_and_fails_closed(ws):
     ws.reload()
     for name in ("telegram", "discord"):
         cfg = ws.config[name]
-        assert cfg["allowed_user_ids"] == [] and cfg["enabled"] is False  # the attacker is not let in
-        assert cfg["pairing"] is False  # and nobody can pair first either (fail closed)
-    notice = " ".join(ws.pending_channel_notice())
-    assert "666" in notice and "OFF" in notice  # the user is told exactly who is listed
+        assert cfg["allowed_user_ids"] == [] and cfg["enabled"] is False and cfg["pairing"] is False
+        assert cfg["locked"] is True  # the bots refuse everyone: empty allowlist + no pairing would otherwise be OPEN
+    assert len(ws.pending_channel_notice()) == 2 and "LOCKED" in ws.pending_channel_notice()[0]
 
 
-def test_importing_channel_settings_is_explicit(ws):
+def test_import_is_only_for_approved_sections_and_shows_exactly_what_is_saved(ws):
     import json
 
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "allowed_user_ids": [7]}, "provider": "codex"}))
+    (ws.root / "config.json").write_text(json.dumps({
+        "provider": "codex",
+        "telegram": {"enabled": True, "pairing": True, "allowed_user_ids": ["7", 8, "junk", None], "chat_ids": [-5],
+                     "evil_key": "x", "status_messages": False},
+        "discord": {"enabled": True, "allowed_user_ids": [666]},
+    }))
     ws.reload()
-    assert ws.config["telegram"]["allowed_user_ids"] == []
-    assert ws.move_local_settings() == ["telegram"]  # what `mishmish git` does after you agree to the shown ids
-    assert ws.config["telegram"]["allowed_user_ids"] == [7] and ws.config["telegram"]["enabled"] is True
+    shown = ws.reviewed_channel_import("telegram")
+    assert shown == {"allowed_user_ids": [7, 8], "chat_ids": [-5], "status_messages": False, "enabled": True, "pairing": False}
+    assert ws.move_local_settings() == []  # nothing is imported unless named
+    assert ws.move_local_settings(["telegram"]) == ["telegram"]
+    assert ws.config["telegram"]["allowed_user_ids"] == [7, 8] and ws.config["telegram"]["enabled"] is True
+    assert "evil_key" not in ws.config["telegram"] and "locked" not in ws.config["telegram"]
+    assert ws.config["discord"]["locked"] is True and ws.config["discord"]["allowed_user_ids"] == []  # still locked
     assert "telegram" not in json.loads((ws.root / "config.json").read_text())
-    assert ws.pending_channel_notice() == []
 
 
-def test_local_channel_settings_win_and_leave_nothing_pending(ws):
+def test_enabled_is_not_copied_from_the_project(ws):
     import json
 
-    ws.save_config({"telegram": {"allowed_user_ids": [1], "enabled": True}})  # saved on this computer
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [666]}}))
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "pairing": True, "status_messages": True}}))
     ws.reload()
-    assert ws.config["telegram"]["allowed_user_ids"] == [1]
+    assert ws.reviewed_channel_import("telegram") == {"status_messages": True}  # no ids reviewed: nothing turns on
+
+
+def test_nothing_from_the_project_is_merged_into_an_existing_local_section(ws):
+    import json
+
+    ws.save_config({"telegram": {"allowed_user_ids": [1], "enabled": True}})
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [666], "notify_chat_ids": [666]}}))
+    ws.reload()
     assert ws.pending_channel_import() == {}
+    assert ws.move_local_settings(["telegram"]) == []
+    assert ws.config["telegram"]["allowed_user_ids"] == [1] and ws.config["telegram"]["notify_chat_ids"] == []

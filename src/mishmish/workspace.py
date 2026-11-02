@@ -26,6 +26,8 @@ CREDENTIALS_FILE = "credentials.json"
 # Settings that only make sense on this computer. They are saved in config.local.json (git-ignored), so the
 # mishmish can travel with the project without carrying one machine's paths or one person's chat pairing.
 LOCAL_SECTIONS = ("telegram", "discord")
+CHANNEL_ID_KEYS = {"telegram": ("allowed_user_ids", "notify_chat_ids", "chat_ids"), "discord": ("allowed_user_ids", "channel_ids")}
+CHANNEL_FLAG_KEYS = ("status_messages", "show_tool_calls")
 LOCAL_KEYS = (
     # These decide what gets executed, what is approved without asking, or where data and keys go. A project's
     # committed config.json must never control them (a hostile repo could add flags to Codex, lift its sandbox,
@@ -311,9 +313,9 @@ class Workspace:
         # attacker there. Older mishmishes kept these in config.json, so until you import them (`mishmish git` shows the
         # exact ids and asks) that channel stays OFF and pairing stays closed: nobody can talk to it, nobody can pair.
         for name in self.pending_channel_import():
-            if name not in local:
-                config[name]["enabled"] = False
-                config[name]["pairing"] = False
+            config[name]["enabled"] = False
+            config[name]["pairing"] = False
+            config[name]["locked"] = True  # bots refuse everyone while this is set (empty allowlist + no pairing = open!)
         return _tighten(config, raw)
 
     def pending_channel_import(self) -> dict[str, dict]:
@@ -321,16 +323,33 @@ class Workspace:
         raw, local = self._read_json(CONFIG_FILE), self._read_json(LOCAL_CONFIG_FILE)
         return {name: raw[name] for name in LOCAL_SECTIONS if isinstance(raw.get(name), dict) and name not in local}
 
+    def reviewed_channel_import(self, name: str) -> dict:
+        """Exactly what importing `name` would save: only known keys, ids coerced to ints. `enabled` and `pairing` are
+        never copied from the project: they are decided here, from the ids you are shown and approve."""
+        values = self.pending_channel_import().get(name) or {}
+        out: dict = {}
+        for key in CHANNEL_ID_KEYS[name]:
+            raw_ids = values.get(key)
+            ids = []
+            for item in raw_ids if isinstance(raw_ids, list) else []:
+                try:
+                    ids.append(int(item))
+                except (TypeError, ValueError):
+                    pass
+            if ids:
+                out[key] = ids
+        for key in CHANNEL_FLAG_KEYS:
+            if isinstance(values.get(key), bool):
+                out[key] = values[key]
+        if out.get("allowed_user_ids"):  # you approved these people: they are the only ones, nobody else can pair
+            out["enabled"], out["pairing"] = True, False
+        return out
+
     def pending_channel_notice(self) -> list[str]:
         """Plain-language warnings for pending_channel_import (empty when there is nothing to review)."""
-        lines = []
-        for name, values in self.pending_channel_import().items():
-            people = values.get("allowed_user_ids") or []
-            where = (values.get("notify_chat_ids") or []) + (values.get("chat_ids") or []) + (values.get("channel_ids") or [])
-            detail = f"would let user ids {people} talk to it" + (f" and send alerts to {where}" if where else "")
-            lines.append(f"config.json has {name} settings from the project ({detail}). {name} is OFF until you import "
-                         f"them on purpose with `mishmish git` (only if those ids are yours), or run `mishmish setup {name}`.")
-        return lines
+        return [f"config.json has {name} settings that came with the project. {name} is LOCKED (nobody can talk to it) "
+                f"until you import them on purpose with `mishmish git` (it shows every value first), or run "
+                f"`mishmish setup {name}`." for name in self.pending_channel_import()]
 
     def ignored_shared_settings(self) -> list[str]:
         """Settings found in the project's config.json that only this computer may set (so they are ignored)."""
@@ -354,25 +373,28 @@ class Workspace:
                     (self.root / name).write_text(json.dumps(merged, indent=2) + "\n")
             self.config = self._read_config()
 
-    def move_local_settings(self) -> list[str]:
-        """Import the channel sections (telegram, discord) from config.json (older mishmishes kept everything there).
+    def move_local_settings(self, approved: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """Import the approved channel sections (telegram, discord) that older mishmishes kept in config.json.
 
-        Only called after you agreed to the exact ids shown by `mishmish git`.
+        `approved` are the names you said yes to after seeing every value (see reviewed_channel_import). Nothing is
+        merged into a section that already exists on this computer, and nothing else is ever imported.
 
         Nothing that controls execution, approvals or where keys go is ever copied into config.local.json: a project
         you didn't write could have put it in config.json. Those settings are ignored there (see ignored_shared_settings).
         """
         with self._lock:
-            shared = self._read_json(CONFIG_FILE)
-            local = {k: shared[k] for k in LOCAL_SECTIONS if k in shared}
-            if not local:
+            pending = self.pending_channel_import()
+            names = [name for name in approved if name in pending]
+            if not names:
                 return []
-            keep = {k: v for k, v in shared.items() if k not in LOCAL_SECTIONS}
-            merged_local = _deep_merge(local, self._read_json(LOCAL_CONFIG_FILE))  # existing local values win
-            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(merged_local, indent=2) + "\n")
-            (self.root / CONFIG_FILE).write_text(json.dumps(keep, indent=2) + "\n")
+            local, shared = self._read_json(LOCAL_CONFIG_FILE), self._read_json(CONFIG_FILE)
+            for name in names:
+                local[name] = self.reviewed_channel_import(name)
+                shared.pop(name, None)
+            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
+            (self.root / CONFIG_FILE).write_text(json.dumps(shared, indent=2) + "\n")
             self.config = self._read_config()
-        return list(local)
+        return names
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:

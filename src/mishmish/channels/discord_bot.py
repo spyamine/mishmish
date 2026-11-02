@@ -50,6 +50,8 @@ class MishmishBot(discord.Client):
         return self.agent.ws.config["discord"]  # read live: pairing can change it at runtime
 
     def _authorize(self, message: discord.Message) -> bool:
+        if self.cfg.get("locked"):  # the project's channel settings aren't imported yet: nobody gets in, nobody pairs
+            return False
         allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
         if allowed:
             return message.author.id in allowed

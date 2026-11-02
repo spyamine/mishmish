@@ -101,7 +101,7 @@ def test_already_committed_secrets_are_flagged_and_untracked(project):
     assert (ws.root / "credentials.json").exists()  # kept on disk
 
 
-def test_older_mishmish_settings_move_to_local(project):
+def test_older_mishmish_settings_are_reviewed_not_blanket_imported(project):
     ws = Workspace.create(project / ".mishmish")
     (ws.root / "config.json").write_text(json.dumps({
         "provider": "codex", "telegram": {"allowed_user_ids": [7]}, "codex": {"command": "/x/codex", "sandbox": "read-only"},
@@ -110,15 +110,36 @@ def test_older_mishmish_settings_move_to_local(project):
     ws.reload()
     report = gitsetup.check(ws, "travel")
     assert any(".mishmish/.gitignore" in fix for fix in report.fixes)
-    assert any("import telegram" in fix and "[7]" in fix for fix in report.fixes)  # the ids are shown before anything moves
-    done = gitsetup.apply_fixes(ws, report)
-    assert any("moved" in line and "telegram" in line for line in done)
+    assert not any("telegram" in fix for fix in report.fixes)  # channel access is never bundled with the git fixes
+    done = gitsetup.apply_fixes(ws, report)  # even when ALL the fixes are applied
+    assert not any("moved" in line and "telegram" in line for line in done)
+    assert ws.config["telegram"]["allowed_user_ids"] == [] and ws.config["telegram"]["locked"] is True
     assert any("ignoring codex.command" in line for line in done)  # it's never copied into the trusted local file
     shared = json.loads((ws.root / "config.json").read_text())
-    assert shared == {"provider": "codex", "codex": {"command": "/x/codex", "sandbox": "read-only"}, "git": {"mode": "travel"}}
-    assert ws.config["telegram"]["allowed_user_ids"] == [7]
+    assert shared["telegram"] == {"allowed_user_ids": [7]} and shared["codex"] == {"command": "/x/codex", "sandbox": "read-only"}
     assert ws.config["codex"]["command"] != "/x/codex"  # a project can't choose which program gets run
     assert ws.config["codex"]["sandbox"] == "read-only"  # but it may ask for something stricter
+
+
+def test_git_command_asks_per_channel_and_never_under_yes(project, monkeypatch, capsys):
+    from mishmish import cli
+
+    ws = Workspace.create(project / ".mishmish")
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7, 8]}}))
+    ws.reload()
+    asked = []
+    monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: asked.append(prompt) or False)
+    cli._git_flow(ws, mode="travel", interactive=True, assume_yes=True)  # --yes
+    assert any("telegram" in q for q in asked)  # still asked
+    assert ws.config["telegram"]["locked"] is True  # and declined: still locked
+    out = capsys.readouterr().out
+    assert "allowed_user_ids: [7, 8]" in out  # every value is shown first
+    monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: "telegram" in prompt)
+    cli._git_flow(ws, mode="travel", interactive=True)
+    assert ws.config["telegram"]["allowed_user_ids"] == [7, 8] and ws.config["telegram"]["enabled"] is True
+    asked.clear()
+    cli._git_flow(ws, mode="travel", interactive=False)  # a script can't import anything
+    ws.reload()
 
 
 def test_mishmish_travels_to_a_clone(project, tmp_path):
