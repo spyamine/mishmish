@@ -46,10 +46,13 @@ Terminal:
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
   /exit           quit (Ctrl-D works too)
+While it is working you can keep typing: your message is added to the run and it reads it at its next
+step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
 
 Telegram and Discord:
   /help           short help
   /new            fresh conversation for this chat
+Send another message while it works and it reads it at its next step.
 Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
 
 Just talk normally for everything else, e.g. "connect Telegram",

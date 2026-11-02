@@ -530,7 +530,12 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `mishmish help [topic]` | the built-in guide |
 
-In the terminal chat: `/help [topic]`, `/new`, `/status`, `/heartbeat`, `/exit`.
+In the terminal chat: `/help [topic]`, `/new`, `/status`, `/heartbeat`, `/stop`, `/exit`.
+
+**Talk while it works.** You don't have to wait for a long run to finish: type (or send on Telegram/Discord) and your
+message is handed to the run, which reads it before its next step and changes course if needed. `/stop` or Ctrl-C stops
+it after the current step. With Codex as the brain a new message is sent as the very next turn instead, because Codex
+runs its own loop.
 
 </details>
 

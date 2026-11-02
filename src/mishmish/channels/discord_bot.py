@@ -100,6 +100,14 @@ class MishmishBot(discord.Client):
 
         loop = asyncio.get_running_loop()
         channel = message.channel
+        where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
+        prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
+        if self.agent.steer(f"discord-{channel.id}", prompt):  # still working on your last message: add to that run
+            try:
+                await message.add_reaction("👀")
+            except Exception:
+                await channel.send("↪ Noted. I'll read this at my next step.")
+            return
         if channel.id in self._just_paired:
             self._just_paired.discard(channel.id)
             await channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
@@ -154,8 +162,6 @@ class MishmishBot(discord.Client):
                 if status:
                     status.finish()
 
-        where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
-        prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
         try:
             async with channel.typing():
                 reply = await asyncio.to_thread(run_turn)

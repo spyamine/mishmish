@@ -26,6 +26,13 @@ class FakeAgent:
     def reset(self, session_id):
         self.resets.append(session_id)
 
+    def steer(self, session_id, text):
+        self.steered = getattr(self, "steered", [])
+        if getattr(self, "busy", False):
+            self.steered.append((session_id, text))
+            return True
+        return False
+
 
 class FakeTelegramAPI:
     def __init__(self):
@@ -204,3 +211,12 @@ def test_start_commands_refuse_while_locked(ws, capsys):
     args = SimpleNamespace(home=str(ws.root))
     assert cli.cmd_telegram(args) == 1 and cli.cmd_discord(args) == 1
     assert "LOCKED" in capsys.readouterr().out
+
+
+def test_message_while_it_works_is_steered_not_queued(bot, ws):
+    bot.handle(_msg("start"))  # pairs and runs once
+    bot.agent.busy = True
+    bot.handle(_msg("actually use tabs"))
+    assert bot.agent.steered == [("telegram-42", "[Telegram, private chat] Amine (id 42): actually use tabs")]
+    assert len(bot.agent.runs) == 1  # no second run was started
+    assert any("Noted" in t for t in bot.api.sent())

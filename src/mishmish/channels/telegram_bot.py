@@ -161,6 +161,10 @@ class TelegramBot:
         where = "private chat" if msg["chat"]["type"] == "private" else f"group {msg['chat'].get('title', chat_id)}"
         prompt = f"[Telegram, {where}] {user.get('first_name', '')} (id {user.get('id')}): {text}"
 
+        if self.agent.steer(f"telegram-{chat_id}", prompt):  # it's still working on your last message: add to that run
+            self.api.call("sendMessage", chat_id=chat_id, text="↪ Noted. I'll read this at my next step.")
+            return
+
         status = None
         if self.cfg.get("status_messages", True):
             status = garden.ChatStatus(

@@ -24,6 +24,11 @@ class Event:
 
 EventHandler = Callable[[Event], None]
 
+# What the model is told when you add a message while it is still working.
+STEER_NOTE = ("[Your human sent this while you were working. Read it now and take it into account from here on; "
+              "if it changes the plan, change course.]\n")
+STOPPED = "[Stopped: you asked me to stop. Say 'continue' to let me keep going.]"
+
 
 class SessionStore:
     """One JSON file per conversation (e.g. `terminal`, `discord-<channel id>`)."""
@@ -81,6 +86,45 @@ class Agent:
         self.sessions = SessionStore(workspace)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        # Live steering: messages sent while a turn runs are read by the model at its next step.
+        self._steer_guard = threading.Lock()
+        self._running: set[str] = set()
+        self._steering: dict[str, list[str]] = {}
+        self._cancelled: set[str] = set()
+
+    # ---------------------------------------------------------------- steering (talk to it while it works)
+    def is_running(self, session_id: str) -> bool:
+        with self._steer_guard:
+            return session_id in self._running
+
+    def steer(self, session_id: str, text: str) -> bool:
+        """Hand a message to the turn that is running right now. False = nothing is running: send it normally."""
+        with self._steer_guard:
+            if session_id not in self._running:
+                return False
+            self._steering.setdefault(session_id, []).append(text)
+            return True
+
+    def cancel(self, session_id: str) -> bool:
+        """Ask the running turn to stop after its current step (a tool call already started is not killed)."""
+        with self._steer_guard:
+            if session_id not in self._running:
+                return False
+            self._cancelled.add(session_id)
+            return True
+
+    def _take_steering(self, session_id: str, finishing: bool = False) -> list[str]:
+        """Messages that arrived since the last step. With finishing=True an empty answer also ends the 'running'
+        state in the same breath, so a message can't slip in between 'nothing left' and 'done'."""
+        with self._steer_guard:
+            items = self._steering.pop(session_id, [])
+            if finishing and not items:
+                self._running.discard(session_id)
+            return items
+
+    def _was_cancelled(self, session_id: str) -> bool:
+        with self._steer_guard:
+            return session_id in self._cancelled
 
     def _lock(self, session_id: str) -> threading.Lock:
         with self._locks_guard:
@@ -125,38 +169,75 @@ class Agent:
             tools.RUNTIME.channel = channel
             tools.RUNTIME.approver = approver
             user_text = self._with_experience(user_text)
-            if hasattr(self.provider, "run_turn"):
-                return self._run_backend_turn(user_text, session_id, channel, emit)
-            messages = self.sessions.load(session_id, self.provider.name)
-            self.provider.repair(messages)
-            self.provider.add_user_message(messages, user_text)
-            self.sessions.save(session_id, self.provider.name, messages)
+            with self._steer_guard:
+                self._running.add(session_id)
+                self._cancelled.discard(session_id)
+            try:
+                return self._run_locked(user_text, session_id, channel, emit)
+            finally:
+                with self._steer_guard:
+                    self._running.discard(session_id)
+                    self._cancelled.discard(session_id)
+                    self._steering.pop(session_id, None)
 
-            replies: list[str] = []
-            max_steps = int(self.ws.config.get("max_steps", 60))
-            for _ in range(max_steps):
-                # The prompt is rebuilt every step so edits to memory files take effect immediately.
-                step = self.provider.step(self.ws.system_prompt(channel), messages, self.toolbox.specs)
-                self.sessions.save(session_id, self.provider.name, messages)
-                if step.text:
-                    replies.append(step.text)
-                    emit(Event("text", {"text": step.text, "final": step.done}))
-                if step.done:
+    def _inject_steering(self, notes: list[str], messages: list[dict], emit: EventHandler) -> None:
+        for note in notes:
+            self.provider.add_user_message(messages, STEER_NOTE + note)
+            emit(Event("steer", {"text": note}))
+
+    def _run_locked(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
+        if hasattr(self.provider, "run_turn"):
+            # Codex runs its own loop, so it can't be nudged mid-run: what you add is sent as the very next turn.
+            reply = self._run_backend_turn(user_text, session_id, channel, emit)
+            while not self._was_cancelled(session_id):
+                notes = self._take_steering(session_id, finishing=True)
+                if not notes:
                     break
-                if not step.tool_calls:
-                    continue
-                results = []
-                for call in step.tool_calls:
-                    emit(Event("tool_call", {"name": call.name, "args": call.args}))
-                    result = self.toolbox.run(call.name, call.args)
-                    emit(Event("tool_result", {"name": call.name, "content": result.content, "is_error": result.is_error}))
-                    results.append((call, result))
-                self.provider.add_tool_results(messages, results)
-                self.sessions.save(session_id, self.provider.name, messages)
-            else:
-                self.provider.repair(messages)
-                self.sessions.save(session_id, self.provider.name, messages)
-                replies.append(f"[Stopped after {max_steps} steps. Say 'continue' to let me keep going.]")
-                emit(Event("text", {"text": replies[-1], "final": True}))
+                for note in notes:
+                    emit(Event("steer", {"text": note}))
+                reply = self._run_backend_turn(STEER_NOTE + "\n".join(notes), session_id, channel, emit) or reply
+            return reply
+        messages = self.sessions.load(session_id, self.provider.name)
+        self.provider.repair(messages)
+        self.provider.add_user_message(messages, user_text)
+        self.sessions.save(session_id, self.provider.name, messages)
 
-            return replies[-1] if replies else ""
+        replies: list[str] = []
+        max_steps = int(self.ws.config.get("max_steps", 60))
+        for _ in range(max_steps):
+            if self._was_cancelled(session_id):
+                replies.append(STOPPED)
+                emit(Event("text", {"text": STOPPED, "final": True}))
+                break
+            # Anything you typed while it was working is read now, before the next model call.
+            self._inject_steering(self._take_steering(session_id), messages, emit)
+            # The prompt is rebuilt every step so edits to memory files take effect immediately.
+            step = self.provider.step(self.ws.system_prompt(channel), messages, self.toolbox.specs)
+            self.sessions.save(session_id, self.provider.name, messages)
+            if step.text:
+                replies.append(step.text)
+                emit(Event("text", {"text": step.text, "final": step.done}))
+            if step.done:
+                late = self._take_steering(session_id, finishing=True)  # a message that came in while it was answering
+                if not late:
+                    break
+                self._inject_steering(late, messages, emit)
+                self.sessions.save(session_id, self.provider.name, messages)
+                continue  # it keeps going to answer the new message
+            if not step.tool_calls:
+                continue
+            results = []
+            for call in step.tool_calls:
+                emit(Event("tool_call", {"name": call.name, "args": call.args}))
+                result = self.toolbox.run(call.name, call.args)
+                emit(Event("tool_result", {"name": call.name, "content": result.content, "is_error": result.is_error}))
+                results.append((call, result))
+            self.provider.add_tool_results(messages, results)
+            self.sessions.save(session_id, self.provider.name, messages)
+        else:
+            self.provider.repair(messages)
+            self.sessions.save(session_id, self.provider.name, messages)
+            replies.append(f"[Stopped after {max_steps} steps. Say 'continue' to let me keep going.]")
+            emit(Event("text", {"text": replies[-1], "final": True}))
+
+        return replies[-1] if replies else ""

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
+import queue
 import sys
+import threading
 import time
+
+try:  # gives input() line editing and lets us redraw what you were typing when output arrives
+    import readline
+except ImportError:  # e.g. Windows
+    readline = None
 
 from .. import garden, tools
 from ..agent import Agent, Event
@@ -13,6 +21,7 @@ from ..help import topic as help_topic
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
+ANSWERS = {"", "y", "yes", "n", "no", "a", "always"}  # what an "Allow?" question understands
 CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom" line
 
 
@@ -27,6 +36,86 @@ def _args_preview(args: dict) -> str:
         if args.get(key):
             return _short(args[key])
     return _short(args) if args else ""
+
+
+class _Live:
+    """Terminal output shared by the run (in a worker thread) and you typing (the main thread).
+
+    While you are at the prompt, output first clears your line and afterwards redraws it with what you had typed,
+    so a message you are halfway through writing isn't wiped out by the next tool line.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.typing = False
+
+    def at_prompt(self, value: bool) -> None:
+        with self._lock:
+            self.typing = value
+
+    def out(self, text: str = "") -> None:
+        with self._lock:
+            if self.typing:
+                sys.stdout.write("\r\033[2K")
+            sys.stdout.write(text + "\n")
+            if self.typing:
+                sys.stdout.write(_you_prompt() + (readline.get_line_buffer() if readline else ""))
+            sys.stdout.flush()
+
+
+class _PlainStatus:
+    """The spinner's stand-in while you can type: a flowing animation would overwrite what you are writing."""
+
+    def __init__(self, live: _Live, mood: str = "working") -> None:
+        self.live, self._started = live, 0.0
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self._started if self._started else 0.0
+
+    def start(self) -> "_PlainStatus":
+        self._started = time.monotonic()
+        self.live.out(garden.dim("  ❀ working… type to add a note, /stop to stop"))
+        return self
+
+    def stop(self) -> None:
+        pass
+
+    def set_mood(self, mood: str) -> None:
+        pass
+
+    def print_above(self, line: str) -> None:
+        self.live.out(line)
+
+    @contextlib.contextmanager
+    def paused(self):
+        yield
+
+
+class _Questions:
+    """Answers to "Allow? y/n/a" come from the same prompt you type notes into: the next line you enter is the answer."""
+
+    def __init__(self, live: _Live) -> None:
+        self.live, self._lock, self._waiting = live, threading.Lock(), None
+
+    def ask(self, prompt: str) -> str:  # called from the run's thread
+        waiting = queue.Queue()
+        with self._lock:
+            self._waiting = waiting
+        self.live.out(prompt.rstrip())
+        try:
+            return waiting.get()
+        finally:
+            with self._lock:
+                self._waiting = None
+
+    def offer(self, line: str) -> bool:  # called from the typing thread; True = that line was an answer
+        with self._lock:
+            waiting = self._waiting
+        if waiting is None or line.strip().lower() not in ANSWERS:  # anything else is a note for the run
+            return False
+        waiting.put(line)
+        return True
 
 
 def _mishmish_prefix(agent: Agent) -> str:
@@ -69,8 +158,11 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
     return approve
 
 
-def _turn(agent: Agent, text: str, mood: str = "working") -> None:
-    spinner = garden.Spinner(mood).start()
+def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,
+          questions: _Questions | None = None) -> None:
+    """Run one turn. With `live` it runs beside the prompt, so you can keep typing (see run_terminal)."""
+    spinner = _PlainStatus(live).start() if live else garden.Spinner(mood).start()
+    say = live.out if live else print
 
     def on_event(event: Event) -> None:
         if event.kind == "tool_call":
@@ -85,26 +177,28 @@ def _turn(agent: Agent, text: str, mood: str = "working") -> None:
             spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")
         elif event.kind == "text" and event.data.get("text"):
             spinner.print_above(f"\n{_mishmish_prefix(agent)} {event.data['text']}\n")
+        elif event.kind == "steer":
+            spinner.print_above(f"  {garden.paint('↪', 'sky')} {garden.dim('read your note: ' + _short(event.data['text'], 80))}")
 
     started = time.monotonic()
     try:
         agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event,
-                  approver=terminal_approver(agent, spinner))
+                  approver=terminal_approver(agent, spinner, ask=questions.ask if questions else None))
         _start_new_channels(agent)
     except KeyboardInterrupt:
         spinner.stop()
-        print(garden.dim("  (interrupted: the garden will wait)"))
+        say(garden.dim("  (interrupted: the garden will wait)"))
         return
     except Exception as e:  # API/network errors shouldn't kill the REPL
         spinner.stop()
-        print(f"  {garden.paint('✗', 'poppy')} {garden.paint(garden.pun('oops'), 'poppy', bold=True)} "
-              f"{type(e).__name__}: {e}")
+        say(f"  {garden.paint('✗', 'poppy')} {garden.paint(garden.pun('oops'), 'poppy', bold=True)} "
+            f"{type(e).__name__}: {e}")
         return
     spinner.stop()
     elapsed = time.monotonic() - started
     if elapsed >= CELEBRATE_AFTER:
-        print(f"  {garden.paint('❁', 'sunflower')} {garden.paint(garden.pun('done'), 'leaf', bold=True)} "
-              f"{garden.dim(f'· done in {int(elapsed)}s')}\n")
+        say(f"  {garden.paint('❁', 'sunflower')} {garden.paint(garden.pun('done'), 'leaf', bold=True)} "
+            f"{garden.dim(f'· done in {int(elapsed)}s')}\n")
 
 
 def _start_new_channels(agent: Agent) -> None:
@@ -170,17 +264,80 @@ def run_terminal(agent: Agent) -> None:
         print(garden.dim(f"  {garden.pun('idle')}\n"))
     _start_heartbeat(agent)
 
+    # In a real terminal the run happens in a worker thread while this thread keeps reading what you type: a line
+    # typed while it works is handed to the run (it reads it at its next step); /stop stops it. Piped input and
+    # tests keep the simple one-turn-at-a-time behaviour.
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    live = _Live() if interactive else None
+    questions = _Questions(live) if live else None
+    worker: threading.Thread | None = None
+
+    def busy() -> bool:
+        return worker is not None and worker.is_alive()
+
+    def start_turn(message: str) -> None:
+        nonlocal worker
+        if not live:
+            _turn(agent, message)
+            return
+        worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions),
+                                  daemon=True, name="mishmish-turn")
+        worker.start()
+
+    def notice(message: str) -> None:
+        (live.out if live else print)(garden.dim(message))
+
     while True:
         try:
+            if live:
+                live.at_prompt(True)
             text = input(_you_prompt()).strip()
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
+            agent.cancel(SESSION)
             print(garden.dim(f"\n  {ws.name} goes back to soaking up the sun. Bye!"))
             return
+        except KeyboardInterrupt:
+            if busy():  # ctrl-c while it works stops the run (ctrl-c at an idle prompt quits, as before)
+                agent.cancel(SESSION)
+                if questions:
+                    questions.offer("n")
+                print()
+                notice("  ✋ stopping after the current step…")
+                continue
+            print(garden.dim(f"\n  {ws.name} goes back to soaking up the sun. Bye!"))
+            return
+        finally:
+            if live:
+                live.at_prompt(False)
+        if questions and questions.offer(text):  # an "Allow?" question is waiting: this line is the answer
+            continue
         if not text:
             continue
+        if busy():
+            if text in ("/stop", "/cancel"):
+                agent.cancel(SESSION)
+                notice("  ✋ stopping after the current step…")
+                continue
+            if text in ("/exit", "/quit"):
+                agent.cancel(SESSION)
+                print(garden.dim(f"  {ws.name} goes back to soaking up the sun. Bye!"))
+                return
+            if text == "/help" or text.startswith("/help "):
+                print(help_topic(text[5:].strip() or "chat"))
+                continue
+            if text.startswith("/"):
+                notice("  That command waits until it's done: use /stop first, or just type to add a note.")
+                continue
+            if agent.steer(SESSION, text):
+                notice("  ↪ noted: it will read this at its next step")
+                continue
+            # it finished just now: fall through and treat this as a normal new message
         if text in ("/exit", "/quit"):
             print(garden.dim(f"  {ws.name} goes back to soaking up the sun. Bye!"))
             return
+        if text == "/stop":
+            notice("  Nothing is running.")
+            continue
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
             print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | security | troubleshooting"))
@@ -208,4 +365,4 @@ def run_terminal(agent: Agent) -> None:
 
             print(f"  heartbeat: {describe(ws)}")
             continue
-        _turn(agent, text)
+        start_turn(text)
