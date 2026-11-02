@@ -101,6 +101,12 @@ def check(ws: Workspace, mode: str | None = None) -> GitReport:
     elif not is_ignored(root, rel("SOUL.md")):
         report.fixes.append("add '.mishmish/' to the project's .gitignore (the mishmish stays on this computer)")
 
+    for name, values in ws.pending_channel_import().items():  # never imported without showing who gets access
+        people = values.get("allowed_user_ids") or []
+        where = (values.get("notify_chat_ids") or []) + (values.get("chat_ids") or []) + (values.get("channel_ids") or [])
+        report.fixes.append(f"import {name} settings from config.json (users {people}" + (f", alerts to {where}" if where else "")
+                            + "): only if these are yours, the project could have added them")
+
     # 2. Problems that remain even after those fixes (checked only when no fix is pending)
     if not report.fixes:
         leaks = [name for name in SECRETS if not is_ignored(root, rel(name))]

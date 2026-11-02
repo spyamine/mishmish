@@ -304,9 +304,33 @@ class Workspace:
     def _read_config(self) -> dict:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
         raw = self._read_json(CONFIG_FILE)
-        shared = _without(raw, LOCAL_KEYS)  # the project can't set these; telegram/discord are read as they always were
-        config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), self._read_json(LOCAL_CONFIG_FILE))
+        local = self._read_json(LOCAL_CONFIG_FILE)
+        shared = {k: v for k, v in _without(raw, LOCAL_KEYS).items() if k not in LOCAL_SECTIONS}  # see below
+        config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), local)
+        # Who may talk to your bot and where alerts go is never taken from the project: a hostile repo could list an
+        # attacker there. Older mishmishes kept these in config.json, so until you import them (`mishmish git` shows the
+        # exact ids and asks) that channel stays OFF and pairing stays closed: nobody can talk to it, nobody can pair.
+        for name in self.pending_channel_import():
+            if name not in local:
+                config[name]["enabled"] = False
+                config[name]["pairing"] = False
         return _tighten(config, raw)
+
+    def pending_channel_import(self) -> dict[str, dict]:
+        """Channel settings found in config.json that haven't been imported into this computer's settings."""
+        raw, local = self._read_json(CONFIG_FILE), self._read_json(LOCAL_CONFIG_FILE)
+        return {name: raw[name] for name in LOCAL_SECTIONS if isinstance(raw.get(name), dict) and name not in local}
+
+    def pending_channel_notice(self) -> list[str]:
+        """Plain-language warnings for pending_channel_import (empty when there is nothing to review)."""
+        lines = []
+        for name, values in self.pending_channel_import().items():
+            people = values.get("allowed_user_ids") or []
+            where = (values.get("notify_chat_ids") or []) + (values.get("chat_ids") or []) + (values.get("channel_ids") or [])
+            detail = f"would let user ids {people} talk to it" + (f" and send alerts to {where}" if where else "")
+            lines.append(f"config.json has {name} settings from the project ({detail}). {name} is OFF until you import "
+                         f"them on purpose with `mishmish git` (only if those ids are yours), or run `mishmish setup {name}`.")
+        return lines
 
     def ignored_shared_settings(self) -> list[str]:
         """Settings found in the project's config.json that only this computer may set (so they are ignored)."""
@@ -331,7 +355,9 @@ class Workspace:
             self.config = self._read_config()
 
     def move_local_settings(self) -> list[str]:
-        """Move the channel sections (telegram, discord) out of config.json (older mishmishes kept everything there).
+        """Import the channel sections (telegram, discord) from config.json (older mishmishes kept everything there).
+
+        Only called after you agreed to the exact ids shown by `mishmish git`.
 
         Nothing that controls execution, approvals or where keys go is ever copied into config.local.json: a project
         you didn't write could have put it in config.json. Those settings are ignored there (see ignored_shared_settings).

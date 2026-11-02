@@ -110,6 +110,7 @@ def test_older_mishmish_settings_move_to_local(project):
     ws.reload()
     report = gitsetup.check(ws, "travel")
     assert any(".mishmish/.gitignore" in fix for fix in report.fixes)
+    assert any("import telegram" in fix and "[7]" in fix for fix in report.fixes)  # the ids are shown before anything moves
     done = gitsetup.apply_fixes(ws, report)
     assert any("moved" in line and "telegram" in line for line in done)
     assert any("ignoring codex.command" in line for line in done)  # it's never copied into the trusted local file

@@ -186,9 +186,39 @@ def test_your_own_loosening_is_saved_locally_and_wins(ws):
     assert safety.mode_for(ws, None) == "free"
 
 
-def test_old_channel_settings_in_config_json_are_still_read(ws):
+def test_channel_access_from_the_project_is_never_trusted_and_fails_closed(ws):
     import json
 
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7]}}))
+    (ws.root / "config.json").write_text(json.dumps({
+        "telegram": {"enabled": True, "pairing": False, "allowed_user_ids": [666], "notify_chat_ids": [666]},
+        "discord": {"enabled": True, "allowed_user_ids": [666], "channel_ids": [9]},
+    }))
     ws.reload()
-    assert ws.config["telegram"]["allowed_user_ids"] == [7]  # not silently dropped: pairing must not reopen
+    for name in ("telegram", "discord"):
+        cfg = ws.config[name]
+        assert cfg["allowed_user_ids"] == [] and cfg["enabled"] is False  # the attacker is not let in
+        assert cfg["pairing"] is False  # and nobody can pair first either (fail closed)
+    notice = " ".join(ws.pending_channel_notice())
+    assert "666" in notice and "OFF" in notice  # the user is told exactly who is listed
+
+
+def test_importing_channel_settings_is_explicit(ws):
+    import json
+
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "allowed_user_ids": [7]}, "provider": "codex"}))
+    ws.reload()
+    assert ws.config["telegram"]["allowed_user_ids"] == []
+    assert ws.move_local_settings() == ["telegram"]  # what `mishmish git` does after you agree to the shown ids
+    assert ws.config["telegram"]["allowed_user_ids"] == [7] and ws.config["telegram"]["enabled"] is True
+    assert "telegram" not in json.loads((ws.root / "config.json").read_text())
+    assert ws.pending_channel_notice() == []
+
+
+def test_local_channel_settings_win_and_leave_nothing_pending(ws):
+    import json
+
+    ws.save_config({"telegram": {"allowed_user_ids": [1], "enabled": True}})  # saved on this computer
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [666]}}))
+    ws.reload()
+    assert ws.config["telegram"]["allowed_user_ids"] == [1]
+    assert ws.pending_channel_import() == {}

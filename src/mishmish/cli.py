@@ -317,6 +317,8 @@ def cmd_telegram(args) -> int:
     from .channels.telegram_bot import run_telegram
 
     ws = _load(args)
+    for warning in ws.pending_channel_notice():
+        print(f"⚠ {warning}")
     token = ws.credential("telegram_bot_token")
     if not token:
         print("No Telegram bot token. Run `mishmish setup telegram` or set TELEGRAM_BOT_TOKEN.")
@@ -333,6 +335,8 @@ def cmd_discord(args) -> int:
     from .channels.discord_bot import run_discord
 
     ws = _load(args)
+    for warning in ws.pending_channel_notice():
+        print(f"⚠ {warning}")
     token = ws.credential("discord_bot_token")
     if not token:
         print("No Discord bot token. Run `mishmish setup discord` or set DISCORD_BOT_TOKEN.")
@@ -367,6 +371,8 @@ def cmd_status(args) -> int:
         brain = f"ChatGPT via Codex CLI ({state})"
     else:
         brain = f"OpenAI via API key ({'set' if ws.credential('openai_api_key') else 'missing'})"
+    for warning in ws.pending_channel_notice():
+        print(f"⚠ {warning}")
     print(f"name:       {ws.emoji} {ws.name}{'  (not born yet: BOOTSTRAP.md pending)' if ws.is_bootstrapping else ''}")
     print(f"workspace:  {ws.root}")
     print(f"brain:      {brain}")
