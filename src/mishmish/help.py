@@ -4,7 +4,7 @@ from __future__ import annotations
 
 TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Getting started", """\
-  pip install git+https://github.com/spyamine/Minion-monster-.git
+  pip install git+https://github.com/spyamine/mishmish.git
   cd your-project
   mishmish init        create .mishmish/, choose whether it travels with the project (git),
                      sign in or enter an API key, wake the mishmish up

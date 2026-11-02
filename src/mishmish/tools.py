@@ -147,7 +147,7 @@ def _strip_html(text: str) -> str:
 
 
 def _web_fetch(ws: Workspace, args: dict) -> str:
-    req = urllib.request.Request(args["url"], headers={"User-Agent": "minion-monster/0.1"})
+    req = urllib.request.Request(args["url"], headers={"User-Agent": "mishmish/0.1"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read(5_000_000)
         ctype = resp.headers.get("Content-Type", "")

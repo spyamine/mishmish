@@ -153,7 +153,7 @@ def test_reinstalls_the_same_way_it_was_installed(tmp_path, monkeypatch):
 
     pinned = Install("git", "https://g/r.git", OLD, OLD)
     assert updater.spec_for(pinned) == "git+https://g/r.git"  # follow the default branch, not the old pin
-    assert updater.spec_for(Install("archive", "https://x.tar.gz")).endswith("Minion-monster-.git@main")
+    assert updater.spec_for(Install("archive", "https://x.tar.gz")).endswith("mishmish.git@main")
 
 
 def run_update(monkeypatch, capsys, install, status=None, **flags):

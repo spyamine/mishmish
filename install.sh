@@ -1,7 +1,7 @@
 #!/bin/sh
 # mishmish installer for macOS, Linux and WSL.
 #
-#   curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
 #
 # What it does (in your home folder, no sudo):
 #   1. installs uv (https://docs.astral.sh/uv) if you don't have it; uv fetches Python 3.10+ if needed
@@ -23,7 +23,7 @@
 
 set -eu
 
-REPO="spyamine/Minion-monster-"
+REPO="spyamine/mishmish"
 PACKAGE="minion-monster"
 PYTHON_REQUEST=">=3.10"
 

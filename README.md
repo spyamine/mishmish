@@ -182,13 +182,13 @@ puts `mishmish` on your PATH, asks where your mishmish should live and introduce
 **macOS · Linux · WSL**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
 ```
 
 **Windows** (PowerShell, no curl needed)
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex"
 ```
 
 After that, just chat:
@@ -203,10 +203,10 @@ mishmish update        # get the newest mishmish (it also tells you when one is 
 > [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
 >
 > ```bash
-> curl -fsSL -H "Authorization: token $(gh auth token)" https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh
+> curl -fsSL -H "Authorization: token $(gh auth token)" https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
 > ```
 > ```powershell
-> irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.ps1 | iex
+> irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 > ```
 
 <details>
@@ -224,9 +224,9 @@ Options, set before the command (`curl … | MISHMISH_REF=v0.2.0 sh`, or `$env:M
 `MISHMISH_NO_MODIFY_PATH=1` (leave your shell files alone).
 
 `mishmish chat` checks GitHub for a new version at most once a day, in the background; turn that off with
-`MISHMISH_NO_UPDATE_CHECK=1`. Uninstall with `uv tool uninstall minion-monster` (your mishmishes' `.mishmish/` folders stay).
+`MISHMISH_NO_UPDATE_CHECK=1`. Uninstall with `uv tool uninstall minion-monster` (that install name is from before the rename and stays so older installs keep updating; your mishmishes' `.mishmish/` folders stay).
 
-Prefer pip? `pip install "git+https://github.com/spyamine/Minion-monster-.git"` in a virtual environment works too.
+Prefer pip? `pip install "git+https://github.com/spyamine/mishmish.git"` in a virtual environment works too.
 </details>
 
 **No API key?** Choose **ChatGPT sign-in** during `mishmish init`. If OpenAI's Codex CLI isn't installed, the mishmish
@@ -581,7 +581,7 @@ mishmish.ask("ship it to staging")
 ## 🛠️ Development
 
 ```bash
-git clone https://github.com/spyamine/Minion-monster-.git && cd Minion-monster-
+git clone https://github.com/spyamine/mishmish.git && cd mishmish
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest

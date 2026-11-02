@@ -1,6 +1,6 @@
 # mishmish installer for Windows (PowerShell 5.1+ or PowerShell 7; no curl needed).
 #
-#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.ps1 | iex"
+#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex"
 #
 # What it does (in your user folder, no admin rights):
 #   1. installs uv (https://docs.astral.sh/uv) if you don't have it; uv fetches Python 3.10+ if needed
@@ -21,7 +21,7 @@
 
 & {
     $ErrorActionPreference = 'Stop'
-    $Repo = 'spyamine/Minion-monster-'
+    $Repo = 'spyamine/mishmish'
     $Package = 'minion-monster'
     $PythonRequest = '>=3.10'
 

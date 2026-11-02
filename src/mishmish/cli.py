@@ -713,7 +713,7 @@ def cmd_update(args) -> int:
     cmd = updater.upgrade_command(install)
     if cmd is None:
         print("✗ I don't know how this mishmish was installed, so I can't update it safely. Reinstall with:")
-        print('   curl -fsSL https://raw.githubusercontent.com/spyamine/Minion-monster-/main/install.sh | sh')
+        print('   curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh')
         return 1
     print(garden.dim(f"   {' '.join(cmd)}"), flush=True)  # flush: show this before the installer's own output
     code = updater.run_upgrade(cmd)

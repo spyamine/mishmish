@@ -1,4 +1,4 @@
-"""minion-monster: a tiny, portable agent harness that lives inside your project."""
+"""mishmish: a tiny, portable agent harness that lives inside your project."""
 
 from __future__ import annotations
 

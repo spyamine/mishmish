@@ -31,7 +31,7 @@ from urllib.request import url2pathname
 from .compat import getenv
 
 PACKAGE = "minion-monster"  # the install name is unchanged, so `mishmish update` still upgrades older installs
-REPO = "spyamine/Minion-monster-"
+REPO = "spyamine/mishmish"
 REPO_URL = f"https://github.com/{REPO}.git"
 DEFAULT_REF = "main"
 CHECK_EVERY = 24 * 3600  # seconds between automatic background checks

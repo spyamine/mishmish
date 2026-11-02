@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-USER_AGENT = "minion-monster/0.1"
+USER_AGENT = "mishmish/0.1"
 
 
 class HTTPError(RuntimeError):
