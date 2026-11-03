@@ -11,6 +11,7 @@ conversations, `dashboard_actions` does the rest, and CLI_COVERAGE below says wh
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import secrets
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
+from . import launcher, projects
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .workspace import Workspace
 
@@ -33,11 +35,15 @@ CHANNEL = "dashboard"
 MAX_BODY = 2_000_000
 MAX_IMPORT_BODY = 60_000_000  # a whole export of lessons and skills, as base64
 KEPT_JOBS = 20
+PORTS_TO_TRY = 10  # how far to look for a free port, or for a dashboard already running, when opened by double-click
+ALWAYS_OPEN = {"/api/quit"}  # these also work before a project is open
 
 # Every command and option of the CLI, and where it is on the page. A new one fails the parity test until it gets a line here.
 # "route" entries are checked against the server. "outside" entries say why a command has no button.
 CLI_COVERAGE: dict[str, dict[str, str]] = {
-    "init": {"outside": "creates the workspace this page runs in"},
+    "init": {"route": "/api/home/create", "--dir": "/api/home/create", "--provider": "/api/home/create", "--model": "/api/home/create",
+             "--no-auth": "signing in is a separate step on the Brains page", "--travel": "/api/home/create", "--local": "/api/home/create"},
+    "launcher": {"route": "/api/launcher", "--dir": "the page always uses your Desktop"},
     "git": {"route": "/api/git/action", "--travel": "mode", "--local": "mode", "--yes": "the Apply button"},
     "auth": {"route": "/api/brains/main", "--provider": "provider"},
     "chat": {"route": "/api/chat", "--no-channels": "channels start only when you press Start"},
@@ -132,7 +138,7 @@ class Approvals:
 
 # ----------------------------------------------------------------------------- the app
 class DashboardApp:
-    def __init__(self, ws: Workspace, agent=None, token: str | None = None):
+    def __init__(self, ws: Workspace | None, agent=None, token: str | None = None):
         self.ws = ws
         self._agent = agent
         self._agent_error: str | None = None
@@ -144,6 +150,8 @@ class DashboardApp:
         self.tasks: dict[str, dict] = {}
         self.heartbeat = None
         self.allowed_hosts: set[str] = set()
+        self.url: str | None = None
+        self.server: ThreadingHTTPServer | None = None
 
     # ---------------------------------------------------------------- agent
     @property
@@ -157,6 +165,43 @@ class DashboardApp:
             except Exception as e:  # e.g. no API key yet
                 self._agent_error = f"{type(e).__name__}: {e}"
         return self._agent
+
+    # ---------------------------------------------------------------- which project
+    def _project(self) -> dict | None:
+        if self.ws is None:
+            return None
+        return {"path": str(self.ws.root), "folder": str(self.ws.project_root), "name": self.ws.name, "emoji": self.ws.emoji}
+
+    def home(self) -> dict:
+        return {"project": self._project(), "recent": projects.recent(), "default_folder": str(projects.default_folder()),
+                "can_choose": projects.can_choose()}
+
+    def open_project(self, ws: Workspace) -> dict:
+        self.ws = ws
+        self._agent, self._agent_error = None, None
+        self.approvals = Approvals(ws)
+        self.jobs, self.current_job, self.tasks = {}, None, {}
+        projects.remember(ws)
+        return {"project": self._project()}
+
+    def switch_project(self) -> dict:
+        from .channels.manager import CHANNELS, MANAGER
+
+        job = self.jobs.get(self.current_job or "")
+        if job and not job["done"]:
+            raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
+        running = [name for name in CHANNELS if MANAGER.is_running(name)]
+        if running:  # a running bot belongs to this project, and can't all be stopped from here
+            raise ValueError(f"{', '.join(running)} is running for this project. Quit the dashboard, then open the other project.")
+        if self.heartbeat is not None:
+            self.stop_heartbeat()
+        self.ws, self._agent, self._agent_error = None, None, None
+        return {"ok": True}
+
+    def quit(self) -> dict:
+        if self.server is not None:  # from another thread: shutting down waits for the request being handled, which is this one
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+        return {"ok": True}
 
     # ---------------------------------------------------------------- views
     def overview(self) -> dict:
@@ -415,7 +460,22 @@ class DashboardApp:
             version = body.get("version")
             return self.save_file(str(body.get("name", "")), str(body.get("content", "")), None if version is None else str(version))
 
+        def make_launcher() -> dict:
+            try:
+                return {"path": str(launcher.create()), "exists": True}
+            except launcher.LauncherError as e:
+                raise ValueError(str(e)) from None
+
         table: dict[tuple[str, str], Callable[[Callable, dict], Any]] = {
+            ("GET", "/api/home"): lambda q, b: self.home(),
+            ("GET", "/api/home/inspect"): lambda q, b: projects.inspect(q("path")),
+            ("POST", "/api/home/pick-folder"): lambda q, b: {"path": projects.choose_folder()},
+            ("POST", "/api/home/create"): lambda q, b: self.open_project(projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"))),
+            ("POST", "/api/home/open"): lambda q, b: self.open_project(projects.open_folder(str(b.get("path") or ""))),
+            ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
+            ("POST", "/api/quit"): lambda q, b: self.quit(),
+            ("GET", "/api/launcher"): lambda q, b: launcher.view(),
+            ("POST", "/api/launcher"): lambda q, b: make_launcher(),
             ("GET", "/api/live"): lambda q, b: self.live(),
             ("GET", "/api/overview"): lambda q, b: self.overview(),
             ("GET", "/api/files"): lambda q, b: self.files(),
@@ -479,7 +539,10 @@ class DashboardApp:
         return table
 
     def route(self, method: str, path: str, query: dict, body: dict) -> Any:
-        self.ws.reload()  # another mishmish process, or you, may have changed the settings since the last request
+        if self.ws is None and not path.startswith("/api/home") and path not in ALWAYS_OPEN:
+            raise PermissionError("Open a project first.")
+        if self.ws is not None:
+            self.ws.reload()  # another mishmish process, or you, may have changed the settings since the last request
         q = lambda key, default="": (query.get(key) or [default])[0]  # noqa: E731
         handler = self.routes().get((method, path))
         if handler is not None:
@@ -494,6 +557,22 @@ class DashboardApp:
 
 
 # ----------------------------------------------------------------------------- HTTP
+REOPEN_HEADER = "X-Mishmish-Reopen"
+
+
+def reopen_running(port: int, host: str = "127.0.0.1") -> bool:
+    """Is one of ours already listening here? If so, it opens the page itself and there's nothing more to do."""
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=2)
+        conn.request("POST", "/reopen", headers={REOPEN_HEADER: "1"})
+        res = conn.getresponse()
+        answer = json.loads(res.read() or b"{}") if res.status == 200 else {}
+        conn.close()
+        return answer == {"mishmish": True}
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
 def make_handler(app: DashboardApp):
     class Handler(BaseHTTPRequestHandler):
         server_version = "mishmish-dashboard"
@@ -533,6 +612,14 @@ def make_handler(app: DashboardApp):
                     return self._send(200, Path(LOGO_PNG).read_bytes(), "image/png")
                 except OSError:
                     return self._send(404, {"error": "no logo"})
+            if url.path == "/reopen" and method == "POST":
+                # A second double-click asks this one to show itself, so the private link never has to be stored on disk.
+                # The custom header keeps other web pages out: a browser won't send it across sites without asking us first.
+                if not self.headers.get(REOPEN_HEADER):
+                    return self._send(403, {"error": "not allowed"})
+                if app.url:
+                    webbrowser.open(app.url)
+                return self._send(200, {"mishmish": True})
             if not url.path.startswith("/api/"):
                 return self._send(404, {"error": "not found"})
             if not secrets.compare_digest(self.headers.get("X-Mishmish-Token") or "", app.token):
@@ -568,27 +655,40 @@ def make_handler(app: DashboardApp):
 
 def serve(app: DashboardApp, host: str = "127.0.0.1", port: int = 7766) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), make_handler(app))
+    app.server = server
     real_port = server.server_address[1]
     names = {host, "127.0.0.1", "localhost", "[::1]"}
     app.allowed_hosts = {f"{n}:{real_port}" for n in names}
     return server
 
 
-def run_dashboard(ws: Workspace, host: str = "127.0.0.1", port: int = 7766, open_browser: bool = True,
-                  with_channels: bool = False) -> int:
+def run_dashboard(ws: Workspace | None, host: str = "127.0.0.1", port: int = 7766, open_browser: bool = True,
+                  with_channels: bool = False, pick: bool = False) -> int:
     from . import garden
 
+    wandering = pick or ws is None  # nobody chose a port or a folder, so find what's there rather than complain
+    if wandering and any(reopen_running(p) for p in range(port, port + PORTS_TO_TRY)):
+        print("Your mishmish dashboard is already open. I've brought it back up.")
+        return 0
     app = DashboardApp(ws)
-    try:
-        server = serve(app, host, port)
-    except OSError as e:
-        print(f"✗ Can't listen on {host}:{port} ({e}). Try another port: mishmish dashboard --port 7777")
+    server = None
+    for candidate in range(port, port + (PORTS_TO_TRY if wandering else 1)):
+        try:
+            server = serve(app, host, candidate)
+            break
+        except OSError as e:
+            problem = e
+    if server is None:
+        print(f"✗ Can't listen on {host}:{port} ({problem}). Try another port: mishmish dashboard --port 7777")
         return 1
+    if ws is not None:
+        projects.remember(ws)
     real_port = server.server_address[1]
     shown_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
     url = f"http://{shown_host}:{real_port}/?t={app.token}"
+    app.url = url
 
-    if with_channels and app.agent is not None:
+    if ws is not None and with_channels and app.agent is not None:
         from .channels.manager import MANAGER
         from .heartbeat import Heartbeat
 
@@ -600,7 +700,7 @@ def run_dashboard(ws: Workspace, host: str = "127.0.0.1", port: int = 7766, open
         if started:
             print(garden.dim(f"  also running: {', '.join(started)}"))
 
-    print(f"{ws.emoji} {ws.name}'s dashboard is open at:\n\n  {garden.paint(url, 'sky', bold=True)}\n")
+    print(f"{ws.emoji + ' ' + ws.name + chr(39) + 's' if ws else '🌱 Your'} dashboard is open at:\n\n  {garden.paint(url, 'sky', bold=True)}\n")
     print(garden.dim("  This link is private: anyone with it can talk to your mishmish. Ctrl-C to stop."))
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"  {garden.paint('⚠', 'poppy')} Listening on {host}: other computers on your network can reach it.")

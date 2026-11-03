@@ -228,6 +228,14 @@ main() {
   say "${GREEN}   ╲ │ ╱${RESET}"
   say "${GREEN}  ◥◣╲│╱◢◤${RESET}"
 
+  # Something to double-click, so nobody needs this terminal again. A computer with no Desktop just goes without.
+  LAUNCHER=0
+  if "$BIN_DIR/mishmish" launcher >/dev/null 2>&1; then LAUNCHER=1; fi
+  if [ "$LAUNCHER" = 1 ]; then
+    say "  ${BOLD}No terminal needed from here:${RESET} double-click ${BOLD}Mishmish${RESET} on your Desktop."
+    say ""
+  fi
+
   plant_first_mishmish
 
   say ""

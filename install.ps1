@@ -205,6 +205,10 @@
         Write-Host '   ╲ │ ╱' -ForegroundColor Green
         Write-Host '  ◥◣╲│╱◢◤' -ForegroundColor Green
 
+        # Something to double-click, so nobody needs this window again. A computer with no Desktop just goes without.
+        & (Join-Path $bin 'mishmish.exe') launcher *> $null
+        if ($LASTEXITCODE -eq 0) { Say '  No terminal needed from here: double-click Mishmish on your Desktop.'; Say }
+
         $planted = Plant-FirstMishmish $bin
 
         Say

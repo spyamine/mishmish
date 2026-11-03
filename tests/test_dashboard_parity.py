@@ -92,6 +92,12 @@ def test_every_setting_is_on_the_page(app):
     assert not [key for key in _leaves(DEFAULT_CONFIG) if key not in shown]
 
 
+def test_the_page_never_writes_null():
+    """replaceChildren turns null into the word "null", unlike the page's el() helper, so its arguments must be filtered."""
+    for call in re.finditer(r"replaceChildren\(\s*\n?\s*(?!\.\.\.)([^)]*\?[^)]*:\s*null)", PAGE):
+        raise AssertionError(f"replaceChildren with a possible null: {call.group(0)[:80]}")
+
+
 def test_the_page_doesnt_send_people_to_the_terminal():
     text = re.sub(r"<script>.*</script>", lambda m: re.sub(r"/api/[a-z/-]*", "", m.group(0)), PAGE, flags=re.S)
     assert not re.findall(r"(?:Run|run|with:?)\s+`?mishmish [a-z]+", text), "Offer a button rather than a command"

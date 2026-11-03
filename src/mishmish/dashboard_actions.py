@@ -520,8 +520,13 @@ def attention(ws: Workspace) -> list[dict]:
     """Things the terminal would have asked or warned about. Here they wait on the first page."""
     items: list[dict] = []
     add = lambda text, tab: items.append({"text": text, "tab": tab})  # noqa: E731
-    if active_brain(ws) is None:
+    active = active_brain(ws)
+    if active is None:
         add("No brain can answer: all of them are blocked.", "brains")
+    elif (active.kind == "anthropic" and not _anthropic_ready(ws)) or (active.kind == "openai" and not _openai_ready(ws)):
+        add("Your mishmish has no brain yet. Choose one so it can think.", "brains")
+    elif not brains.health(ws, active).ok and active.is_real:
+        add(f"{active.label} can't answer: {brains.describe_health(active, brains.health(ws, active))}.", "brains")
     for program in brains.pending_consent(ws):
         add(f"{brains.LABELS[program]} is installed. May it be used as a backup?", "brains")
     queued = legume.queued(ws)
@@ -534,6 +539,11 @@ def attention(ws: Workspace) -> list[dict]:
         add(f"{name} settings came with this project, and {name} is locked until you review them.", "settings")
     for ignored in ws.ignored_shared_settings():
         add(f"The project tried to set {ignored.split(' (')[0]}, which is ignored: only this computer may set it.", "settings")
+    try:
+        if gitsetup.check(ws).fixes:
+            add("Git needs a small change to match how this mishmish travels.", "settings")
+    except Exception:
+        pass
     try:
         if updater.notice():
             add("A new version of mishmish is available.", "settings")

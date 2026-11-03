@@ -759,11 +759,34 @@ def cmd_experience(args) -> int:
 
 
 def cmd_dashboard(args) -> int:
+    from . import projects
+    from .compat import getenv
     from .dashboard import run_dashboard
 
-    ws = _load(args)
-    return run_dashboard(ws, host=args.host, port=args.port or int(ws.config["dashboard"].get("port") or 7766),
-                         open_browser=not args.no_open, with_channels=args.channels)
+    if args.pick:
+        ws = projects.last()
+    elif args.home or getenv("HOME"):
+        ws = _load(args)  # you named one, so it's an error if it isn't there
+    else:
+        try:
+            ws = _load(args)
+        except WorkspaceError:
+            ws = None  # the page offers to create one
+    configured = ws.config["dashboard"].get("port") if ws else None
+    return run_dashboard(ws, host=args.host, port=args.port or int(configured or 7766), open_browser=not args.no_open,
+                         with_channels=args.channels, pick=args.pick)
+
+
+def cmd_launcher(args) -> int:
+    from . import launcher
+
+    try:
+        path = launcher.create(Path(args.dir).expanduser() if args.dir else None)
+    except launcher.LauncherError as e:
+        print(f"✗ {e}")
+        return 1
+    print(f"{garden.paint('✓', 'leaf')} Double-click this to open your mishmish: {path}")
+    return 0
 
 
 def _update_notice() -> None:
@@ -1173,7 +1196,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
     s.add_argument("--no-open", action="store_true", help="don't open a browser")
     s.add_argument("--channels", action="store_true", help="also run Telegram/Discord and the heartbeat")
+    s.add_argument("--pick", action="store_true", help="open the last project, or a page to create one (what the double-click runs)")
     s.set_defaults(func=cmd_dashboard)
+
+    s = sub.add_parser("launcher", help="put something on your Desktop to double-click, so you never need the terminal")
+    s.add_argument("--dir", help="where to put it (default: your Desktop)")
+    s.set_defaults(func=cmd_launcher)
 
     s = sub.add_parser("whatsnew", help="what changed in mishmish, in plain language (--all: everything)")
     s.add_argument("--all", action="store_true", help="show every entry, not just what's new to you")

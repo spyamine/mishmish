@@ -316,6 +316,10 @@ Simple, and in the end **the user's responsibility**:
     saving, and it resolves links first. Only notes can be edited.
   - **Conversations come from the fullest record.** Codex and Claude Code keep their own history and leave only a thread id,
     so `transcript` uses native messages when they cover every turn and the log in `handoff.py` otherwise.
+  - **No terminal to start it.** `launcher.py` makes the Desktop icon, which runs `dashboard --pick`. With no project, the
+    server runs with `ws=None` and only `/api/home*` works, until `projects.py` creates or opens one. The private link is
+    never stored: a second double-click posts to `/reopen`, and the running server opens the page itself. On macOS the app
+    exits straight after starting the server, because a running app would only be brought forward, and nothing would run.
   - **It stays current.** The page polls `/api/live`, whose `stamp` changes when anything in the workspace does. Each request
     reloads the config, because another process may have changed it. Saving sends the version you opened, and a mismatch is
     refused (409). What the page can't see from here it says plainly: channels and the heartbeat report only what's running

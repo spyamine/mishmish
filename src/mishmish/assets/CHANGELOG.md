@@ -4,6 +4,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 
 ## 2026-11-03 · The dashboard does it all, no terminal needed
 
+- **Double-click to start.** Installing puts Mishmish on your Desktop. It opens your last project, or a page where you choose a folder and create one, so `mishmish init` is optional. Quit it from Settings. Already installed? Run `mishmish launcher` once to get the icon.
 - **Everything is on the page now.** Choose and sign in to brains, connect Telegram and Discord, change any setting, install skills, move lessons between projects, update mishmish, and read the help. If a terminal command can do it, a button can too.
 - **Your chats are back.** Conversations with Codex or Claude Code looked empty in the dashboard. They now show every message from when mishmish began keeping its own record, whichever brain answered. Long replies are kept whole from now on.
 - **Every file shows up.** `TODO.md`, photos sent to it, lessons, skill files: the Files page lists everything in your mishmish's folder. Files holding secrets stay hidden, and it says so.

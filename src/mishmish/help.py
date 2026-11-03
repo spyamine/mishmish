@@ -280,6 +280,7 @@ Lessons that look like they contain secrets are refused."""),
   mishmish dashboard                 open it in your browser (http://127.0.0.1:7766/?t=…)
   mishmish dashboard --channels      also run Telegram/Discord and the heartbeat
   mishmish dashboard --port 7777     another port   ·   --no-open: don't open a browser
+  mishmish launcher                  put a Mishmish icon on your Desktop, to open all this by double-click
 
 Everything a terminal command can do, it can do too, with no terminal: choose and sign in to
 brains, connect Telegram and Discord, every setting, skills, lessons, updates and this help.

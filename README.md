@@ -371,7 +371,9 @@ mishmish dashboard              # opens http://127.0.0.1:7766/?t=… in your bro
 mishmish dashboard --channels   # and keeps Telegram/Discord and the heartbeat running
 ```
 
-One page to tend your mishmish, with no terminal needed after that first command. Whatever a command can do, a button can
+Installing also puts **Mishmish** on your Desktop. Double-click it: it opens your last project, or a page where you choose a folder and create one (`mishmish launcher` makes the icon again). Settings has the Quit button.
+
+One page to tend your mishmish, with no terminal needed. Whatever a command can do, a button can
 do: choose and sign in to brains, connect Telegram and Discord, change any setting, install skills, move lessons between
 projects, update mishmish. **Conversations** shows every chat on every channel, whichever brain answered. **Files** lists
 everything in the mishmish's folder, apart from files holding secrets. When it asks before acting, the buttons show up right
@@ -615,6 +617,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish skills [show\|new\|install\|share\|remove]` | skills the mishmish knows |
 | `mishmish experience [search\|share\|export\|import\|forget]` | lessons, level and the hive |
 | `mishmish dashboard [--channels] [--port N]` | the web dashboard |
+| `mishmish launcher` | put a Mishmish icon on your Desktop to double-click |
 | `mishmish reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `mishmish help [topic]` | the built-in guide |
 

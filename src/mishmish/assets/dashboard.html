@@ -172,6 +172,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 <main>
 <div class="notice bad" id="offline" hidden></div>
 <div id="approvals-global"></div>
+<section id="welcome"><div class="stack" id="welcome-body"></div></section>
 <section id="garden" class="on"><div id="attention"></div><div class="grid" id="garden-grid"></div></section>
 
 <section id="chat">
@@ -1017,6 +1018,14 @@ async function loadSettings() {
       box.addEventListener("toggle", () => box.open ? openConfig.add(name) : openConfig.delete(name));
       return box;
     })));
+  // this dashboard
+  let shortcut = { exists: false };
+  try { shortcut = await api("/api/launcher"); } catch (e) {}
+  parts.push(card("This dashboard", hint(`This project: ${overview ? overview.project : ""}`), el("div", { class: "row" },
+    el("button", { class: "btn small", onclick: switchProject }, "Open another project"),
+    shortcut.exists ? el("span", { class: "small muted" }, "✓ On your Desktop") : el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/launcher", {}); return { message: `Added: ${r.path}` }; }) }, "Add a Desktop icon"),
+    el("button", { class: "btn small danger", onclick: quitDashboard }, "Quit mishmish")),
+    hint("Quitting stops this page, and any channels and check-ins it runs. Double-click the Desktop icon to come back.")));
   // clearing
   const rebirth = el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
   parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),
@@ -1057,7 +1066,7 @@ loaders.help = loadHelp; refreshers.help = () => {};
 // ---------------------------------------------------------------- staying true to what's on disk
 let lastStamp = null, lastFull = 0, wasOffline = false;
 async function poll() {
-  if (document.hidden) return;
+  if (document.hidden || stopped) return;
   try {
     const l = await api("/api/live");
     if (wasOffline) { wasOffline = false; $("offline").hidden = true; }
@@ -1074,13 +1083,78 @@ async function poll() {
       : "This page has lost contact with your mishmish, so what you see may be out of date. Is the dashboard still running?";
   }
 }
-setInterval(poll, 2500);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+// ---------------------------------------------------------------- which project, and leaving
+async function switchProject() {
+  try { await api("/api/home/switch", {}); location.reload(); } catch (e) { fail(e); }
+}
+let stopped = false;
+async function quitDashboard() {
+  if (!confirm("Quit mishmish? Channels and check-ins running here stop too.")) return;
+  try {
+    stopped = true;
+    await api("/api/quit", {});
+    document.querySelector("nav").hidden = true; $("pill").hidden = true;
+    document.querySelector("main").replaceChildren(el("div", { class: "empty" }, "🌙 Mishmish has stopped. You can close this tab. Double-click Mishmish on your Desktop to come back."));
+  } catch (e) { stopped = false; fail(e); }
+}
+function drawWelcome(home) {
+  document.querySelector("nav").hidden = true; $("pill").hidden = true;
+  document.title = "Welcome · Mishmish";
+  $("title").textContent = "🌱 Welcome to Mishmish";
+  $("subtitle").textContent = "A small helper that lives in a folder of yours.";
+  document.querySelectorAll("main section").forEach((sec) => sec.classList.toggle("on", sec.id === "welcome"));
+  const opening = async (fn) => {
+    try { const r = await fn(); try { sessionStorage.setItem("mishmish-tab", "garden"); } catch (e) {} location.reload(); return r; } catch (e) { fail(e); }
+  };
+  const folder = el("input", { class: "text", id: "welcome-folder", value: home.default_folder, "aria-label": "Folder" });
+  const about = el("div", {});
+  let gitMode = "travel", blocked = false;
+  const go = el("button", { class: "btn primary" }, "Create my mishmish");
+  go.addEventListener("click", async () => {
+    if (blocked) return toast("Choose a smaller folder.");
+    const label = go.textContent;
+    go.disabled = true; go.textContent = "One moment: looking for a brain you're signed in to…";
+    await opening(() => api("/api/home/create", { path: folder.value, git_mode: gitMode }));
+    go.disabled = false; go.textContent = label; // only still here if that failed
+  });
+  const inspect = async () => {
+    try {
+      const i = await api(`/api/home/inspect?path=${encodeURIComponent(folder.value)}`);
+      blocked = i.too_broad;
+      go.textContent = i.has_mishmish ? "Open this mishmish" : "Create my mishmish";
+      about.replaceChildren(...[
+        i.too_broad ? el("p", { class: "small", style: "color:var(--poppy)" }, "That folder is too broad: your mishmish could reach everything in it. Choose or make a smaller one.") : null,
+        i.has_mishmish ? hint("There's already a mishmish here. It keeps everything it knows.") : !i.too_broad ? hint(i.exists ? "It will work with the files in this folder." : "I'll create this folder for you.") : null,
+        i.in_git && !i.has_mishmish ? el("div", {}, hint("This folder is a git project. Should your mishmish travel with it? Its name, personality and memory are committed with the code, so they come along on another computer. Keys and chats always stay here."),
+          seg(gitMode, [["travel", "Travels with the project"], ["local", "Stays on this computer"]], (m) => { gitMode = m; inspect(); })) : null].filter(Boolean));
+    } catch (e) { fail(e); }
+  };
+  folder.addEventListener("change", inspect);
+  const choose = home.can_choose ? el("button", { class: "btn", onclick: async () => {
+    try { const r = await api("/api/home/pick-folder", {}); if (r.path) { folder.value = r.path; inspect(); } } catch (e) { fail(e); }
+  } }, "Choose a folder…") : null;
+  inspect();
+  $("welcome-body").replaceChildren(...[
+    home.recent.length ? card("Your projects", el("div", { class: "list" }, home.recent.map((p) => el("button", { onclick: () => opening(() => api("/api/home/open", { path: p.folder })) }, `${p.emoji} ${p.name}`, el("div", { class: "small muted" }, p.folder))))) : null,
+    card(home.recent.length ? "Another folder" : "Where should it live?",
+      hint("Your mishmish can read and change the files in this folder, so choose one it can work in."),
+      el("div", { class: "form" }, el("div", { class: "row" }, el("div", { style: "flex:1;min-width:200px" }, folder), choose), about, go)),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: quitDashboard }, "Quit mishmish"))].filter(Boolean));
+}
 
 // ---------------------------------------------------------------- start
-let start = "garden";
-try { start = sessionStorage.getItem("mishmish-tab") || "garden"; } catch (e) {}
-loadGarden().then(() => { if (start !== "garden") show(start); poll(); });
+(async () => {
+  let home;
+  try { home = await api("/api/home"); } catch (e) { return fail(e); }
+  if (!home.project) return drawWelcome(home);
+  setInterval(poll, 2500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  let start = "garden";
+  try { start = sessionStorage.getItem("mishmish-tab") || "garden"; } catch (e) {}
+  await loadGarden();
+  if (start !== "garden") show(start);
+  poll();
+})();
 </script>
 </body>
 </html>
