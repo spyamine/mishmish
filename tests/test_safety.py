@@ -299,3 +299,32 @@ def test_always_rule_keeps_the_subcommand(ws):
     safety.add_rule(ws, push.rule)
     assert safety.needs_approval(ws, "bash", {"command": "git push origin dev"}, "careful") is None
     assert safety.needs_approval(ws, "bash", {"command": "git reset --hard"}, "careful") == "shell command"
+
+
+# ----------------------------------------------------------------------------- safer chat defaults
+def test_chat_channels_are_careful_until_you_choose(ws):
+    from mishmish.safety import mode_for
+
+    assert mode_for(ws, "telegram") == "careful" and mode_for(ws, "discord") == "careful"
+    assert mode_for(ws, "terminal") == "free" and mode_for(ws, "heartbeat") == "free"
+
+
+def test_an_explicit_mode_is_kept_on_chat_channels(ws):
+    from mishmish.safety import mode_for
+
+    ws.save_config({"safety": {"channels": {"telegram": "free"}}})
+    assert mode_for(ws, "telegram") == "free" and mode_for(ws, "discord") == "careful"
+    ws.save_config({"safety": {"mode": "free"}})
+    assert mode_for(ws, "discord") == "free"
+    ws.save_config({"safety": {"mode": "strict"}})
+    assert mode_for(ws, "discord") == "strict"
+
+
+def test_a_project_config_cannot_count_as_choosing_free(ws):
+    import json
+
+    from mishmish.safety import mode_for
+    from mishmish.workspace import Workspace
+
+    (ws.root / "config.json").write_text(json.dumps({"safety": {"mode": "free"}}))
+    assert mode_for(Workspace.load(ws.root), "telegram") == "careful"

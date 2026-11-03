@@ -129,6 +129,7 @@ def test_setup_channel_bad_token(ws, monkeypatch):
         raise mgr.SetupError("Telegram rejected this token.")
 
     monkeypatch.setitem(mgr.VALIDATORS, "telegram", bad)
+    ws.save_config({"safety": {"channels": {"telegram": "free"}}})  # this test is about the token, not the approval
     tools.RUNTIME.channel = "telegram"
     out = ToolBox(ws).run("setup_channel", {"channel": "telegram", "token": "x"}).content
     assert "rejected" in out and not ws.credential("telegram_bot_token")

@@ -1,7 +1,7 @@
 """Ask before acting: three safety modes, risk rules, "always allow" rules and approval requests.
 
 Modes (config `safety.mode`, per-channel overrides in `safety.channels`):
-- free     never asks (the default: the mishmish acts on its own)
+- free     never asks (the default in the terminal; Telegram and Discord stay careful until you choose a mode)
 - careful  asks before risky actions: shell commands (except a safe list), project file changes,
            deleting files, connecting channels, unknown tools
 - strict   asks before everything except reading
@@ -22,6 +22,7 @@ from typing import Any, Callable
 from .workspace import Workspace
 
 MODES = ("free", "careful", "strict")
+CHAT_CHANNELS = ("telegram", "discord")
 
 ALLOW, DENY, ALWAYS = "allow", "deny", "always"
 
@@ -66,7 +67,12 @@ Approver = Callable[[ApprovalRequest], str]  # returns ALLOW | DENY | ALWAYS
 # ----------------------------------------------------------------------------- config helpers
 def mode_for(ws: Workspace, channel: str | None) -> str:
     cfg = ws.config["safety"]
-    mode = (cfg.get("channels") or {}).get(channel or "") or cfg.get("mode") or "free"
+    mode = (cfg.get("channels") or {}).get(channel or "")
+    if not mode:
+        mode = cfg.get("mode") or "free"
+        # A stolen chat account could otherwise run commands here, so chat channels stay careful until you choose.
+        if channel in CHAT_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
+            mode = "careful"
     return mode if mode in MODES else "careful"  # unknown values fail safe
 
 

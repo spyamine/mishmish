@@ -361,6 +361,11 @@ class Workspace:
                  if path not in TIGHTEN_ONLY and path[1] in (raw.get(path[0]) or {})]
         return [f"{key} (set it on this computer with `mishmish config {key} ...`)" for key in found]
 
+    def safety_mode_chosen(self) -> bool:
+        """True once this computer's settings name a safety mode (a project's config.json can only tighten it)."""
+        safety = self._read_json(LOCAL_CONFIG_FILE).get("safety")
+        return isinstance(safety, dict) and "mode" in safety
+
     def reload(self) -> None:
         """Re-read the config files (another process, e.g. the MCP server, may have changed them)."""
         with self._lock:

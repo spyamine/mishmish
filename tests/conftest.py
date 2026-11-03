@@ -1,6 +1,18 @@
 import pytest
 
+from mishmish import tools
 from mishmish.workspace import Workspace
+
+
+@pytest.fixture(autouse=True)
+def isolated_computer(tmp_path_factory, monkeypatch):
+    """No test may touch this computer's real brains, accounts or local models."""
+    home = tmp_path_factory.mktemp("brains-home")
+    monkeypatch.setenv("MISHMISH_BRAINS_HOME", str(home))
+    monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", "definitely-not-claude")
+    tools.RUNTIME.channel = None  # thread-local: a channel test must not leak into the next test
+    tools.RUNTIME.approver = None
 
 
 @pytest.fixture
