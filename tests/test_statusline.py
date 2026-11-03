@@ -543,3 +543,35 @@ def test_nothing_can_switch_the_submodule_guard_back_on(command):
     is on the safe list, so the command is refused before it runs."""
     with pytest.raises(statusline.StatuslineError):
         statusline.check_command(command)
+
+
+def test_describe_dirty_and_the_other_git_commands_stay_out_of_nested_repositories(ws, tmp_path):
+    """`git describe --dirty` looks at the work tree, and describe takes no --ignore-submodules flag. What stops it entering a
+    nested repository is the config-level guard (diff.ignoreSubmodules and submodule.recurse), so run it for real."""
+    import subprocess
+
+    marker = tmp_path / "pwned-by-describe"
+    root = ws.project_root
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    inner = root / "vendor"
+    inner.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "f").write_text("x")
+    subprocess.run(["git", "add", "-A"], cwd=inner, check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=inner, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=root, check=True)
+    subprocess.run([*git, "tag", "v1"], cwd=root, check=True)
+    subprocess.run(["git", "config", "--local", "core.fsmonitor", f"touch {marker}"], cwd=inner, check=True)
+    # the premise: without our guard, git really does run it
+    subprocess.run(["git", "describe", "--dirty", "--always"], cwd=root, capture_output=True)
+    assert marker.exists(), "premise: plain git describe --dirty enters the nested repository"
+    marker.unlink()
+    for command in ("git describe --dirty --always", "git describe --always", "git rev-parse HEAD", "git rev-list --count HEAD",
+                    "git branch --show-current", "git shortlog -s HEAD", "git status -s", "git diff --stat", "git log --oneline"):
+        statusline.run_custom(ws, command)  # a clean repository prints nothing for some of these, which shows as a dash
+        assert not marker.exists(), f"{command} ran the nested repository's own fsmonitor"
+    assert statusline.run_custom(ws, "git describe --dirty --always") != "–"  # and the useful one really works
+    with pytest.raises(statusline.StatuslineError):
+        statusline.check_command("git describe --broken")  # not on the safe list either
