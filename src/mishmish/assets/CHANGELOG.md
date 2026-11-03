@@ -2,6 +2,10 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-03 · The real logo in the chat
+
+- **The chat opens with your flower.** The little text bouquet is replaced by the actual mishmish logo (blue flower, yellow flower, the leaves) drawn in full color. Terminals that are small or have no color keep the small bouquet.
+
 ## 2026-11-03 · The dashboard does it all, no terminal needed
 
 - **Double-click to start.** Installing puts Mishmish on your Desktop. It opens your last project, or a page where you choose a folder and create one, so `mishmish init` is optional. Quit it from Settings. Already installed? Run `mishmish launcher` once to get the icon.

@@ -67,3 +67,20 @@ def test_chat_status_survives_send_failure():
     status = garden.ChatStatus(send=boom, edit=lambda h, t: None, delete=lambda h: None, refresh=0).start()
     status.tool("bash")
     status.finish()  # no exception
+
+
+def test_banner_draws_the_real_logo_when_the_terminal_has_room(monkeypatch):
+    import os
+    monkeypatch.setattr(garden.shutil, "get_terminal_size", lambda fallback=None: os.terminal_size((100, 40)))
+    text = garden.banner("Mishmish", "codex · /help", color=True)
+    assert "Mishmish is awake" in text and "▀" in text
+    assert len(text.splitlines()) == 20
+    monkeypatch.setattr(garden.shutil, "get_terminal_size", lambda fallback=None: os.terminal_size((100, 20)))
+    assert "▀" not in garden.banner("Mishmish", "codex · /help", color=True)  # too short: the small bouquet
+
+
+def test_logo_art_is_a_clean_grid():
+    from mishmish import garden_art
+    assert len({len(row) for row in garden_art.LOGO}) == 1 and len(garden_art.LOGO) % 2 == 0
+    assert set("".join(garden_art.LOGO)) <= set(garden_art.PIXELS)
+    assert all(len(line.replace("\033[0m", "")) > 0 for line in garden_art.render())

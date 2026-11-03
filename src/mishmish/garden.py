@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import random
+import shutil
 import sys
 import threading
 import time
@@ -111,7 +112,12 @@ def tool_status(name: str) -> str:
 
 # ----------------------------------------------------------------------------- terminal pieces
 def banner(name: str, details: str, color: bool | None = None) -> str:
-    """A small bouquet drawn with text, next to the mishmish's name."""
+    """The mishmish logo next to its name: full pixel-art bouquet when the terminal has the room, a small one if not."""
+    if color is None:
+        color = colors_enabled()
+    size = shutil.get_terminal_size((80, 24))
+    if color and size.columns >= 64 and size.lines >= 30:
+        return _logo_banner(name, details)
     p = lambda t, c: paint(t, c, enabled=color)  # noqa: E731
     stem = lambda t: dim(t, color)  # noqa: E731
     art = [
@@ -123,6 +129,16 @@ def banner(name: str, details: str, color: bool | None = None) -> str:
     ]
     text = ["", paint(f"{name} is awake", "sky", bold=True, enabled=color), dim(details, color), "", ""]
     return "\n".join(f"{a}{' ' * (14 - _visible_len(a))}{t}" for a, t in zip(art, text))
+
+
+def _logo_banner(name: str, details: str) -> str:
+    """The real logo, drawn with half-block pixels, with the name and details beside its middle."""
+    from . import garden_art
+
+    logo = garden_art.render()
+    middle = len(logo) // 2
+    text = {middle - 1: paint(f"{name} is awake", "sky", bold=True, enabled=True), middle: dim(details, True)}
+    return "\n".join(f"{row}  {text.get(i, '')}".rstrip() for i, row in enumerate(logo))
 
 
 def _visible_len(s: str) -> int:
