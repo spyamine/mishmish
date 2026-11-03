@@ -74,7 +74,7 @@ def test_banner_draws_the_real_logo_when_the_terminal_has_room(monkeypatch):
     monkeypatch.setattr(garden.shutil, "get_terminal_size", lambda fallback=None: os.terminal_size((100, 40)))
     text = garden.banner("Mishmish", "codex · /help", color=True)
     assert "Mishmish is awake" in text and "▀" in text
-    assert len(text.splitlines()) == 20
+    assert len(text.splitlines()) == 15 and "255;255;255" not in text  # no white tile
     monkeypatch.setattr(garden.shutil, "get_terminal_size", lambda fallback=None: os.terminal_size((100, 20)))
     assert "▀" not in garden.banner("Mishmish", "codex · /help", color=True)  # too short: the small bouquet
 
@@ -84,3 +84,11 @@ def test_logo_art_is_a_clean_grid():
     assert len({len(row) for row in garden_art.LOGO}) == 1 and len(garden_art.LOGO) % 2 == 0
     assert set("".join(garden_art.LOGO)) <= set(garden_art.PIXELS)
     assert all(len(line.replace("\033[0m", "")) > 0 for line in garden_art.render())
+
+
+def test_the_logo_is_see_through_and_compact():
+    from mishmish import garden_art
+    assert garden_art.WIDTH <= 32 and garden_art.HEIGHT <= 16
+    assert "." in "".join(garden_art.LOGO) and "W" not in "".join(garden_art.LOGO)
+    top_row = garden_art.render()[0]
+    assert top_row.startswith("\033[0m    ") and "255;255;255" not in top_row  # the empty corner draws nothing, not a white block

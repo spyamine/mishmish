@@ -428,7 +428,7 @@ def piece_git(ws: Workspace, spec) -> Piece | None:
     try:
         if git_config_is_risky(ws.project_root):
             return None
-        run = lambda *args: subprocess.run(["git", *args], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
+        run = lambda *args: subprocess.run(["git", *args[:1], *(["--ignore-submodules=all"] if args[0] == "status" else []), *args[1:]], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
                                            timeout=2, stdin=subprocess.DEVNULL, env=_safe_env(ws.project_root))
         branch = run("symbolic-ref", "--short", "HEAD")  # also works before the first commit
         if branch.returncode != 0:
@@ -492,7 +492,10 @@ def clean_output(text: str) -> str:
 # git settings that make git run a program, overridden for every git run here (belt and braces: the real guard is
 # git_config_is_risky below, which refuses repositories whose own config holds anything unfamiliar).
 GIT_NEUTRAL = {"core.fsmonitor": "false", "core.hooksPath": "/dev/null", "diff.external": "", "core.pager": "cat",
-               "core.attributesFile": "/dev/null"}
+               "core.attributesFile": "/dev/null",
+               # a nested repository (submodule) has its own config this check never reads: don't let git go into it
+               "submodule.recurse": "false", "diff.ignoreSubmodules": "all", "status.submoduleSummary": "false",
+               "status.ignoreSubmodules": "all"}
 # A repository's own .git/config can name programs git will run: filter.*, diff.*.textconv, core.fsmonitor, gpg.program,
 # credential.*, remote.*.uploadpack, core.gitProxy, include.path (pulls in another file) and more. A list of bad keys can't
 # be complete, so it is the other way round: git is run only in a repository whose local config has nothing but these.
@@ -553,7 +556,9 @@ def git_config_is_risky(root) -> bool:
 def _argv(stage: list[str]) -> list[str]:
     """The program and its arguments, with git told never to use external diff or text conversion programs."""
     if stage[0] == "git" and len(stage) > 1 and stage[1] in ("diff", "log"):
-        return [stage[0], stage[1], "--no-ext-diff", "--no-textconv", *stage[2:]]
+        return [stage[0], stage[1], "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", *stage[2:]]
+    if stage[0] == "git" and len(stage) > 1 and stage[1] == "status":
+        return [stage[0], stage[1], "--ignore-submodules=all", *stage[2:]]
     return stage
 
 

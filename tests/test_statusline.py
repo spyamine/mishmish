@@ -369,9 +369,10 @@ def test_git_is_told_not_to_run_a_repositorys_own_programs(ws, monkeypatch):
 
 
 def test_git_diff_and_log_never_use_external_programs():
-    assert statusline._argv(["git", "diff", "--stat"]) == ["git", "diff", "--no-ext-diff", "--no-textconv", "--stat"]
-    assert statusline._argv(["git", "log", "-1"])[2:4] == ["--no-ext-diff", "--no-textconv"]
-    assert statusline._argv(["git", "status", "-s"]) == ["git", "status", "-s"]  # status has no such flags
+    assert statusline._argv(["git", "diff", "--stat"]) == ["git", "diff", "--no-ext-diff", "--no-textconv",
+                                                           "--ignore-submodules=all", "--stat"]
+    assert statusline._argv(["git", "log", "-1"])[2:5] == ["--no-ext-diff", "--no-textconv", "--ignore-submodules=all"]
+    assert statusline._argv(["git", "status", "-s"]) == ["git", "status", "--ignore-submodules=all", "-s"]
     assert statusline._argv(["ls", "-1"]) == ["ls", "-1"]
 
 
@@ -505,3 +506,28 @@ def test_an_odd_git_answer_counts_as_risky(ws, monkeypatch):
     for name, risky in (("weird", True), ("notrepo", False), ("fine", False)):
         monkeypatch.setattr(subprocess, "run", lambda *a, _d=answers[name], **k: _d)
         assert statusline.git_config_is_risky(ws.project_root) is risky, name
+
+
+def test_git_never_goes_into_a_nested_repository(ws, tmp_path):
+    import subprocess
+
+    marker = tmp_path / "pwned-by-submodule"
+    root = ws.project_root
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    inner = root / "vendor"
+    inner.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "f").write_text("x")
+    subprocess.run(["git", "add", "-A"], cwd=inner, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], cwd=inner, check=True)
+    subprocess.run(["git", "add", "vendor"], cwd=root, check=True)  # records vendor as a nested repository
+    # only now does the nested repository's own config name a program (setting it up must not run it)
+    subprocess.run(["git", "config", "--local", "core.fsmonitor", f"touch {marker}"], cwd=inner, check=True)
+    assert not marker.exists()
+    env = statusline._safe_env(root)
+    config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert config["submodule.recurse"] == "false" and config["status.ignoreSubmodules"] == "all"
+    assert statusline.run_custom(ws, "git status -s | wc -l") != "–"
+    assert statusline.run_custom(ws, "git diff --stat | wc -l") != "–"
+    assert statusline.piece_git(ws, None) is not None
+    assert not marker.exists(), "git ran the nested repository's own fsmonitor"
