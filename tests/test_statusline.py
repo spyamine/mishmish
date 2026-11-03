@@ -50,7 +50,8 @@ def test_your_own_elements_can_be_named_in_a_request():
 # ----------------------------------------------------------------------------- custom commands are read-only
 @pytest.mark.parametrize("command", [
     "git status -s | wc -l", "git log --oneline | head -1", "date +%H", "ls | wc -l", "echo hi", "uptime | cut -d, -f1",
-    "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3", "date +%H/%M",
+    "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3", "date +%H/%M", "git log --oneline --max-count=1", "git status --porcelain=v1", "git rev-list --count HEAD",
+    "grep --ignore-case x", "sort --numeric-sort | head -1",
     "cut -d/ -f1", "ls src", "cat README.md | head -2",
 ])
 def test_read_only_commands_pass(command):
@@ -69,7 +70,10 @@ def test_read_only_commands_pass(command):
     # review findings: where the program is, quotes that rebuild a secret's name, paths outside the project, odd characters
     "./ls", "bin/git status", "/usr/bin/git status", "../tools/ls", 'cat cred"entials".json', "cat cre''dentials.json",
     "cat /etc/hosts", "cat ~/notes.txt", "cat ../other/file", "ls ..", "cat --file=/etc/hosts", "sort -T /tmp", "date 010112002020",
-    "date -d tomorrow", "git diff --no-index a b", "echo hi\u202e", "echo caf\u00e9", "echo \\x41", "echo\x07hi",
+    "date -d tomorrow", "git diff --no-index a b",
+    # GNU programs accept abbreviated long options: --out= is --output=, so only full names on the safe list pass
+    "sort --out=x", "sort --compress=sh", "sort --output x", "git diff --out=x", "git diff --ext=1", "git log --text", "tail --fol x",
+    "rg --pr sh foo", "date --se=2020", "ls --made-up", "echo hi\u202e", "echo caf\u00e9", "echo \\x41", "echo\x07hi",
 ])
 def test_anything_that_could_change_or_leak_is_refused(command):
     with pytest.raises(statusline.StatuslineError):
@@ -353,9 +357,34 @@ def test_a_stuck_command_is_killed_and_shows_a_dash(ws, monkeypatch):
     assert statusline.run_custom(ws, "date") == "–"
 
 
-def test_git_is_told_not_to_run_a_repositorys_own_programs(ws):
+def test_git_is_told_not_to_run_a_repositorys_own_programs(ws, monkeypatch):
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", "evil")
     env = statusline._safe_env()
-    assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor" and env["GIT_CONFIG_VALUE_0"] == "false"
+    config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert config == statusline.GIT_NEUTRAL and config["core.fsmonitor"] == "false" and config["diff.external"] == ""
+    assert "GIT_EXTERNAL_DIFF" not in env
+
+
+def test_git_diff_and_log_never_use_external_programs():
+    assert statusline._argv(["git", "diff", "--stat"]) == ["git", "diff", "--no-ext-diff", "--no-textconv", "--stat"]
+    assert statusline._argv(["git", "log", "-1"])[2:4] == ["--no-ext-diff", "--no-textconv"]
+    assert statusline._argv(["git", "status", "-s"]) == ["git", "status", "-s"]  # status has no such flags
+    assert statusline._argv(["ls", "-1"]) == ["ls", "-1"]
+
+
+@pytest.mark.parametrize("setting", [("filter.x.clean", "evil"), ("diff.external", "evil"), ("diff.x.textconv", "evil"),
+                                     ("core.fsmonitor", "evil"), ("core.hooksPath", "evil"), ("core.sshCommand", "evil")])
+def test_a_repository_whose_config_names_programs_is_left_alone(ws, setting):
+    import subprocess
+
+    root = ws.project_root
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    assert not statusline.git_config_is_risky(root) and statusline.piece_git(ws, None) is not None
+    subprocess.run(["git", "config", "--local", *setting], cwd=root, check=True)
+    assert statusline.git_config_is_risky(root)
+    assert statusline.piece_git(ws, None) is None
+    assert statusline.run_custom(ws, "git status -s | wc -l") == "–"
+    assert statusline.run_custom(ws, "echo fine") == "fine"  # only git is refused, not everything
 
 
 # ----------------------------------------------------------------------------- you approve the text you were shown

@@ -74,9 +74,21 @@ READ_ONLY_PROGRAMS = {"git", "wc", "grep", "rg", "head", "tail", "cut", "sort", 
                       "uptime", "ls", "echo", "pwd", "basename", "dirname", "tr", "df", "du", "uname", "cat", "which"}
 READ_ONLY_GIT = {"status", "diff", "log", "branch", "rev-parse", "describe", "rev-list", "shortlog"}
 GIT_BRANCH_FLAGS = {"--show-current", "--list", "-l", "-a", "-r", "-v", "-vv", "--all", "--remotes"}
-# Flags that write files or run another program, whichever program they belong to.
+# Flags that write files or run another program, whichever program they belong to (checked as a prefix, as well).
 NEVER_FLAGS = ("--output", "--compress-program", "--pre", "--hostname-bin", "--exec", "--ext-diff", "--textconv", "--config",
                "--git-dir", "--work-tree")
+# The only long options a status line command may use. GNU programs accept any unambiguous abbreviation (sort --out=x is
+# --output=x), so a list of bad names can't be complete: a long option must be on this list, spelled out in full.
+SAFE_LONG_OPTIONS = {
+    "oneline", "stat", "shortstat", "numstat", "short", "porcelain", "branch", "show-current", "list", "all", "remotes",
+    "count", "abbrev-ref", "abbrev", "name-only", "name-status", "no-color", "color", "since", "until", "max-count", "reverse",
+    "tags", "always", "long", "no-merges", "merges", "first-parent", "author", "grep", "format", "pretty", "date", "untracked-files",
+    "ignore-case", "extended-regexp", "fixed-strings", "invert-match", "line-number", "files-with-matches", "quiet", "no-filename",
+    "numeric-sort", "unique", "version-sort", "human-numeric-sort", "ignore-leading-blanks", "field-separator", "key",
+    "delimiter", "fields", "bytes", "chars", "lines", "words", "human-readable", "utc", "universal", "iso-8601", "rfc-3339",
+    "almost-all", "directory", "classify", "summarize", "total", "no-pager", "cached", "staged", "name", "dirty", "contains",
+    "no-abbrev", "decorate", "graph", "skip", "ahead-behind", "version", "help-not",
+}
 FORBIDDEN_TEXT = ("credentials", ".env", "config.local", ".ssh", "id_rsa", "secret", "token", "password", ".aws", "keychain")
 SHELL_TRICKS = (";", "&", ">", "<", "`", "$", "\n", "\r", "||")
 
@@ -146,6 +158,8 @@ def _check_flags(program: str, args: list[str]) -> None:
     for token in args:
         if token.startswith(NEVER_FLAGS):
             refuse("that flag writes files or runs another program")
+        if token.startswith("--") and token != "--" and token[2:].split("=", 1)[0] not in SAFE_LONG_OPTIONS:
+            refuse("that long option isn't on the status line's safe list (spell it out in full)")
     short = [t for t in args if t.startswith("-") and not t.startswith("--")]
     if program == "sort" and any("o" in t[1:] for t in short):
         refuse("-o writes a file")
@@ -380,6 +394,8 @@ def piece_project(ws: Workspace, spec) -> Piece:
 
 def piece_git(ws: Workspace, spec) -> Piece | None:
     try:
+        if git_config_is_risky(ws.project_root):
+            return None
         run = lambda *args: subprocess.run(["git", *args], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
                                            timeout=2, stdin=subprocess.DEVNULL, env=_safe_env())
         branch = run("symbolic-ref", "--short", "HEAD")  # also works before the first commit
@@ -441,17 +457,47 @@ def clean_output(text: str) -> str:
     return first if len(first) <= CUSTOM_WIDTH else first[: CUSTOM_WIDTH - 1] + "…"
 
 
+# git settings that make git run a program. These can be set per repository in .git/config, so a folder you didn't write
+# could carry them: they are overridden for every git run here, and a repository that defines any is not touched at all.
+GIT_NEUTRAL = {"core.fsmonitor": "false", "core.hooksPath": "/dev/null", "diff.external": "", "core.pager": "cat",
+               "core.attributesFile": "/dev/null"}
+RISKY_GIT_CONFIG = r"^(filter\..*|diff\..*\.(command|textconv)|diff\.external|core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass))$"
+
+
 def _safe_env() -> dict:
-    """The environment for anything run here. git is told not to run a repository's own hooks-by-config (core.fsmonitor
-    runs a program on `git status`), and not to take index locks that would get in the way of your own git."""
-    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d))  # never "." or a project folder
-    return {**os.environ, "PATH": path or "/usr/bin:/bin", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
-            "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat"}
+    """The environment for anything run here: only absolute folders on PATH (never "." or a project folder), git told not
+    to run what a repository's config names, and no index locks that would get in the way of your own git."""
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d))
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND")}
+    env.update({"PATH": path or "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
+                "GIT_CONFIG_COUNT": str(len(GIT_NEUTRAL))})
+    for i, (key, value) in enumerate(GIT_NEUTRAL.items()):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    return env
+
+
+def git_config_is_risky(root) -> bool:
+    """True when this repository's own config names a program git would run (reading config runs nothing)."""
+    try:
+        found = subprocess.run(["git", "config", "--local", "--name-only", "--get-regexp", RISKY_GIT_CONFIG], cwd=root,
+                               capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL, env=_safe_env())
+    except (OSError, subprocess.SubprocessError):
+        return False  # no git at all: nothing to run
+    return bool(found.stdout.strip())
+
+
+def _argv(stage: list[str]) -> list[str]:
+    """The program and its arguments, with git told never to use external diff or text conversion programs."""
+    if stage[0] == "git" and len(stage) > 1 and stage[1] in ("diff", "log"):
+        return [stage[0], stage[1], "--no-ext-diff", "--no-textconv", *stage[2:]]
+    return stage
 
 
 def execute(command: str, cwd, timeout: float = CUSTOM_TIMEOUT) -> str:
     """Run a checked command as a pipeline of programs, with no shell: no expansion, globbing or substitution."""
-    stages = [shlex.split(part) for part in command.split("|")]
+    stages = [_argv(shlex.split(part)) for part in command.split("|")]
+    if any(stage[0] == "git" for stage in stages) and git_config_is_risky(cwd):
+        raise StatuslineError("This repository's own git config names programs to run, so git isn't run here.")
     env, procs, previous = _safe_env(), [], None
     try:
         for argv in stages:
