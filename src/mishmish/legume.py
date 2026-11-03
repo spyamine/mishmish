@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import tools as tools_module
 from .brains import BrainSpec, Health, describe_health, ollama_url, resolve_chain, health as brain_health
-from .net import HTTPError, http_json
+from .net import http_json
 from .tools import Tool, ToolBox, ToolResult, _schema
 from .workspace import Workspace
 

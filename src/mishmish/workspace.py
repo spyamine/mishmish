@@ -285,6 +285,7 @@ class Workspace:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
         self._lock = threading.RLock()
+        self._protected_guards: list[dict] = []
         if not (self.root / CONFIG_FILE).is_file():
             raise WorkspaceError(f"No mishmish workspace at {self.root} (missing {CONFIG_FILE}). Run `mishmish init`.")
         self.config = self._read_config()
@@ -428,7 +429,10 @@ class Workspace:
     def protected_settings(self) -> dict:
         """The settings in config.local.json that decide what is allowed. See restore_protected_settings."""
         local = self._read_json(LOCAL_CONFIG_FILE)
-        return {key: copy.deepcopy(local[key]) for key in PROTECTED_LOCAL_SECTIONS if key in local}
+        guard = {key: copy.deepcopy(local[key]) for key in PROTECTED_LOCAL_SECTIONS if key in local}
+        with self._lock:
+            self._protected_guards.append(guard)
+        return guard
 
     def restore_protected_settings(self, before: dict) -> list[str]:
         """Undo changes to protected settings made during a turn. Returns what was changed back.
@@ -436,6 +440,7 @@ class Workspace:
         Codex and Claude Code write files themselves, inside their own sandbox, so `safety.check` never sees it. On a
         channel with nobody at the keyboard no legitimate step of a turn changes these, so any change is undone."""
         with self._lock:
+            self._protected_guards = [g for g in self._protected_guards if g is not before]
             try:
                 local = self._read_json(LOCAL_CONFIG_FILE)
             except (OSError, ValueError):  # the file was broken on purpose or by accident: only the backup is trusted
@@ -465,6 +470,11 @@ class Workspace:
                 if part:
                     merged = _deep_merge(self._read_json(name), part)
                     (self.root / name).write_text(json.dumps(merged, indent=2) + "\n")
+                    if name == LOCAL_CONFIG_FILE:  # a change made here, by you (e.g. /brain mode), isn't tampering
+                        for guard in self._protected_guards:
+                            for key in PROTECTED_LOCAL_SECTIONS:
+                                if key in merged:
+                                    guard[key] = copy.deepcopy(merged[key])
             self.config = self._read_config()
 
     def move_local_settings(self, approved: list[str] | tuple[str, ...] = ()) -> list[str]:
@@ -602,7 +612,18 @@ class Workspace:
             f"experience: {self._growth()}\n"
             "</runtime>"
         )
+        hint = self._delegation_hint(channel)
+        if hint:
+            parts.append(hint)
         return "\n\n".join(parts)
+
+    def _delegation_hint(self, channel: str) -> str:
+        from .delegate import prompt_hint
+
+        try:
+            return prompt_hint(self, channel)
+        except Exception:  # a broken state file must never break the prompt
+            return ""
 
     def _growth(self) -> str:
         from .experience import describe

@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from typing import Any, Callable
 
 from ..failures import BrainFailure, kind_from_text
@@ -49,11 +50,16 @@ class CodexBackend:
         self.runner = runner or subprocess.Popen
         self.model = spec.model if spec is not None else ws.config.get("model")
         self.spec = spec
+        self.cwd = None  # a helper works in the project, whatever the mishmish's own shell_cwd is
+        self.extra_mcp_env: dict = {}
+        self.stop_check: Callable[[], bool] | None = None
+        self.system_text: Callable[[str], str] | None = None
+        self._session: str | None = None
 
     # ---------------------------------------------------------------- command line
     def _base_args(self, system_prompt: str, channel: str) -> list[str]:
         cfg = self.ws.config["codex"]
-        args = ["--json", "--skip-git-repo-check", "-C", str(self.ws.shell_cwd)]
+        args = ["--json", "--skip-git-repo-check", "-C", str(self.cwd or self.ws.shell_cwd)]
         if self.model:
             args += ["-m", self.model]
         from ..safety import mode_for
@@ -70,7 +76,7 @@ class CodexBackend:
         overrides = {
             "mcp_servers.mishmish.command": toml_string(sys.executable),
             "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
-            "mcp_servers.mishmish.env": "{ MISHMISH_CHANNEL = %s }" % toml_string(channel),
+            "mcp_servers.mishmish.env": "{ %s }" % ", ".join(f"{k} = {toml_string(v)}" for k, v in self._mcp_env(channel).items()),
             "mcp_servers.mishmish.tool_timeout_sec": "600",
         }
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
@@ -78,6 +84,12 @@ class CodexBackend:
         for key, value in overrides.items():
             args += ["-c", f"{key}={value}"]
         return args + list(cfg.get("extra_args") or [])
+
+    def _mcp_env(self, channel: str) -> dict:
+        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env}
+        if self._session:
+            env["MISHMISH_SESSION"] = self._session
+        return env
 
     def build_command(self, system_prompt: str, channel: str, thread_id: str | None) -> list[str]:
         exe = self.ws.config["codex"].get("command") or "codex"
@@ -88,21 +100,24 @@ class CodexBackend:
 
     # ---------------------------------------------------------------- running
     def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
-        system_prompt = self.ws.system_prompt(channel)
+        system_prompt = (self.system_text or self.ws.system_prompt)(channel)
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
+        self._session = state.get("session")
         cmd = self.build_command(system_prompt, channel, state.get("thread_id"))
         extra = {}
-        if self.spec is not None and self.spec.account != "default":
+        if self.extra_mcp_env or (self.spec is not None and self.spec.account != "default"):
             from ..accounts import env_for
 
-            extra["env"] = {**os.environ, **env_for("codex", self.spec.account)}
+            account = self.spec.account if self.spec is not None else "default"
+            extra["env"] = {**os.environ, **env_for("codex", account), **self.extra_mcp_env}
         proc = self.runner(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", **extra,
         )
         proc.stdin.write(prompt)
         proc.stdin.close()
+        watcher = self._watch(proc)
 
         replies: list[str] = []
         failure: str | None = None
@@ -124,6 +139,10 @@ class CodexBackend:
                 failure = (err.get("message") if isinstance(err, dict) else err) or event.get("message") or json.dumps(event)
         stderr = proc.stderr.read() if proc.stderr else ""
         code = proc.wait()
+        if watcher:
+            watcher.set()
+        if self.stop_check and self.stop_check():
+            return replies[-1] if replies else ""
 
         if failure and not replies:
             raise CodexError(f"Codex failed: {failure}")
@@ -135,6 +154,21 @@ class CodexBackend:
             hint = " Is Codex signed in? Run `mishmish auth`." if "login" in stderr.lower() or "auth" in stderr.lower() else ""
             raise CodexError(f"codex exited with code {code}.{hint}\n{tail}".strip())
         return replies[-1] if replies else ""
+
+    def _watch(self, proc) -> threading.Event | None:
+        """Lets a running job be stopped: `stop` ends a helper rather than waiting for its next message."""
+        if not self.stop_check:
+            return None
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(0.5):
+                if self.stop_check():
+                    proc.terminate()
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
+        return done
 
     @staticmethod
     def _handle_item(kind: str, item: dict, replies: list[str], emit: Callable[[str, dict], None]) -> None:

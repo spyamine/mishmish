@@ -14,11 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import handoff, legume
+from . import tools  # first: loading it also loads the tool modules that import it back
+from . import delegate, handoff, legume
 from .brains import BrainSpec
-from .failures import BrainFailure, classify
+from .brains import resolve_chain as brains_resolve
+from .failures import classify
 from .providers import Provider
-from . import tools
 from .router import Brain, Router, Turn, one_shot_request
 from .safety import ALLOW, ALWAYS, mode_for
 from .tools import ToolBox
@@ -122,6 +123,7 @@ class Agent:
         self.toolbox = toolbox or ToolBox(workspace)
         self.sessions = SessionStore(workspace)
         self.last_turns: dict[str, dict] = {}  # how each session's latest turn went, e.g. for the heartbeat
+        self.helper_factory = None  # how helpers are built (tests replace this)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         # Live steering: messages sent while a turn runs are read by the model at its next step.
@@ -190,6 +192,7 @@ class Agent:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
         key = brain.spec.session_key
         state = self.sessions.load_state(session_id, key)
+        state["session"] = session_id  # lets the brain's own tools leave a proposal for this conversation
         guarded = channel != "terminal" and mode_for(self.ws, channel) != "free"
         protected = self.ws.protected_settings() if guarded else None
         try:
@@ -285,7 +288,7 @@ class Agent:
                 continue
             reply = self._finish(brain, reply, session_id, channel, used, turn)
             self._offer_accounts(turn)
-            return reply
+            return self._after_proposal(brain, reply, session_id, channel, emit, approver, turn)
 
     def _choose(self, turn: Turn) -> Brain | None:
         try:
@@ -293,6 +296,131 @@ class Agent:
         except Exception as error:  # nothing about choosing a brain may take the mishmish down
             turn.failure = classify(error)
             return None
+
+    # ---------------------------------------------------------------- handing a job to another program
+    def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
+                 on_event: EventHandler | None = None, approver=None) -> str:
+        """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""
+        emit = on_event or (lambda e: None)
+        if channel == "heartbeat":
+            return "A check-in can't delegate: nobody is here to ask."
+        if delegate.is_helper():
+            return "A helper can't delegate."
+        with self._lock(session_id):
+            tools.RUNTIME.channel = channel
+            tools.RUNTIME.approver = approver
+            tools.RUNTIME.session = session_id
+            with self._steer_guard:
+                self._cancelled.discard(session_id)
+            try:
+                return self._run_helper_then_report(program, task, session_id, channel, emit, approver)
+            except delegate.DelegationError as error:
+                return str(error)
+            finally:
+                with self._steer_guard:
+                    self._running.discard(session_id)
+                    self._cancelled.discard(session_id)
+                    self._steering.pop(session_id, None)
+
+    def _after_proposal(self, brain: Brain, reply: str, session_id: str, channel: str, emit: EventHandler, approver,
+                        turn: Turn) -> str:
+        """A brain may propose handing a job over. Everything is decided here, in the main process, for one route that
+        works from every channel, outlasts tool timeouts and runs outside the calling brain's sandbox."""
+        proposal = delegate.take_proposal(self.ws, session_id)
+        if not proposal or not brain.spec.is_real:
+            return reply
+        program, task = str(proposal["program"]), str(proposal["task"])
+        if approver is None or channel == "heartbeat":
+            turn.emit("🤝 A delegation was proposed, but nobody can approve it here, so it didn't run.")
+            return reply
+        try:
+            target = delegate.helper_spec(self.ws, program)
+        except delegate.DelegationError as error:
+            turn.emit(f"🤝 {error}")
+            return reply
+        declined = list(self.sessions.meta(session_id).get("declined_delegations") or [])
+        stamp = f"{program}:{delegate.task_kind(task)}"
+        consented = any(s.kind == program for s in brains_resolve(self.ws))
+        if stamp in declined or program == brain.spec.kind or not consented:
+            return reply
+        current_pct = delegate._percent(self.ws, brain.spec, self.router.read_usage)
+        target_pct = delegate._percent(self.ws, target, self.router.read_usage)
+        if not delegate.worth_asking(current_pct, target_pct):
+            return reply
+        detail = delegate.proposal_detail(self.ws, proposal, brain.spec, target, current_pct, target_pct)
+        request = one_shot_request(f"handing this job to {target.label}", detail, "the task and remaining usage suggest it")
+        try:
+            answer = approver(request)
+        except Exception:
+            answer = "failed"
+        if answer not in (ALLOW, ALWAYS):
+            self.sessions.update_meta(session_id, declined_delegations=[*declined, stamp])
+            return reply
+        emit(Event("text", {"text": reply, "final": False}))  # the brain's own message shouldn't be lost behind the helper's
+        try:
+            return self._run_helper_then_report(program, task, session_id, channel, emit, approver)
+        except delegate.DelegationError as error:
+            turn.emit(f"🤝 {error}")
+            return reply
+
+    def _run_helper_then_report(self, program: str, task: str, session_id: str, channel: str, emit: EventHandler,
+                                approver) -> str:
+        spec = delegate.helper_spec(self.ws, program)
+        with self._steer_guard:  # stays "running", so `stop` reaches the helper and notes wait for the main brain
+            self._running.add(session_id)
+        say = lambda text: self._say(text, channel, emit)
+        say(f"🤝 {spec.label} is on it. Say /stop to end it. Anything you send meanwhile goes to me when it's done.")
+        result = delegate.run_helper(self.ws, program, task, channel, lambda kind, data: emit(Event(kind, data)),
+                                     lambda: self._was_cancelled(session_id), self.router.read_usage if self.router else None,
+                                     self.helper_factory)
+        handoff.append(self.ws, session_id, "helper", task, f"helper:{program}", result.used_tools,
+                        "ok" if result.ok else "failed")
+        if result.stopped:
+            say(f"✋ Stopped {spec.label}.")
+            return f"✋ I stopped {spec.label}. It may have partly finished, so check before repeating anything."
+        minutes = max(round(result.seconds / 60), 1)
+        say(f"🤝 {spec.label} {'finished' if result.ok else 'failed'} after about {minutes} min." + self._usage_change(result))
+        self._learn_from(result, say, approver)
+        note = delegate.result_note(result)
+        with self._steer_guard:
+            self._cancelled.discard(session_id)
+        if self.router is None:
+            brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox, self.ws.system_prompt)
+            return self._run_on(brain, note, session_id, channel, emit)
+        reply = self._run_routed(note, session_id, channel, emit, approver)
+        if (self.last_turns.get(session_id) or {}).get("floor") and result.reply:
+            return f"{delegate._strip_section(result.reply)}\n\n{reply}"  # with no brain to report to, you still get its report
+        return reply
+
+    @staticmethod
+    def _usage_change(result) -> str:
+        if result.before is None or result.after is None:
+            return ""
+        return f" Its usage went from {result.before:.0f}% to {result.after:.0f}%."
+
+    def _learn_from(self, result, say: Callable[[str], None], approver) -> None:
+        """Delegated work keeps growing the mishmish. Nothing here can stop the report from reaching you."""
+        try:
+            saved = delegate.learn(self.ws, result)
+            if saved:
+                say(f"🌱 Learned {len(saved)} lesson{'s' if len(saved) != 1 else ''} from the helper. They stay private until "
+                    "you review them: `mishmish experience review`.")
+            suggestion = delegate.suggest_skill(self.ws)
+            if not suggestion:
+                return
+            listing = "\n".join(f"- {l.title}" for l in suggestion["lessons"])
+            question = f"These lessons about {suggestion['word']} keep coming up:\n{listing}\nSave them as a skill?"
+            if approver is None:
+                say(f"💡 {question} Nobody can answer here: `mishmish skills new {suggestion['name']}`.")
+                return
+            request = one_shot_request(f"saving a skill called {suggestion['name']}", question, "similar lessons keep coming up")
+            if approver(request) in (ALLOW, ALWAYS):
+                skill = delegate.create_skill(self.ws, suggestion)
+                say(f"🌿 Saved the skill {skill.name}.")
+            else:
+                delegate.decline_skill(self.ws, suggestion)
+        except Exception:
+            pass
 
     def _with_handoff(self, brain: Brain, text: str, session_id: str, turn: Turn) -> str:
         key = brain.spec.session_key

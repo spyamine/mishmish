@@ -109,6 +109,19 @@ class MishmishBot(discord.Client):
                 await message.channel.send(chunk)
             return
 
+        lowered = text.strip().lower()
+        if lowered in ("/stop", "!stop"):
+            stopped = self.agent.cancel(f"discord-{message.channel.id}")
+            await message.channel.send("✋ Stopping." if stopped else "Nothing is running.")
+            return
+        program, task = None, ""
+        if lowered.split()[0] in ("/delegate", "!delegate"):
+            parts = text.strip().split(None, 2)
+            if len(parts) < 3:
+                await message.channel.send("Usage: /delegate codex|claude_code what you want done")
+                return
+            program, task = parts[1], parts[2]
+
         loop = asyncio.get_running_loop()
         channel = message.channel
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
@@ -173,6 +186,8 @@ class MishmishBot(discord.Client):
             if status:
                 status.start()
             try:
+                if program:
+                    return self.agent.delegate(program, task, f"discord-{channel.id}", "discord", on_event, approve)
                 return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve)
             finally:
                 if status:

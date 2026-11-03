@@ -21,6 +21,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
       --no-channels            terminal only
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal
   mishmish brain [mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
+  mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
   mishmish safety [free|careful|strict]   ask before acting (see: mishmish help safety)
   mishmish rules                 "always allow" rules
@@ -34,7 +35,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish config [key] [value]  show or change settings
   mishmish reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
-  mishmish experience [search|share|export|import|forget]   lessons and level (see: mishmish help experience)
+  mishmish experience [search|share|export|import|forget|review]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
   mishmish help [topic]          this help
 
@@ -47,6 +48,7 @@ Terminal:
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
   /brain          which brain is in use, and how switching works (see: /help brains)
+  /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
@@ -55,6 +57,8 @@ Telegram and Discord:
   /help           short help
   /new            fresh conversation for this chat
   /brain          which brain is in use, and how switching works
+  /delegate NAME TASK   hand a coding job to codex or claude_code
+  /stop           stop what it's doing, including a helper
 Send another message while it works and it reads it at its next step.
 Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
 
@@ -136,6 +140,11 @@ change project files or browse. If it can't run either, you still get a plain re
 
 mishmish never hops between accounts by itself. When one runs out, it continues on the next brain and offers you the
 others with a button each. Your choice stays until you change it.
+
+Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). A brain may also
+propose it when a task is big and usage is low, with the numbers, and nothing runs without your yes, even in free mode.
+The helper's report goes to your main brain. What it learned is saved as private lessons until you check them:
+`mishmish experience review`. When similar lessons keep coming up, mishmish offers to save a skill.
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has
 already reported, so checking it never spends any."""),

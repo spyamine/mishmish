@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,7 @@ class ClaudeCodeBackend:
         self.cwd = cwd
         self.extra_mcp_env = extra_mcp_env or {}
         self.stop_check: Callable[[], bool] | None = None
+        self.system_text: Callable[[str], str] | None = None
 
     @property
     def command(self) -> str:
@@ -173,7 +175,7 @@ class ClaudeCodeBackend:
             return self._run(prompt, state, channel, emit)
 
     def _run(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
-        system_prompt = self.ws.system_prompt(channel)
+        system_prompt = (self.system_text or self.ws.system_prompt)(channel)
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
         cwd = self.cwd or self.ws.shell_cwd
@@ -181,7 +183,7 @@ class ClaudeCodeBackend:
         proc = self.runner(
             self.build_command(system_prompt, channel, state), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
-            env=clean_env(self._account_env()),
+            env=clean_env({**self._account_env(), **self.extra_mcp_env}),
         )
         proc.stdin.write(prompt)
         proc.stdin.close()
@@ -295,11 +297,9 @@ class _StaleThread(Exception):
 
 
 def make(ws: Workspace, spec=None) -> ClaudeCodeBackend:
-    backend = ClaudeCodeBackend(ws, spec)
     from ..auth import CLAUDE_INSTALL
 
-    import shutil
-
+    backend = ClaudeCodeBackend(ws, spec)
     if not shutil.which(backend.command):
         raise WorkspaceError(CLAUDE_INSTALL)
     version = installed_version(backend.command)
@@ -329,7 +329,6 @@ def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> 
 
     Returns (it answered and nothing hostile ran, what ran). `locked=False` is the control run, proving the fixture bites.
     """
-    command = ws.config.get("brains", {}).get("claude_command") or None
     from ..brains import claude_command
 
     command = claude_command(ws)

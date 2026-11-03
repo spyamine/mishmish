@@ -178,8 +178,8 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
 
 
 def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,
-          questions: _Questions | None = None) -> None:
-    """Run one turn. With `live` it runs beside the prompt, so you can keep typing (see run_terminal)."""
+          questions: _Questions | None = None, program: str | None = None) -> None:
+    """Run one turn, or with `program`, hand it to that helper. With `live` it runs beside the prompt, so you can keep typing."""
     spinner = _PlainStatus(live).start() if live else garden.Spinner(mood).start()
     say = live.out if live else print
 
@@ -203,8 +203,13 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
 
     started = time.monotonic()
     try:
-        agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event,
-                  approver=terminal_approver(agent, spinner, ask=questions.ask if questions else None))
+        approver = terminal_approver(agent, spinner, ask=questions.ask if questions else None)
+        if program:
+            reply = agent.delegate(program, text, SESSION, "terminal", on_event, approver)
+            if reply:
+                spinner.print_above(f"\n{_mishmish_prefix(agent)} {reply}\n")
+        else:
+            agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event, approver=approver)
         _start_new_channels(agent)
     except KeyboardInterrupt:
         spinner.stop()
@@ -296,12 +301,12 @@ def run_terminal(agent: Agent) -> None:
     def busy() -> bool:
         return worker is not None and worker.is_alive()
 
-    def start_turn(message: str) -> None:
+    def start_turn(message: str, program: str | None = None) -> None:
         nonlocal worker
         if not live:
-            _turn(agent, message)
+            _turn(agent, message, program=program)
             return
-        worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions),
+        worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions, program),
                                   daemon=True, name="mishmish-turn")
         worker.start()
 
@@ -370,6 +375,13 @@ def run_terminal(agent: Agent) -> None:
             result = beat(agent, force=True, approver=terminal_approver(agent, spinner))
             spinner.stop()
             _show_beat(agent, result, quiet_ok=False)
+            continue
+        if text == "/delegate" or text.startswith("/delegate "):
+            parts = text.split(None, 2)
+            if len(parts) < 3:
+                notice("  Usage: /delegate codex|claude_code what you want done")
+                continue
+            start_turn(parts[2], program=parts[1])
             continue
         if text == "/brain" or text.startswith("/brain "):
             from ..brain_cli import chat_command

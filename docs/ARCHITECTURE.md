@@ -19,6 +19,7 @@ src/mishmish/
 ├── homestore.py       what this computer knows: consent, cooldowns, usage, spend (~/.mishmish-brains)
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
+├── delegate.py        handing a job to another program, and learning from what it did
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
@@ -177,6 +178,25 @@ flowchart LR
   to accounts rather than projects, so consent, cooldowns, usage and spend live in `~/.mishmish-brains/state.json`.
 - **Usage** is only ever read from what a brain already reported, so checking it spends nothing. Codex's logs are
   undocumented, so anything unfamiliar means "unknown", never a crash.
+
+### Delegating a job
+
+A `propose_delegation` tool only leaves a note. When the brain's turn ends, `Agent` asks through the channel's normal approver,
+in the parent process. That single route is needed because a Codex MCP process can only ask on a terminal, tool calls time out
+at 600 seconds while coding jobs run longer, and the helper shouldn't run inside the calling brain's sandbox.
+
+```mermaid
+flowchart LR
+    tool["propose_delegation<br/>(or /delegate)"] --> ask{"owner says yes?<br/>/delegate counts as yes"}
+    ask -- no --> stop["no job runs"]
+    ask -- yes --> brief["brief: task + lessons + skills"]
+    brief --> helper["helper: Codex or Claude Code,<br/>strong model, in the project"]
+    helper --> learn["save its 'what I learned':<br/>private, no model call"]
+    learn --> main["main brain gets the report<br/>as its next turn"]
+```
+
+`MISHMISH_HELPER` marks the helper's whole process tree: its MCP server only offers read-only tools, and the `mishmish` command
+refuses to do anything but help, so a helper's shell can't delegate, share or change settings.
 
 ## 4. Channels
 

@@ -4,7 +4,7 @@
 
 <p align="center">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-1B9BD8?style=for-the-badge&labelColor=3A2A26">
-  <img alt="Brains: Claude or ChatGPT" src="https://img.shields.io/badge/brain-Claude%20%C2%B7%20ChatGPT-F7A21B?style=for-the-badge&labelColor=3A2A26">
+  <img alt="Brains: Claude, ChatGPT or local" src="https://img.shields.io/badge/brain-Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-F7A21B?style=for-the-badge&labelColor=3A2A26">
   <img alt="Channels: terminal, Telegram, Discord" src="https://img.shields.io/badge/talk-terminal%20%C2%B7%20telegram%20%C2%B7%20discord-2C9F4B?style=for-the-badge&labelColor=3A2A26">
   <img alt="Status: early preview" src="https://img.shields.io/badge/status-early%20preview-EF4B2C?style=for-the-badge&labelColor=3A2A26">
 </p>
@@ -16,6 +16,7 @@
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-the-heartbeat">Heartbeat</a> ·
+  <a href="#-it-never-goes-dead">Never dead</a> ·
   <a href="#-ask-before-acting">Ask first</a> ·
   <a href="#-the-garden">The garden</a> ·
   <a href="#-skills">Skills</a> ·
@@ -43,7 +44,8 @@ Most AI assistants live somewhere else: a website, a cloud service, a server you
   a long job is done. It's an agent, not a chatbot.
 - **It talks where you are.** In the terminal while you code, or from your phone on Telegram or Discord. One mishmish,
   one memory, every channel.
-- **It brings its own brain, or borrows yours.** Sign in with your ChatGPT account, use Claude, or run a local model.
+- **It brings its own brain, or borrows yours.** Sign in with your ChatGPT account, use Claude, or run a local model. When one
+  runs out, it warns you and carries on with another. It never goes dead.
 
 > Inspired by the "personal agent with a soul file" idea popularized by projects like OpenClaw, shrunk down
 > into something you `pip install` and drop into any project.
@@ -425,6 +427,28 @@ others, with a button each. Your choice stays until you change it.
 Each brain has an everyday and a strong model (`mishmish brain model`). When usage runs low on the strong one, it steps
 down to the everyday one first, before changing vendor.
 
+**It can hand a job to another program.** `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`) sends one
+coding job to Codex or Claude Code, on its strong model, and its report goes to your main brain. A brain can also propose
+it when a task is big and usage is low, and it shows the numbers:
+
+```text
+✋ Mishmish asks before handing this job to Claude Code:
+   Refactor the billing module.
+   Codex is at 88%. Claude Code is at 12%.
+   So far: 2 of 3 refactor jobs went fine (only a few runs).
+   Hand it over to Claude Code?
+```
+
+Nothing runs without your yes, even in `free` mode, and heartbeats can't delegate. `/stop` ends a helper, and a helper can't
+delegate in turn.
+
+**It keeps learning while someone else does the work.** The helper starts with your project's relevant lessons and skills, and
+finishes with a "what I learned" section that mishmish saves itself, with no model call, so this works however low your main
+brain is. Helpers read content that may be hostile, so those lessons stay private until you check them
+(`mishmish experience review`), and they can't overwrite a lesson you already trust. When similar lessons keep coming up,
+mishmish offers to save a skill. It also keeps a record, on this computer, of which program handled which kind of job and how
+it went.
+
 ```bash
 mishmish brain doctor    # check every brain, for free
 mishmish brain drill     # pretend the main brain died and test each backup (one tiny real message each)
@@ -571,6 +595,8 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
 | `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers) |
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
+| `mishmish brain [mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
+| `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
 | `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S]` | ask before acting |
 | `mishmish rules [--remove N\|--clear]` | "always allow" rules |
 | `mishmish telegram` / `mishmish discord` | run a single channel |

@@ -20,6 +20,7 @@ MAX_OUTPUT_CHARS = 50_000
 # Per-thread info about the turn being run (set by the agent), e.g. RUNTIME.channel == "terminal".
 RUNTIME = threading.local()
 RUNTIME.channel = None
+RUNTIME.session = None
 RUNTIME.approver = None  # safety.Approver for this turn (set by the channel), None = nobody to ask
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
@@ -340,9 +341,9 @@ BUILTIN_TOOLS: list[Tool] = [
 
 
 def _growth_tools() -> list[Tool]:
-    from . import experience, skills
+    from . import delegate, experience, skills
 
-    return skills.tools() + experience.tools()
+    return skills.tools() + experience.tools() + delegate.tool_list()
 
 
 BUILTIN_TOOLS += _growth_tools()

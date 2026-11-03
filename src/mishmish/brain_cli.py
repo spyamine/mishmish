@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import threading
 import time
 from typing import Callable
 
@@ -77,7 +79,7 @@ def chain_lines(ws: Workspace) -> list[str]:
 # ----------------------------------------------------------------------------- free checks
 def login_ok(ws: Workspace, spec: BrainSpec) -> bool | None:
     """Is this brain signed in? Uses the vendors' free status commands. None = doesn't apply or can't tell."""
-    env = {**__import__("os").environ, **accounts.env_for(spec.kind, spec.account)}
+    env = {**os.environ, **accounts.env_for(spec.kind, spec.account)}
     try:
         if spec.kind == "codex":
             exe = brains.program_path(ws, "codex")
@@ -127,8 +129,6 @@ DRILL_PROMPT = "Fire drill. Reply with exactly: pong"
 def drill(ws: Workspace, say: Callable[[str], None] = print,
           factory: Callable[[Workspace, BrainSpec], object] | None = None) -> bool:
     """Pretend the main brain died and check each backup really answers. Each sends one very small real message."""
-    from .providers.base import Provider
-
     factory = factory or brains.build_provider
     healthy = True
     for spec in resolve_chain(ws)[1:]:
@@ -330,8 +330,6 @@ def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Call
         return "Codex isn't installed."
 
     def relay() -> None:
-        import os
-
         try:
             proc = subprocess.Popen([exe, "login", "--device-auth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, env={**os.environ, **env})
@@ -342,8 +340,6 @@ def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Call
             if line.strip():
                 send(line.strip())
         send("✓ Codex is signed in." if proc.wait() == 0 else "✗ That sign-in didn't finish.")
-
-    import threading
 
     threading.Thread(target=relay, daemon=True, name="mishmish-login").start()
     return "Starting Codex's own sign-in. I'll send you its link and code here."

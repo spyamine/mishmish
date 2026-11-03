@@ -707,6 +707,19 @@ def cmd_experience(args) -> int:
             for score, lesson in hits:
                 origin = f" · {lesson.source}" if lesson.where == "hive" else ""
                 print(f"  [{lesson.kind}] {garden.bold(lesson.title)}{garden.dim(origin)}\n    {lesson.body.splitlines()[0][:140]}")
+        elif args.action == "review":
+            waiting = [l for l in xp.own_lessons(ws) if xp.unreviewed(l)]
+            if args.ids:
+                for lesson_id in args.ids:
+                    lesson = xp.review(ws, lesson_id)
+                    print(f"{garden.paint('✓', 'leaf')} trusted: {lesson.title}")
+            elif not waiting:
+                print("No lessons are waiting for review.")
+            else:
+                print("Helpers learned these. They read content that may be hostile, so check before trusting them:")
+                for lesson in waiting:
+                    print(f"\n  [{lesson.kind}] {garden.bold(lesson.title)}  {garden.dim(lesson.id + ' · ' + lesson.source)}\n    {lesson.body}")
+                print(garden.dim("\n   Trust one: mishmish experience review ID · drop one: mishmish experience forget ID"))
         elif args.action == "forget":
             for lesson_id in args.ids:
                 xp.forget(ws, lesson_id)
@@ -999,6 +1012,24 @@ def cmd_brain(args) -> int:
     return 0
 
 
+def cmd_delegate(args) -> int:
+    """Asking for it here counts as the approval."""
+    from .channels.terminal import terminal_approver
+
+    ws = _load(args)
+    agent = _agent(ws)
+
+    def on_event(event) -> None:
+        if event.kind == "brain":
+            print(event.data["text"], file=sys.stderr)
+        elif event.kind == "tool_call":
+            print(garden.dim(f"  ⚙ {event.data['name']}"), file=sys.stderr)
+
+    approver = terminal_approver(agent, garden.Spinner("working")) if sys.stdin.isatty() else None
+    print(agent.delegate(args.program, " ".join(args.task), "cli", "cli", on_event, approver))
+    return 0
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -1082,6 +1113,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--clear", action="store_true", help="for `queue`: remove what's queued")
     s.set_defaults(func=cmd_brain)
 
+    s = sub.add_parser("delegate", help="hand a coding job to another program, then report back to your main brain")
+    s.add_argument("program", choices=("codex", "claude_code"))
+    s.add_argument("task", nargs="+", help="what you want done")
+    s.set_defaults(func=cmd_delegate)
+
     s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")
     s.add_argument("--on", action="store_true", help="turn the heartbeat on")
     s.add_argument("--off", action="store_true", help="turn the heartbeat off")
@@ -1110,7 +1146,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_skills)
 
     s = sub.add_parser("experience", help="lessons learned and level: search, share, export, import, forget")
-    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget"),
+    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review"),
                    default="list")
     s.add_argument("ids", nargs="*", help="lesson ids, search words, or a file/folder")
     s.set_defaults(func=cmd_experience)
@@ -1141,6 +1177,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         print(help_topic(None))
         return 0
+    from .delegate import is_helper
+
+    if is_helper() and args.command not in ("mcp", "help", "status"):
+        # A helper's shell could otherwise reach delegation, sharing or settings by calling this program.
+        print("mishmish: a helper can't run this command.", file=sys.stderr)
+        return 1
     try:
         return args.func(args) or 0
     except WorkspaceError as e:

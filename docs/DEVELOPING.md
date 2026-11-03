@@ -46,6 +46,9 @@ pytest                                   # should end with "51 passed" (or more)
 
 The tests use fake brains and fake chat APIs, so they need **no API keys and no internet**.
 
+Before a release, run the one live test too. Only the real program can prove a hostile project's hooks are skipped, so it
+needs a real Claude login and uses a small amount of allowance: `MISHMISH_LIVE_CLAUDE=1 pytest tests/test_more_brains.py -k live`.
+
 ## 4. Try your changes on a real mishmish
 
 Keep a **playground** folder outside the repo so test mishmishes never end up in the code:
@@ -88,6 +91,7 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | sign-in and brains | `src/mishmish/auth.py`, `src/mishmish/providers/` |
 | which brain answers, and failover | `src/mishmish/router.py`, `src/mishmish/brains.py` |
 | what legume mode may do | `src/mishmish/legume.py` |
+| delegating and learning from helpers | `src/mishmish/delegate.py` |
 | the built-in help | `src/mishmish/help.py` |
 
 The full tour is in **[ARCHITECTURE.md](ARCHITECTURE.md)**.

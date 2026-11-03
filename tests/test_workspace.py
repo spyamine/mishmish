@@ -93,6 +93,7 @@ def test_old_env_vars_still_work(tmp_path, monkeypatch):
 
 
 def test_legacy_hive_is_kept_when_it_exists(ws, tmp_path, monkeypatch):
+    monkeypatch.delenv("MISHMISH_HIVE", raising=False)
     from mishmish import experience
 
     monkeypatch.setenv("HOME", str(tmp_path))

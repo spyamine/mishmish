@@ -156,6 +156,17 @@ class TelegramBot:
             for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
+        if command == "/stop":
+            stopped = self.agent.cancel(f"telegram-{chat_id}")
+            self.api.call("sendMessage", chat_id=chat_id, text="✋ Stopping." if stopped else "Nothing is running.")
+            return
+        program, task = None, ""
+        if command == "/delegate":
+            parts = text.split(None, 2)
+            if len(parts) < 3:
+                self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code what you want done")
+                return
+            program, task = parts[1], parts[2]
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 
@@ -198,8 +209,11 @@ class TelegramBot:
         if status:
             status.start()
         try:
-            reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event,
-                                   approver=self.approver_for(chat_id, int(user.get("id", 0))))
+            approver = self.approver_for(chat_id, int(user.get("id", 0)))
+            if program:
+                reply = self.agent.delegate(program, task, f"telegram-{chat_id}", "telegram", on_event, approver)
+            else:
+                reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event, approver=approver)
         except Exception as e:
             reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         finally:
@@ -295,6 +309,8 @@ class TelegramBot:
                 {"command": "help", "description": "What I can do"},
                 {"command": "new", "description": "Start a fresh conversation"},
                 {"command": "brain", "description": "Which brain I'm using, and how switching works"},
+                {"command": "delegate", "description": "Hand a coding job to Codex or Claude Code"},
+                {"command": "stop", "description": "Stop what I'm doing"},
             ])
         except Exception:
             pass

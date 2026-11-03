@@ -17,7 +17,10 @@ from .tools import ToolBox
 from .workspace import Workspace
 
 EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
-                 "recall_lessons", "share_experience")
+                 "recall_lessons", "share_experience", "propose_delegation")
+# A helper reads what it's given and reports back. It can't delegate, change channels, or write lessons or skills that would
+# skip review: what it learned arrives through its report instead (see delegate.py).
+HELPER_TOOLS = ("use_skill", "recall_lessons")
 DEFAULT_PROTOCOL = "2025-06-18"
 
 
@@ -49,7 +52,8 @@ def _read_hidden(tty, prompt: str) -> str:
 class MCPServer:
     def __init__(self, ws: Workspace, channel: str | None = None):
         self.ws = ws
-        self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in EXPOSED_TOOLS])
+        exposed = HELPER_TOOLS if getenv("HELPER") else EXPOSED_TOOLS
+        self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in exposed])
         self.channel = channel
         self.approver = None  # set by run_mcp when a terminal is attached
 
@@ -81,6 +85,7 @@ class MCPServer:
             ]}
         if method == "tools/call":
             tools.RUNTIME.channel = self.channel
+            tools.RUNTIME.session = getenv("SESSION")
             tools.RUNTIME.approver = self.approver
             self.ws.reload()
             result = self.toolbox.run(params["name"], params.get("arguments") or {})

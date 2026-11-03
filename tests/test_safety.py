@@ -405,3 +405,18 @@ def test_the_terminal_keeps_saving_its_own_rules(ws):
     ws.save_config({"safety": {"mode": "careful"}})
     Agent(ws, provider=Saves()).run("hi")
     assert ws.config["safety"]["rules"] == [{"tool": "bash", "prefix": "ls"}]
+
+
+def test_a_change_you_make_during_a_turn_is_kept(ws):
+    """`/brain mode auto` on Telegram while a turn runs is you, not the brain."""
+    from mishmish.agent import Agent
+
+    class Waits:
+        name = "codex"
+
+        def run_turn(self, prompt, state, channel, emit):
+            ws.save_config({"brains": {"mode": "auto"}})  # another thread of this process, on the owner's command
+            return "done"
+
+    Agent(ws, provider=Waits()).run("hi", "telegram-1", "telegram")
+    assert ws.config["brains"]["mode"] == "auto"
