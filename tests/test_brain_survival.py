@@ -319,7 +319,7 @@ def test_legume_mode_cannot_run_commands_or_edit(world, ws, monkeypatch):
     made["codex"].script = [out_of_usage()]
     reply = agent.run("delete that file")
     assert reply.startswith(legume.LABEL) and target.read_text() == "keep me"
-    assert set(made["legume"].seen_tools) == {"read_file", "list_dir", "notify", "write_note", "queue_request"}
+    assert set(made["legume"].seen_tools) == {"read_file", "list_dir", "notify", "whats_new", "write_note", "queue_request"}
 
 
 @pytest.mark.parametrize("path", ["credentials.json", "config.local.json", "../.env", "../id_rsa", "../.git/config",

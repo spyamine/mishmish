@@ -110,6 +110,12 @@ class MishmishBot(discord.Client):
             return
 
         lowered = text.strip().lower()
+        if lowered.split()[0] in ("/whatsnew", "!whatsnew"):
+            from ..whatsnew import command_text
+
+            for chunk in split_message(command_text(lowered.split()[-1] == "all")):
+                await message.channel.send(chunk)
+            return
         if lowered in ("/stop", "!stop"):
             stopped = self.agent.cancel(f"discord-{message.channel.id}")
             await message.channel.send("✋ Stopping." if stopped else "Nothing is running.")

@@ -17,7 +17,7 @@ from .tools import ToolBox
 from .workspace import Workspace
 
 EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
-                 "recall_lessons", "share_experience", "propose_delegation")
+                 "recall_lessons", "share_experience", "propose_delegation", "whats_new")
 # A helper reads what it's given and reports back. It can't delegate, change channels, or write lessons or skills that would
 # skip review: what it learned arrives through its report instead (see delegate.py).
 HELPER_TOOLS = ("use_skill", "recall_lessons")

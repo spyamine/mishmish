@@ -589,6 +589,7 @@ class Workspace:
             "You grow with experience: when a task matches one of your <skills>, open it with use_skill and follow "
             "it; when work teaches you something reusable, save it with record_lesson (or create_skill for a "
             "whole procedure); before unfamiliar or error-prone work, check recall_lessons.",
+            "If your human asks what's new in mishmish or what an update changed, call whats_new instead of guessing.",
         ]
         if self.is_bootstrapping:
             parts.append(

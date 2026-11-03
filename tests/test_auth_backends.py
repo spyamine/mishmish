@@ -141,6 +141,6 @@ def test_mcp_server_over_stdio(ws):
     assert replies[0]["result"]["serverInfo"]["name"] == "mishmish"
     assert {t["name"] for t in replies[1]["result"]["tools"]} == {
         "notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson", "recall_lessons",
-        "share_experience", "propose_delegation"}
+        "share_experience", "propose_delegation", "whats_new"}
     assert '"telegram"' in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["error"]["code"] == -32601

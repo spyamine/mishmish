@@ -376,6 +376,11 @@ def run_terminal(agent: Agent) -> None:
             spinner.stop()
             _show_beat(agent, result, quiet_ok=False)
             continue
+        if text in ("/whatsnew", "/whatsnew all"):
+            from ..whatsnew import command_text
+
+            print(command_text(text.endswith("all")))
+            continue
         if text == "/delegate" or text.startswith("/delegate "):
             parts = text.split(None, 2)
             if len(parts) < 3:

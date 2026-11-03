@@ -32,6 +32,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish git [--travel|--local]   travel with the project, or stay local (see: mishmish help git)
   mishmish status                identity, model, credentials, channels
   mishmish update [--check]      get the newest mishmish from GitHub (memories are kept)
+  mishmish whatsnew [--all]      what changed, in plain language (or just ask it: "what's new?")
   mishmish config [key] [value]  show or change settings
   mishmish reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
@@ -49,6 +50,7 @@ Terminal:
   /heartbeat      run one heartbeat check now
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
+  /whatsnew [all] what changed in mishmish
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
@@ -59,6 +61,7 @@ Telegram and Discord:
   /brain          which brain is in use, and how switching works
   /delegate NAME TASK   hand a coding job to codex or claude_code
   /stop           stop what it's doing, including a helper
+  /whatsnew [all] what changed in mishmish
 Send another message while it works and it reads it at its next step.
 Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
 

@@ -156,6 +156,12 @@ class TelegramBot:
             for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
+        if command == "/whatsnew":
+            from ..whatsnew import command_text
+
+            for chunk in split_message(command_text(text.split()[-1].lower() == "all")):
+                self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+            return
         if command == "/stop":
             stopped = self.agent.cancel(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="✋ Stopping." if stopped else "Nothing is running.")
@@ -311,6 +317,7 @@ class TelegramBot:
                 {"command": "brain", "description": "Which brain I'm using, and how switching works"},
                 {"command": "delegate", "description": "Hand a coding job to Codex or Claude Code"},
                 {"command": "stop", "description": "Stop what I'm doing"},
+                {"command": "whatsnew", "description": "What changed in mishmish"},
             ])
         except Exception:
             pass

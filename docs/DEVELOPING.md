@@ -93,6 +93,7 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | what legume mode may do | `src/mishmish/legume.py` |
 | delegating and learning from helpers | `src/mishmish/delegate.py` |
 | the built-in help | `src/mishmish/help.py` |
+| what people see after an update | `src/mishmish/assets/CHANGELOG.md`: add an entry for anything users would notice, newest first |
 
 The full tour is in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 

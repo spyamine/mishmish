@@ -597,6 +597,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
 | `mishmish brain [mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
+| `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |
 | `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S]` | ask before acting |
 | `mishmish rules [--remove N\|--clear]` | "always allow" rules |
 | `mishmish telegram` / `mishmish discord` | run a single channel |

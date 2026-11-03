@@ -354,6 +354,7 @@ def cmd_chat(args) -> int:
     agent = _agent(ws)
     _start_login_checks(agent)
     _update_notice()
+    _whatsnew_notice(ws)
     MANAGER.attach(agent)  # lets the mishmish start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
         MANAGER.start_enabled()
@@ -375,6 +376,8 @@ def cmd_serve(args) -> int:
     MANAGER.attach(agent)
     started = MANAGER.start_enabled()
     beating = bool(ws.config["heartbeat"].get("enabled"))
+    if started:
+        _whatsnew_message(ws)
     if not started and not beating:
         print("Nothing to serve: no channels and no heartbeat. Run `mishmish setup telegram` or `mishmish heartbeat --on`.")
         return 1
@@ -764,6 +767,42 @@ def _update_notice() -> None:
         pass
 
 
+def _whatsnew_notice(ws: Workspace) -> None:
+    """Shown once after an update, only where someone can read it. A note must never stop the mishmish from starting."""
+    from . import whatsnew
+
+    try:
+        if not sys.stdout.isatty():
+            return
+        note = whatsnew.once_after_update(ws)
+        if note:
+            print(f"\n{note}\n")
+            print(garden.dim("  See this again: /whatsnew"))
+            whatsnew.mark_seen()
+    except Exception:
+        pass
+
+
+def _whatsnew_message(ws: Workspace) -> None:
+    """`mishmish serve` has no terminal to read, so the note goes to your chats. Only a note that arrived counts as seen."""
+    from . import whatsnew
+    from .tools import send_notification
+
+    try:
+        note = whatsnew.once_after_update(ws)
+        if note and send_notification(ws, note)[0]:
+            whatsnew.mark_seen()
+    except Exception:
+        pass
+
+
+def cmd_whatsnew(args) -> int:
+    from .whatsnew import command_text
+
+    print(command_text(args.all))
+    return 0
+
+
 def cmd_update(args) -> int:
     from . import updater
 
@@ -813,6 +852,7 @@ def cmd_update(args) -> int:
     else:
         print(f"{garden.paint('✓', 'leaf')} Updated. Your mishmishes keep their memories; restart any running "
               "`mishmish chat` or `mishmish serve` to use the new version.")
+        print(garden.dim("   See what changed: mishmish whatsnew"))
     return 0
 
 
@@ -1159,6 +1199,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-open", action="store_true", help="don't open a browser")
     s.add_argument("--channels", action="store_true", help="also run Telegram/Discord and the heartbeat")
     s.set_defaults(func=cmd_dashboard)
+
+    s = sub.add_parser("whatsnew", help="what changed in mishmish, in plain language (--all: everything)")
+    s.add_argument("--all", action="store_true", help="show every entry, not just what's new to you")
+    s.set_defaults(func=cmd_whatsnew)
 
     s = sub.add_parser("update", help="get the newest mishmish from GitHub (--check: only look)")
     s.add_argument("--check", action="store_true", help="only say whether a new version exists")

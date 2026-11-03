@@ -34,6 +34,7 @@ src/mishmish/
 ├── experience.py      lessons, auto-recall, the hive, XP and levels
 ├── dashboard.py       `mishmish dashboard`: local web UI + JSON API (assets/dashboard.html)
 ├── help.py            the built-in guide
+├── whatsnew.py        the plain-language changelog (assets/CHANGELOG.md), shown once after an update
 └── templates/         the files a new mishmish is born with (BOOTSTRAP, SOUL, AGENTS…)
 ```
 
