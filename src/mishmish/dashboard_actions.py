@@ -403,7 +403,7 @@ def config_view(ws: Workspace) -> dict:
     rows = []
     for key, value in _flatten(ws.config):
         shared, _ = split_local(_nested(key, value))
-        rows.append({"key": key, "value": value, "section": key.split(".")[0], "where": "project" if shared else "this computer"})
+        rows.append({"key": key, "value": value, "section": key.split(".")[0] if "." in key else "general", "where": "project" if shared else "this computer"})
     return {"settings": rows, "ignored": ws.ignored_shared_settings(), "notices": ws.pending_channel_notice()}
 
 

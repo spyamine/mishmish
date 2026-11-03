@@ -303,10 +303,23 @@ Simple, and in the end **the user's responsibility**:
 - **The hive** is a plain folder (`~/.mishmish-hive`, `experience.hive`, or `$MISHMISH_HIVE`) with `lessons/` and
   `skills/`. Recall searches it alongside the mishmish's own lessons. Sharing refuses private lessons and anything that
   matches a secret pattern.
-- **Dashboard** (`dashboard.py`): `ThreadingHTTPServer` on 127.0.0.1. Every API call needs the per-run token
-  (`X-Mishmish-Token`), and unexpected `Host` headers are refused (DNS rebinding). Files are limited to the context
-  files and daily notes. Chat runs `Agent.run` in a thread on channel `dashboard`; the page polls for events, and
-  approval requests wait in `Approvals` until a button is clicked (or the safety timeout passes).
+- **Dashboard** (`dashboard.py`, `dashboard_data.py`, `dashboard_actions.py`): `ThreadingHTTPServer` on 127.0.0.1. Every API
+  call needs the per-run token (`X-Mishmish-Token`), and unexpected `Host` headers are refused (DNS rebinding). Chat runs
+  `Agent.run` in a thread on channel `dashboard`; the page polls for events, and approval requests wait in `Approvals` until
+  a button is clicked (or the safety timeout passes). Slow non-chat work (sign-ins, updates, drills) runs as a task whose
+  messages the page polls.
+  - **It can do what the CLI does.** Actions call the same functions as the commands. `CLI_COVERAGE` maps every command,
+    option and chat command to a route or a reason it has none, and `tests/test_dashboard_parity.py` fails when something
+    new isn't mapped, or when no button on the page calls a route. **Adding a command? Add its button too.**
+  - **It shows what's on disk.** `list_files` walks the workspace, so new files appear by themselves. The exceptions are
+    secrets (`SECRET_RE`), `sessions/` (shown as Conversations) and `.git`. `file_path` is the one gate for reading and
+    saving, and it resolves links first. Only notes can be edited.
+  - **Conversations come from the fullest record.** Codex and Claude Code keep their own history and leave only a thread id,
+    so `transcript` uses native messages when they cover every turn and the log in `handoff.py` otherwise.
+  - **It stays current.** The page polls `/api/live`, whose `stamp` changes when anything in the workspace does. Each request
+    reloads the config, because another process may have changed it. Saving sends the version you opened, and a mismatch is
+    refused (409). What the page can't see from here it says plainly: channels and the heartbeat report only what's running
+    in this process.
 
 ## 9. Extending
 

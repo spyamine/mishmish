@@ -38,6 +38,7 @@ header .sub { color: var(--muted); font-size: 13px; }
 .level-pill .flower { font-size: 20px; }
 nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
 nav .inner { display: flex; gap: 4px; overflow-x: auto; max-width: 1100px; margin: 0 auto; padding: 0 14px; scrollbar-width: none; }
+@media (min-width: 761px) { nav .inner { flex-wrap: wrap; overflow-x: visible; } nav button { padding: 10px 9px 8px; } }
 nav button { border: 0; background: none; padding: 12px 12px 10px; cursor: pointer; color: var(--muted);
   border-bottom: 3px solid transparent; white-space: nowrap; font-weight: 600; }
 nav button.on { color: var(--text); border-color: var(--marigold); }
@@ -129,13 +130,15 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .field .key { overflow-wrap: anywhere; }
 .field textarea { min-height: 60px; }
 @media (max-width: 560px) { .field { grid-template-columns: 1fr; } }
+.field.stacked { grid-template-columns: 1fr; }
 .group-title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 12px 10px 2px; }
 .list button.missing { color: var(--muted); font-style: italic; }
 .viewer-img { max-width: 100%; max-height: 60vh; border-radius: 10px; display: block; }
 .taskbox { position: fixed; right: 16px; bottom: 16px; width: min(460px, calc(100vw - 32px)); max-height: 60vh; display: none; flex-direction: column; background: var(--card); border: 2px solid var(--marigold); border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 30px rgba(0,0,0,.2); z-index: 15; }
 .taskbox.on { display: flex; }
 .taskbox .lines { overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 6px 0; flex: 1; }
-.taskbox a, .bubble a { color: var(--sky); }
+.taskbox a, .bubble a, .help-text a { color: var(--sky); }
+#session-list button { white-space: normal; }
 .bubble .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .bubble.failed { border-color: var(--poppy); }
 .help-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
@@ -157,7 +160,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
   <button data-tab="garden" class="on">🌼 Garden</button>
   <button data-tab="chat">💬 Chat</button>
   <button data-tab="sessions">📜 Conversations</button>
-  <button data-tab="memory">🧠 Memory &amp; files</button>
+  <button data-tab="memory">🧠 Files</button>
   <button data-tab="brains">🌱 Brains</button>
   <button data-tab="channels">📡 Channels</button>
   <button data-tab="skills">🧰 Skills</button>
@@ -455,9 +458,9 @@ async function loadGarden() {
     card("Heartbeat", sw("Check in on its own", o.heartbeat_enabled, (v) => set({ heartbeat: v }, v ? "Heartbeat on" : "Heartbeat off")),
       hint(o.heartbeat),
       o.heartbeat_enabled ? el("p", { class: "small" }, el("span", { class: "dot " + (o.heartbeat_running ? "ok" : "warn") }), o.heartbeat_running ? "Beating from this dashboard." : "Not beating from this dashboard. It may be beating from another mishmish window.") : null,
-      o.heartbeat_has_checks ? null : hint("HEARTBEAT.md has no checks yet, so check-ins are skipped. Add some in Memory & files."),
-      el("div", { class: "field" }, el("span", { class: "small" }, "Minutes between"), every),
-      el("div", { class: "field" }, el("span", { class: "small" }, "Active hours (08:00-22:00)"), hours),
+      o.heartbeat_has_checks ? null : hint("HEARTBEAT.md has no checks yet, so check-ins are skipped. Add some in Files."),
+      el("label", { class: "field stacked" }, el("span", { class: "small" }, "Minutes between check-ins"), every),
+      el("label", { class: "field stacked" }, el("span", { class: "small" }, "Active hours, like 08:00-22:00"), hours),
       el("div", { class: "row", style: "margin-top:8px" },
         el("button", { class: "btn small", onclick: () => runTask(() => api("/api/heartbeat/now", {})) }, "Check in now"),
         o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
@@ -823,7 +826,7 @@ async function showSkill(name) {
     const s = await api(`/api/skill?name=${encodeURIComponent(name)}`);
     openSkill = s.name; openSkillSource = s.source; $("skill-name").textContent = s.name;
     const own = s.source === "own";
-    $("skill-meta").textContent = (own ? "This mishmish's skill" : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Memory & files)` : "");
+    $("skill-meta").textContent = (own ? "This mishmish's skill" : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Files)` : "");
     $("skill-text").value = s.content; $("skill-text").disabled = !own;
     $("skill-save").disabled = !own; $("skill-remove").disabled = !own; $("skill-share").disabled = !own; $("skill-copy").hidden = own;
     document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
@@ -940,6 +943,7 @@ async function openSession(id, quiet) {
     sessionSig = sig; openSessionId = id;
     document.querySelectorAll("#session-list button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
     $("session-title").textContent = s.label; $("session-clear").hidden = false;
+    $("session-hint").textContent = "Everything said in the terminal, on Telegram, on Discord and here. Clearing it doesn't affect your mishmish's memory files." + (s.source === "log" ? " Anything said before mishmish kept its own record isn't here." : "");
     const box = $("session-msgs"), stay = atBottom(box);
     const msgs = s.messages.map((m) => bubble(dropTag(m)));
     box.replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, s.note || "Empty conversation.")]));

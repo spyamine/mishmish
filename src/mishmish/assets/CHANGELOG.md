@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-03 · The dashboard does it all, no terminal needed
+
+- **Everything is on the page now.** Choose and sign in to brains, connect Telegram and Discord, change any setting, install skills, move lessons between projects, update mishmish, and read the help. If a terminal command can do it, a button can too.
+- **Your chats are back.** Conversations with Codex or Claude Code looked empty in the dashboard. They now show every message from when mishmish began keeping its own record, whichever brain answered. Long replies are kept whole from now on.
+- **Every file shows up.** `TODO.md`, photos sent to it, lessons, skill files: the Files page lists everything in your mishmish's folder. Files holding secrets stay hidden, and it says so.
+- **It stays true.** The page updates by itself when anything changes, tells you when a channel isn't actually running, and won't let a save overwrite what your mishmish just wrote. Reloading no longer loses a reply in progress, and you can press Stop or add a message while it works.
+
 ## 2026-11-03 · A place to write, and pasting that works
 
 - **Your own writing area in the terminal chat.** You write in a box at the bottom. What your mishmish is doing appears above it, so it never gets in the way of your text, and a line under the box shows that it's working.

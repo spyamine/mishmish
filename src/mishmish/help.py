@@ -281,9 +281,12 @@ Lessons that look like they contain secrets are refused."""),
   mishmish dashboard --channels      also run Telegram/Discord and the heartbeat
   mishmish dashboard --port 7777     another port   ·   --no-open: don't open a browser
 
-What's there: growth and level, brain, safety mode, heartbeat and channels; the memory files
-(editable); skills; lessons and the hive; past conversations; and a chat box. When the mishmish
-asks before acting, Allow / Deny / Always buttons appear right in the chat.
+Everything a terminal command can do, it can do too, with no terminal: choose and sign in to
+brains, connect Telegram and Discord, every setting, skills, lessons, updates and this help.
+The chat has Allow / Deny buttons and a Stop button. Conversations shows every chat on every
+channel, and Files lists everything in the mishmish's folder, apart from files holding secrets.
+The page updates by itself. A channel only answers while something is running it: press Start
+on the Channels page, or use --channels.
 
 It only listens on this computer, and the link carries a secret token: anyone with the link
 can talk to your mishmish, so don't share it. --host 0.0.0.0 opens it to your network."""),

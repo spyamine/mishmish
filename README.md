@@ -173,7 +173,7 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 | 🧰 **Learn skills** | Save a procedure once ("deploy a preview"), repeat it reliably. Install skills from other projects or git. |
 | 🌻 **Gain experience** | Records lessons from its work, recalls them before similar tasks, and grows from 🌰 Seed to 🏡 Garden. |
 | 🐝 **Learn from other mishmishes** | Share lessons and skills through the hive, a folder every mishmish on your computer (or team) learns from. |
-| 🖥️ **Show you everything** | `mishmish dashboard`: growth, memory, skills, lessons, chats and a chat box with Allow / Deny buttons. |
+| 🖥️ **Show you everything** | `mishmish dashboard`: everything the terminal can do, with buttons, including every chat and every file. |
 | 🐍 **Live in your code** | `from mishmish import Mishmish; Mishmish.load().ask("…")`, plus your own custom tools. |
 
 ## 🚀 Quick start
@@ -371,10 +371,15 @@ mishmish dashboard              # opens http://127.0.0.1:7766/?t=… in your bro
 mishmish dashboard --channels   # and keeps Telegram/Discord and the heartbeat running
 ```
 
-One page to tend your mishmish: its growth and level, brain, safety mode, heartbeat and channels; its memory files
-(editable); skills; lessons and the hive; every past conversation; and a chat box. When it asks before acting, the
-Allow / Deny / Always buttons show up right in the chat. It only listens on your computer, and the link carries a
-secret token, so other people and other web pages can't use it.
+One page to tend your mishmish, with no terminal needed after that first command. Whatever a command can do, a button can
+do: choose and sign in to brains, connect Telegram and Discord, change any setting, install skills, move lessons between
+projects, update mishmish. **Conversations** shows every chat on every channel, whichever brain answered. **Files** lists
+everything in the mishmish's folder, apart from files holding secrets. When it asks before acting, the buttons show up right
+in the chat, and you can press Stop or add a message while it works.
+
+The page shows what's really there and updates by itself: it says when a channel isn't running, and won't let a save
+overwrite what your mishmish just wrote. It only listens on your computer, and the link carries a secret token, so other
+people and other web pages can't use it.
 
 ## 🧠 It never goes dead
 

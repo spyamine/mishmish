@@ -298,4 +298,4 @@ def session_summary(ws: Workspace, session_id: str) -> dict:
     words = [b["text"] for b in bubbles if b["text"]]
     times = [p.stat().st_mtime for p in (ws.sessions_dir / f"{session_id}.json", handoff.log_path(ws, session_id)) if p.is_file()]
     return {"id": session_id, "label": shown["label"], "updated": max(times, default=0), "turns": _user_turns(bubbles),
-            "preview": re.sub(r"^\[dashboard\]\s*", "", words[-1])[:120] if words else "", "kept_elsewhere": bool(shown.get("note"))}
+            "preview": re.sub(r"^\[dashboard\]\s*", "", words[-1]).replace("**", "").replace("`", "")[:120] if words else "", "kept_elsewhere": bool(shown.get("note"))}
