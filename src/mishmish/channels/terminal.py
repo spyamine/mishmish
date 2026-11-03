@@ -154,7 +154,7 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
     def approve(request: "safety.ApprovalRequest") -> str:
         with spinner.paused():
             print(f"\n  {garden.paint('✋', 'marigold')} {garden.bold(request.headline(agent.ws.name))}")
-            print(f"     {garden.bold(request.detail)}")
+            print(f"     {garden.bold(safety.printable(request.detail))}")
             if request.choices:
                 return _pick(request, ask)
             question = (f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always

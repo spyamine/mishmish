@@ -21,7 +21,7 @@ from .brains import resolve_chain as brains_resolve
 from .failures import classify
 from .providers import Provider
 from .router import Brain, Router, Turn, one_shot_request
-from .safety import ALLOW, ALWAYS, mode_for
+from .safety import ALLOW, ALWAYS, is_plain, mode_for
 from .tools import ToolBox
 from .workspace import Workspace
 
@@ -37,7 +37,7 @@ EventHandler = Callable[[Event], None]
 # What the model is told when you add a message while it is still working.
 STEER_NOTE = ("[Your human sent this while you were working. Read it now and take it into account from here on; "
               "if it changes the plan, change course.]\n")
-MAX_QUEUE_QUESTION = 1500  # chat approval prompts cut off longer text, and you must see everything you approve
+MAX_QUESTION_CHARS = 1500  # chat approval prompts cut off longer text, and you must see everything you approve
 STOPPED = "[Stopped: you asked me to stop. Say 'continue' to let me keep going.]"
 
 
@@ -409,10 +409,12 @@ class Agent:
             suggestion = delegate.suggest_skill(self.ws)
             if not suggestion:
                 return
-            listing = "\n".join(f"- {l.title}" for l in suggestion["lessons"])
+            listing = delegate.skill_listing(suggestion)
             question = f"These lessons about {suggestion['word']} keep coming up:\n{listing}\nSave them as a skill?"
-            if approver is None:
-                say(f"💡 {question} Nobody can answer here: `mishmish skills new {suggestion['name']}`.")
+            if approver is None or len(question) > MAX_QUESTION_CHARS or not is_plain(question, max_lines=30):
+                # Too long to show in full here means it isn't offered here: a skill is followed as instructions.
+                say(f"💡 Lessons about {suggestion['word']} keep coming up. To save them as a skill: "
+                    f"`mishmish skills new {suggestion['name']}`.")
                 return
             request = one_shot_request(f"saving a skill called {suggestion['name']}", question, "similar lessons keep coming up")
             if approver(request) in (ALLOW, ALWAYS):
@@ -446,7 +448,7 @@ class Agent:
             return text
         self.ws.update_brain_state({"queue_asked": len(items)})
         listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
-        if turn.approver is None or len(listing) > MAX_QUEUE_QUESTION:  # too long to show in full means too long to ask about
+        if turn.approver is None or len(listing) > MAX_QUESTION_CHARS or not is_plain(listing):  # you must see all you approve
             turn.emit(f"📋 {len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
             return text
         request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now")

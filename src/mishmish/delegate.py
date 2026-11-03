@@ -22,6 +22,7 @@ from . import brains, experience, skills, tools, usage
 from .brains import BrainSpec
 from .compat import getenv
 from .failures import classify
+from .safety import is_plain
 from .tools import Tool, _schema
 from .workspace import Workspace
 
@@ -87,6 +88,8 @@ def _propose(ws: Workspace, args: dict) -> str:
     if len(task) > MAX_TASK_CHARS:
         raise DelegationError(f"That task is too long to ask about. Say it in {MAX_TASK_CHARS} characters, and leave the "
                               "detail in a file the helper can read.")
+    if not is_plain(f"{task}\n{args.get('reason') or ''}"):
+        raise DelegationError("Write the task as plain text: your human must be able to see all of it.")
     _proposal_path(ws, session).write_text(json.dumps({"program": program, "task": task, "reason": str(args.get("reason") or "")}))
     return ("Recorded. Your human will be asked right after this turn, with the numbers. Finish your reply now and say "
             "you've proposed this. Don't start the work yourself.")
@@ -104,7 +107,9 @@ def take_proposal(ws: Workspace, session_id: str) -> dict | None:
     if not isinstance(data, dict) or not data.get("program") or not isinstance(data.get("task"), str) or not data["task"].strip():
         return None
     # Checked here too: a brain can write this file directly from its own sandbox, skipping the tool.
-    return data if len(data["task"]) <= MAX_TASK_CHARS else None
+    if len(data["task"]) > MAX_TASK_CHARS or not is_plain(f"{data['task']}\n{data.get('reason') or ''}"):
+        return None
+    return data
 
 
 def tool_list() -> list[Tool]:
@@ -169,6 +174,56 @@ def _stored(spec: BrainSpec) -> dict | None:
     from . import homestore
 
     return homestore.usage(spec.key)
+
+
+# ----------------------------------------------------------------------------- the helper's limits
+STEERING_FILES = ("AGENTS.md", "SOUL.md", "IDENTITY.md", "TOOLS.md", "HEARTBEAT.md", "BOOTSTRAP.md")
+QUARANTINE_DIR = "skills-quarantine"
+
+
+def _steering_files(ws: Workspace) -> dict[Path, bytes]:
+    found = [ws.root / name for name in STEERING_FILES]
+    found += sorted((ws.root / "experience").glob("*.md"))
+    skills_dir = ws.root / "skills"
+    if skills_dir.is_dir():
+        found += [p for p in sorted(skills_dir.rglob("*")) if p.is_file()]
+    return {path: path.read_bytes() for path in found if path.is_file()}
+
+
+def undo_steering_changes(ws: Workspace, before: dict[Path, bytes]) -> list[str]:
+    """A helper's lessons arrive through its report, so it gets no direct say over lessons, skills or instructions. Its file
+    tools could otherwise mark its own lesson as reviewed, or plant a skill. Nothing is destroyed: a new lesson is held for
+    review, and a new skill is set aside, in case another conversation made it at the same moment."""
+    undone: list[str] = []
+    after = _steering_files(ws)
+    for path, content in before.items():
+        if after.get(path) != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            undone.append(path.relative_to(ws.root).as_posix())
+    for path in after:
+        if path in before:
+            continue
+        relative = path.relative_to(ws.root)
+        if relative.parts[0] == "experience":
+            lesson = experience._parse(path, "own")
+            if lesson is None:
+                path.unlink()
+            else:
+                lesson.private, lesson.source = True, f"{experience.HELPER_SOURCE}unknown"
+                lesson.tags = sorted({*lesson.tags, experience.HELPER_TAG})
+                path.write_text(lesson.to_markdown(), encoding="utf-8")
+        else:
+            target = ws.root / QUARANTINE_DIR / relative.relative_to("skills")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.replace(target)
+        undone.append(relative.as_posix())
+    skills_dir = ws.root / "skills"
+    if skills_dir.is_dir():
+        for folder in sorted(skills_dir.rglob("*"), reverse=True):
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+    return undone
 
 
 # ----------------------------------------------------------------------------- the helper
@@ -255,6 +310,7 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         return result
     started = time.time()
     protected = ws.protected_settings()  # no step of a helper's job legitimately changes these
+    steering = _steering_files(ws)
 
     def tracked(kind: str, data: dict) -> None:
         if kind == "tool_call":
@@ -275,6 +331,10 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         undone = ws.restore_protected_settings(protected)
         if undone:
             emit("brain", {"text": f"⚠ The helper tried to change protected settings ({', '.join(undone)}). I changed them back."})
+        held = undo_steering_changes(ws, steering)
+        if held:
+            emit("brain", {"text": f"⚠ The helper changed lessons, skills or instructions directly ({', '.join(held[:5])}). "
+                                   "I undid that, and anything new is held for your review."})
     record_route(ws, result)
     return result
 
@@ -350,10 +410,14 @@ def decline_skill(ws: Workspace, suggestion: dict) -> None:
     experience._save_stats(ws, data)
 
 
+def skill_listing(suggestion: dict) -> str:
+    """Exactly what the skill will say, for the question and for the file: what you see is what gets saved."""
+    return "\n".join(f"- [{l.kind}] {l.title}: {l.body}" for l in suggestion["lessons"])
+
+
 def create_skill(ws: Workspace, suggestion: dict) -> skills.Skill:
-    lines = [f"- [{l.kind}] {l.title}: {l.body}" for l in suggestion["lessons"]]
     body = (f"# {suggestion['word'].capitalize()}\n\nGathered from lessons that kept coming up. Rewrite it as steps "
-            "when you next use it.\n\n" + "\n".join(lines))
+            "when you next use it.\n\n" + skill_listing(suggestion))
     return skills.create(ws, suggestion["name"], f"What past work taught about {suggestion['word']}.", body)
 
 

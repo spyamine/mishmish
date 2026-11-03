@@ -54,7 +54,7 @@ TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sa
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
 BRAIN_STATE_FILE = "brain-state.json"
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
-                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl"]
+                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -347,7 +347,7 @@ class Workspace:
     def _read_config(self) -> dict:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
         raw = self._read_json(CONFIG_FILE)
-        local = self._read_json(LOCAL_CONFIG_FILE)
+        local = self._trusted_local()
         shared = {k: v for k, v in _without(raw, LOCAL_KEYS).items()
                   if k not in LOCAL_SECTIONS and k not in LOCAL_ONLY_SECTIONS}  # see below
         config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), local)
@@ -421,18 +421,31 @@ class Workspace:
             data = {**self.read_brain_state(), **changes}
             (self.root / BRAIN_STATE_FILE).write_text(json.dumps(data, indent=1) + "\n")
 
+    def _trusted_local(self) -> dict:
+        """config.local.json, except that while a guarded turn runs, protected sections come from its baseline. So a value a
+        brain just wrote can't steer another conversation, or be read here and saved back as if you had chosen it."""
+        local = self._read_json(LOCAL_CONFIG_FILE)
+        if self._protected_guards:
+            guard = self._protected_guards[0]
+            for key in PROTECTED_LOCAL_SECTIONS:
+                if key in guard:
+                    local[key] = copy.deepcopy(guard[key])
+                else:
+                    local.pop(key, None)
+        return local
+
     def safety_mode_chosen(self) -> bool:
         """True once this computer's settings name a safety mode (a project's config.json can only tighten it)."""
-        safety = self._read_json(LOCAL_CONFIG_FILE).get("safety")
+        safety = self._trusted_local().get("safety")
         return isinstance(safety, dict) and safety.get("mode") in SAFETY_RANK
 
     def protected_settings(self) -> dict:
         """The settings in config.local.json that decide what is allowed. See restore_protected_settings."""
-        local = self._read_json(LOCAL_CONFIG_FILE)
-        guard = {key: copy.deepcopy(local[key]) for key in PROTECTED_LOCAL_SECTIONS if key in local}
         with self._lock:
+            local = self._trusted_local()  # a second turn starting now mustn't take a tampered value as its baseline
+            guard = {key: copy.deepcopy(local[key]) for key in PROTECTED_LOCAL_SECTIONS if key in local}
             self._protected_guards.append(guard)
-        return guard
+            return guard
 
     def _accept_owner_change(self, part: dict) -> None:
         """Only what this save names joins the baseline. Copying from disk would bless whatever a brain just wrote there."""

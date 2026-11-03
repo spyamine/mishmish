@@ -167,7 +167,10 @@ class MishmishBot(discord.Client):
             from .. import safety
 
             timeout = float(self.agent.ws.config["safety"].get("timeout_seconds") or 600)
-            text = f"✋ **{request.headline(self.agent.ws.name)}**:\n```\n{request.detail[:1800]}\n```Allow?"
+            # Neutralise fences so the text can't break out of the quote, and say so if any of it isn't shown.
+            detail = safety.printable(request.detail).replace("```", "'" * 3)
+            shown = detail if len(detail) <= 1800 else detail[:1800] + "\n… (cut off: more than this would run)"
+            text = f"✋ **{request.headline(self.agent.ws.name)}**:\n```\n{shown}\n```Allow?"
 
             async def send():
                 view = ApprovalView(allowed_ids, timeout, request.always_label, request.offer_always, request.choices)

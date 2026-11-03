@@ -682,6 +682,7 @@ def cmd_skills(args) -> int:
 
 def cmd_experience(args) -> int:
     from . import experience as xp
+    from .safety import printable
 
     ws = _load(args)
     try:
@@ -718,7 +719,8 @@ def cmd_experience(args) -> int:
             else:
                 print("Helpers learned these. They read content that may be hostile, so check before trusting them:")
                 for lesson in waiting:
-                    print(f"\n  [{lesson.kind}] {garden.bold(lesson.title)}  {garden.dim(lesson.id + ' · ' + lesson.source)}\n    {lesson.body}")
+                    print(f"\n  [{lesson.kind}] {garden.bold(printable(lesson.title))}  {garden.dim(lesson.id + ' · ' + lesson.source)}"
+                          f"\n    {printable(lesson.body)}")
                 print(garden.dim("\n   Trust one: mishmish experience review ID · drop one: mishmish experience forget ID"))
         elif args.action == "forget":
             for lesson_id in args.ids:

@@ -127,7 +127,7 @@ def _tty_approver(ws: Workspace):
 
     def approve(request) -> str:
         with open("/dev/tty", "r+") as tty:
-            tty.write(f"\n  ✋ {request.headline(ws.name)}\n     {request.detail}\n")
+            tty.write(f"\n  ✋ {request.headline(ws.name)}\n     {safety.printable(request.detail)}\n")
             while True:
                 tty.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
                           else "  Allow? [y]es · [n]o › ")

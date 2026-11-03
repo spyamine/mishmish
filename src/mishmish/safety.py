@@ -13,7 +13,9 @@ Discord. Nobody answering within `safety.timeout_seconds` means "no".
 from __future__ import annotations
 
 import fnmatch
+import re
 import shlex
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,6 +72,28 @@ class ApprovalRequest:
 
 
 Approver = Callable[[ApprovalRequest], str]  # returns ALLOW | DENY | ALWAYS
+
+
+# ----------------------------------------------------------------------------- what you approve must be visible
+_LONG_BLANKS = re.compile(r"[ \t]{21,}|\n{3,}")
+MAX_QUESTION_LINES = 15
+
+
+def _hidden_char(char: str) -> bool:
+    """Control and format characters can erase a line, move the cursor or reorder text on screen."""
+    return char not in "\n\t" and unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn")
+
+
+def is_plain(text: str, max_lines: int = MAX_QUESTION_LINES) -> bool:
+    """Would you really see all of this? Rejects hidden characters, padding that pushes text off screen, and code fences
+    that could break out of a chat's quoted block. Ordinary text in any language passes."""
+    return (not any(_hidden_char(c) for c in text) and not _LONG_BLANKS.search(text) and "```" not in text
+            and text.count("\n") < max_lines)
+
+
+def printable(text: str) -> str:
+    """Shows hidden characters as visible codes, so text can't rewrite what a terminal displays."""
+    return "".join(c.encode("unicode_escape").decode() if _hidden_char(c) else c for c in text)
 
 
 # ----------------------------------------------------------------------------- config helpers

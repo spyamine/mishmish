@@ -11,6 +11,7 @@ from typing import Callable
 
 from . import accounts, brains, homestore, legume, usage
 from .brains import BrainSpec, resolve_chain
+from .safety import printable
 from .workspace import Workspace
 
 
@@ -273,7 +274,7 @@ def queue_text(ws: Workspace, clear: bool = False) -> str:
         return f"Cleared {len(items)} queued request(s)."
     if not items:
         return "Nothing is queued."
-    return "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
+    return "\n".join(f"{i}. {printable(item['request'])}" for i, item in enumerate(items, 1))
 
 
 # ----------------------------------------------------------------------------- models and check-ins
