@@ -31,8 +31,8 @@ STEERING_FILES = ("HEARTBEAT.md", "AGENTS.md")
 
 ALLOW, DENY, ALWAYS = "allow", "deny", "always"
 
-READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons"}
-OWN_FOLDER_TOOLS = {"record_lesson", "create_skill"}  # only write inside the mishmish's own folder
+READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons", "queue_request"}
+OWN_FOLDER_TOOLS = {"record_lesson", "create_skill", "write_note"}  # only write inside the mishmish's own folder
 FILE_WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")
 
@@ -60,6 +60,8 @@ class ApprovalRequest:
     always_label: str  # what "always" would allow
     rule: dict  # the rule saved on "always"
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    offer_always: bool = True  # False: a one-time decision, so no "always" answer is offered or accepted
+    choices: list[tuple[str, str]] = field(default_factory=list)  # (value, label): pick one instead of allow/deny
 
     def headline(self, name: str) -> str:
         """e.g. "Mishmish asks before digging in the soil (shell command)"."""
@@ -232,9 +234,14 @@ NOBODY_MESSAGE = (
 )
 
 
-def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None) -> str | None:
-    """Gate one tool call. Returns None to proceed, or a message explaining why it was not run."""
+def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None,
+          min_mode: str | None = None) -> str | None:
+    """Gate one tool call. Returns None to proceed, or a message explaining why it was not run.
+
+    `min_mode` is the loosest mode this brain may run in, whatever the user's mode is (a local worker: never `free`)."""
     mode = mode_for(ws, channel)
+    if min_mode and MODES.index(min_mode) > MODES.index(mode):
+        mode = min_mode
     reason = needs_approval(ws, tool, args, mode, channel)
     if reason is None:
         return None

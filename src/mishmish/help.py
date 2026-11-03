@@ -20,6 +20,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish chat                  talk in the terminal (connected channels run alongside)
       --no-channels            terminal only
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal
+  mishmish brain [mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
   mishmish safety [free|careful|strict]   ask before acting (see: mishmish help safety)
   mishmish rules                 "always allow" rules
@@ -45,6 +46,7 @@ Terminal:
   /new            fresh conversation (memory files are kept)
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
+  /brain          which brain is in use, and how switching works (see: /help brains)
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
@@ -52,6 +54,7 @@ step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
 Telegram and Discord:
   /help           short help
   /new            fresh conversation for this chat
+  /brain          which brain is in use, and how switching works
 Send another message while it works and it reads it at its next step.
 Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
 
@@ -102,6 +105,31 @@ when the repo is cloned on another computer or shared with a teammate.
 
 On a new computer after cloning: run `mishmish auth` (keys never travel), then `mishmish chat`.
 The mishmish never writes secrets into its files, because they're committed."""),
+
+    "brains": ("Brains: never going dead", """\
+A mishmish can have several brains, so running out of usage costs it a brain, never its life.
+
+  mishmish brain                     the chain, usage and health
+  mishmish brain mode auto|ask|off   how switching behaves (ask is the default)
+      auto   warns, switches at 95% or when a brain fails, and tells you
+      ask    warns and proposes first. With no answer, only local help: nothing goes to another vendor
+      off    warns only. When the brain is out, you get a plain status reply
+  mishmish brain use NAME            prefer a brain (failover still works)
+  mishmish brain order A B C         change the order
+  mishmish brain add legume          set up a small local model as the last resort (asks before any download)
+  mishmish brain add worker          a bigger local model, if this computer can run it
+  mishmish brain add anthropic --cap 20   an API-key brain with a monthly spending cap
+  mishmish brain remove NAME         take one out of the chain
+  mishmish brain block NAME          never use it in this project (unblock to undo)
+  mishmish brain doctor              check every brain, for free
+  mishmish brain drill               test each backup with one tiny real message
+  mishmish brain queue [--clear]     requests legume mode saved for a real brain
+
+Legume mode is a caretaker: it can reply, read project files, notify you and queue requests. It can't run commands,
+change project files or browse. If it can't run either, you still get a plain reply saying what's out and what to do.
+
+Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has
+already reported, so checking it never spends any."""),
 
     "safety": ("Ask before acting", """\
 Choose how much your mishmish may do on its own:

@@ -349,8 +349,9 @@ BUILTIN_TOOLS += _growth_tools()
 
 
 class ToolBox:
-    def __init__(self, workspace: Workspace, tools: list[Tool] | None = None):
+    def __init__(self, workspace: Workspace, tools: list[Tool] | None = None, min_mode: str | None = None):
         self.workspace = workspace
+        self.min_mode = min_mode
         self.tools = {t.name: t for t in (tools if tools is not None else BUILTIN_TOOLS)}
 
     def add(self, tool: Tool) -> None:
@@ -367,7 +368,7 @@ class ToolBox:
         from .safety import check
 
         blocked = check(self.workspace, name, args or {}, getattr(RUNTIME, "channel", None),
-                        getattr(RUNTIME, "approver", None))
+                        getattr(RUNTIME, "approver", None), self.min_mode)
         if blocked:
             return ToolResult(blocked, is_error=True)
         try:

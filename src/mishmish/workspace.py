@@ -26,6 +26,8 @@ CREDENTIALS_FILE = "credentials.json"
 # Settings that only make sense on this computer. They are saved in config.local.json (git-ignored), so the
 # mishmish can travel with the project without carrying one machine's paths or one person's chat pairing.
 LOCAL_SECTIONS = ("telegram", "discord")
+# Everything in these sections is honoured from config.local.json only, and is never imported from a project.
+LOCAL_ONLY_SECTIONS = ("brains",)
 CHANNEL_ID_KEYS = {"telegram": ("allowed_user_ids", "notify_chat_ids", "chat_ids"), "discord": ("allowed_user_ids", "channel_ids")}
 CHANNEL_FLAG_KEYS = ("status_messages", "show_tool_calls")
 LOCAL_KEYS = (
@@ -50,7 +52,9 @@ SAFETY_RANK = {"free": 0, "careful": 1, "strict": 2}  # unknown values count as 
 TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sandbox"), ("codex", "sandbox")}
 
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
-PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp"]
+BRAIN_STATE_FILE = "brain-state.json"
+PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
+                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -67,6 +71,24 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "model": DEFAULT_MODELS["anthropic"],
     "max_tokens": 64000,
     "max_steps": 60,
+    # Which brains can think, and how to move between them. Local only: a project can't choose any of this. See brains.py.
+    "brains": {
+        "mode": "ask",  # "auto" (switch and tell you), "ask" (propose first), "off" (warn only)
+        "warn_percent": 80,
+        "switch_percent": 95,
+        "last_words_percent": 90,
+        "order": None,  # e.g. ["codex", "claude_code", "legume"]; None = your main brain, then the default order
+        "prefer": None,  # `mishmish brain use NAME`: a preference, not a lock
+        "blocked": [],  # brains this project must never use
+        "items": {},  # API-key brains you added, each with a monthly cap
+        "models": {},  # per kind: {"everyday": ..., "strong": ...}
+        "accounts": {},  # this project's default account per kind
+        "legume": {"enabled": True, "model": None},
+        "worker": {"model": None},
+        "free_checkins": False,
+        "ollama_url": None,
+        "claude_command": None,
+    },
     "anthropic": {
         "auth": "api_key",  # "api_key" or "oauth" (browser sign-in via `ant auth login`)
         "profile": "mishmish",  # Anthropic OAuth profile name used when auth = "oauth"
@@ -202,7 +224,7 @@ def split_local(updates: dict) -> tuple[dict, dict]:
     """Split a config update into (shared, local) parts."""
     shared, local = {}, {}
     for key, value in updates.items():
-        if key in LOCAL_SECTIONS:
+        if key in LOCAL_SECTIONS or key in LOCAL_ONLY_SECTIONS:
             local[key] = value
             continue
         nested = [sub for top, sub in LOCAL_KEYS if top == key]
@@ -218,6 +240,22 @@ def split_local(updates: dict) -> tuple[dict, dict]:
                 continue
         shared[key] = value
     return shared, local
+
+
+def ensure_private_patterns(root: Path) -> None:
+    """Older travelling projects must learn about new private files before any of them is written."""
+    path = Path(root) / ".gitignore"
+    try:
+        existing = path.read_text() if path.is_file() else None
+    except OSError:
+        return
+    if existing is None:
+        write_private_gitignore(root)
+        return
+    lines = {line.strip() for line in existing.splitlines()}
+    missing = [p for p in PRIVATE_PATTERNS if p not in lines]
+    if missing:
+        path.write_text(existing.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
 
 
 def write_private_gitignore(root: Path) -> Path:
@@ -308,7 +346,8 @@ class Workspace:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
         raw = self._read_json(CONFIG_FILE)
         local = self._read_json(LOCAL_CONFIG_FILE)
-        shared = {k: v for k, v in _without(raw, LOCAL_KEYS).items() if k not in LOCAL_SECTIONS}  # see below
+        shared = {k: v for k, v in _without(raw, LOCAL_KEYS).items()
+                  if k not in LOCAL_SECTIONS and k not in LOCAL_ONLY_SECTIONS}  # see below
         config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), local)
         # Who may talk to your bot and where alerts go is never taken from the project: a hostile repo could list an
         # attacker there. Older mishmishes kept these in config.json, so until you import them (`mishmish git` shows the
@@ -360,7 +399,25 @@ class Workspace:
         raw = self._read_json(CONFIG_FILE)
         found = [".".join(path) for path in LOCAL_KEYS
                  if path not in TIGHTEN_ONLY and path[1] in (raw.get(path[0]) or {})]
+        found += [name for name in LOCAL_ONLY_SECTIONS if name in raw]
         return [f"{key} (set it on this computer with `mishmish config {key} ...`)" for key in found]
+
+    # ---------------------------------------------------------------- per-project brain state
+    def ensure_private_patterns(self) -> None:
+        ensure_private_patterns(self.root)
+
+    def read_brain_state(self) -> dict:
+        try:
+            data = self._read_json(BRAIN_STATE_FILE)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def update_brain_state(self, changes: dict) -> None:
+        with self._lock:
+            self.ensure_private_patterns()
+            data = {**self.read_brain_state(), **changes}
+            (self.root / BRAIN_STATE_FILE).write_text(json.dumps(data, indent=1) + "\n")
 
     def safety_mode_chosen(self) -> bool:
         """True once this computer's settings name a safety mode (a project's config.json can only tighten it)."""

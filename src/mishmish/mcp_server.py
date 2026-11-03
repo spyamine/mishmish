@@ -124,12 +124,13 @@ def _tty_approver(ws: Workspace):
         with open("/dev/tty", "r+") as tty:
             tty.write(f"\n  ✋ {request.headline(ws.name)}\n     {request.detail}\n")
             while True:
-                tty.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › ")
+                tty.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
+                          else "  Allow? [y]es · [n]o › ")
                 tty.flush()
                 answer = tty.readline().strip().lower()
                 if answer in ("y", "yes"):
                     return safety.ALLOW
-                if answer in ("a", "always"):
+                if answer in ("a", "always") and request.offer_always:
                     return safety.ALWAYS
                 if answer in ("n", "no", ""):
                     return safety.DENY

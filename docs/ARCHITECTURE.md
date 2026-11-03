@@ -10,6 +10,15 @@ src/mishmish/
 ├── cli.py             the `mishmish` command (init, auth, chat, serve, setup, help…)
 ├── workspace.py       the .mishmish/ folder: files, config, credentials, the system prompt
 ├── agent.py           the agent loop + per-channel session storage
+├── router.py          which brain answers each turn: switch mode, failover, usage thresholds
+├── brains.py          the chain of brains, and whether each one can think right now
+├── failures.py        every brain failure becomes one plain kind (limit, auth, billing…)
+├── usage.py           how much of a brain is left, and the run-out forecast
+├── handoff.py         the neutral log and the note that carries a conversation across brains
+├── legume.py          the restricted local caretaker, its queue, Ollama checks and the floor reply
+├── homestore.py       what this computer knows: consent, cooldowns, usage, spend (~/.mishmish-brains)
+├── accounts.py        one vendor config folder per signed-in account
+├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in)
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
@@ -131,6 +140,28 @@ mishmish ──▶ codex exec --json -C <cwd> -c developer_instructions="<mishmi
   because its stdin/stdout carry the protocol.
 - Login tokens stay inside Codex. `installer.py` can install Codex (official installer → Homebrew → npm), always
   asking first.
+
+### Surviving a brain running out
+
+`Agent.run` asks `Router.choose` for a brain, runs it, and on any exception classifies it (`failures.py`) and asks again:
+
+```mermaid
+flowchart LR
+    pick["Router.choose<br/>chain + switch mode + usage"] --> run["run the turn"]
+    run -- ok --> done["reply"]
+    run -- failure --> kind{"failure kind"}
+    kind -- "overloaded, network, unknown<br/>(and nothing done yet)" --> run
+    kind -- "limit, auth, billing, model_missing,<br/>or retries used up" --> cool["cool down, say so"] --> pick
+    pick -- nothing can think --> floor["plain status reply"]
+```
+
+- **Session files** keep each brain's native history side by side (`{"brains": {"codex": {...}, "anthropic": {...}}}`), and
+  older single-provider files load as that brain's. History is still never translated between brains: the next brain gets a
+  size-limited note built from the neutral `sessions/<id>.log.jsonl` instead.
+- **Settings** live in the `brains` section of `config.local.json`, which a project's `config.json` can't reach. Limits belong
+  to accounts rather than projects, so consent, cooldowns, usage and spend live in `~/.mishmish-brains/state.json`.
+- **Usage** is only ever read from what a brain already reported, so checking it spends nothing. Codex's logs are
+  undocumented, so anything unfamiliar means "unknown", never a crash.
 
 ## 4. Channels
 

@@ -68,26 +68,28 @@ def codex_path(command: str = "codex") -> str | None:
     return shutil.which(command)
 
 
-def codex_logged_in(command: str = "codex") -> bool:
+def codex_logged_in(command: str = "codex", env: dict | None = None) -> bool:
     exe = codex_path(command)
     if not exe:
         return False
     try:
-        proc = subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=30)
+        proc = subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, **env} if env else None)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return proc.returncode == 0
 
 
-def codex_login(command: str = "codex", device_auth: bool = False) -> bool:
+def codex_login(command: str = "codex", device_auth: bool = False, env: dict | None = None) -> bool:
     """Run `codex login` interactively (browser, or device code for headless machines)."""
     exe = codex_path(command)
     if not exe:
         print(CODEX_INSTALL)
         return False
     cmd = [exe, "login"] + (["--device-auth"] if device_auth else [])
-    subprocess.run(cmd)
-    return codex_logged_in(command)
+    full_env = {**os.environ, **env} if env else None
+    subprocess.run(cmd, env=full_env)
+    return codex_logged_in(command, env)
 
 
 def is_headless() -> bool:

@@ -86,6 +86,8 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | tools the mishmish can use | `src/mishmish/tools.py` |
 | commands (`mishmish …`) | `src/mishmish/cli.py` |
 | sign-in and brains | `src/mishmish/auth.py`, `src/mishmish/providers/` |
+| which brain answers, and failover | `src/mishmish/router.py`, `src/mishmish/brains.py` |
+| what legume mode may do | `src/mishmish/legume.py` |
 | the built-in help | `src/mishmish/help.py` |
 
 The full tour is in **[ARCHITECTURE.md](ARCHITECTURE.md)**.

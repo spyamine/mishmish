@@ -288,12 +288,55 @@ def _agent(ws: Workspace):
     return Agent(ws)
 
 
+def _consent_flow(ws: Workspace) -> None:
+    """Asked once per computer, per program: until answered, only local backups can step in."""
+    from . import brains, homestore
+
+    if not sys.stdin.isatty():
+        return
+    for program in brains.pending_consent(ws):
+        label = brains.LABELS[program]
+        print(f"\n{label} is installed on this computer. If your main brain runs out, may I use it as a backup?")
+        print(garden.dim("  It would see the conversation and use that account's allowance. This applies to every "
+                         "project here;\n  `mishmish brain block` excludes one project."))
+        homestore.set_consent(program, _yes(f"Use {label} as a backup?", default=False))
+
+
+def _start_login_checks(agent) -> None:
+    """Now and then, run the vendors' free status commands, so an expired login shows up before it's needed."""
+    import threading
+    import time
+
+    from .router import LOGIN_SWEEP_SECONDS
+    from .tools import send_notification
+
+    def notify(text: str) -> None:
+        print(f"\n  {garden.dim(text)}")
+        try:
+            send_notification(agent.ws, f"{agent.ws.name}: {text}")
+        except Exception:
+            pass
+
+    def loop() -> None:
+        while True:
+            try:
+                agent.router.sweep_logins(notify)
+            except Exception:
+                pass
+            time.sleep(LOGIN_SWEEP_SECONDS / 6)
+
+    if agent.router is not None:
+        threading.Thread(target=loop, daemon=True, name="mishmish-logins").start()
+
+
 def cmd_chat(args) -> int:
     from .channels.manager import MANAGER
     from .channels.terminal import run_terminal
 
     ws = _load(args)
+    _consent_flow(ws)
     agent = _agent(ws)
+    _start_login_checks(agent)
     _update_notice()
     MANAGER.attach(agent)  # lets the mishmish start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
@@ -312,6 +355,7 @@ def cmd_serve(args) -> int:
 
     ws = _load(args)
     agent = _agent(ws)
+    _start_login_checks(agent)
     MANAGER.attach(agent)
     started = MANAGER.start_enabled()
     beating = bool(ws.config["heartbeat"].get("enabled"))
@@ -370,7 +414,11 @@ def cmd_discord(args) -> int:
 def cmd_ask(args) -> int:
     ws = _load(args)
     text = " ".join(args.message) if args.message else sys.stdin.read()
-    print(_agent(ws).run(text, session_id=args.session, channel="cli"))
+    def on_event(event) -> None:
+        if event.kind == "brain":  # keeps stdout clean for scripts that read the answer
+            print(event.data["text"], file=sys.stderr)
+
+    print(_agent(ws).run(text, session_id=args.session, channel="cli", on_event=on_event))
     return 0
 
 
@@ -399,6 +447,10 @@ def cmd_status(args) -> int:
     print(f"workspace:  {ws.root}")
     print(f"brain:      {brain}")
     print(f"model:      {ws.config['model'] or 'default'}")
+    from .brain_cli import status_lines
+
+    for line in status_lines(ws):
+        print(line)
     for name, st in channel_status(ws).items():
         state = "enabled" if st["enabled"] else ("token set" if st["token_set"] else "not set up")
         if st["paired_user_ids"]:
@@ -728,6 +780,152 @@ def cmd_update(args) -> int:
     return 0
 
 
+def _add_local(ws: Workspace, role: str, model: str | None) -> int:
+    """Set up legume mode or the local worker. Asks before installing Ollama or downloading a model, and says the size."""
+    from . import legume
+
+    print(garden.dim("  Legume mode is a small caretaker that runs on this computer." if role == "legume"
+                     else "  The local worker is a bigger model on this computer, with normal tools but never less than careful."))
+    if legume.installed_models(ws) is None:
+        import shutil
+
+        if not shutil.which("ollama"):
+            print("Ollama runs local models and isn't installed. Get it from https://ollama.com/download, then run this again.")
+            if sys.platform == "darwin" and shutil.which("brew") and _yes("Install it now with Homebrew?", default=False):
+                import subprocess
+
+                subprocess.run(["brew", "install", "ollama"])
+            return 1
+        print("Ollama is installed but isn't running. Start it with `ollama serve` (or open the app), then run this again.")
+        return 1
+    ram = legume.ram_gb()
+    size = None
+    if not model:
+        pick = legume.recommend(ram, legume.LEGUME_MODELS if role == "legume" else legume.WORKER_MODELS)
+        if pick is None:
+            print(f"This computer has about {ram or 0:.0f} GB of memory, which is too little for a model I'd recommend.")
+            return 1
+        model, size = pick
+        print(f"This computer has about {ram:.0f} GB of memory. I recommend {model}.")
+    models = legume.installed_models(ws) or {}
+    if model not in models:
+        import shutil
+        import subprocess
+
+        about = f" (about {size:g} GB)" if size else ""
+        if not _yes(f"Download {model}{about}?", default=False):
+            print("Nothing was changed.")
+            return 1
+        exe = shutil.which("ollama")
+        if not exe or subprocess.run([exe, "pull", model]).returncode != 0:
+            print(f"✗ Couldn't download {model}.")
+            return 1
+    ok, detail = legume.tool_call_test(ws, model)
+    print(f"{garden.paint('✓' if ok else '✗', 'leaf' if ok else 'poppy')} {detail}")
+    if not ok:
+        print("It must be able to call tools, so it wasn't added. Nothing was changed.")
+        return 1
+    ws.save_config({"brains": {role: {"model": model, **({"enabled": True} if role == "legume" else {})}}})
+    print(f"Added {model} as {'legume mode' if role == 'legume' else 'the local worker'}.")
+    return 0
+
+
+def _add_brain(ws: Workspace, args) -> int:
+    from . import brain_cli, brains, homestore
+
+    name = args.names[0] if args.names else ""
+    if name in ("legume", "worker"):
+        return _add_local(ws, name, args.model)
+    if name in brains.API_KINDS:
+        cap = args.cap
+        if cap is None and sys.stdin.isatty():
+            try:
+                cap = float(_ask("Monthly spending cap in dollars", "20"))
+            except ValueError:
+                cap = None
+        if cap is None:
+            print("A paid brain needs a monthly cap: pass --cap DOLLARS.")
+            return 1
+        if name == "anthropic" and not ws.credential("anthropic_api_key") and ws.config["anthropic"].get("auth") != "oauth":
+            key = _ask("Anthropic API key (sk-ant-...)", secret=True) if sys.stdin.isatty() else ""
+            if not key:
+                print("No API key, so nothing was changed. Set ANTHROPIC_API_KEY or run this in a terminal.")
+                return 1
+            ws.save_credentials(anthropic_api_key=key)
+        if name == "openai" and not ws.credential("openai_api_key") and not ws.config["openai"].get("base_url"):
+            key = _ask("OpenAI API key (sk-...)", secret=True) if sys.stdin.isatty() else ""
+            if not key:
+                print("No API key, so nothing was changed. Set OPENAI_API_KEY or run this in a terminal.")
+                return 1
+            ws.save_credentials(openai_api_key=key)
+        print(brain_cli.add_api(ws, name, cap, args.model))
+        return 0
+    if name in brains.PROGRAMS:
+        if not brains.program_path(ws, name):
+            print(f"{brains.LABELS[name]} isn't installed on this computer.")
+            return 1
+        homestore.set_consent(name, True)
+        print(f"{brains.LABELS[name]} can now be used as a backup on this computer.")
+        return 0
+    print("Add one of: legume, worker, anthropic, openai, codex, claude_code.")
+    return 1
+
+
+def _brain_login(ws: Workspace, name: str, account: str | None) -> int:
+    from . import accounts, auth, brains
+
+    if name == "codex":
+        command = ws.config["codex"].get("command") or "codex"
+        return 0 if auth.codex_login(command, device_auth=auth.is_headless(), env=accounts.env_for("codex", account or "default")) else 1
+    if name == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
+        return 0 if auth.anthropic_login(ws.config["anthropic"].get("profile") or "mishmish", no_browser=auth.is_headless()) else 1
+    if name in brains.API_KINDS:
+        print("This brain uses an API key. Set it with `mishmish auth`.")
+        return 1
+    print(f"I don't know how to sign in to {name}.")
+    return 1
+
+
+def cmd_brain(args) -> int:
+    from . import brain_cli, homestore
+
+    ws = _load(args)
+    action = args.action
+    names = args.names
+    try:
+        if action == "show":
+            _consent_flow(ws)
+            for line in brain_cli.status_lines(ws) + [""] + brain_cli.chain_lines(ws):
+                print(line)
+        elif action == "mode":
+            print(brain_cli.set_mode(ws, names[0]) if names else f"Switch mode: {ws.config['brains'].get('mode')}. "
+                  "Change it with: mishmish brain mode auto|ask|off")
+        elif action == "use":
+            print(brain_cli.use(ws, names[0]) if names else "Usage: mishmish brain use NAME")
+        elif action == "add":
+            return _add_brain(ws, args)
+        elif action == "remove":
+            print(brain_cli.remove(ws, names[0]) if names else "Usage: mishmish brain remove NAME")
+        elif action in ("block", "unblock"):
+            print(brain_cli.block(ws, names[0], action == "block") if names else f"Usage: mishmish brain {action} NAME")
+        elif action == "order":
+            print(brain_cli.set_order(ws, names) if names else "Usage: mishmish brain order NAME NAME ...")
+        elif action == "login":
+            return _brain_login(ws, names[0], args.account) if names else 1
+        elif action == "doctor":
+            for line in brain_cli.doctor_lines(ws):
+                print(line)
+        elif action == "drill":
+            print("This pretends your main brain died. Each backup gets one very small real message, which uses a little allowance.")
+            return 0 if brain_cli.drill(ws) else 1
+        elif action == "queue":
+            print(brain_cli.queue_text(ws, args.clear))
+    except ValueError as e:
+        print(f"✗ {e}")
+        return 1
+    return 0
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -794,6 +992,16 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("help", help="guides: start, commands, chat, channels, memory, config, tools, security, troubleshooting")
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
+
+    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue")
+    s.add_argument("action", nargs="?", default="show",
+                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill", "queue"))
+    s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
+    s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
+    s.add_argument("--model", help="for `add`: which model to use")
+    s.add_argument("--account", help="which account to use")
+    s.add_argument("--clear", action="store_true", help="for `queue`: remove what's queued")
+    s.set_defaults(func=cmd_brain)
 
     s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")
     s.add_argument("--on", action="store_true", help="turn the heartbeat on")

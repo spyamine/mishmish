@@ -21,7 +21,7 @@ from ..help import topic as help_topic
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
-ANSWERS = {"", "y", "yes", "n", "no", "a", "always"}  # what an "Allow?" question understands
+ANSWERS = {"", "y", "yes", "n", "no", "a", "always", *map(str, range(1, 10))}  # what an "Allow?" question understands
 CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom" line
 
 
@@ -132,6 +132,21 @@ def _is_refusal(content: str) -> bool:
     return content.startswith(("Your human did not approve", "Nobody can approve"))
 
 
+def _pick(request, ask) -> str:
+    """Pick one of several answers by number. Anything else leaves things as they are."""
+    from .. import safety
+
+    for i, (_, label) in enumerate(request.choices, 1):
+        print(f"     {i}) {label}")
+    try:
+        answer = (ask or input)("  Which one? (Enter for none) › ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return safety.DENY
+    if answer.isdigit() and 1 <= int(answer) <= len(request.choices):
+        return request.choices[int(answer) - 1][0]
+    return safety.DENY
+
+
 def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
     """Ask before acting, in the terminal: y / n / a(lways). The terminal waits for you (no timeout)."""
     from .. import safety
@@ -140,14 +155,18 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
         with spinner.paused():
             print(f"\n  {garden.paint('✋', 'marigold')} {garden.bold(request.headline(agent.ws.name))}")
             print(f"     {garden.bold(request.detail)}")
+            if request.choices:
+                return _pick(request, ask)
+            question = (f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
+                        else "  Allow? [y]es · [n]o › ")
             while True:
                 try:
-                    answer = (ask or input)(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › ").strip().lower()
+                    answer = (ask or input)(question).strip().lower()
                 except (EOFError, KeyboardInterrupt):
                     answer = "n"
                 if answer in ("y", "yes"):
                     return safety.ALLOW
-                if answer in ("a", "always"):
+                if answer in ("a", "always") and request.offer_always:
                     print(garden.dim(f"  ♾️  saved: {safety.describe_rule(request.rule)} (see `mishmish rules`)"))
                     return safety.ALWAYS
                 if answer in ("n", "no", ""):
@@ -177,6 +196,8 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
             spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")
         elif event.kind == "text" and event.data.get("text"):
             spinner.print_above(f"\n{_mishmish_prefix(agent)} {event.data['text']}\n")
+        elif event.kind == "brain":
+            spinner.print_above(f"  {garden.dim(event.data['text'])}")
         elif event.kind == "steer":
             spinner.print_above(f"  {garden.paint('↪', 'sky')} {garden.dim('read your note: ' + _short(event.data['text'], 80))}")
 
@@ -350,6 +371,11 @@ def run_terminal(agent: Agent) -> None:
             spinner.stop()
             _show_beat(agent, result, quiet_ok=False)
             continue
+        if text == "/brain" or text.startswith("/brain "):
+            from ..brain_cli import chat_command
+
+            print(chat_command(ws, text))
+            continue
         if text == "/new":
             agent.reset(SESSION)
             print(f"  {garden.paint('⸙', 'leaf')} {garden.dim('Fresh soil: new conversation (memories kept).')}")
@@ -357,7 +383,11 @@ def run_terminal(agent: Agent) -> None:
         if text == "/status":
             from .manager import MANAGER, channel_status
 
-            print(f"{ws.emoji} {ws.name} · {ws.config['provider']}/{ws.config['model'] or 'default'} · {ws.root}")
+            from ..brain_cli import status_lines
+
+            print(f"{ws.emoji} {ws.name} · {ws.root}")
+            for line in status_lines(ws):
+                print(f"  {line}")
             for name, st in channel_status(ws, MANAGER).items():
                 print(f"  {name}: {'running' if st['running'] else 'enabled' if st['enabled'] else 'off'}"
                       f"{', paired' if st['paired_user_ids'] else ''}")

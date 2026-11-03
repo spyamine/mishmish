@@ -213,11 +213,15 @@ class DashboardApp:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", session_id or ""):
             raise PermissionError("bad session id")
         path = self.ws.sessions_dir / f"{session_id}.json"
-        data = json.loads(path.read_text()) if path.is_file() else {}
-        if "state" in data and "messages" not in data:
-            return {"id": session_id, "provider": data.get("provider"), "messages": [],
+        from .agent import upgrade_session
+
+        data = upgrade_session(json.loads(path.read_text()) if path.is_file() else {})
+        active = data.get("active")
+        entry = data["brains"].get(active) or {}
+        if "messages" not in entry and "state" in entry:
+            return {"id": session_id, "provider": active, "messages": [],
                     "note": "This conversation's history is kept by Codex, so it can't be shown here."}
-        return {"id": session_id, "provider": data.get("provider"), "messages": render_session(data.get("messages") or [])}
+        return {"id": session_id, "provider": active, "messages": render_session(entry.get("messages") or [])}
 
     # ---------------------------------------------------------------- actions
     def settings(self, body: dict) -> dict:

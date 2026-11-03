@@ -16,8 +16,10 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 class AnthropicProvider(Provider):
     name = "anthropic"
 
-    def __init__(self, api_key: str, model: str, max_tokens: int = 64000, options: dict | None = None, client=None):
+    def __init__(self, api_key: str, model: str, max_tokens: int = 64000, options: dict | None = None, client=None,
+                 on_usage=None):
         self.client = client or anthropic.Anthropic(api_key=api_key)
+        self.on_usage = on_usage
         self.model = model
         self.max_tokens = max_tokens
         self.options = options or {}
@@ -82,6 +84,9 @@ class AnthropicProvider(Provider):
         # Streaming avoids HTTP timeouts on long turns; we only need the final message.
         with self.client.beta.messages.stream(**kwargs) as stream:
             response = stream.get_final_message()
+        if self.on_usage:
+            usage = getattr(response, "usage", None)
+            self.on_usage(int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0))
 
         content = [b.model_dump(mode="json", by_alias=True, exclude_none=True) for b in response.content]
         messages.append({"role": "assistant", "content": content})

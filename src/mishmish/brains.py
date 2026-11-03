@@ -1,0 +1,224 @@
+"""Brains: the chain of ways a mishmish can think, and whether each one can think right now.
+
+A brain combines a kind, an account or key, and models. The chain is the ordered list of brains to try. Each kind appears
+once, using its current account, which is what makes "never hop between accounts" structural (spec §5.1).
+
+All of this is read from this computer's settings only (`brains` in config.local.json): a project's committed
+config.json can't choose what gets executed, which account is used or where data goes.
+"""
+
+from __future__ import annotations
+
+import shutil
+import time
+from dataclasses import dataclass, field
+
+from . import homestore
+from .compat import getenv
+from .workspace import Workspace
+
+KINDS = ("codex", "claude_code", "anthropic", "openai", "ollama")
+PROGRAMS = ("codex", "claude_code")  # programs that can be detected on this computer and asked about as backups
+API_KINDS = ("anthropic", "openai")
+LABELS = {"codex": "Codex", "claude_code": "Claude Code", "anthropic": "Claude API", "openai": "OpenAI API",
+          "worker": "Local worker", "legume": "Legume mode"}
+MODES = ("auto", "ask", "off")
+DEFAULT_MODE = "ask"
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+# Spending caps stop at an estimate. With no price set, assume an expensive model: a cap that stops early beats a surprise.
+DEFAULT_PRICE = {"input": 15.0, "output": 75.0}  # dollars per million tokens
+
+
+@dataclass(frozen=True)
+class BrainSpec:
+    name: str  # "codex", "claude_code", "anthropic", "openai", "worker" or "legume"
+    kind: str
+    role: str = "main"  # "main" | "backup" | "api" | "worker" | "legume"
+    account: str = "default"
+    model: str | None = None
+    strong_model: str | None = None
+    cap_usd: float | None = None
+
+    @property
+    def label(self) -> str:
+        return LABELS.get(self.name, self.name)
+
+    @property
+    def key(self) -> str:
+        """Where its limits are tracked: per account, because limits belong to the account."""
+        return f"{self.kind}:{self.account}"
+
+    @property
+    def session_key(self) -> str:
+        """Which history it continues. A thread can't resume under another account, so accounts keep separate ones."""
+        return self.name if self.account == "default" else f"{self.name}@{self.account}"
+
+    @property
+    def is_local(self) -> bool:
+        return self.kind == "ollama"
+
+    @property
+    def is_real(self) -> bool:
+        """A real worker, unlike the caretaker at the bottom of the chain."""
+        return self.role != "legume"
+
+
+@dataclass
+class Health:
+    status: str  # "ready" | "cooling" | "login" | "billing" | "over_cap" | "missing" | "off"
+    detail: str = ""
+    until: float | None = None
+    extra: dict = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ready"
+
+
+def settings(ws: Workspace) -> dict:
+    cfg = ws.config.get("brains")
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def mode(ws: Workspace) -> str:
+    value = settings(ws).get("mode")
+    return value if value in MODES else DEFAULT_MODE
+
+
+def percent(ws: Workspace, name: str, default: float) -> float:
+    try:
+        return float(settings(ws).get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def claude_command(ws: Workspace) -> str:
+    return getenv("CLAUDE_COMMAND") or settings(ws).get("claude_command") or "claude"
+
+
+def ollama_url(ws: Workspace) -> str:
+    return (getenv("OLLAMA_URL") or settings(ws).get("ollama_url") or DEFAULT_OLLAMA_URL).rstrip("/")
+
+
+def program_path(ws: Workspace, program: str) -> str | None:
+    if program == "codex":
+        return shutil.which(ws.config["codex"].get("command") or "codex")
+    if program == "claude_code":
+        return shutil.which(claude_command(ws))
+    return None
+
+
+def pending_consent(ws: Workspace) -> list[str]:
+    """Programs on this computer that could be backups but nobody has answered for yet."""
+    main = main_kind(ws)
+    return [p for p in PROGRAMS if p != main and program_path(ws, p) and homestore.consent(p) is None]
+
+
+def _order(ws: Workspace) -> list[str]:
+    value = settings(ws).get("order")
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def main_kind(ws: Workspace) -> str:
+    """The brain the user chose. Once a local chain exists, a committed `provider` no longer has a say (spec §12)."""
+    for name in _order(ws):
+        if name in KINDS and name != "ollama":
+            return name
+    provider = ws.config.get("provider")
+    return provider if provider in KINDS else "anthropic"
+
+
+def _models(ws: Workspace, kind: str) -> dict:
+    value = (settings(ws).get("models") or {}).get(kind)
+    return value if isinstance(value, dict) else {}
+
+
+def account_for(ws: Workspace, kind: str) -> str:
+    from . import accounts
+
+    return accounts.current(ws, kind)
+
+
+def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = None) -> BrainSpec:
+    models = _models(ws, kind)
+    # The project's own `model` only ever applied to its own provider, and only while there's no local chain.
+    legacy = ws.config.get("model") if kind == ws.config.get("provider") and not _order(ws) else None
+    return BrainSpec(name, kind, role, account_for(ws, kind), models.get("everyday") or legacy, models.get("strong"), cap)
+
+
+def resolve_chain(ws: Workspace) -> list[BrainSpec]:
+    """The brains to try, best first, excluding anything blocked here. Every kind appears at most once."""
+    cfg = settings(ws)
+    blocked = {str(b) for b in cfg.get("blocked") or []}
+    main = main_kind(ws)
+    chain = [_spec(ws, main, main, "main")]
+    items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+
+    for program in PROGRAMS:  # 2. other programs, only with consent
+        if program != main and program_path(ws, program) and homestore.consent(program) is True:
+            chain.append(_spec(ws, program, program, "backup"))
+    for kind in API_KINDS:  # 3. API-key brains, only if added
+        item = items.get(kind)
+        if kind != main and isinstance(item, dict):
+            try:
+                cap = float(item["cap_usd"])
+            except (KeyError, TypeError, ValueError):
+                cap = None
+            if cap is not None:  # a paid backup with no cap is never used
+                chain.append(_spec(ws, kind, kind, "api", cap))
+    worker = (cfg.get("worker") or {}).get("model") if isinstance(cfg.get("worker"), dict) else None
+    if worker:  # 4. an optional bigger local model
+        chain.append(BrainSpec("worker", "ollama", "worker", "default", worker))
+    legume = cfg.get("legume") if isinstance(cfg.get("legume"), dict) else {}
+    if legume.get("enabled", True):  # 5. the caretaker
+        chain.append(BrainSpec("legume", "ollama", "legume", "default", legume.get("model")))
+
+    wanted = _order(ws)
+    if wanted:
+        rank = {name: i for i, name in enumerate(wanted)}
+        chain.sort(key=lambda s: (rank.get(s.name, len(wanted)), 0))
+    prefer = cfg.get("prefer")
+    if prefer:
+        chain.sort(key=lambda s: 0 if s.name == prefer else 1)
+    # The caretaker stays last even when a reorder forgets it: it must never answer while a real brain can.
+    chain.sort(key=lambda s: 1 if s.role == "legume" else 0)
+    return [s for s in chain if s.name not in blocked]
+
+
+def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:
+    """Can this brain think right now? Uses no allowance: only local checks and remembered failures."""
+    from . import legume
+
+    now = time.time() if now is None else now
+    entry = homestore.cooldown(spec.key, now)
+    if entry:
+        status = {"auth": "login", "billing": "billing"}.get(entry.get("kind"), "cooling")
+        return Health(status, entry.get("message") or entry.get("kind") or "", float(entry["until"]))
+    if spec.cap_usd is not None and homestore.spend(spec.key, now) >= spec.cap_usd:
+        return Health("over_cap", f"reached its ${spec.cap_usd:g} cap for this month (estimated)")
+    if spec.kind in PROGRAMS and not program_path(ws, spec.kind):
+        return Health("missing", "isn't installed")
+    if spec.kind == "ollama":
+        return legume.health(ws, spec)
+    return Health("ready")
+
+
+def describe_health(spec: BrainSpec, state: Health, now: float | None = None) -> str:
+    from .usage import clock
+
+    if state.status == "ready":
+        return "ready"
+    if state.status == "cooling" and state.until:
+        return f"out until {clock(state.until, now)}"
+    if state.status == "login":
+        return f"needs sign-in (mishmish brain login {spec.name})"
+    if state.status == "billing":
+        return "billing problem"
+    return state.detail or state.status
+
+
+def build_provider(ws: Workspace, spec: BrainSpec):
+    """Create the provider for a brain. Raises when it can't be built; the router treats that as unavailable."""
+    from .providers import make_provider
+
+    return make_provider(ws, spec)

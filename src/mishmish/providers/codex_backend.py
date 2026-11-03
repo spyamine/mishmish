@@ -11,18 +11,28 @@ Codex runs its own agent loop with its own shell and file tools. Each message be
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from typing import Any, Callable
 
+from ..failures import BrainFailure, kind_from_text
 from ..workspace import Workspace
 
+# `python -m mishmish` would look in the current folder first, so a project could plant its own `mishmish/` there.
+_MCP_BOOT = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+             "from mishmish.cli import main; sys.exit(main())")
 MAX_INLINE_INSTRUCTIONS = 100_000  # stay below the per-argument limit on Linux (128 KiB)
 
 
 def toml_string(value: str) -> str:
     # JSON string escapes are valid TOML basic-string escapes (ensure_ascii=False avoids \\uD83D surrogates).
     return json.dumps(value, ensure_ascii=False)
+
+
+def mcp_server_args(ws: Workspace) -> list[str]:
+    """How a brain's program starts mishmish's own tools, without ever importing code from the project."""
+    return ["-c", _MCP_BOOT, "--home", str(ws.root), "mcp"]
 
 
 class CodexError(RuntimeError):
@@ -34,16 +44,18 @@ class CodexBackend:
 
     name = "codex"
 
-    def __init__(self, ws: Workspace, runner: Callable[..., Any] | None = None):
+    def __init__(self, ws: Workspace, runner: Callable[..., Any] | None = None, spec=None):
         self.ws = ws
         self.runner = runner or subprocess.Popen
+        self.model = spec.model if spec is not None else ws.config.get("model")
+        self.spec = spec
 
     # ---------------------------------------------------------------- command line
     def _base_args(self, system_prompt: str, channel: str) -> list[str]:
         cfg = self.ws.config["codex"]
         args = ["--json", "--skip-git-repo-check", "-C", str(self.ws.shell_cwd)]
-        if self.ws.config.get("model"):
-            args += ["-m", self.ws.config["model"]]
+        if self.model:
+            args += ["-m", self.model]
         from ..safety import mode_for
 
         mode = mode_for(self.ws, channel)
@@ -57,7 +69,7 @@ class CodexBackend:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]
         overrides = {
             "mcp_servers.mishmish.command": toml_string(sys.executable),
-            "mcp_servers.mishmish.args": json.dumps(["-m", "mishmish", "--home", str(self.ws.root), "mcp"]),
+            "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
             "mcp_servers.mishmish.env": "{ MISHMISH_CHANNEL = %s }" % toml_string(channel),
             "mcp_servers.mishmish.tool_timeout_sec": "600",
         }
@@ -80,9 +92,14 @@ class CodexBackend:
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
         cmd = self.build_command(system_prompt, channel, state.get("thread_id"))
+        extra = {}
+        if self.spec is not None and self.spec.account != "default":
+            from ..accounts import env_for
+
+            extra["env"] = {**os.environ, **env_for("codex", self.spec.account)}
         proc = self.runner(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
+            text=True, encoding="utf-8", errors="replace", **extra,
         )
         proc.stdin.write(prompt)
         proc.stdin.close()
@@ -110,6 +127,9 @@ class CodexBackend:
 
         if failure and not replies:
             raise CodexError(f"Codex failed: {failure}")
+        if failure and kind_from_text(failure) in ("limit", "auth", "billing"):
+            # It said something, then ran out: that reply may be a midway "now I'll…", not an answer.
+            raise BrainFailure(kind_from_text(failure), f"Codex failed: {failure}", partial=True)
         if code != 0 and not replies:
             tail = "\n".join(stderr.strip().splitlines()[-5:])
             hint = " Is Codex signed in? Run `mishmish auth`." if "login" in stderr.lower() or "auth" in stderr.lower() else ""

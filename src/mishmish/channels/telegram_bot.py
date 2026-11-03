@@ -148,6 +148,12 @@ class TelegramBot:
             self.agent.reset(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="🌱 Fresh soil: new conversation started (I still remember you).")
             return
+        if command == "/brain":
+            from ..brain_cli import chat_command
+
+            for chunk in split_message(chat_command(self.ws, text)):
+                self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+            return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 
@@ -174,6 +180,9 @@ class TelegramBot:
             )
 
         def on_event(event: Event) -> None:
+            if event.kind == "brain":
+                self.api.call("sendMessage", chat_id=chat_id, text=event.data["text"])
+                return
             if event.kind != "tool_call":
                 return
             if status:
@@ -210,10 +219,19 @@ class TelegramBot:
             with self._approvals_lock:
                 self._approvals[request.id] = pending
             text = f"✋ {request.headline(self.ws.name)}:\n\n{request.detail}\n\nAllow?"
-            keyboard = {"inline_keyboard": [[
+            rows = [[
                 {"text": "✅ Allow", "callback_data": f"ok:{request.id}"},
                 {"text": "❌ Deny", "callback_data": f"no:{request.id}"},
-            ], [{"text": f"♾️ Always: {request.always_label}"[:60], "callback_data": f"always:{request.id}"}]]}
+            ]]
+            if request.choices:
+                text = f"✋ {request.headline(self.ws.name)}:\n\n{request.detail}"
+                rows = [[{"text": label[:60], "callback_data": f"pick{i}:{request.id}"}]
+                        for i, (_, label) in enumerate(request.choices)]
+                rows.append([{"text": "❌ None of these", "callback_data": f"no:{request.id}"}])
+            elif request.offer_always:
+                rows.append([{"text": f"♾️ Always: {request.always_label}"[:60], "callback_data": f"always:{request.id}"}])
+            keyboard = {"inline_keyboard": rows}
+            pending["choices"] = request.choices
             try:
                 sent = self.api.call("sendMessage", chat_id=chat_id, text=text, reply_markup=keyboard)
                 answered = pending["event"].wait(timeout)
@@ -244,6 +262,9 @@ class TelegramBot:
             return
         answer, label = {"ok": (safety.ALLOW, "✅ Allowed"), "always": (safety.ALWAYS, "♾️ Always allowed"),
                          }.get(action, (safety.DENY, "❌ Denied"))
+        choices = pending.get("choices") or []
+        if choices and action.startswith("pick") and action[4:].isdigit() and int(action[4:]) < len(choices):
+            answer, label = choices[int(action[4:])][0], f"✅ {choices[int(action[4:])][1]}"
         pending["answer"] = answer
         pending["event"].set()
         self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text=label)
@@ -271,6 +292,7 @@ class TelegramBot:
             self.api.call("setMyCommands", commands=[
                 {"command": "help", "description": "What I can do"},
                 {"command": "new", "description": "Start a fresh conversation"},
+                {"command": "brain", "description": "Which brain I'm using, and how switching works"},
             ])
         except Exception:
             pass

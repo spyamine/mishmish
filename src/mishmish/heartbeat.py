@@ -119,6 +119,11 @@ def beat(agent, now: dt.datetime | None = None, force: bool = False,
         reply = agent.run(build_prompt(now), session_id=SESSION, channel="heartbeat", approver=approver)
     except Exception as e:
         return BeatResult("error", f"{type(e).__name__}: {e}")
+    info = getattr(agent, "last_turns", {}).get(SESSION) or {}
+    if info.get("floor"):  # no brain at all: say why once through the switch message, not on every beat
+        return BeatResult("skipped", "no brain available")
+    if info.get("legume") and is_ok(reply) and info.get("blocked"):  # it couldn't check, so that isn't passing
+        reply = "SKIPPED in legume mode, needs a real brain: " + ", ".join(sorted(set(info["blocked"])))
     if is_ok(reply):
         return BeatResult("ok", garden.pun("idle"))
     reply = reply.strip()

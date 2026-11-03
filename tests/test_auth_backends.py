@@ -75,8 +75,8 @@ def test_codex_failure_is_reported(ws, tmp_path, monkeypatch):
     bad.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint('Not logged in. Run codex login', file=sys.stderr)\nsys.exit(1)\n")
     bad.chmod(0o755)
     ws.save_config({"provider": "codex", "codex": {"command": str(bad)}})
-    with pytest.raises(RuntimeError, match="signed in"):
-        Agent(ws).run("hi")
+    reply = Agent(ws).run("hi")  # the mishmish stays up and says what's wrong
+    assert "signed in" in reply or "sign-in" in reply
 
 
 def test_codex_missing_binary(ws, monkeypatch):

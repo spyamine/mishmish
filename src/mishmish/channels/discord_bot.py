@@ -98,6 +98,13 @@ class MishmishBot(discord.Client):
             await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
             return
 
+        if text.strip().lower().split()[0] in ("/brain", "!brain"):
+            from ..brain_cli import chat_command
+
+            for chunk in split_message(await asyncio.to_thread(chat_command, self.agent.ws, text.strip())):
+                await message.channel.send(chunk)
+            return
+
         loop = asyncio.get_running_loop()
         channel = message.channel
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
@@ -124,6 +131,9 @@ class MishmishBot(discord.Client):
             )
 
         def on_event(event: Event) -> None:
+            if event.kind == "brain":
+                asyncio.run_coroutine_threadsafe(channel.send(event.data["text"]), loop)
+                return
             if event.kind != "tool_call":
                 return
             if status:
@@ -143,13 +153,15 @@ class MishmishBot(discord.Client):
             text = f"✋ **{request.headline(self.agent.ws.name)}**:\n```\n{request.detail[:1800]}\n```Allow?"
 
             async def send():
-                view = ApprovalView(allowed_ids, timeout, request.always_label)
+                view = ApprovalView(allowed_ids, timeout, request.always_label, request.offer_always, request.choices)
                 view.message = await channel.send(text, view=view)
                 return view
 
             view = on_loop(send())
             if not view.done.wait(timeout + 5) or view.answer is None:
                 return "timed out"
+            if request.choices and view.answer in {value for value, _ in request.choices}:
+                return view.answer
             return view.answer if view.answer in (safety.ALLOW, safety.ALWAYS) else safety.DENY
 
         def run_turn() -> str:
@@ -175,13 +187,28 @@ class MishmishBot(discord.Client):
 class ApprovalView(discord.ui.View):
     """✅ Allow / ❌ Deny / ♾️ Always buttons for one "ask before acting" request."""
 
-    def __init__(self, allowed_ids: set[int], timeout: float, always_label: str):
+    def __init__(self, allowed_ids: set[int], timeout: float, always_label: str, offer_always: bool = True,
+                 choices: list[tuple[str, str]] | None = None):
         super().__init__(timeout=timeout)
         self.allowed_ids = allowed_ids
         self.answer: str | None = None
         self.done = threading.Event()
         self.message = None
         self.always.label = f"Always: {always_label}"[:80]
+        if not offer_always or choices:
+            self.remove_item(self.always)
+        if choices:  # pick one: a button for each, plus Deny
+            self.remove_item(self.allow)
+            for value, label in choices:
+                button = discord.ui.Button(label=label[:80], style=discord.ButtonStyle.primary)
+                button.callback = self._picker(value, label)
+                self.add_item(button)
+
+    def _picker(self, value: str, label: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            await self._decide(interaction, value, f"✅ {label}")
+
+        return callback
 
     async def _decide(self, interaction: discord.Interaction, answer: str, label: str) -> None:
         if interaction.user.id not in self.allowed_ids:

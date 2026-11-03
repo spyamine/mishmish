@@ -14,9 +14,12 @@ from .base import Provider, Step, ToolCall
 class OpenAIProvider(Provider):
     name = "openai"
 
-    def __init__(self, api_key: str, model: str, max_tokens: int = 64000, options: dict | None = None, client=None):
+    def __init__(self, api_key: str, model: str, max_tokens: int = 64000, options: dict | None = None, client=None,
+                 on_usage=None):
         self.options = options or {}
-        self.client = client or openai.OpenAI(api_key=api_key, base_url=self.options.get("base_url") or None)
+        extra = {"timeout": self.options["timeout"]} if self.options.get("timeout") else {}
+        self.client = client or openai.OpenAI(api_key=api_key, base_url=self.options.get("base_url") or None, **extra)
+        self.on_usage = on_usage
         self.model = model
         self.max_tokens = max_tokens
 
@@ -75,6 +78,9 @@ class OpenAIProvider(Provider):
             kwargs["max_completion_tokens"] = self.max_tokens
 
         response = self.client.chat.completions.create(**kwargs)
+        if self.on_usage:
+            usage = getattr(response, "usage", None)
+            self.on_usage(int(getattr(usage, "prompt_tokens", 0) or 0), int(getattr(usage, "completion_tokens", 0) or 0))
         choice = response.choices[0]
         msg = choice.message
 

@@ -374,6 +374,54 @@ One page to tend your mishmish: its growth and level, brain, safety mode, heartb
 Allow / Deny / Always buttons show up right in the chat. It only listens on your computer, and the link carries a
 secret token, so other people and other web pages can't use it.
 
+## 🧠 It never goes dead
+
+Running out of usage costs a mishmish a brain, never its life. It warns before a brain runs out, can move to another one,
+and always tells you what it's running on.
+
+```text
+$ mishmish brain
+Brain    Codex · default model
+Usage    5-hour 67% · weekly 28% · checked 2 minutes ago
+Next     Claude Code, then Legume mode (qwen2.5:3b)
+Health   OK
+Switch   ask
+
+  1  Codex               active                    5-hour 67% · weekly 28%
+  2  Claude Code         ready                     usage unknown
+  3  Legume mode         ready                     qwen2.5:3b
+```
+
+**You choose how switching behaves** with `mishmish brain mode`:
+
+| Mode | While the brain still has usage | When it's really out |
+|---|---|---|
+| `auto` | Warns, then switches at 95% if another real brain is available, and says so | Moves to the next brain and says so |
+| **`ask`** *(default)* | Warns, then proposes the switch at 95%. Stays put until you answer | Local help only until you say yes: nothing goes to another vendor without you |
+| `off` | Warns only | A plain status reply |
+
+**Legume mode** is the last resort: a small local model that replies, reads project files, keeps notes, notifies you and
+queues bigger requests. It can't run commands, change project files or browse, and that limit is enforced in code. Set
+it up with `mishmish brain add legume`, which recommends a model for your computer and asks before downloading. When
+a real brain returns, it lists what's queued and asks before running anything.
+
+Below that sits **the floor**: a plain reply, with no model and no network, saying what's out, when it should return and
+what to run. Your channels stay up, and a mishmish starts even with no working brain at all.
+
+The conversation carries across: every session keeps a small neutral log, so the next brain gets a note about what
+happened, even though the brain that just ran out can't summarize anything. If a turn died midway, the note says it may
+have partly finished, so the next brain checks before repeating anything.
+
+**Your consent comes first.** The first time, a mishmish asks once whether each program it finds may be used as a
+backup. Until you answer, only local brains can step in. `mishmish brain block` excludes one project. API-key brains are
+only used if you add them, each with a monthly cap (`mishmish brain add anthropic --cap 20`). A project's committed
+`config.json` can't choose any of this.
+
+```bash
+mishmish brain doctor    # check every brain, for free
+mishmish brain drill     # pretend the main brain died and test each backup (one tiny real message each)
+```
+
 ## ✋ Ask before acting
 
 By default a mishmish acts on its own. Choose how much it may do without you:

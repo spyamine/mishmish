@@ -1,0 +1,272 @@
+"""`mishmish brain`, `/brain` in chat, and the brain lines of `mishmish status`."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from typing import Callable
+
+from . import accounts, brains, homestore, legume, usage
+from .brains import BrainSpec, resolve_chain
+from .workspace import Workspace
+
+
+def usage_text(spec: BrainSpec, now: float | None = None, ws: Workspace | None = None) -> str:
+    """"5-hour 67% · weekly 28% · checked 2 min ago", or what is known instead. Spends nothing."""
+    now = time.time() if now is None else now
+    if spec.cap_usd is not None:
+        return f"${homestore.spend(spec.key, now):.2f} of ${spec.cap_usd:g} this month (estimated)"
+    if spec.is_local:
+        return "local, no limit"
+    reading = None
+    if ws is not None and spec.kind == "codex":
+        env = accounts.env_for(spec.kind, spec.account)
+        reading = usage.read_codex(usage.codex_home(env) if env else None)
+        if reading:
+            homestore.save_usage(spec.key, reading)
+    reading = reading or homestore.usage(spec.key)
+    windows = usage.live_windows(reading, now)
+    if not windows:
+        return "usage unknown"
+    parts = [f"{usage.window_label(w)} {w['used_percent']:.0f}%" for w in windows]
+    age = now - float(reading.get("checked_at") or now)
+    return " · ".join(parts) + f" · checked {usage.in_words(max(age, 60))} ago"
+
+
+def _model_text(ws: Workspace, spec: BrainSpec) -> str:
+    if spec.role == "legume":
+        return legume.legume_model(ws, spec) or "not set up"
+    return spec.model or "default model"
+
+
+def status_lines(ws: Workspace) -> list[str]:
+    chain = resolve_chain(ws)
+    if not chain:
+        return [f"{'Brain':<9}none (all blocked)"]
+    now = time.time()
+    active = next((s for s in chain if brains.health(ws, s, now).ok), chain[0])
+    state = brains.health(ws, active, now)
+    following = [s for s in chain if s != active]
+    next_text = ", then ".join(f"{s.label} ({_model_text(ws, s)})" if s.is_local else s.label for s in following)
+    return [
+        f"{'Brain':<9}{active.label} · {_model_text(ws, active)}",
+        f"{'Usage':<9}{usage_text(active, now, ws)}",
+        f"{'Next':<9}{next_text or '-'}",
+        f"{'Health':<9}{'OK' if state.ok else brains.describe_health(active, state, now)}",
+        f"{'Switch':<9}{brains.mode(ws)}",
+    ]
+
+
+def chain_lines(ws: Workspace) -> list[str]:
+    now = time.time()
+    lines = []
+    for i, spec in enumerate(resolve_chain(ws), 1):
+        state = brains.health(ws, spec, now)
+        word = "active" if i == 1 and state.ok else brains.describe_health(spec, state, now)
+        account = f" [{spec.account}]" if spec.account != accounts.DEFAULT else ""
+        detail = legume.legume_model(ws, spec) if spec.role == "legume" else usage_text(spec, now, ws)
+        lines.append(f"  {i}  {spec.label + account:<20}{word:<26}{detail or 'not set up'}")
+    pending = brains.pending_consent(ws)
+    if pending:
+        names = ", ".join(brains.LABELS[p] for p in pending)
+        lines.append(f"  Not used yet: {names}. Run `mishmish brain` in a terminal to answer.")
+    return lines
+
+
+# ----------------------------------------------------------------------------- free checks
+def login_ok(ws: Workspace, spec: BrainSpec) -> bool | None:
+    """Is this brain signed in? Uses the vendors' free status commands. None = doesn't apply or can't tell."""
+    env = {**__import__("os").environ, **accounts.env_for(spec.kind, spec.account)}
+    try:
+        if spec.kind == "codex":
+            exe = brains.program_path(ws, "codex")
+            return subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=30, env=env,
+                                  stdin=subprocess.DEVNULL).returncode == 0 if exe else None
+        if spec.kind == "claude_code":
+            exe = brains.program_path(ws, "claude_code")
+            if not exe:
+                return None
+            out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, env=env,
+                                 stdin=subprocess.DEVNULL).stdout
+            return bool(json.loads(out).get("loggedIn"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if spec.kind == "anthropic":
+        return bool(ws.credential("anthropic_api_key")) or ws.config["anthropic"].get("auth") == "oauth"
+    if spec.kind == "openai":
+        return bool(ws.credential("openai_api_key") or ws.config["openai"].get("base_url"))
+    return None
+
+
+def doctor_lines(ws: Workspace) -> list[str]:
+    now, lines = time.time(), []
+    for spec in resolve_chain(ws):
+        state = brains.health(ws, spec, now)
+        signed = login_ok(ws, spec)
+        login = "" if signed is None else (", signed in" if signed else ", NOT signed in")
+        try:
+            brains.build_provider(ws, _with_model(ws, spec))
+            problem = ""
+        except Exception as e:
+            problem = f": {e}".split("\n")[0]
+        mark = "✓" if state.ok and signed is not False and not problem else "✗"
+        lines.append(f"  {mark} {spec.label}: {brains.describe_health(spec, state, now)}{login}{problem}")
+    return lines
+
+
+def _with_model(ws: Workspace, spec: BrainSpec) -> BrainSpec:
+    from dataclasses import replace
+
+    return replace(spec, model=legume.legume_model(ws, spec)) if spec.role == "legume" else spec
+
+
+DRILL_PROMPT = "Fire drill. Reply with exactly: pong"
+
+
+def drill(ws: Workspace, say: Callable[[str], None] = print,
+          factory: Callable[[Workspace, BrainSpec], object] | None = None) -> bool:
+    """Pretend the main brain died and check each backup really answers. Each sends one very small real message."""
+    from .providers.base import Provider
+
+    factory = factory or brains.build_provider
+    healthy = True
+    for spec in resolve_chain(ws)[1:]:
+        state = brains.health(ws, spec)
+        if not state.ok:
+            say(f"  ✗ {spec.label}: {brains.describe_health(spec, state)}")
+            healthy = False
+            continue
+        try:
+            provider = factory(ws, _with_model(ws, spec))
+            if hasattr(provider, "run_turn"):
+                reply = provider.run_turn(DRILL_PROMPT, {}, "drill", lambda kind, data: None)
+            else:
+                messages: list[dict] = []
+                provider.add_user_message(messages, DRILL_PROMPT)
+                reply = provider.step("You are being tested.", messages, []).text
+            ok = bool((reply or "").strip())
+            say(f"  {'✓' if ok else '✗'} {spec.label}: {'answered' if ok else 'gave no answer'}")
+            healthy = healthy and ok
+        except Exception as e:
+            say(f"  ✗ {spec.label}: {str(e)[:200]}")
+            healthy = False
+    return healthy
+
+
+# ----------------------------------------------------------------------------- changing the chain
+def set_mode(ws: Workspace, value: str) -> str:
+    if value not in brains.MODES:
+        raise ValueError(f"Choose one of: {', '.join(brains.MODES)}.")
+    ws.save_config({"brains": {"mode": value}})
+    explain = {"auto": "I switch brains by myself and tell you.",
+               "ask": "I propose a switch first. Without an answer, nothing goes to another vendor.",
+               "off": "I only warn. When a brain is out, you get a plain status reply."}
+    return f"Switch mode: {value}. {explain[value]}"
+
+
+def use(ws: Workspace, name: str) -> str:
+    known = {s.name for s in resolve_chain(ws)} | set(brains.PROGRAMS) | set(brains.API_KINDS)
+    if name not in known:
+        raise ValueError(f"I don't know a brain called {name}. See `mishmish brain`.")
+    if name in brains.PROGRAMS:
+        homestore.set_consent(name, True)  # naming it yourself is the consent
+    ws.save_config({"brains": {"prefer": name}})
+    return f"Preferring {brains.LABELS.get(name, name)}. If it fails, failover still happens, and I come back when it recovers."
+
+
+def _list_setting(ws: Workspace, key: str) -> list[str]:
+    value = brains.settings(ws).get(key)
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def block(ws: Workspace, name: str, blocked: bool = True) -> str:
+    current = [b for b in _list_setting(ws, "blocked") if b != name] + ([name] if blocked else [])
+    ws.save_config({"brains": {"blocked": None}})  # replace, not merge
+    ws.save_config({"brains": {"blocked": current}})
+    return f"{name} is {'blocked' if blocked else 'allowed again'} in this project."
+
+
+def set_order(ws: Workspace, names: list[str]) -> str:
+    ws.save_config({"brains": {"order": None}})
+    ws.save_config({"brains": {"order": names}})
+    return "Chain order saved:\n" + "\n".join(chain_lines(ws))
+
+
+def add_api(ws: Workspace, kind: str, cap: float, model: str | None = None) -> str:
+    if cap <= 0:
+        raise ValueError("A paid brain needs a monthly cap above zero.")
+    ws.save_config({"brains": {"items": {kind: {"cap_usd": cap}}}})
+    if model:
+        ws.save_config({"brains": {"models": {kind: {"everyday": model}}}})
+    return (f"Added {brains.LABELS[kind]} with a ${cap:g} monthly cap. mishmish estimates spend, and estimates can drift "
+            "from the real bill, so please set a limit in the vendor's console too.")
+
+
+def remove(ws: Workspace, name: str) -> str:
+    cfg = brains.settings(ws)
+    items = {k: v for k, v in (cfg.get("items") or {}).items() if k != name}
+    ws.save_config({"brains": {"items": None}})
+    ws.save_config({"brains": {"items": items}})
+    if name == "worker":
+        ws.save_config({"brains": {"worker": {"model": None}}})
+    elif name == "legume":
+        ws.save_config({"brains": {"legume": {"enabled": False}}})
+    elif name in brains.PROGRAMS:
+        homestore.set_consent(name, False)
+    return f"Removed {name} from the chain."
+
+
+# ----------------------------------------------------------------------------- chat: /brain
+CHAT_USAGE = ("/brain                    show the chain\n"
+              "/brain mode auto|ask|off  how switching behaves\n"
+              "/brain use NAME           prefer a brain\n"
+              "/brain order A B C        change the order\n"
+              "/brain block NAME         never use it in this project\n"
+              "/brain unblock NAME       allow it again\n"
+              "/brain queue [clear]      requests saved for a real brain\n"
+              "/brain doctor             check every brain (free)\n"
+              "/brain drill              test the backups (uses a little allowance)")
+
+
+def chat_command(ws: Workspace, text: str) -> str:
+    """Handles `/brain ...` in the terminal, Telegram and Discord. Those channels only reach here for their paired owner."""
+    words = text.split()[1:]
+    action = words[0].lower() if words else ""
+    args = words[1:]
+    try:
+        if not action:
+            return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
+        if action == "mode" and args:
+            return set_mode(ws, args[0].lower())
+        if action == "mode":
+            return f"Switch mode: {brains.mode(ws)}.\n{CHAT_USAGE}"
+        if action == "use" and args:
+            return use(ws, args[0])
+        if action == "order" and args:
+            return set_order(ws, args)
+        if action == "block" and args:
+            return block(ws, args[0])
+        if action == "unblock" and args:
+            return block(ws, args[0], False)
+        if action == "doctor":
+            return "\n".join(doctor_lines(ws)) or "No brains."
+        if action == "queue":
+            return queue_text(ws, args[:1] == ["clear"])
+        if action == "drill":
+            lines: list[str] = ["This sends each backup one very small real message."]
+            drill(ws, lines.append)
+            return "\n".join(lines)
+        return CHAT_USAGE
+    except ValueError as e:
+        return str(e)
+
+
+def queue_text(ws: Workspace, clear: bool = False) -> str:
+    items = legume.queued(ws)
+    if clear:
+        legume.clear_queue(ws)
+        return f"Cleared {len(items)} queued request(s)."
+    if not items:
+        return "Nothing is queued."
+    return "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))

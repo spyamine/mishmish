@@ -1,0 +1,368 @@
+"""The router decides which brain answers a turn, following the owner's switch mode (spec §5.1 to §5.7).
+
+    auto   warns, switches at the threshold or on failure, and says so
+    ask    warns and proposes. Without an answer it never leaves for another vendor
+    off    warns only. When the brain is out, only the floor replies
+
+It never moves to another account of the same kind, and a switch is never silent.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import brains, handoff, homestore, legume, usage
+from .brains import BrainSpec, Health
+from .failures import BrainFailure
+from .safety import ALLOW, ALWAYS, ApprovalRequest
+from .tools import ToolBox
+from .workspace import Workspace
+
+DEFAULT_COOLDOWN = {"limit": 1800, "auth": 900, "billing": 21600, "model_missing": 3600,
+                    "overloaded": 120, "network": 60, "unknown": 120}
+RETRY_DELAYS = {"overloaded": (1, 3, 8), "network": (1, 3, 8), "unknown": (1,)}
+LOGIN_SWEEP_SECONDS = 6 * 3600
+WARN_PERCENT, SWITCH_PERCENT, LAST_WORDS_PERCENT = 80.0, 95.0, 90.0
+
+
+@dataclass
+class Brain:
+    spec: BrainSpec
+    provider: Any
+    toolbox: ToolBox
+    prompt: Callable[[str], str]
+
+    @property
+    def is_legume(self) -> bool:
+        return self.spec.role == "legume"
+
+
+@dataclass
+class Turn:
+    """What the router remembers within one turn."""
+
+    session: str
+    channel: str
+    approver: Any
+    emit: Callable[[str], None]
+    tried: set = field(default_factory=set)
+    attempts: dict = field(default_factory=dict)
+    local_only: bool = False
+    failure: BrainFailure | None = None
+    declined_cross_vendor: bool = False
+    partial: bool = False
+
+
+def one_shot_request(summary: str, detail: str, reason: str) -> ApprovalRequest:
+    """A yes or no for this one decision. There's no "always", because nothing here should become permanent by a tap."""
+    return ApprovalRequest("brain", {}, summary, summary, detail, reason, "", {}, uuid.uuid4().hex[:10], offer_always=False)
+
+
+class Router:
+    def __init__(self, ws: Workspace, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time,
+                 factory: Callable[[Workspace, BrainSpec], Any] | None = None):
+        self.ws = ws
+        self.sleep, self.clock = sleep, clock
+        self.factory = factory or brains.build_provider
+        self._providers: dict[tuple, Any] = {}
+        self._guard = threading.Lock()
+
+    # ---------------------------------------------------------------- building a brain
+    def _provider(self, spec: BrainSpec):
+        """Providers are kept per brain, account and model. Raises if this brain can't be built."""
+        key = (spec.name, spec.account, spec.model)
+        with self._guard:
+            if key not in self._providers:
+                self._providers[key] = self.factory(self.ws, self._resolved(spec))
+            return self._providers[key]
+
+    def _resolved(self, spec: BrainSpec) -> BrainSpec:
+        if spec.role != "legume" or spec.model:
+            return spec
+        from dataclasses import replace
+
+        return replace(spec, model=legume.legume_model(self.ws, spec))
+
+    def brain(self, spec: BrainSpec) -> Brain:
+        provider = self._provider(spec)
+        if spec.role == "legume":
+            return Brain(spec, provider, legume.CaretakerToolBox(self.ws), lambda channel: legume.system_prompt(self.ws, channel))
+        toolbox = ToolBox(self.ws, min_mode="careful" if spec.role == "worker" else None)
+        return Brain(spec, provider, toolbox, self.ws.system_prompt)
+
+    def main_provider(self):
+        """The first brain's provider, or None when it can't be built right now."""
+        try:
+            return self._provider(brains.resolve_chain(self.ws)[0])
+        except Exception:
+            return None
+
+    # ---------------------------------------------------------------- health and usage
+    def _usable(self, spec: BrainSpec) -> bool:
+        if not brains.health(self.ws, spec, self.clock()).ok:
+            return False
+        try:
+            self._provider(spec)
+            return True
+        except Exception as e:  # "this brain is unavailable", never a failed startup
+            homestore.set_cooldown(spec.key, self.clock() + DEFAULT_COOLDOWN["unknown"], "unknown", str(e))
+            return False
+
+    def read_usage(self, spec: BrainSpec) -> dict | None:
+        """The newest usage this account has reported. Costs nothing."""
+        reading = None
+        if spec.kind == "codex":
+            from . import accounts
+
+            env = accounts.env_for(spec.kind, spec.account)
+            reading = usage.read_codex(usage.codex_home(env) if env else None)
+        if reading:
+            homestore.save_usage(spec.key, reading)
+            return reading
+        return homestore.usage(spec.key)
+
+    def _highest(self, spec: BrainSpec) -> dict | None:
+        return usage.highest(self.read_usage(spec), self.clock())
+
+    def _is_low(self, spec: BrainSpec) -> bool:
+        top = self._highest(spec)
+        return bool(top and top["used_percent"] >= brains.percent(self.ws, "switch_percent", SWITCH_PERCENT))
+
+    def warn_usage(self, spec: BrainSpec, turn: Turn) -> None:
+        """Warn once per limit window, and early when the current pace would run out before the reset."""
+        reading = self.read_usage(spec)
+        now = self.clock()
+        threshold = brains.percent(self.ws, "warn_percent", WARN_PERCENT)
+        for window in usage.live_windows(reading, now):
+            label = usage.window_label(window)
+            stamp = f"{spec.key}:{window['name']}:{window.get('resets_at')}"
+            if window["used_percent"] >= threshold and homestore.once("warned", stamp):
+                resets = f", resets at {usage.clock(window['resets_at'], now)}" if window.get("resets_at") else ""
+                turn.emit(f"⚠ {spec.label} has used {window['used_percent']:.0f}% of its {label} limit{resets}.")
+            pace = usage.forecast(spec.key, window, now)
+            if pace and homestore.once("forecast", stamp):
+                turn.emit(f"⏳ At this pace, {spec.label} runs out in {usage.in_words(pace[0])} "
+                          f"and resets in {usage.in_words(pace[1])}.")
+
+    # ---------------------------------------------------------------- project state
+    def _state(self) -> dict:
+        return self.ws.read_brain_state()
+
+    def _save_state(self, **changes: Any) -> None:
+        self.ws.update_brain_state(changes)
+
+    # ---------------------------------------------------------------- choosing
+    def choose(self, turn: Turn) -> Brain | None:
+        """The brain for this turn, or None for the floor."""
+        self.ws.reload()
+        chain = [s for s in brains.resolve_chain(self.ws) if s.name not in turn.tried]
+        if turn.local_only:  # no network: skip straight to local brains
+            chain = [s for s in chain if s.is_local]
+        mode = brains.mode(self.ws)
+        spec = {"auto": self._pick_auto, "ask": self._pick_ask, "off": self._pick_off}[mode](chain, turn)
+        if spec is None:
+            return None
+        self._announce(spec, turn)
+        self.warn_usage(spec, turn)
+        return self.brain(spec)
+
+    def _free_checkin(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
+        if turn.channel == "heartbeat" and brains.settings(self.ws).get("free_checkins"):
+            for spec in chain:
+                if spec.role == "legume" and self._usable(spec):
+                    return spec
+        return None
+
+    def _pick_auto(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
+        checkin = self._free_checkin(chain, turn)
+        if checkin:
+            return checkin
+        usable = [s for s in chain if self._usable(s)]
+        real = [s for s in usable if s.is_real]
+        for i, spec in enumerate(real):
+            # Leaving at the threshold only makes sense if another real brain is next. Otherwise someone with one brain
+            # could lose shell and edits for days with 5% of their plan unused.
+            if self._is_low(spec) and any(not self._is_low(other) for other in real[i + 1:]):
+                continue
+            return spec
+        return usable[0] if usable else None
+
+    def _pick_off(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
+        main = brains.resolve_chain(self.ws)[0]
+        return main if main in chain and self._usable(main) else None
+
+    def _pick_ask(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
+        checkin = self._free_checkin(chain, turn)
+        if checkin:
+            return checkin
+        full = brains.resolve_chain(self.ws)
+        main = full[0]
+        state = self._state()
+        approved = state.get("approved_brain")
+        if main in chain and self._usable(main):
+            if self._is_low(main):
+                for spec in chain:  # an earlier yes holds until this window resets
+                    if spec.name == approved and spec.is_real and self._usable(spec):
+                        return spec
+                return self._propose_early(main, chain, turn)
+            if approved:
+                self._save_state(approved_brain=None)  # §5.4: going back needs no new question
+            return main
+        if approved:
+            for spec in chain:
+                if spec.name == approved and spec.is_real and self._usable(spec):
+                    return spec
+        options = [s for s in chain if s.is_real and not s.is_local and s != main and self._usable(s)]
+        if options and not turn.declined_cross_vendor:
+            target = options[0]
+            if self._ask_switch(target, f"{self._out_text(main)} Switch to {target.label}?", turn):
+                self._save_state(approved_brain=target.name)
+                return target
+            turn.declined_cross_vendor = True
+        for spec in chain:  # no answer: only local help, and nothing goes to another vendor
+            if spec.is_local and self._usable(spec):
+                return spec
+        return None
+
+    def _propose_early(self, main: BrainSpec, chain: list[BrainSpec], turn: Turn) -> BrainSpec:
+        """95% in ask mode: one question per limit window, and the current brain stays until it's answered."""
+        options = [s for s in chain if s.is_real and s != main and self._usable(s) and not self._is_low(s)]
+        if not options:
+            return main
+        target, top = options[0], self._highest(main) or {}
+        stamp = f"{main.key}:{top.get('name')}:{top.get('resets_at')}"
+        if self._state().get("asked_window") == stamp:
+            return main
+        self._save_state(asked_window=stamp)
+        question = (f"{main.label} has used {top.get('used_percent', 0):.0f}% of its {usage.window_label(top)} limit. "
+                    f"Switch to {target.label} now?")
+        if self._ask_switch(target, question, turn):
+            self._save_state(approved_brain=target.name)
+            return target
+        return main
+
+    def _ask_switch(self, target: BrainSpec, question: str, turn: Turn) -> bool:
+        if turn.approver is None:
+            turn.emit(f"{question} Nobody can answer here. Say yes with `mishmish brain use {target.name}`, or set "
+                      "`mishmish brain mode auto`.")
+            return False
+        request = one_shot_request(f"switching to {target.label}", question,
+                                   "this sends the conversation to another brain")
+        try:
+            return turn.approver(request) in (ALLOW, ALWAYS)
+        except Exception:
+            return False
+
+    def _out_text(self, spec: BrainSpec) -> str:
+        state = brains.health(self.ws, spec, self.clock())
+        return f"{spec.label}: {brains.describe_health(spec, state, self.clock())}."
+
+    def _announce(self, spec: BrainSpec, turn: Turn) -> None:
+        """One short message per switch."""
+        if spec.role == "legume":
+            turn.emit(f"🌱 Using legume mode. {self._why_legume()}")
+            return
+        last = handoff.last_brain(self.ws, turn.session)
+        if turn.failure is not None:
+            turn.emit(f"🌿 Using {spec.label} instead.")
+            return
+        if not last or last == spec.session_key:
+            return
+        chain = {s.session_key: s for s in brains.resolve_chain(self.ws)}
+        before, order = chain.get(last), list(chain.values())
+        if last in ("floor", "legume") or (before and spec in order and order.index(spec) < order.index(before)):
+            name = {"floor": "", "legume": " Leaving legume mode."}.get(last, f" Moving back from {before.label if before else last}.")
+            turn.emit(f"🌿 {spec.label} is available again.{name}")
+        elif before is not None and not brains.health(self.ws, before, self.clock()).ok:
+            state = brains.health(self.ws, before, self.clock())
+            turn.emit(f"🌿 {before.label}: {brains.describe_health(before, state, self.clock())}. Using {spec.label}.")
+        else:
+            turn.emit(f"🌿 Moving from {before.label if before else last} to {spec.label}.")
+
+    def _why_legume(self) -> str:
+        reasons = []
+        for spec in brains.resolve_chain(self.ws):
+            if spec.is_real:
+                reasons.append(self._out_text(spec))
+        return " ".join(reasons) or "no real brain is set up."
+
+    # ---------------------------------------------------------------- when a brain fails
+    def on_failure(self, brain: Brain, failure: BrainFailure, turn: Turn) -> str:
+        """Returns "retry" (same brain) or "next". Short retries first, except after work may have started."""
+        spec = brain.spec
+        turn.failure = failure
+        if failure.partial:
+            turn.partial = True
+        attempt = turn.attempts.get(spec.name, 0)
+        delays = RETRY_DELAYS.get(failure.kind, ())
+        if attempt < len(delays) and not turn.partial:
+            turn.attempts[spec.name] = attempt + 1
+            self.sleep(delays[attempt])
+            return "retry"
+        self._cool_down(spec, failure)
+        turn.tried.add(spec.name)
+        if failure.kind == "network":
+            turn.local_only = True
+        turn.emit(self._failure_text(spec, failure))
+        return "next"
+
+    def _cool_down(self, spec: BrainSpec, failure: BrainFailure) -> None:
+        now = self.clock()
+        until = failure.retry_at
+        if failure.kind == "limit" and not until:
+            # Prefer the reset time the brain itself reported for the window that's full.
+            windows = [w for w in usage.live_windows(self.read_usage(spec), now) if w.get("resets_at")]
+            full = [w for w in windows if w["used_percent"] >= 99]
+            if full:
+                until = max(w["resets_at"] for w in full)
+        homestore.set_cooldown(spec.key, until or now + DEFAULT_COOLDOWN.get(failure.kind, 120), failure.kind, str(failure))
+
+    def _failure_text(self, spec: BrainSpec, failure: BrainFailure) -> str:
+        if failure.kind == "limit":
+            state = brains.health(self.ws, spec, self.clock())
+            return f"🥀 {spec.label} hit its limit ({brains.describe_health(spec, state, self.clock())})."
+        if failure.kind == "auth":
+            return f"🔑 {spec.label} needs you to sign in again: `mishmish brain login {spec.name}`."
+        if failure.kind == "billing":
+            return f"💳 {spec.label} has a billing problem: {str(failure)[:200]}"
+        if failure.kind == "model_missing":
+            return f"🥀 {spec.label} can't find its model: {str(failure)[:200]}. Change it with `mishmish brain model {spec.name}`."
+        if failure.kind in ("overloaded", "network"):
+            return f"🥀 {spec.label} isn't reachable right now ({failure.kind})."
+        return f"🥀 {spec.label} failed: {str(failure)[:300]}"
+
+    # ---------------------------------------------------------------- last words
+    def wants_last_words(self, spec: BrainSpec, session: str) -> str | None:
+        """A window stamp when the brain should leave a note: once per window, while it can still think."""
+        if not spec.is_real or spec.is_local:
+            return None
+        top = self._highest(spec)
+        if not top or top["used_percent"] < brains.percent(self.ws, "last_words_percent", LAST_WORDS_PERCENT):
+            return None
+        stamp = f"{spec.key}:{top['name']}:{top.get('resets_at')}"
+        return stamp if homestore.once("last_words", f"{session}:{stamp}") else None
+
+    # ---------------------------------------------------------------- free login checks
+    def sweep_logins(self, notify: Callable[[str], None] | None = None, force: bool = False) -> None:
+        """Run the vendors' free status commands now and then, so an expired login shows up before it's needed."""
+        now = self.clock()
+        if not force and now - homestore.login_sweep() < LOGIN_SWEEP_SECONDS:
+            return
+        homestore.set_login_sweep(now)
+        from .brain_cli import login_ok
+
+        for spec in brains.resolve_chain(self.ws):
+            ok = login_ok(self.ws, spec)
+            if ok is None:
+                continue
+            before = homestore.login_state(spec.key)
+            homestore.set_login_state(spec.key, ok)
+            if before is True and not ok and notify:
+                notify(f"🔑 {spec.label} is no longer signed in. Before you need it: `mishmish brain login {spec.name}`.")
+
+
+__all__ = ["Brain", "Health", "Router", "Turn", "one_shot_request"]

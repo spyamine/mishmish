@@ -72,7 +72,7 @@ def reset(ws: Workspace, session_id: str) -> None:
 def build_note(log: list[dict], seen: int, me: str, local: bool = False, last_words: str | None = None,
                partial: bool = False) -> str:
     """What happened while brain `me` was away (`seen` = log entries it already knows), or "" if nothing did."""
-    fresh = log[seen:]
+    fresh = [e for e in log[seen:] if e.get("brain") != "floor"]
     if fresh and fresh[-1].get("role") == "user" and fresh[-1].get("status") == "pending":
         fresh = fresh[:-1]  # the message being answered right now
     if not any(e.get("role") == "assistant" and e.get("brain") != me for e in fresh) and not partial:

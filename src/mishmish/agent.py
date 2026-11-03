@@ -1,4 +1,8 @@
-"""The agent loop: model <-> tools, with per-channel sessions persisted in the workspace."""
+"""The agent loop: model <-> tools, with per-channel sessions persisted in the workspace.
+
+Which brain runs each turn is the router's job (router.py). The agent runs it, and when it fails, asks for the next one.
+A provider passed in by hand is simply used as it is, with failures raised to the caller.
+"""
 
 from __future__ import annotations
 
@@ -10,16 +14,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .providers import Provider, make_provider
+from . import handoff, legume
+from .brains import BrainSpec
+from .failures import BrainFailure, classify
+from .providers import Provider
 from . import tools
-from .safety import mode_for
+from .router import Brain, Router, Turn, one_shot_request
+from .safety import ALLOW, ALWAYS, mode_for
 from .tools import ToolBox
 from .workspace import Workspace
 
 
 @dataclass
 class Event:
-    kind: str  # "text" | "tool_call" | "tool_result" | "error"
+    kind: str  # "text" | "tool_call" | "tool_result" | "error" | "steer" | "brain"
     data: dict[str, Any]
 
 
@@ -32,7 +40,11 @@ STOPPED = "[Stopped: you asked me to stop. Say 'continue' to let me keep going.]
 
 
 class SessionStore:
-    """One JSON file per conversation (e.g. `terminal`, `discord-<channel id>`)."""
+    """One JSON file per conversation (e.g. `terminal`, `discord-<channel id>`).
+
+    Each brain keeps its own native history in that file, so a brain coming back continues where it left off. Files
+    from older versions held one provider's history at the top level, and they load as that brain's.
+    """
 
     def __init__(self, ws: Workspace):
         self.ws = ws
@@ -41,50 +53,75 @@ class SessionStore:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
         return self.ws.sessions_dir / f"{safe}.json"
 
-    def load(self, session_id: str, provider: str) -> list[dict]:
+    def _read(self, session_id: str) -> dict:
         path = self._path(session_id)
-        if not path.is_file():
-            return []
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text()) if path.is_file() else {}
         except json.JSONDecodeError:
-            return []
-        # History is provider-native; a different provider starts fresh.
-        return data.get("messages", []) if data.get("provider") == provider else []
+            return upgrade_session({})
+        return upgrade_session(data if isinstance(data, dict) else {})
 
-    def save(self, session_id: str, provider: str, messages: list[dict]) -> None:
+    def _write(self, session_id: str, data: dict) -> None:
         path = self._path(session_id)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"provider": provider, "messages": messages}, ensure_ascii=False))
+        tmp.write_text(json.dumps(data, ensure_ascii=False))
         os.replace(tmp, path)
+
+    def load(self, session_id: str, provider: str) -> list[dict]:
+        return list((self._read(session_id)["brains"].get(provider) or {}).get("messages") or [])
+
+    def save(self, session_id: str, provider: str, messages: list[dict]) -> None:
+        data = self._read(session_id)
+        data["brains"].setdefault(provider, {})["messages"] = messages
+        data["active"] = provider
+        self._write(session_id, data)
 
     def reset(self, session_id: str) -> None:
         self._path(session_id).unlink(missing_ok=True)
+        handoff.reset(self.ws, session_id)
 
     def exists(self, session_id: str) -> bool:
         return self._path(session_id).is_file()
 
     def load_state(self, session_id: str, provider: str) -> dict:
-        path = self._path(session_id)
-        try:
-            data = json.loads(path.read_text()) if path.is_file() else {}
-        except json.JSONDecodeError:
-            data = {}
-        return dict(data.get("state") or {}) if data.get("provider") == provider else {}
+        return dict((self._read(session_id)["brains"].get(provider) or {}).get("state") or {})
 
     def save_state(self, session_id: str, provider: str, state: dict) -> None:
-        path = self._path(session_id)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"provider": provider, "state": state}, ensure_ascii=False))
-        os.replace(tmp, path)
+        data = self._read(session_id)
+        data["brains"].setdefault(provider, {})["state"] = state
+        data["active"] = provider
+        self._write(session_id, data)
+
+    def meta(self, session_id: str) -> dict:
+        return dict(self._read(session_id).get("meta") or {})
+
+    def update_meta(self, session_id: str, **changes: Any) -> None:
+        data = self._read(session_id)
+        data["meta"] = {**(data.get("meta") or {}), **changes}
+        self._write(session_id, data)
+
+
+def upgrade_session(data: dict) -> dict:
+    """The current shape of a session file, whichever version wrote it."""
+    if isinstance(data.get("brains"), dict):
+        data.setdefault("meta", {})
+        return data
+    brains: dict = {}
+    if data.get("provider"):
+        entry = {key: data[key] for key in ("messages", "state") if key in data}
+        brains[data["provider"]] = entry
+    return {"v": 2, "brains": brains, "active": data.get("provider"), "meta": {}}
 
 
 class Agent:
-    def __init__(self, workspace: Workspace, provider: Provider | None = None, toolbox: ToolBox | None = None):
+    def __init__(self, workspace: Workspace, provider: Provider | None = None, toolbox: ToolBox | None = None,
+                 router: Router | None = None):
         self.ws = workspace
-        self.provider = provider or make_provider(workspace)
+        self._fixed = provider
+        self.router = None if provider is not None else (router or Router(workspace))
         self.toolbox = toolbox or ToolBox(workspace)
         self.sessions = SessionStore(workspace)
+        self.last_turns: dict[str, dict] = {}  # how each session's latest turn went, e.g. for the heartbeat
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         # Live steering: messages sent while a turn runs are read by the model at its next step.
@@ -92,6 +129,11 @@ class Agent:
         self._running: set[str] = set()
         self._steering: dict[str, list[str]] = {}
         self._cancelled: set[str] = set()
+
+    @property
+    def provider(self):
+        """The provider given by hand, or else the main brain's (None when it can't be built right now)."""
+        return self._fixed if self.router is None else self.router.main_provider()
 
     # ---------------------------------------------------------------- steering (talk to it while it works)
     def is_running(self, session_id: str) -> bool:
@@ -144,15 +186,16 @@ class Agent:
         except Exception:  # experience must never stop the mishmish from answering
             return text
 
-    def _run_backend_turn(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
+    def _run_backend_turn(self, brain: Brain, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
-        state = self.sessions.load_state(session_id, self.provider.name)
+        key = brain.spec.session_key
+        state = self.sessions.load_state(session_id, key)
         guarded = channel != "terminal" and mode_for(self.ws, channel) != "free"
         protected = self.ws.protected_settings() if guarded else None
         try:
-            reply = self.provider.run_turn(user_text, state, channel, lambda kind, data: emit(Event(kind, data)))
+            reply = brain.provider.run_turn(user_text, state, channel, lambda kind, data: emit(Event(kind, data)))
         finally:
-            self.sessions.save_state(session_id, self.provider.name, state)
+            self.sessions.save_state(session_id, key, state)
             if protected is not None:
                 undone = self.ws.restore_protected_settings(protected)
                 if undone:
@@ -176,39 +219,163 @@ class Agent:
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
             tools.RUNTIME.approver = approver
-            user_text = self._with_experience(user_text)
+            tools.RUNTIME.session = session_id
             with self._steer_guard:
                 self._running.add(session_id)
                 self._cancelled.discard(session_id)
             try:
-                return self._run_locked(user_text, session_id, channel, emit)
+                if self.router is None:
+                    brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
+                                  self.ws.system_prompt)
+                    return self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
+                return self._run_routed(user_text, session_id, channel, emit, approver)
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)
                     self._cancelled.discard(session_id)
                     self._steering.pop(session_id, None)
 
-    def _inject_steering(self, notes: list[str], messages: list[dict], emit: EventHandler) -> None:
+    # ---------------------------------------------------------------- choosing and changing brains
+    def _say(self, text: str, channel: str, emit: EventHandler) -> None:
+        """Tell the user about a brain. A heartbeat has nobody watching, so it goes out as a notification too."""
+        emit(Event("brain", {"text": text}))
+        if channel == "heartbeat":
+            try:
+                tools.send_notification(self.ws, f"{self.ws.name}: {text}")
+            except Exception:
+                pass
+
+    def _run_routed(self, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver) -> str:
+        turn = Turn(session_id, channel, approver, lambda text: self._say(text, channel, emit))
+        text = self._with_experience(raw_text)
+        handoff.append(self.ws, session_id, "user", raw_text, status="pending")
+        used: list[str] = []
+
+        def tracked(event: Event) -> None:
+            if event.kind == "tool_call":
+                used.append(event.data.get("name", "tool"))
+                turn.partial = True  # once it has acted, repeating the message could repeat the action
+            emit(event)
+
+        while True:
+            brain = self._choose(turn)
+            if brain is None:
+                return self._floor(turn, session_id, emit)
+            spec = brain.spec
+            prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn)
+            resume = turn.attempts.get(spec.name, 0) > 0
+            try:
+                reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
+            except Exception as error:
+                failure = classify(error)
+                if self.router.on_failure(brain, failure, turn) == "next":
+                    handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
+                continue
+            return self._finish(brain, reply, session_id, channel, used, turn)
+
+    def _choose(self, turn: Turn) -> Brain | None:
+        try:
+            return self.router.choose(turn)
+        except Exception as error:  # nothing about choosing a brain may take the mishmish down
+            turn.failure = classify(error)
+            return None
+
+    def _with_handoff(self, brain: Brain, text: str, session_id: str, turn: Turn) -> str:
+        key = brain.spec.session_key
+        meta = self.sessions.meta(session_id)
+        seen = int((meta.get("seen") or {}).get(key, 0))
+        words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
+        note = handoff.build_note(handoff.entries(self.ws, session_id), seen, key, brain.spec.is_local,
+                                  words.get("text") if words.get("brain") != key else None, turn.partial)
+        if brain.is_legume and turn.channel == "heartbeat":
+            text += legume.HEARTBEAT_NOTE
+        return f"{note}\n\n{text}" if note else text
+
+    def _with_queue(self, brain: Brain, text: str, turn: Turn) -> str:
+        """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
+        if not brain.spec.is_real:
+            return text
+        items = legume.queued(self.ws)
+        if not items:
+            return text
+        state = self.ws.read_brain_state()
+        if state.get("queue_asked") == len(items):
+            return text
+        self.ws.update_brain_state({"queue_asked": len(items)})
+        listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
+        if turn.approver is None:
+            turn.emit(f"📋 {len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
+            return text
+        request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now")
+        try:
+            answer = turn.approver(request)
+        except Exception:
+            return text
+        if answer not in (ALLOW, ALWAYS):
+            return text
+        legume.clear_queue(self.ws)
+        self.ws.update_brain_state({"queue_asked": 0})
+        return f"[Your human approved these requests, queued earlier. Handle them too:]\n{listing}\n\n{text}"
+
+    def _floor(self, turn: Turn, session_id: str, emit: EventHandler) -> str:
+        failure = str(turn.failure) if turn.failure is not None else None
+        reply = legume.floor_message(self.ws, failure)
+        handoff.append(self.ws, session_id, "assistant", reply, "floor")
+        self.last_turns[session_id] = {"brain": "floor", "floor": True, "legume": False, "blocked": []}
+        emit(Event("text", {"text": reply, "final": True}))
+        return reply
+
+    def _finish(self, brain: Brain, reply: str, session_id: str, channel: str, used: list[str], turn: Turn) -> str:
+        spec = brain.spec
+        handoff.append(self.ws, session_id, "assistant", reply, spec.session_key, used)
+        log_size = len(handoff.entries(self.ws, session_id))
+        seen = dict(self.sessions.meta(session_id).get("seen") or {})
+        seen[spec.session_key] = log_size
+        self.sessions.update_meta(session_id, seen=seen)
+        blocked = list(getattr(brain.toolbox, "blocked", []))
+        self.last_turns[session_id] = {"brain": spec.session_key, "floor": False, "legume": brain.is_legume, "blocked": blocked}
+        if channel != "heartbeat":
+            self._leave_last_words(brain, session_id, channel)
+            if brain.is_legume and reply:
+                return legume.LABEL + reply
+        return reply
+
+    def _leave_last_words(self, brain: Brain, session_id: str, channel: str) -> None:
+        """While it can still think, the brain writes a short note for whoever comes next. A missing note blocks nothing."""
+        try:
+            if self._was_cancelled(session_id) or not self.router.wants_last_words(brain.spec, session_id):
+                return
+            note = self._run_on(brain, handoff.LAST_WORDS_PROMPT, session_id, channel, lambda e: None)
+            if note:
+                self.sessions.update_meta(session_id, last_words={"brain": brain.spec.session_key, "text": note})
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- running one brain
+    def _inject_steering(self, provider, notes: list[str], messages: list[dict], emit: EventHandler) -> None:
         for note in notes:
-            self.provider.add_user_message(messages, STEER_NOTE + note)
+            provider.add_user_message(messages, STEER_NOTE + note)
             emit(Event("steer", {"text": note}))
 
-    def _run_locked(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
-        if hasattr(self.provider, "run_turn"):
+    def _run_on(self, brain: Brain, user_text: str, session_id: str, channel: str, emit: EventHandler,
+                resume: bool = False) -> str:
+        provider, key = brain.provider, brain.spec.session_key
+        if hasattr(provider, "run_turn"):
             # Codex runs its own loop, so it can't be nudged mid-run: what you add is sent as the very next turn.
-            reply = self._run_backend_turn(user_text, session_id, channel, emit)
+            reply = self._run_backend_turn(brain, user_text, session_id, channel, emit)
             while not self._was_cancelled(session_id):
                 notes = self._take_steering(session_id, finishing=True)
                 if not notes:
                     break
                 for note in notes:
                     emit(Event("steer", {"text": note}))
-                reply = self._run_backend_turn(STEER_NOTE + "\n".join(notes), session_id, channel, emit) or reply
+                reply = self._run_backend_turn(brain, STEER_NOTE + "\n".join(notes), session_id, channel, emit) or reply
             return reply
-        messages = self.sessions.load(session_id, self.provider.name)
-        self.provider.repair(messages)
-        self.provider.add_user_message(messages, user_text)
-        self.sessions.save(session_id, self.provider.name, messages)
+        messages = self.sessions.load(session_id, key)
+        provider.repair(messages)
+        if not (resume and messages and messages[-1].get("role") == "user"):  # a retry already has this message
+            provider.add_user_message(messages, user_text)
+        self.sessions.save(session_id, key, messages)
 
         replies: list[str] = []
         max_steps = int(self.ws.config.get("max_steps", 60))
@@ -218,10 +385,10 @@ class Agent:
                 emit(Event("text", {"text": STOPPED, "final": True}))
                 break
             # Anything you typed while it was working is read now, before the next model call.
-            self._inject_steering(self._take_steering(session_id), messages, emit)
+            self._inject_steering(provider, self._take_steering(session_id), messages, emit)
             # The prompt is rebuilt every step so edits to memory files take effect immediately.
-            step = self.provider.step(self.ws.system_prompt(channel), messages, self.toolbox.specs)
-            self.sessions.save(session_id, self.provider.name, messages)
+            step = provider.step(brain.prompt(channel), messages, brain.toolbox.specs)
+            self.sessions.save(session_id, key, messages)
             if step.text:
                 replies.append(step.text)
                 emit(Event("text", {"text": step.text, "final": step.done}))
@@ -229,22 +396,22 @@ class Agent:
                 late = self._take_steering(session_id, finishing=True)  # a message that came in while it was answering
                 if not late:
                     break
-                self._inject_steering(late, messages, emit)
-                self.sessions.save(session_id, self.provider.name, messages)
+                self._inject_steering(provider, late, messages, emit)
+                self.sessions.save(session_id, key, messages)
                 continue  # it keeps going to answer the new message
             if not step.tool_calls:
                 continue
             results = []
             for call in step.tool_calls:
                 emit(Event("tool_call", {"name": call.name, "args": call.args}))
-                result = self.toolbox.run(call.name, call.args)
+                result = brain.toolbox.run(call.name, call.args)
                 emit(Event("tool_result", {"name": call.name, "content": result.content, "is_error": result.is_error}))
                 results.append((call, result))
-            self.provider.add_tool_results(messages, results)
-            self.sessions.save(session_id, self.provider.name, messages)
+            provider.add_tool_results(messages, results)
+            self.sessions.save(session_id, key, messages)
         else:
-            self.provider.repair(messages)
-            self.sessions.save(session_id, self.provider.name, messages)
+            provider.repair(messages)
+            self.sessions.save(session_id, key, messages)
             replies.append(f"[Stopped after {max_steps} steps. Say 'continue' to let me keep going.]")
             emit(Event("text", {"text": replies[-1], "final": True}))
 
