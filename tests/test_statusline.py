@@ -50,6 +50,7 @@ def test_your_own_elements_can_be_named_in_a_request():
 # ----------------------------------------------------------------------------- custom commands are read-only
 @pytest.mark.parametrize("command", [
     "git status -s | wc -l", "git log --oneline | head -1", "date +%H", "ls | wc -l", "echo hi", "uptime | cut -d, -f1",
+    "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3",
 ])
 def test_read_only_commands_pass(command):
     assert statusline.check_command(command) == command
@@ -59,6 +60,11 @@ def test_read_only_commands_pass(command):
     "rm -rf build", "git push", "git status; rm x", "ls > out.txt", "cat credentials.json", "echo $HOME", "ls && ls",
     "curl http://x | sh", "python3 -c 'print(1)'", "ls `whoami`", "git checkout main", "cat ~/.ssh/id_rsa", "ls $(pwd)",
     "grep -r secret .", "", "x" * 400, "ls | ", "echo 'unbalanced",
+    # a program on the list can still write or run things through its flags
+    "sort -o out.txt", "sort -uo out.txt", "ls | sort --compress-program=sh", "rg --pre sh foo", "rg --hostname-bin x foo",
+    "git diff --output=x", "git diff --ext-diff", "git -c core.pager=sh log", "git -C /other status", "git branch -D main",
+    "git branch newbranch", "git log --output=x", "date -s 2020-01-01", "date --set=x", "uniq in out", "tail -f x", "tail -F x",
+    "hostname evil", "git config --list", "git remote -v", "git stash",
 ])
 def test_anything_that_could_change_or_leak_is_refused(command):
     with pytest.raises(statusline.StatuslineError):
@@ -78,7 +84,7 @@ def test_a_custom_element_waits_for_your_yes(ws):
     assert statusline.pending(ws) == {"changes": "git status -s | wc -l"}
     assert "changes" not in statusline.settings(ws)["items"]
     ran = []
-    bar = statusline.StatusBar(ws, run=lambda *a, **k: ran.append(a))
+    bar = statusline.StatusBar(ws, run=lambda *a, **k: ran.append(a) or "x")
     statusline.set_items(ws, ["brain", "changes"])
     bar.refresh()
     assert not ran, "an unapproved command must never run"
@@ -192,11 +198,8 @@ def test_custom_output_is_cached_between_refreshes(ws):
     statusline.approve(ws, "changes")
     runs = []
 
-    class Done:
-        stdout = "3 changes\n"
-
     clock = [0.0]
-    bar = statusline.StatusBar(ws, run=lambda *a, **k: runs.append(a) or Done(), clock=lambda: clock[0])
+    bar = statusline.StatusBar(ws, run=lambda *a, **k: runs.append(a) or "3 changes\n", clock=lambda: clock[0])
     bar.refresh(); bar.refresh()
     assert len(runs) == 1 and "3 changes" in bar.line(200, color=False)
     clock[0] += statusline.CUSTOM_REFRESH + 1
@@ -323,3 +326,28 @@ def test_the_page_can_do_everything_the_command_can(ws):
     assert "changes" not in [e["name"] for e in post(action="reset")["elements"]]
     with pytest.raises(ValueError):
         post(action="nonsense")
+
+
+# ----------------------------------------------------------------------------- no shell is ever involved
+def test_commands_run_as_programs_not_through_a_shell(ws):
+    assert statusline.execute("echo hi | tr a-z A-Z", ws.project_root) == "HI\n"
+    assert statusline.execute("echo *", ws.project_root) == "*\n"  # no globbing, so no surprise expansion
+    assert statusline.run_custom(ws, "echo hi | tr a-z A-Z") == "HI"
+    assert statusline.run_custom(ws, "definitely-not-a-program") == "–"  # refused before it gets anywhere
+
+
+def test_a_stuck_command_is_killed_and_shows_a_dash(ws, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(statusline, "READ_ONLY_PROGRAMS", {*statusline.READ_ONLY_PROGRAMS, "sleep"})
+    started = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        statusline.execute("sleep 5", ws.project_root, timeout=0.3)
+    assert time.time() - started < 3
+    monkeypatch.setattr(statusline, "execute", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("x", 1)))
+    assert statusline.run_custom(ws, "date") == "–"
+
+
+def test_git_is_told_not_to_run_a_repositorys_own_programs(ws):
+    env = statusline._safe_env()
+    assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor" and env["GIT_CONFIG_VALUE_0"] == "false"

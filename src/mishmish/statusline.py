@@ -11,6 +11,7 @@ background with a short timeout, one line of output, control characters stripped
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -72,6 +73,10 @@ MAX_COMMAND = 300
 READ_ONLY_PROGRAMS = {"git", "wc", "grep", "rg", "head", "tail", "cut", "sort", "uniq", "date", "whoami", "hostname",
                       "uptime", "ls", "echo", "pwd", "basename", "dirname", "tr", "df", "du", "uname", "cat", "which"}
 READ_ONLY_GIT = {"status", "diff", "log", "branch", "rev-parse", "describe", "rev-list", "shortlog"}
+GIT_BRANCH_FLAGS = {"--show-current", "--list", "-l", "-a", "-r", "-v", "-vv", "--all", "--remotes"}
+# Flags that write files or run another program, whichever program they belong to.
+NEVER_FLAGS = ("--output", "--compress-program", "--pre", "--hostname-bin", "--exec", "--ext-diff", "--textconv", "--config",
+               "--git-dir", "--work-tree")
 FORBIDDEN_TEXT = ("credentials", ".env", "config.local", ".ssh", "id_rsa", "secret", "token", "password", ".aws", "keychain")
 SHELL_TRICKS = (";", "&", ">", "<", "`", "$", "\n", "\r", "||")
 
@@ -115,12 +120,38 @@ def check_command(command: str) -> str:
         if program not in READ_ONLY_PROGRAMS:
             raise StatuslineError(f"'{program}' isn't on the read-only list for the status line "
                                   f"({', '.join(sorted(READ_ONLY_PROGRAMS))}).")
-        if program == "git":
-            sub = next((t for t in tokens[1:] if not t.startswith("-")), "")
-            if sub not in READ_ONLY_GIT:
-                raise StatuslineError(f"'git {sub}' isn't read-only. Allowed: {', '.join(sorted(READ_ONLY_GIT))}.")
-        if program in ("grep", "rg") and any(t in ("-r", "-R", "--recursive") for t in tokens):
-            raise StatuslineError("Searching whole folders is too slow for a status line.")
+        _check_flags(program, tokens[1:])
+    return command
+
+
+def _check_flags(program: str, args: list[str]) -> None:
+    """A program on the list can still write or run things through its flags (sort -o, rg --pre, git diff --output)."""
+    def refuse(why: str):
+        raise StatuslineError(f"'{program} {' '.join(args)[:40]}' isn't allowed in the status line: {why}.")
+
+    for token in args:
+        if token.startswith(NEVER_FLAGS):
+            refuse("that flag writes files or runs another program")
+    short = [t for t in args if t.startswith("-") and not t.startswith("--")]
+    if program == "sort" and any("o" in t[1:] for t in short):
+        refuse("-o writes a file")
+    if program == "tail" and (any("f" in t[1:] or "F" in t[1:] for t in short) or "--follow" in args):
+        refuse("following a file never ends")
+    if program == "date" and any(t.startswith("-s") or t.startswith("--set") for t in args):
+        refuse("it would set the clock")
+    positional = [t for t in args if not t.startswith("-")]
+    if program == "hostname" and positional:
+        refuse("it would rename this computer")
+    if program == "uniq" and any(not t.isdigit() for t in positional):
+        refuse("a second file name is where uniq writes")
+    if program in ("grep", "rg") and any(t in ("-r", "-R", "--recursive") for t in args):
+        refuse("searching whole folders is too slow for a status line")
+    if program == "git":
+        sub = args[0] if args else ""
+        if sub not in READ_ONLY_GIT:  # the subcommand comes first: no `git -c core.pager=... log`
+            refuse(f"only these git commands, with no options before them: {', '.join(sorted(READ_ONLY_GIT))}")
+        if sub == "branch" and any(t not in GIT_BRANCH_FLAGS for t in args[1:]):
+            refuse("git branch can only list branches here")
     return command
 
 
@@ -320,7 +351,7 @@ def piece_project(ws: Workspace, spec) -> Piece:
 def piece_git(ws: Workspace, spec) -> Piece | None:
     try:
         run = lambda *args: subprocess.run(["git", *args], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
-                                           timeout=2, stdin=subprocess.DEVNULL)
+                                           timeout=2, stdin=subprocess.DEVNULL, env=_safe_env())
         branch = run("symbolic-ref", "--short", "HEAD")  # also works before the first commit
         if branch.returncode != 0:
             branch = run("rev-parse", "--short", "HEAD")  # a detached HEAD: show the commit
@@ -380,22 +411,48 @@ def clean_output(text: str) -> str:
     return first if len(first) <= CUSTOM_WIDTH else first[: CUSTOM_WIDTH - 1] + "…"
 
 
-def run_custom(ws: Workspace, command: str, run: Callable[..., Any] = subprocess.run) -> str:
+def _safe_env() -> dict:
+    """The environment for anything run here. git is told not to run a repository's own hooks-by-config (core.fsmonitor
+    runs a program on `git status`), and not to take index locks that would get in the way of your own git."""
+    return {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+            "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat"}
+
+
+def execute(command: str, cwd, timeout: float = CUSTOM_TIMEOUT) -> str:
+    """Run a checked command as a pipeline of programs, with no shell: no expansion, globbing or substitution."""
+    stages = [shlex.split(part) for part in command.split("|")]
+    env, procs, previous = _safe_env(), [], None
+    try:
+        for argv in stages:
+            proc = subprocess.Popen(argv, stdin=previous.stdout if previous else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, cwd=cwd, env=env)
+            if previous:
+                previous.stdout.close()  # so an earlier stage gets SIGPIPE when a later one stops reading
+            procs.append(proc)
+            previous = proc
+        out, _ = procs[-1].communicate(timeout=timeout)
+        return out.decode("utf-8", errors="replace")
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+
+def run_custom(ws: Workspace, command: str, run: Callable[..., str] | None = None) -> str:
     """One run of an approved custom command: its first line, or "–" if anything goes wrong."""
     try:
         check_command(command)
-        done = run(command, shell=True, cwd=ws.project_root, capture_output=True, text=True, errors="replace",
-                   timeout=CUSTOM_TIMEOUT, stdin=subprocess.DEVNULL)
-    except (StatuslineError, OSError, subprocess.SubprocessError):
+        return clean_output((run or execute)(command, ws.project_root)) or "–"
+    except (StatuslineError, OSError, subprocess.SubprocessError, ValueError):
         return "–"
-    return clean_output(done.stdout) or "–"
 
 
 # ----------------------------------------------------------------------------- the bar
 class StatusBar:
     """Gathers the pieces in the background; `line()` only reads what was gathered, so drawing it is instant."""
 
-    def __init__(self, ws: Workspace, interval: float = 3.0, run: Callable[..., Any] = subprocess.run,
+    def __init__(self, ws: Workspace, interval: float = 3.0, run: Callable[..., str] | None = None,
                  clock: Callable[[], float] = time.monotonic):
         self.ws = ws
         self.interval = interval
@@ -566,8 +623,9 @@ def tool_list() -> list[Tool]:
         "set_statusline",
         "Change what the status line under the chat box shows. `items` is the full ordered list of element names to show "
         f"(built-in: {', '.join(ELEMENTS)}; plus any custom ones). `custom` adds elements: each has a short `name` and a "
-        "read-only shell `command` (git, wc, grep, head, tail, cut, sort, uniq, date, ls, cat and similar, joined by pipes "
-        "only). Custom commands run only after your human approves them with /statusline approve NAME.",
+        "read-only shell `command` (git status/diff/log/branch --list, wc, grep, head, tail, cut, sort, uniq, date, ls, cat and "
+        "similar, joined by pipes only; no flags that write files or run other programs). It is only a proposal: it runs only "
+        "after your human reads the exact command and approves it with /statusline approve NAME.",
         _schema({
             "items": {"type": "array", "items": {"type": "string"}, "description": "ordered element names to show"},
             "custom": {"type": "array", "items": _schema({"name": {"type": "string"}, "command": {"type": "string"}},

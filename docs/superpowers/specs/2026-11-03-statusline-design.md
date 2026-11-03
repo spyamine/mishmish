@@ -19,7 +19,8 @@ In a long chat there was no way to see which brain was answering, how full its c
 
 ## Custom elements (the careful part) **(user: "he can ask for something custom")**
 A custom element is a shell command whose first output line is shown. Rules, all **(my call)** and agreed in conversation:
-- It must look read-only: a short list of programs joined by pipes only, read-only `git` subcommands, no chaining, redirects, `$`, backticks, or anything that looks like a secret.
+- It must look read-only: a short list of programs joined by pipes only, no chaining, redirects, `$`, backticks, or anything that looks like a secret. Flags are checked too, because a listed program can still write or run things through them (`sort -o`, `sort --compress-program`, `rg --pre`, `git diff --output`, `uniq in out`, `tail -f`, `date -s`). `git` takes only `status`, `diff`, `log`, `branch --list`-style, `rev-parse`, `describe`, `rev-list`, `shortlog`, with no options before the subcommand.
+- It never goes through a shell: it runs as a pipeline of programs (argv lists), so there is no expansion, globbing or substitution. git is run with `core.fsmonitor` off, so a repository's own config can't make `git status` run a program. (Found by the automated security review after the first version, which checked program names only.)
 - It runs only after you approve that exact text on this computer. Approvals live in the computer's own state (`homestore`), never in a config file, so editing `config.local.json` by hand or a brain proposing a command can't make anything run. Changing the text needs a new yes.
 - It runs in the background every 15 seconds, in the project folder, with a 2 second timeout. One line of output, escape codes stripped, at most 30 characters, prefixed with its name.
 - `statusline` settings are local only (`config.local.json`): a project's committed `config.json` cannot add elements.
