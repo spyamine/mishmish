@@ -531,3 +531,15 @@ def test_git_never_goes_into_a_nested_repository(ws, tmp_path):
     assert statusline.run_custom(ws, "git diff --stat | wc -l") != "–"
     assert statusline.piece_git(ws, None) is not None
     assert not marker.exists(), "git ran the nested repository's own fsmonitor"
+
+
+@pytest.mark.parametrize("command", [
+    "git status --ignore-submodules=none", "git status --ignore-sub=none", "git diff --ignore-submodules=untracked",
+    "git diff --submodule=diff", "git log --recurse-submodules", "git status --recurse-submodules", "git log --submodule",
+    "git -c status.ignoreSubmodules=none status",  # -c only sets config before the subcommand, and that is refused
+])
+def test_nothing_can_switch_the_submodule_guard_back_on(command):
+    """The guard comes before your arguments, so a later option would win in git. That can't happen: none of these options
+    is on the safe list, so the command is refused before it runs."""
+    with pytest.raises(statusline.StatuslineError):
+        statusline.check_command(command)
