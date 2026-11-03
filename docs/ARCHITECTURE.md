@@ -203,7 +203,7 @@ refuses to do anything but help, so a helper's shell can't delegate, share or ch
 
 | Channel | How it receives | Session id |
 |---|---|---|
-| Terminal | `input()` loop | `terminal` |
+| Terminal | `prompt_toolkit` writing area, with output printed above it (`input()` when piped) | `terminal` |
 | Telegram | long polling `getUpdates` (no public URL needed), stdlib HTTP only | `telegram-<chat id>` |
 | Discord | `discord.py` gateway client | `discord-<channel id>` |
 | Python | `Mishmish.ask()` | `api` (or your own) |

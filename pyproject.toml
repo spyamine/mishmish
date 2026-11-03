@@ -17,6 +17,7 @@ dependencies = [
   "anthropic>=2.0",
   "openai>=2.0",
   "discord.py>=2.4",
+  "prompt_toolkit>=3.0.50",  # the chat prompt: keeps pasted lines together on every terminal and Python build
 ]
 
 [project.optional-dependencies]

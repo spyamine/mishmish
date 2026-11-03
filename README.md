@@ -615,6 +615,11 @@ Both validate the token, store it, enable the channel, then pair on the first me
 
 In the terminal chat: `/help [topic]`, `/new`, `/status`, `/heartbeat`, `/stop`, `/exit`.
 
+**A place to write.** You write in a box at the bottom of the chat, and what your mishmish is doing appears above it, so
+it never gets in the way of your text. Paste as many lines as you like: they stay together as one message, and nothing is
+sent until you press Enter. To start a new line yourself, press Alt+Enter (on a Mac, set Option to
+act as Meta in your terminal's settings first).
+
 **Talk while it works.** You don't have to wait for a long run to finish: type (or send on Telegram/Discord) and your
 message is handed to the run, which reads it before its next step and changes course if needed. `/stop` or Ctrl-C stops
 it after the current step. With Codex as the brain a new message is sent as the very next turn instead, because Codex

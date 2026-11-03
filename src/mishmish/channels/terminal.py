@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import contextlib
 import getpass
 import json
@@ -10,10 +12,13 @@ import sys
 import threading
 import time
 
-try:  # gives input() line editing and lets us redraw what you were typing when output arrives
-    import readline
-except ImportError:  # e.g. Windows
-    readline = None
+from prompt_toolkit import PromptSession
+from prompt_toolkit.application import run_in_terminal
+from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Dimension
+from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.styles import Style
 
 from .. import garden, tools
 from ..agent import Agent, Event
@@ -23,6 +28,8 @@ WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follo
 SESSION = "terminal"
 ANSWERS = {"", "y", "yes", "n", "no", "a", "always", *map(str, range(1, 10))}  # what an "Allow?" question understands
 CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom" line
+BOX_LINES = 10  # the writing area grows to this and then scrolls, so a long paste can't hide what's running
+ECHO_LINES = 12  # what stays in the scrollback of a long message once sent; the brain gets all of it
 
 
 def _short(value, limit: int = 120) -> str:
@@ -38,51 +45,121 @@ def _args_preview(args: dict) -> str:
     return _short(args) if args else ""
 
 
-class _Live:
-    """Terminal output shared by the run (in a worker thread) and you typing (the main thread).
+_NEW_LINE_KEYS = KeyBindings()
 
-    While you are at the prompt, output first clears your line and afterwards redraws it with what you had typed,
-    so a message you are halfway through writing isn't wiped out by the next tool line.
+
+# Not Ctrl-J: Enter pressed while the box isn't up arrives as the same character, and has to send.
+@_NEW_LINE_KEYS.add("escape", "enter")
+def _new_line(event) -> None:
+    event.current_buffer.insert_text("\n")
+
+
+class _Live:
+    """The writing area at the bottom of the chat (the main thread), with the run printing above it (a worker thread).
+
+    Not input(), because to input() a pasted newline is the same as pressing Enter: each line would be sent on its own.
+    prompt_toolkit asks the terminal to mark pastes, so pasted lines stay in the box until you press Enter, on every
+    Python build. It also keeps the box below whatever is printed, as long as _chat() runs inside patch_stdout.
     """
 
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self.typing = False
+    def __init__(self, session: PromptSession | None = None) -> None:
+        self._session = session
+        self.status: _Status | None = None  # the run in progress, if any
+        self.asking = False  # a question is waiting for your answer
 
-    def at_prompt(self, value: bool) -> None:
-        with self._lock:
-            self.typing = value
+    @property
+    def session(self) -> PromptSession:
+        if self._session is None:  # not earlier: it needs a real terminal
+            self._session = PromptSession()
+        return self._session
+
+    def _rule(self) -> str:
+        return garden.dim("─" * self.session.app.output.get_size().columns)
+
+    def _top(self):
+        return ANSI(self._rule() + "\n" + _you_prompt())
+
+    def _bottom(self):
+        if self.asking:
+            hint = f"  {garden.paint('✋', 'marigold')} {garden.bold('Waiting for your answer above')}"
+        elif self.status:
+            hint = self.status.line()
+        else:
+            hint = garden.dim("  Enter to send · Alt+Enter for a new line · /help")
+        return ANSI(self._rule() + "\n" + hint)
+
+    def read(self) -> str:
+        session = self.session
+        session.layout.current_window.height = Dimension(max=BOX_LINES)
+        session.app.erase_when_done = True
+        text = session.prompt(
+            self._top, bottom_toolbar=self._bottom, key_bindings=_NEW_LINE_KEYS, refresh_interval=0.25, enable_suspend=True,
+            prompt_continuation=lambda width, line, wrap: " " * width,
+            style=Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse"}),
+        )
+        self._echo(text)
+        return text
+
+    def _echo(self, text: str) -> None:
+        """The box empties when you send, so what you said goes into the conversation above it."""
+        lines = text.strip().split("\n")
+        if not lines[0]:
+            return
+        shown = lines[:ECHO_LINES] + ([garden.dim(f"… {len(lines) - ECHO_LINES} more lines")] if len(lines) > ECHO_LINES else [])
+        self.out(_you_prompt() + "\n      ".join(shown))
 
     def out(self, text: str = "") -> None:
-        with self._lock:
-            if self.typing:
-                sys.stdout.write("\r\033[2K")
-            sys.stdout.write(text + "\n")
-            if self.typing:
-                sys.stdout.write(_you_prompt() + (readline.get_line_buffer() if readline else ""))
-            sys.stdout.flush()
+        sys.stdout.write(text + "\n")  # one write: lines from different threads can't interleave
+        sys.stdout.flush()
+
+    def secret(self, prompt: str) -> str:  # called from the run's thread
+        """getpass needs the terminal to itself, or the box would swallow what you type: the box steps aside."""
+        async def ask() -> str:
+            return await run_in_terminal(lambda: getpass.getpass(prompt), in_executor=True)
+
+        while True:
+            app = self.session.app
+            if app.is_running:
+                try:
+                    return asyncio.run_coroutine_threadsafe(ask(), app.loop).result()
+                except (RuntimeError, AttributeError, concurrent.futures.CancelledError):
+                    pass  # you pressed Enter just then, which closes the box for a moment: ask at the next one
+            time.sleep(0.05)
 
 
-class _PlainStatus:
-    """The spinner's stand-in while you can type: a flowing animation would overwrite what you are writing."""
+class _Status:
+    """The spinner's stand-in while you can type: the flower and its caption live under the box, never over your text."""
+
+    CAPTION_EVERY = 2.4  # seconds
 
     def __init__(self, live: _Live, mood: str = "working") -> None:
-        self.live, self._started = live, 0.0
+        self.live, self.mood, self._started = live, mood, 0.0
+        self._caption, self._caption_slot = garden.pun(mood), 0
 
     @property
     def elapsed(self) -> float:
         return time.monotonic() - self._started if self._started else 0.0
 
-    def start(self) -> "_PlainStatus":
+    def start(self) -> "_Status":
         self._started = time.monotonic()
-        self.live.out(garden.dim("  ❀ working… type to add a note, /stop to stop"))
+        self.live.status = self
         return self
 
     def stop(self) -> None:
-        pass
+        if self.live.status is self:
+            self.live.status = None
 
     def set_mood(self, mood: str) -> None:
-        pass
+        self.mood = mood
+
+    def line(self) -> str:
+        elapsed = self.elapsed
+        slot = int(elapsed / self.CAPTION_EVERY)
+        if slot != self._caption_slot:
+            self._caption, self._caption_slot = garden.pun(self.mood), slot
+        i = int(elapsed * 4) % len(garden.SPINNER_FRAMES)
+        glyph = garden.paint(garden.SPINNER_FRAMES[i], garden.SPINNER_COLORS[i % len(garden.SPINNER_COLORS)])
+        return f"  {glyph} {garden.bold(self._caption)} {garden.dim(f'{int(elapsed)}s · type to add a note · /stop to stop')}"
 
     def print_above(self, line: str) -> None:
         self.live.out(line)
@@ -102,10 +179,12 @@ class _Questions:
         waiting = queue.Queue()
         with self._lock:
             self._waiting = waiting
+        self.live.asking = True
         self.live.out(prompt.rstrip())
         try:
             return waiting.get()
         finally:
+            self.live.asking = False
             with self._lock:
                 self._waiting = None
 
@@ -180,7 +259,7 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
 def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,
           questions: _Questions | None = None, program: str | None = None) -> None:
     """Run one turn, or with `program`, hand it to that helper. With `live` it runs beside the prompt, so you can keep typing."""
-    spinner = _PlainStatus(live).start() if live else garden.Spinner(mood).start()
+    spinner = _Status(live).start() if live else garden.Spinner(mood).start()
     say = live.out if live else print
 
     def on_event(event: Event) -> None:
@@ -247,7 +326,7 @@ def _show_beat(agent: Agent, result, quiet_ok: bool = True) -> None:
         print(f"  {garden.paint('✿', 'leaf')} {garden.dim(f'heartbeat: all quiet ({result.message})')}")
 
 
-def _start_heartbeat(agent: Agent):
+def _start_heartbeat(agent: Agent, reprompt: bool = True):
     """Beats in the background while the terminal is open; only alerts and errors are shown."""
     if not agent.ws.config["heartbeat"].get("enabled"):
         return None
@@ -255,7 +334,7 @@ def _start_heartbeat(agent: Agent):
 
     def on_result(result) -> None:
         _show_beat(agent, result)
-        if result.status in ("alert", "error"):
+        if reprompt and result.status in ("alert", "error"):
             print(_you_prompt(), end="", flush=True)  # re-show the prompt we interrupted
 
     return Heartbeat(agent, on_result=on_result).start()
@@ -288,13 +367,24 @@ def run_terminal(agent: Agent) -> None:
     else:
         print(garden.banner(ws.name, details))
         print(garden.dim(f"  {garden.pun('idle')}\n"))
-    _start_heartbeat(agent)
 
-    # In a real terminal the run happens in a worker thread while this thread keeps reading what you type: a line
+    # In a real terminal the run happens in a worker thread while this thread keeps reading what you type: a message
     # typed while it works is handed to the run (it reads it at its next step); /stop stops it. Piped input and
     # tests keep the simple one-turn-at-a-time behaviour.
-    interactive = sys.stdin.isatty() and sys.stdout.isatty()
-    live = _Live() if interactive else None
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        _start_heartbeat(agent)
+        _chat(agent, None)
+        return
+    live = _Live()
+    tools.SECRET_PROMPT = live.secret
+    _start_heartbeat(agent, reprompt=False)  # the prompt redraws itself
+    # Once for the whole chat, not around each prompt: closing it can drop a line a run is printing as you press Enter.
+    with patch_stdout(raw=True):
+        _chat(agent, live)
+
+
+def _chat(agent: Agent, live: _Live | None) -> None:
+    ws = agent.ws
     questions = _Questions(live) if live else None
     worker: threading.Thread | None = None
 
@@ -315,9 +405,7 @@ def run_terminal(agent: Agent) -> None:
 
     while True:
         try:
-            if live:
-                live.at_prompt(True)
-            text = input(_you_prompt()).strip()
+            text = (live.read() if live else input(_you_prompt())).strip()
         except EOFError:
             agent.cancel(SESSION)
             print(garden.dim(f"\n  {ws.name} goes back to soaking up the sun. Bye!"))
@@ -332,9 +420,6 @@ def run_terminal(agent: Agent) -> None:
                 continue
             print(garden.dim(f"\n  {ws.name} goes back to soaking up the sun. Bye!"))
             return
-        finally:
-            if live:
-                live.at_prompt(False)
         if questions and questions.offer(text):  # an "Allow?" question is waiting: this line is the answer
             continue
         if not text:
@@ -351,7 +436,7 @@ def run_terminal(agent: Agent) -> None:
             if text == "/help" or text.startswith("/help "):
                 print(help_topic(text[5:].strip() or "chat"))
                 continue
-            if text.startswith("/"):
+            if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
             if agent.steer(SESSION, text):
@@ -371,10 +456,13 @@ def run_terminal(agent: Agent) -> None:
         if text == "/heartbeat":
             from ..heartbeat import beat
 
-            spinner = garden.Spinner("working").start()
-            result = beat(agent, force=True, approver=terminal_approver(agent, spinner))
-            spinner.stop()
-            _show_beat(agent, result, quiet_ok=False)
+            # Nothing else is running and no prompt is up, so this can use the terminal directly: an animation or a
+            # question from input() has no place going through patch_stdout, which only prints whole lines above a prompt.
+            with contextlib.redirect_stdout(sys.__stdout__) if live else contextlib.nullcontext():
+                spinner = garden.Spinner("working").start()
+                result = beat(agent, force=True, approver=terminal_approver(agent, spinner))
+                spinner.stop()
+                _show_beat(agent, result, quiet_ok=False)
             continue
         if text in ("/whatsnew", "/whatsnew all"):
             from ..whatsnew import command_text

@@ -44,7 +44,8 @@ def born(ws):
 
 def test_the_shipped_changelog_parses_and_mentions_the_big_changes():
     found = whatsnew.entries()
-    assert found and "brain" in found[0].body and "delegate" in found[0].body
+    bodies = " ".join(entry.body for entry in found)  # any entry: newer ones go on top
+    assert found and "brain" in bodies and "delegate" in bodies
 
 
 @pytest.mark.parametrize("text", ["", "no headings here", "## not a date · title", "## 2026-13 · bad"])

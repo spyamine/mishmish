@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-03 · A place to write, and pasting that works
+
+- **Your own writing area in the terminal chat.** You write in a box at the bottom. What your mishmish is doing appears above it, so it never gets in the way of your text, and a line under the box shows that it's working.
+- **Pasting works.** Paste as many lines as you like: they stay together as one message, and nothing is sent until you press Enter. Before, each line went off as its own message.
+- **Write on several lines.** Press Alt+Enter to start a new line. On a Mac, first set Option to act as Meta in your terminal's settings, or Alt+Enter just sends the message.
+
 ## 2026-11-03 · It never goes dead, and it can hand off work
 
 - **Several brains.** When a brain runs out, loses its login or fails, your mishmish keeps answering and tells you what it's running on. See it with `mishmish brain`.
