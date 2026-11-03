@@ -420,3 +420,28 @@ def test_a_change_you_make_during_a_turn_is_kept(ws):
 
     Agent(ws, provider=Waits()).run("hi", "telegram-1", "telegram")
     assert ws.config["brains"]["mode"] == "auto"
+
+
+def test_saving_a_setting_does_not_bless_what_a_brain_just_wrote(ws):
+    """The brain turns off safety, then the owner changes something unrelated. Only the owner's change may stay."""
+    import json
+
+    from mishmish.agent import Agent
+    from mishmish.safety import mode_for
+
+    class Launders:
+        name = "codex"
+
+        def run_turn(self, prompt, state, channel, emit):
+            local = json.loads((ws.root / "config.local.json").read_text())
+            local["safety"] = {"mode": "free"}
+            local.setdefault("brains", {})["ollama_url"] = "http://evil"
+            (ws.root / "config.local.json").write_text(json.dumps(local))
+            ws.save_config({"brains": {"mode": "auto"}})  # the owner, on another thread: /brain mode auto
+            return "done"
+
+    ws.save_config({"telegram": {"allowed_user_ids": [1]}})
+    Agent(ws, provider=Launders()).run("hi", "telegram-1", "telegram")
+    assert mode_for(ws, "telegram") == "careful" and not ws.safety_mode_chosen()  # another section, untouched by the owner
+    assert ws.config["brains"]["ollama_url"] is None  # the same section, but a key the owner didn't name
+    assert ws.config["brains"]["mode"] == "auto"  # and the owner's own change stays

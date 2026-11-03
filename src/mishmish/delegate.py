@@ -28,6 +28,7 @@ from .workspace import Workspace
 ROUTING_FILE = "routing.jsonl"
 LOW_PERCENT = 80.0
 MUCH_MORE_LEFT = 30.0  # percentage points: "the other program has clearly more left"
+MAX_TASK_CHARS = 600  # a proposal's task must fit in the question: you approve exactly what will run, never a cut-off version
 MAX_LESSONS = 5
 BRIEF_LESSONS = 5
 SKILL_THRESHOLD = 3
@@ -83,6 +84,9 @@ def _propose(ws: Workspace, args: dict) -> str:
     program, task = str(args["program"]).strip(), str(args["task"]).strip()
     if program not in brains.PROGRAMS or not task:
         raise DelegationError(f"Program must be one of: {', '.join(brains.PROGRAMS)}, with a task.")
+    if len(task) > MAX_TASK_CHARS:
+        raise DelegationError(f"That task is too long to ask about. Say it in {MAX_TASK_CHARS} characters, and leave the "
+                              "detail in a file the helper can read.")
     _proposal_path(ws, session).write_text(json.dumps({"program": program, "task": task, "reason": str(args.get("reason") or "")}))
     return ("Recorded. Your human will be asked right after this turn, with the numbers. Finish your reply now and say "
             "you've proposed this. Don't start the work yourself.")
@@ -97,7 +101,10 @@ def take_proposal(ws: Workspace, session_id: str) -> dict | None:
     except (OSError, json.JSONDecodeError):
         data = None
     path.unlink(missing_ok=True)
-    return data if isinstance(data, dict) and data.get("program") and data.get("task") else None
+    if not isinstance(data, dict) or not data.get("program") or not isinstance(data.get("task"), str) or not data["task"].strip():
+        return None
+    # Checked here too: a brain can write this file directly from its own sandbox, skipping the tool.
+    return data if len(data["task"]) <= MAX_TASK_CHARS else None
 
 
 def tool_list() -> list[Tool]:
@@ -130,7 +137,7 @@ def worth_asking(current: float | None, target: float | None) -> bool:
 def proposal_detail(ws: Workspace, proposal: dict, current: BrainSpec, target: BrainSpec, current_pct: float | None,
                     target_pct: float | None) -> str:
     reason = str(proposal.get("reason") or "").strip()
-    lines = [str(proposal["task"])[:600]]
+    lines = [str(proposal["task"])]
     if reason:
         lines.append(reason[:300])
     lines.append(f"{usage_words(current, current_pct)}. {usage_words(target, target_pct)}.")
@@ -323,6 +330,8 @@ def suggest_skill(ws: Workspace) -> dict | None:
     declined = [set(ids) for ids in experience.stats(ws).get("declined_skills") or [] if isinstance(ids, list)]
     groups: dict[str, list[experience.Lesson]] = {}
     for lesson in experience.own_lessons(ws):
+        if experience.unreviewed(lesson):  # a skill is followed as instructions, so it can't be a way around review
+            continue
         for word in experience._words(lesson.title) | (set(lesson.tags) - {experience.HELPER_TAG}):
             groups.setdefault(word, []).append(lesson)
     known = {s.name for s in skills.all_skills(ws)}

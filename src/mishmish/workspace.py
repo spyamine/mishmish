@@ -434,6 +434,13 @@ class Workspace:
             self._protected_guards.append(guard)
         return guard
 
+    def _accept_owner_change(self, part: dict) -> None:
+        """Only what this save names joins the baseline. Copying from disk would bless whatever a brain just wrote there."""
+        for guard in self._protected_guards:
+            for key in PROTECTED_LOCAL_SECTIONS:
+                if key in part:
+                    guard.update(_deep_merge(guard, {key: copy.deepcopy(part[key])}))
+
     def restore_protected_settings(self, before: dict) -> list[str]:
         """Undo changes to protected settings made during a turn. Returns what was changed back.
 
@@ -471,10 +478,7 @@ class Workspace:
                     merged = _deep_merge(self._read_json(name), part)
                     (self.root / name).write_text(json.dumps(merged, indent=2) + "\n")
                     if name == LOCAL_CONFIG_FILE:  # a change made here, by you (e.g. /brain mode), isn't tampering
-                        for guard in self._protected_guards:
-                            for key in PROTECTED_LOCAL_SECTIONS:
-                                if key in merged:
-                                    guard[key] = copy.deepcopy(merged[key])
+                        self._accept_owner_change(part)
             self.config = self._read_config()
 
     def move_local_settings(self, approved: list[str] | tuple[str, ...] = ()) -> list[str]:

@@ -37,6 +37,7 @@ EventHandler = Callable[[Event], None]
 # What the model is told when you add a message while it is still working.
 STEER_NOTE = ("[Your human sent this while you were working. Read it now and take it into account from here on; "
               "if it changes the plan, change course.]\n")
+MAX_QUEUE_QUESTION = 1500  # chat approval prompts cut off longer text, and you must see everything you approve
 STOPPED = "[Stopped: you asked me to stop. Say 'continue' to let me keep going.]"
 
 
@@ -445,7 +446,7 @@ class Agent:
             return text
         self.ws.update_brain_state({"queue_asked": len(items)})
         listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
-        if turn.approver is None:
+        if turn.approver is None or len(listing) > MAX_QUEUE_QUESTION:  # too long to show in full means too long to ask about
             turn.emit(f"📋 {len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
             return text
         request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now")
