@@ -50,7 +50,8 @@ def test_your_own_elements_can_be_named_in_a_request():
 # ----------------------------------------------------------------------------- custom commands are read-only
 @pytest.mark.parametrize("command", [
     "git status -s | wc -l", "git log --oneline | head -1", "date +%H", "ls | wc -l", "echo hi", "uptime | cut -d, -f1",
-    "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3",
+    "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3", "date +%H/%M",
+    "cut -d/ -f1", "ls src", "cat README.md | head -2",
 ])
 def test_read_only_commands_pass(command):
     assert statusline.check_command(command) == command
@@ -65,6 +66,10 @@ def test_read_only_commands_pass(command):
     "git diff --output=x", "git diff --ext-diff", "git -c core.pager=sh log", "git -C /other status", "git branch -D main",
     "git branch newbranch", "git log --output=x", "date -s 2020-01-01", "date --set=x", "uniq in out", "tail -f x", "tail -F x",
     "hostname evil", "git config --list", "git remote -v", "git stash",
+    # review findings: where the program is, quotes that rebuild a secret's name, paths outside the project, odd characters
+    "./ls", "bin/git status", "/usr/bin/git status", "../tools/ls", 'cat cred"entials".json', "cat cre''dentials.json",
+    "cat /etc/hosts", "cat ~/notes.txt", "cat ../other/file", "ls ..", "cat --file=/etc/hosts", "sort -T /tmp", "date 010112002020",
+    "date -d tomorrow", "git diff --no-index a b", "echo hi\u202e", "echo caf\u00e9", "echo \\x41", "echo\x07hi",
 ])
 def test_anything_that_could_change_or_leak_is_refused(command):
     with pytest.raises(statusline.StatuslineError):
@@ -264,7 +269,7 @@ def test_an_unfamiliar_request_is_handed_to_the_brain(ws):
 
 def test_approve_and_remove_through_the_command(ws):
     statusline.propose(ws, "changes", "git status -s | wc -l")
-    assert "git status -s | wc -l" in statusline.command(ws, "/statusline")[0]
+    assert "git status -s | wc -l" in statusline.command(ws, "/statusline")[0]  # listing it is showing it
     shown, _ = statusline.command(ws, "/statusline approve changes")
     assert "Approved" in shown and "changes" in statusline.settings(ws)["items"]
     assert "Removed" in statusline.command(ws, "/statusline remove changes")[0]
@@ -351,3 +356,38 @@ def test_a_stuck_command_is_killed_and_shows_a_dash(ws, monkeypatch):
 def test_git_is_told_not_to_run_a_repositorys_own_programs(ws):
     env = statusline._safe_env()
     assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor" and env["GIT_CONFIG_VALUE_0"] == "false"
+
+
+# ----------------------------------------------------------------------------- you approve the text you were shown
+def test_approving_unseen_text_shows_it_first(ws):
+    statusline._SHOWN.clear()
+    statusline.propose(ws, "changes", "echo one")
+    first, _ = statusline.command(ws, "/statusline approve changes")
+    assert "echo one" in first and "again" in first and "changes" in statusline.pending(ws)
+    second, _ = statusline.command(ws, "/statusline approve changes")
+    assert "Approved" in second and statusline.pending(ws) == {}
+
+
+def test_a_command_swapped_after_you_looked_needs_a_new_look(ws):
+    statusline._SHOWN.clear()
+    statusline.propose(ws, "changes", "echo one")
+    statusline.command(ws, "/statusline")  # you read: echo one
+    ws.save_config({"statusline": {"custom": {"changes": {"command": "echo two"}}}})  # swapped before you approve
+    shown, _ = statusline.command(ws, "/statusline approve changes")
+    assert "echo two" in shown and "again" in shown and not homestore.command_approved("echo two")
+
+
+def test_the_page_approves_only_the_text_on_the_card(ws):
+    app = DashboardApp(ws, agent=object(), token="t")
+    statusline.propose(ws, "changes", "echo one")
+    ws.save_config({"statusline": {"custom": {"changes": {"command": "echo two"}}}})
+    with pytest.raises(ValueError, match="changed since"):
+        app.route("POST", "/api/statusline", {}, {"action": "approve", "name": "changes", "command": "echo one"})
+    assert not homestore.command_approved("echo two")
+    app.route("POST", "/api/statusline", {}, {"action": "approve", "name": "changes", "command": "echo two"})
+    assert homestore.command_approved("echo two")
+
+
+def test_programs_are_found_only_on_a_trusted_path(ws, monkeypatch):
+    monkeypatch.setenv("PATH", f".{os.pathsep}bin{os.pathsep}/usr/bin{os.pathsep}")
+    assert statusline._safe_env()["PATH"] == "/usr/bin"

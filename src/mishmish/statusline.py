@@ -106,9 +106,10 @@ def check_command(command: str) -> str:
         raise StatuslineError(f"That command is too long (over {MAX_COMMAND} characters).")
     if any(trick in command for trick in SHELL_TRICKS):
         raise StatuslineError("A status line command can't chain commands, redirect, or use substitutions. Plain pipes are fine.")
-    lowered = command.lower()
-    if any(word in lowered for word in FORBIDDEN_TEXT):
-        raise StatuslineError("A status line command can't touch anything that looks like a secret.")
+    if not (command.isascii() and command.isprintable()):
+        raise StatuslineError("A status line command can only use plain printable ASCII characters.")
+    if "\\" in command:
+        raise StatuslineError("A status line command can't use backslashes.")
     for part in command.split("|"):
         try:
             tokens = shlex.split(part)
@@ -116,12 +117,25 @@ def check_command(command: str) -> str:
             raise StatuslineError("I couldn't read that command (unbalanced quotes).") from None
         if not tokens:
             raise StatuslineError("There is an empty step in that command.")
-        program = tokens[0].rsplit("/", 1)[-1]
-        if program not in READ_ONLY_PROGRAMS:
+        # What shlex makes of it, not the raw text: cat cred"entials".json is credentials.json
+        if any(word in " ".join(tokens).lower() for word in FORBIDDEN_TEXT) or any(w in command.lower() for w in FORBIDDEN_TEXT):
+            raise StatuslineError("A status line command can't touch anything that looks like a secret.")
+        program = tokens[0]
+        if "/" in program or program not in READ_ONLY_PROGRAMS:  # a bare name only: ./ls or bin/git would run a file from the project
             raise StatuslineError(f"'{program}' isn't on the read-only list for the status line "
                                   f"({', '.join(sorted(READ_ONLY_PROGRAMS))}).")
+        for token in tokens[1:]:
+            if _outside_project(token):
+                raise StatuslineError(f"'{token[:40]}' points outside the project. Use paths inside it.")
         _check_flags(program, tokens[1:])
     return command
+
+
+def _outside_project(token: str) -> bool:
+    if token.startswith(("-", "+")) and "=/" not in token and "=~" not in token and "=.." not in token:
+        return False  # an option or a date format, like -d/ or +%H/%M
+    value = token.split("=", 1)[-1] if token.startswith("-") else token
+    return value.startswith(("/", "~")) or value == ".." or "../" in value or value.endswith("/..")
 
 
 def _check_flags(program: str, args: list[str]) -> None:
@@ -137,8 +151,11 @@ def _check_flags(program: str, args: list[str]) -> None:
         refuse("-o writes a file")
     if program == "tail" and (any("f" in t[1:] or "F" in t[1:] for t in short) or "--follow" in args):
         refuse("following a file never ends")
-    if program == "date" and any(t.startswith("-s") or t.startswith("--set") for t in args):
-        refuse("it would set the clock")
+    if program == "sort" and any(t in ("-T", "--temporary-directory") or t.startswith(("-T", "--temporary")) for t in args):
+        refuse("it writes temporary files somewhere you choose")
+    if program == "date" and (any(t.startswith("-s") or t.startswith("--set") for t in args)
+                              or any(not t.startswith("+") for t in args if not t.startswith("-"))):
+        refuse("date may only be given a +FORMAT")
     positional = [t for t in args if not t.startswith("-")]
     if program == "hostname" and positional:
         refuse("it would rename this computer")
@@ -150,6 +167,8 @@ def _check_flags(program: str, args: list[str]) -> None:
         sub = args[0] if args else ""
         if sub not in READ_ONLY_GIT:  # the subcommand comes first: no `git -c core.pager=... log`
             refuse(f"only these git commands, with no options before them: {', '.join(sorted(READ_ONLY_GIT))}")
+        if "--no-index" in args:
+            refuse("it reads files outside the repository")
         if sub == "branch" and any(t not in GIT_BRANCH_FLAGS for t in args[1:]):
             refuse("git branch can only list branches here")
     return command
@@ -191,16 +210,27 @@ def pending(ws: Workspace) -> dict[str, str]:
     return {n: v["command"] for n, v in settings(ws)["custom"].items() if not is_approved(v)}
 
 
-def approve(ws: Workspace, name: str) -> str:
+_SHOWN: dict[str, str] = {}  # name -> id of the command you were last shown for it (this chat only)
+
+
+def _shown(name: str, command: str) -> None:
+    _SHOWN[name] = homestore._command_id(command)
+
+
+def approve(ws: Workspace, name: str, command: str | None = None) -> str:
+    """Approve what is saved for `name`. If `command` is given it must be exactly what is saved now: you approve the
+    text you were shown, not whatever the name points to by the time you press the button."""
     item = settings(ws)["custom"].get(name)
     if not item:
         raise StatuslineError(f"There's no custom element called '{name}'.")
-    command = check_command(item["command"])  # the same rules, whatever the config says
-    homestore.approve_command(command)
+    if command is not None and command.strip() != item["command"].strip():
+        raise StatuslineError(f"'{name}' changed since you looked at it. Look again and approve what it says now.")
+    approved = check_command(item["command"])  # the same rules, whatever the config says
+    homestore.approve_command(approved)
     items = settings(ws)["items"]
     if name not in items:
         save(ws, items=[*items, name])
-    return command
+    return approved
 
 
 def remove_custom(ws: Workspace, name: str) -> None:
@@ -414,7 +444,8 @@ def clean_output(text: str) -> str:
 def _safe_env() -> dict:
     """The environment for anything run here. git is told not to run a repository's own hooks-by-config (core.fsmonitor
     runs a program on `git status`), and not to take index locks that would get in the way of your own git."""
-    return {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d))  # never "." or a project folder
+    return {**os.environ, "PATH": path or "/usr/bin:/bin", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
             "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat"}
 
 
@@ -545,6 +576,7 @@ def describe(ws: Workspace) -> str:
         mark = "✓" if name in conf["items"] else " "
         lines.append(f"  {mark} {name:<10} {what}")
     for name, item in conf["custom"].items():
+        _shown(name, item["command"])
         state = "✓" if name in conf["items"] and is_approved(item) else " "
         note = "" if is_approved(item) else f"   ← waiting for you: /statusline approve {name}"
         lines.append(f"  {state} {name:<10} custom: {item['command']}{note}")
@@ -580,7 +612,14 @@ def command(ws: Workspace, text: str) -> tuple[str, str | None]:
             reset(ws)
             return "Status line back to the default: " + ", ".join(DEFAULT_ITEMS), None
         if word == "approve":
-            cmd = approve(ws, rest)
+            item = settings(ws)["custom"].get(rest)
+            if not item:
+                raise StatuslineError(f"There's no custom element called '{rest}'.")
+            if _SHOWN.get(rest) != homestore._command_id(item["command"]):  # you haven't seen this exact text yet
+                _shown(rest, item["command"])
+                return (f"'{rest}' would run this every {int(CUSTOM_REFRESH)} seconds:\n    {item['command']}\n"
+                        f"If that is what you want, type /statusline approve {rest} again."), None
+            cmd = approve(ws, rest, command=item["command"])
             return f"Approved. '{rest}' will run `{cmd}` every {int(CUSTOM_REFRESH)} seconds, in the background.", None
         if word in ("remove", "delete") and rest in settings(ws)["custom"]:
             remove_custom(ws, rest)

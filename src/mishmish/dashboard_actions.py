@@ -296,7 +296,7 @@ def statusline_action(ws: Workspace, body: dict) -> dict:
             statusline.propose(ws, name, str(body.get("command") or ""))
             statusline.approve(ws, name)
         elif action == "approve":
-            statusline.approve(ws, str(body.get("name") or ""))
+            statusline.approve(ws, str(body.get("name") or ""), command=str(body.get("command") or ""))  # the text on the card
         elif action == "remove":
             statusline.remove_custom(ws, str(body.get("name") or ""))
         elif action == "reset":

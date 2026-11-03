@@ -441,7 +441,7 @@ function statuslineCard(sl) {
     })),
     hint("Hover an element to see what it shows."),
     ...waiting.map((e) => el("div", { class: "notice warn" }, el("b", {}, `${e.name} wants to run:`), el("code", {}, e.command),
-      el("div", { class: "row" }, el("button", { class: "btn small", onclick: () => send({ action: "approve", name: e.name }, "Approved") }, "Approve"),
+      el("div", { class: "row" }, el("button", { class: "btn small", onclick: () => send({ action: "approve", name: e.name, command: e.command }, "Approved") }, "Approve"),
         el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, "Remove")))),
     hint(`Your own element: a command that prints one line, run every 15 seconds. Pressing Add approves exactly that command.`),
     el("div", { class: "row" }, nameIn, cmdIn, el("button", { class: "btn small", onclick: add }, "Add")),
