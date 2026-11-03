@@ -1,0 +1,170 @@
+"""What this computer knows about brains. Limits belong to accounts, not projects, so it lives outside any project.
+
+    ~/.mishmish-brains/      (or $MISHMISH_BRAINS_HOME)
+    ├── state.json           consent, cooldowns, usage, spend, warnings (never login tokens)
+    └── accounts/<kind>/<n>/ vendor config folders, one per signed-in account (see accounts.py)
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from .compat import getenv
+
+DEFAULT_HOME = "~/.mishmish-brains"
+_guard = threading.RLock()
+
+
+def home() -> Path:
+    return Path(getenv("BRAINS_HOME") or DEFAULT_HOME).expanduser()
+
+
+def _state_path() -> Path:
+    return home() / "state.json"
+
+
+def read() -> dict:
+    try:
+        data = json.loads(_state_path().read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+@contextlib.contextmanager
+def _file_lock():
+    """Several mishmishes on one computer share this file. Without fcntl (Windows) only this process is covered."""
+    root = home()
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    with open(root / ".lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def update(change: Callable[[dict], Any]) -> Any:
+    with _guard, _file_lock():
+        data = read()
+        result = change(data)
+        path = _state_path()
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=1) + "\n")
+        os.replace(tmp, path)
+        return result
+
+
+# ----------------------------------------------------------------------------- consent for backups
+def consent(program: str) -> bool | None:
+    """True / False once answered, None while unanswered (an unanswered program is never used as a backup)."""
+    value = (read().get("consent") or {}).get(program)
+    return value if isinstance(value, bool) else None
+
+
+def set_consent(program: str, allowed: bool) -> None:
+    update(lambda d: d.setdefault("consent", {}).__setitem__(program, bool(allowed)))
+
+
+# ----------------------------------------------------------------------------- cooldowns
+def cooldown(key: str, now: float | None = None) -> dict | None:
+    entry = (read().get("cooldowns") or {}).get(key)
+    if not isinstance(entry, dict):
+        return None
+    now = time.time() if now is None else now
+    return entry if float(entry.get("until") or 0) > now else None
+
+
+def set_cooldown(key: str, until: float, kind: str, message: str = "") -> None:
+    update(lambda d: d.setdefault("cooldowns", {}).__setitem__(
+        key, {"until": until, "kind": kind, "message": message[:300]}))
+
+
+def clear_cooldown(key: str) -> None:
+    update(lambda d: (d.get("cooldowns") or {}).pop(key, None))
+
+
+# ----------------------------------------------------------------------------- usage
+HISTORY_LIMIT = 40
+
+
+def save_usage(key: str, reading: dict) -> None:
+    def change(data: dict) -> None:
+        usage = data.setdefault("usage", {})
+        entry = usage.get(key) if isinstance(usage.get(key), dict) else {}
+        history = entry.get("history") if isinstance(entry.get("history"), dict) else {}
+        for window in reading.get("windows") or []:
+            samples = history.setdefault(window["name"], [])
+            point = [reading.get("checked_at") or time.time(), window["used_percent"], window.get("resets_at")]
+            if not samples or samples[-1][0] != point[0]:
+                samples.append(point)
+            del samples[:-HISTORY_LIMIT]
+        usage[key] = {**reading, "history": history}
+
+    update(change)
+
+
+def usage(key: str) -> dict | None:
+    entry = (read().get("usage") or {}).get(key)
+    return entry if isinstance(entry, dict) else None
+
+
+def once(group: str, key: str) -> bool:
+    """True the first time this exact (group, key) is seen, so a warning goes out once per limit window."""
+
+    def change(data: dict) -> bool:
+        seen = data.setdefault("seen", {}).setdefault(group, [])
+        if key in seen:
+            return False
+        seen.append(key)
+        del seen[:-200]
+        return True
+
+    return update(change)
+
+
+# ----------------------------------------------------------------------------- spending (estimates)
+def month(now: float | None = None) -> str:
+    return time.strftime("%Y-%m", time.localtime(time.time() if now is None else now))
+
+
+def add_spend(key: str, dollars: float, now: float | None = None) -> None:
+    def change(data: dict) -> None:
+        months = data.setdefault("spend", {}).setdefault(key, {})
+        current = month(now)
+        months[current] = float(months.get(current, 0)) + dollars
+
+    update(change)
+
+
+def spend(key: str, now: float | None = None) -> float:
+    return float(((read().get("spend") or {}).get(key) or {}).get(month(now), 0))
+
+
+# ----------------------------------------------------------------------------- free login checks
+def login_sweep(now: float | None = None) -> float:
+    return float(read().get("login_sweep") or 0)
+
+
+def set_login_sweep(when: float) -> None:
+    update(lambda d: d.__setitem__("login_sweep", when))
+
+
+def login_state(key: str) -> bool | None:
+    value = (read().get("logins") or {}).get(key)
+    return value if isinstance(value, bool) else None
+
+
+def set_login_state(key: str, ok: bool) -> None:
+    update(lambda d: d.setdefault("logins", {}).__setitem__(key, ok))

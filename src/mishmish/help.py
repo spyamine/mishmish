@@ -106,7 +106,7 @@ The mishmish never writes secrets into its files, because they're committed.""")
     "safety": ("Ask before acting", """\
 Choose how much your mishmish may do on its own:
 
-  free      never asks (the default in the terminal; Telegram and Discord stay careful until you choose)
+  free      never asks (the default in the terminal; Telegram, Discord and heartbeats stay careful until you choose)
   careful   asks before risky actions: shell commands (except safe ones like ls, git status,
             pytest), changing project files, deleting files, connecting channels
   strict    asks before everything except reading

@@ -1,0 +1,169 @@
+"""How much of a brain is left. Reading this never spends any usage: it only looks at what was already reported.
+
+Codex writes rate limits into its session logs. That format is undocumented, so anything missing or unfamiliar simply
+means "unknown", never a crash. See the spec, §5.3.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from pathlib import Path
+
+from . import homestore
+
+TAIL_BYTES = 512 * 1024
+MAX_FILES = 6
+
+
+def _window(name: str, raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        used = float(raw["used_percent"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    minutes = raw.get("window_minutes")
+    resets = raw.get("resets_at")
+    return {"name": name, "used_percent": used,
+            "window_minutes": minutes if isinstance(minutes, (int, float)) else None,
+            "resets_at": float(resets) if isinstance(resets, (int, float)) else None}
+
+
+def window_label(window: dict) -> str:
+    minutes = window.get("window_minutes")
+    if minutes == 300:
+        return "5-hour"
+    if minutes == 10080:
+        return "weekly"
+    if isinstance(minutes, (int, float)) and minutes:
+        return f"{int(minutes // 60)}-hour" if minutes >= 60 else f"{int(minutes)}-minute"
+    return str(window.get("name") or "limit")
+
+
+def _parse_time(value: object, fallback: float) -> float:
+    if isinstance(value, str):
+        try:
+            return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+    return fallback
+
+
+def codex_home(env: dict | None = None) -> Path:
+    env = os.environ if env is None else env
+    return Path(env.get("CODEX_HOME") or "~/.codex").expanduser()
+
+
+def _newest_logs(root: Path) -> list[Path]:
+    """Newest session logs first, without walking years of old folders."""
+    found: list[Path] = []
+    try:
+        for year in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
+            for month in sorted((p for p in year.iterdir() if p.is_dir()), reverse=True):
+                for day in sorted((p for p in month.iterdir() if p.is_dir()), reverse=True):
+                    found += list(day.glob("*.jsonl"))
+                    if len(found) >= MAX_FILES:
+                        break
+                if len(found) >= MAX_FILES:
+                    break
+            if len(found) >= MAX_FILES:
+                break
+    except OSError:
+        return []
+
+    def modified(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    return sorted(found, key=modified, reverse=True)[:MAX_FILES]
+
+
+def _tail_lines(path: Path) -> list[str]:
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        handle.seek(max(size - TAIL_BYTES, 0))
+        chunk = handle.read().decode("utf-8", errors="replace")
+    lines = chunk.splitlines()
+    return lines[1:] if size > TAIL_BYTES else lines  # the first line of a partial read is cut in half
+
+
+def read_codex(home: Path | None = None) -> dict | None:
+    """The newest rate limits Codex logged for this account's folder, or None when unknown."""
+    root = (home or codex_home()) / "sessions"
+    try:
+        for path in _newest_logs(root):
+            mtime = path.stat().st_mtime
+            for line in reversed(_tail_lines(path)):
+                if "rate_limits" not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                payload = event.get("payload") if isinstance(event, dict) else None
+                limits = payload.get("rate_limits") if isinstance(payload, dict) else None
+                if not isinstance(limits, dict) or limits.get("limit_id") not in (None, "codex"):
+                    continue
+                windows = [w for w in (_window("primary", limits.get("primary")),
+                                       _window("secondary", limits.get("secondary"))) if w]
+                if windows:
+                    return {"windows": windows, "checked_at": _parse_time(event.get("timestamp"), mtime),
+                            "plan": limits.get("plan_type"), "reached": limits.get("rate_limit_reached_type"),
+                            "source": "codex"}
+    except OSError:
+        return None
+    return None
+
+
+def live_windows(reading: dict | None, now: float | None = None) -> list[dict]:
+    """Windows that still apply: one that has already reset says nothing about today."""
+    if not reading:
+        return []
+    now = time.time() if now is None else now
+    return [w for w in reading.get("windows") or [] if not w.get("resets_at") or w["resets_at"] > now]
+
+
+def highest(reading: dict | None, now: float | None = None) -> dict | None:
+    windows = live_windows(reading, now)
+    return max(windows, key=lambda w: w["used_percent"]) if windows else None
+
+
+def in_words(seconds: float) -> str:
+    minutes = max(int(round(seconds / 60)), 1)
+    if minutes < 90:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    hours = minutes / 60
+    if hours < 36:
+        return f"{round(hours)} hours"
+    return f"{round(hours / 24)} days"
+
+
+def clock(when: float, now: float | None = None) -> str:
+    """Local time of a reset: "23:40", or "Tue 23:40" if it isn't today."""
+    moment, today = dt.datetime.fromtimestamp(when), dt.datetime.fromtimestamp(time.time() if now is None else now)
+    return moment.strftime("%H:%M") if moment.date() == today.date() else moment.strftime("%a %H:%M")
+
+
+def forecast(key: str, window: dict, now: float | None = None) -> tuple[float, float] | None:
+    """(seconds until it runs out at this pace, seconds until it resets), when it would run out before the reset."""
+    now = time.time() if now is None else now
+    resets = window.get("resets_at")
+    if not resets or resets <= now:
+        return None
+    entry = homestore.usage(key) or {}
+    samples = [s for s in ((entry.get("history") or {}).get(window["name"]) or []) if len(s) >= 3 and s[2] == resets]
+    if len(samples) < 2:
+        return None
+    first, last = samples[0], samples[-1]
+    span, climbed = float(last[0]) - float(first[0]), float(last[1]) - float(first[1])
+    if span < 300 or climbed <= 0:  # under five minutes of data, or no climb, is not a pace
+        return None
+    left = (100 - float(last[1])) * span / climbed
+    remaining = resets - now
+    return (left, remaining) if left < remaining else None

@@ -44,6 +44,7 @@ LOCAL_KEYS = (
     ("safety", "mode"),
     ("safety", "channels"),
 )
+PROTECTED_LOCAL_SECTIONS = ("safety", "brains", "codex", "openai", "experience")  # see restore_protected_settings
 SAFETY_RANK = {"free": 0, "careful": 1, "strict": 2}  # unknown values count as "careful", like safety.mode_for
 # Shared values for these are honoured only when they make things stricter (see _tighten), so they aren't "ignored".
 TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sandbox"), ("codex", "sandbox")}
@@ -364,7 +365,34 @@ class Workspace:
     def safety_mode_chosen(self) -> bool:
         """True once this computer's settings name a safety mode (a project's config.json can only tighten it)."""
         safety = self._read_json(LOCAL_CONFIG_FILE).get("safety")
-        return isinstance(safety, dict) and "mode" in safety
+        return isinstance(safety, dict) and safety.get("mode") in SAFETY_RANK
+
+    def protected_settings(self) -> dict:
+        """The settings in config.local.json that decide what is allowed. See restore_protected_settings."""
+        local = self._read_json(LOCAL_CONFIG_FILE)
+        return {key: copy.deepcopy(local[key]) for key in PROTECTED_LOCAL_SECTIONS if key in local}
+
+    def restore_protected_settings(self, before: dict) -> list[str]:
+        """Undo changes to protected settings made during a turn. Returns what was changed back.
+
+        Codex and Claude Code write files themselves, inside their own sandbox, so `safety.check` never sees it. On a
+        channel with nobody at the keyboard no legitimate step of a turn changes these, so any change is undone."""
+        with self._lock:
+            try:
+                local = self._read_json(LOCAL_CONFIG_FILE)
+            except (OSError, ValueError):  # the file was broken on purpose or by accident: only the backup is trusted
+                local = {}
+            changed = [key for key in PROTECTED_LOCAL_SECTIONS if local.get(key) != before.get(key)]
+            if not changed:
+                return []
+            for key in changed:
+                if key in before:
+                    local[key] = before[key]
+                else:
+                    local.pop(key, None)
+            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
+            self.config = self._read_config()
+            return changed
 
     def reload(self) -> None:
         """Re-read the config files (another process, e.g. the MCP server, may have changed them)."""

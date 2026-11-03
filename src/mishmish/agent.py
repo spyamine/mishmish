@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from .providers import Provider, make_provider
 from . import tools
+from .safety import mode_for
 from .tools import ToolBox
 from .workspace import Workspace
 
@@ -146,10 +147,17 @@ class Agent:
     def _run_backend_turn(self, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
         state = self.sessions.load_state(session_id, self.provider.name)
+        guarded = channel != "terminal" and mode_for(self.ws, channel) != "free"
+        protected = self.ws.protected_settings() if guarded else None
         try:
             reply = self.provider.run_turn(user_text, state, channel, lambda kind, data: emit(Event(kind, data)))
         finally:
             self.sessions.save_state(session_id, self.provider.name, state)
+            if protected is not None:
+                undone = self.ws.restore_protected_settings(protected)
+                if undone:
+                    emit(Event("brain", {"text": f"⚠ This turn tried to change protected settings ({', '.join(undone)}). "
+                                                 "I changed them back. Use `mishmish config` if you meant it."}))
         return reply
 
     def run(

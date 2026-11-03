@@ -23,6 +23,11 @@ from .workspace import Workspace
 
 MODES = ("free", "careful", "strict")
 CHAT_CHANNELS = ("telegram", "discord")
+GUARDED_CHANNELS = (*CHAT_CHANNELS, "heartbeat")
+# These decide what the mishmish may do, so changing them always needs your OK (only `free` mode, chosen by you, skips it).
+CONTROL_FILES = ("config.json", "config.local.json", "credentials.json")
+# These steer later turns, including unattended ones, so a chat can't quietly rewrite them.
+STEERING_FILES = ("HEARTBEAT.md", "AGENTS.md")
 
 ALLOW, DENY, ALWAYS = "allow", "deny", "always"
 
@@ -70,8 +75,9 @@ def mode_for(ws: Workspace, channel: str | None) -> str:
     mode = (cfg.get("channels") or {}).get(channel or "")
     if not mode:
         mode = cfg.get("mode") or "free"
-        # A stolen chat account could otherwise run commands here, so chat channels stay careful until you choose.
-        if channel in CHAT_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
+        # A stolen chat account could otherwise run commands here. Heartbeats count too: they run unattended, from a
+        # checklist a chat can change. All of them stay careful until you choose a mode on this computer.
+        if channel in GUARDED_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
             mode = "careful"
     return mode if mode in MODES else "careful"  # unknown values fail safe
 
@@ -148,10 +154,22 @@ def rule_matches(ws: Workspace, rule: dict, tool: str, args: dict) -> bool:
 
 
 # ----------------------------------------------------------------------------- the decision
-def needs_approval(ws: Workspace, tool: str, args: dict, mode: str) -> str | None:
+def _own_file(ws: Workspace, args: dict, names: tuple[str, ...]) -> bool:
+    """Does this path resolve to one of these files in the mishmish's folder? (Symlinks and `..` can't hide it, and case
+    is ignored because macOS and Windows folders usually ignore it too.)"""
+    target = str(ws.resolve(str(args.get("path", ""))).resolve()).casefold()
+    return any(target == str((ws.root / name).resolve()).casefold() for name in names)
+
+
+def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str | None = None) -> str | None:
     """Why this call needs a human OK under `mode`, or None if it can run right away."""
     if mode == "free" or tool in READ_ONLY_TOOLS:
         return None
+    if tool in (*FILE_WRITE_TOOLS, "delete_file"):  # checked before "always allow" rules: a rule can't pre-approve these
+        if _own_file(ws, args, CONTROL_FILES):
+            return "changes the mishmish's own settings or keys"
+        if channel in GUARDED_CHANNELS and _own_file(ws, args, STEERING_FILES):
+            return "changes instructions that later turns will follow"
     if any(rule_matches(ws, r, tool, args) for r in rules(ws)):
         return None
     if mode == "strict":
@@ -217,7 +235,7 @@ NOBODY_MESSAGE = (
 def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None) -> str | None:
     """Gate one tool call. Returns None to proceed, or a message explaining why it was not run."""
     mode = mode_for(ws, channel)
-    reason = needs_approval(ws, tool, args, mode)
+    reason = needs_approval(ws, tool, args, mode, channel)
     if reason is None:
         return None
     request = build_request(ws, tool, args, reason)

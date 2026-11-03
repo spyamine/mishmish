@@ -380,7 +380,7 @@ By default a mishmish acts on its own. Choose how much it may do without you:
 
 | Mode | It asks before… | Good for |
 |---|---|---|
-| 🌿 **`free`** *(terminal default; Telegram and Discord default to `careful` until you choose a mode)* | nothing | your own machine, when you trust it |
+| 🌿 **`free`** *(terminal default; Telegram, Discord and heartbeats stay `careful` until you choose a mode)* | nothing | your own machine, when you trust it |
 | 🌼 **`careful`** | risky actions: shell commands (except safe ones like `ls`, `git status`, `pytest`), changing project files, deleting files, connecting channels | everyday use |
 | 🛡️ **`strict`** | everything except reading | new mishmishes, shared bots, sensitive projects |
 
