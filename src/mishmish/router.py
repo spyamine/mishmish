@@ -201,6 +201,40 @@ class Router:
         except Exception:
             return False
 
+    def expected(self) -> BrainSpec | None:
+        """The brain the next message should go to, for showing you. Keep it in step with the _pick_ methods below.
+
+        It asks nothing and spends nothing. When your yes is needed, or nothing can answer, it names your main brain,
+        and the health of that brain says why it won't answer. A brain that fails on the next message still moves on.
+        """
+        chain = brains.resolve_chain(self.ws)
+        if not chain:
+            return None
+        main = chain[0]
+        mode = brains.mode(self.ws)
+        if mode == "off":
+            return main
+
+        def ok(spec: BrainSpec) -> bool:
+            return brains.health(self.ws, spec, self.clock()).ok
+
+        if mode == "auto":
+            usable = [s for s in chain if ok(s)]
+            real = [s for s in usable if s.is_real]
+            for i, spec in enumerate(real):
+                if not (self._is_low(spec) and any(not self._is_low(other) for other in real[i + 1:])):
+                    return spec
+            return usable[0] if usable else main
+        if ok(main) and not self._is_low(main):
+            return main
+        approved = self._state().get("approved_brain")
+        for spec in chain:
+            if spec.name == approved and spec.is_real and ok(spec):
+                return spec
+        if ok(main) or any(s.is_real and not s.is_local and s != main and ok(s) for s in chain):
+            return main  # it will ask you first
+        return next((s for s in chain if s.is_local and ok(s)), main)
+
     def _free_checkin(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
         if turn.channel == "heartbeat" and brains.settings(self.ws).get("free_checkins"):
             for spec in chain:

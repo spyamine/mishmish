@@ -351,12 +351,14 @@ def _channels_line(agent: Agent) -> str:
 
 
 def run_terminal(agent: Agent) -> None:
+    from ..brain_cli import brain_text
+
     ws = agent.ws
     if sys.stdin.isatty():
         tools.SECRET_PROMPT = getpass.getpass  # lets setup_channel ask for tokens without them entering the chat
 
     details = " · ".join(filter(None, [
-        f"{ws.config['provider']}/{ws.config['model'] or 'default'}", _channels_line(agent),
+        brain_text(ws), _channels_line(agent),
         f"heartbeat: {ws.config['heartbeat'].get('every_minutes', 30)} min" if ws.config["heartbeat"].get("enabled") else "",
         "/help",
     ]))

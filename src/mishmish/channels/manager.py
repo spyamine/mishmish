@@ -129,6 +129,16 @@ class ChannelManager:
         self.threads[name] = thread
         return f"{name} started."
 
+    def can_stop(self, name: str) -> bool:
+        return self.is_running(name) and callable(getattr(self.bots.get(name), "stop", None))
+
+    def stop(self, name: str) -> str:
+        if not self.can_stop(name):
+            return f"{name} can't be stopped from here. Restart mishmish to stop it."
+        self.bots[name].stop()
+        self.threads[name].join(timeout=5)
+        return f"{name} stopped." if not self.is_running(name) else f"{name} is stopping."
+
     def start_enabled(self) -> list[str]:
         started = []
         if self.agent is None:

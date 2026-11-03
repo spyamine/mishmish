@@ -112,6 +112,34 @@ input.text:focus, textarea:focus, select:focus { outline: 2px solid var(--sky); 
 .notice { background: var(--soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
 details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .form { display: grid; gap: 8px; margin-top: 10px; }
+.notice.warn { background: var(--card); border: 2px solid var(--marigold); }
+.notice.bad { background: var(--card); border: 2px solid var(--poppy); }
+.notice button.linky { all: unset; cursor: pointer; display: block; padding: 3px 0; }
+.notice button.linky:hover, .notice button.linky:focus-visible { text-decoration: underline; }
+.chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.chip.ok { color: #fff; background: var(--leaf); } .chip.warn { color: var(--ink); background: var(--sunflower); } .chip.bad { color: #fff; background: var(--poppy); }
+.stack { display: grid; gap: 14px; }
+.brain { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.brain:last-child { border: 0; }
+.brain .rank { color: var(--muted); font-weight: 700; text-align: center; }
+.brain .acts { grid-column: 2 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.btn.small { padding: 3px 9px; font-size: 13px; }
+.field { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 1.3fr); gap: 6px 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.field:last-child { border: 0; }
+.field .key { overflow-wrap: anywhere; }
+.field textarea { min-height: 60px; }
+@media (max-width: 560px) { .field { grid-template-columns: 1fr; } }
+.group-title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 12px 10px 2px; }
+.list button.missing { color: var(--muted); font-style: italic; }
+.viewer-img { max-width: 100%; max-height: 60vh; border-radius: 10px; display: block; }
+.taskbox { position: fixed; right: 16px; bottom: 16px; width: min(460px, calc(100vw - 32px)); max-height: 60vh; display: none; flex-direction: column; background: var(--card); border: 2px solid var(--marigold); border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 30px rgba(0,0,0,.2); z-index: 15; }
+.taskbox.on { display: flex; }
+.taskbox .lines { overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 6px 0; flex: 1; }
+.taskbox a, .bubble a { color: var(--sky); }
+.bubble .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.bubble.failed { border-color: var(--poppy); }
+.help-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.composer .actions { display: flex; flex-direction: column; gap: 6px; }
 @keyframes sway { 0%,100% { transform: rotate(-6deg) } 50% { transform: rotate(6deg) } }
 .working { display: inline-block; animation: sway 1.4s ease-in-out infinite; }
 </style>
@@ -128,23 +156,37 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 <nav><div class="inner" id="tabs">
   <button data-tab="garden" class="on">🌼 Garden</button>
   <button data-tab="chat">💬 Chat</button>
-  <button data-tab="memory">🧠 Memory</button>
+  <button data-tab="sessions">📜 Conversations</button>
+  <button data-tab="memory">🧠 Memory &amp; files</button>
+  <button data-tab="brains">🌱 Brains</button>
+  <button data-tab="channels">📡 Channels</button>
   <button data-tab="skills">🧰 Skills</button>
   <button data-tab="experience">🌻 Experience</button>
-  <button data-tab="sessions">📜 Conversations</button>
+  <button data-tab="settings">⚙️ Settings</button>
+  <button data-tab="help">❓ Help</button>
 </div></nav>
 
 <main>
-<section id="garden" class="on"><div class="grid" id="garden-grid"></div></section>
+<div class="notice bad" id="offline" hidden></div>
+<div id="approvals-global"></div>
+<section id="garden" class="on"><div id="attention"></div><div class="grid" id="garden-grid"></div></section>
 
 <section id="chat">
   <div class="chat">
     <div class="msgs" id="msgs"></div>
     <div id="approvals"></div>
+    <details id="delegate-box"><summary>🤝 Hand a job to another program</summary>
+      <div class="form">
+        <select id="delegate-program" aria-label="Which program"><option value="claude_code">Claude Code</option><option value="codex">Codex</option></select>
+        <input class="text" id="delegate-task" aria-label="What you want done" placeholder="What you want done, e.g. fix the flaky tests">
+        <button class="btn" id="delegate-send">Hand it off</button>
+      </div>
+    </details>
     <div class="composer">
-      <textarea id="input" placeholder="Talk to your mishmish…" title="Enter to send, Shift+Enter for a new line"></textarea>
-      <div style="display:flex;flex-direction:column;gap:6px">
+      <textarea id="input" aria-label="Your message" placeholder="Talk to your mishmish…" title="Enter to send, Shift+Enter for a new line"></textarea>
+      <div class="actions">
         <button class="btn primary" id="send">Send</button>
+        <button class="btn small danger" id="stop" hidden>Stop</button>
         <button class="btn small" id="newchat" title="Start a fresh conversation (memory is kept)">New</button>
       </div>
     </div>
@@ -153,15 +195,26 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 
 <section id="memory">
   <div class="split">
-    <div class="card"><h3>Files</h3><div class="list" id="files"></div></div>
+    <div class="card">
+      <h3>Files</h3>
+      <input class="text" id="file-filter" aria-label="Filter files" placeholder="Find a file…">
+      <button class="btn small" id="file-today" style="margin-top:8px">＋ Today's note</button>
+      <div class="list" id="files"></div>
+      <p class="small muted" id="files-note"></p>
+    </div>
     <div class="card">
       <div class="row"><b id="file-name">Pick a file</b><span class="spacer"></span>
         <button class="btn primary" id="file-save" disabled>Save</button></div>
-      <p class="small muted" id="file-hint">These plain-text files are your mishmish's mind. It reads them on every message.</p>
-      <textarea id="file-text" class="code" style="min-height:55vh" disabled></textarea>
+      <p class="small muted" id="file-hint">Everything in your mishmish's folder is here. Its notes can be edited.</p>
+      <div class="notice warn" id="file-changed" hidden></div>
+      <textarea id="file-text" class="code" aria-label="File contents" style="min-height:55vh" disabled></textarea>
+      <div id="file-other"></div>
     </div>
   </div>
 </section>
+
+<section id="brains"><div class="stack" id="brains-body"></div></section>
+<section id="channels"><div class="stack" id="channels-body"></div></section>
 
 <section id="skills">
   <div class="split">
@@ -169,44 +222,62 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       <h3>Skills</h3><div class="list" id="skill-list"></div>
       <details style="margin-top:12px"><summary>＋ New skill</summary>
         <div class="form">
-          <input class="text" id="skill-new-name" placeholder="name, e.g. deploy-preview">
-          <input class="text" id="skill-new-desc" placeholder="what it does and when to use it">
+          <input class="text" id="skill-new-name" aria-label="Skill name" placeholder="name, e.g. deploy-preview">
+          <input class="text" id="skill-new-desc" aria-label="Skill description" placeholder="what it does and when to use it">
           <button class="btn primary" id="skill-create">Create</button>
+        </div>
+      </details>
+      <details style="margin-top:6px"><summary>⬇ Install a skill</summary>
+        <div class="form">
+          <input class="text" id="skill-source" aria-label="Where the skill comes from" placeholder="a folder, a git link, or a hive skill's name">
+          <label class="switch small">Replace one with the same name <input type="checkbox" id="skill-force"></label>
+          <button class="btn primary" id="skill-install">Install</button>
         </div>
       </details>
     </div>
     <div class="card">
       <div class="row"><b id="skill-name">Pick a skill</b><span class="spacer"></span>
+        <button class="btn" id="skill-copy" hidden>Install a copy</button>
         <button class="btn" id="skill-share" disabled>Share to hive</button>
         <button class="btn danger" id="skill-remove" disabled>Remove</button>
         <button class="btn primary" id="skill-save" disabled>Save</button></div>
       <p class="small muted" id="skill-meta">Skills are procedures your mishmish can repeat. Only their name and description sit in its prompt; it opens the rest when a task matches.</p>
-      <textarea id="skill-text" class="code" style="min-height:50vh" disabled></textarea>
+      <textarea id="skill-text" class="code" aria-label="Skill contents" style="min-height:50vh" disabled></textarea>
     </div>
   </div>
 </section>
 
 <section id="experience">
   <div class="split wide">
-    <div>
+    <div class="stack">
       <div class="card" id="xp-card"></div>
-      <div class="card" style="margin-top:14px">
+      <div class="card">
         <h3>Teach a lesson</h3>
         <div class="form">
-          <input class="text" id="l-title" placeholder="The lesson in one line">
-          <textarea id="l-body" placeholder="What works (or what to avoid), and why" style="min-height:90px"></textarea>
+          <input class="text" id="l-title" aria-label="Lesson title" placeholder="The lesson in one line">
+          <textarea id="l-body" aria-label="Lesson" placeholder="What works (or what to avoid), and why" style="min-height:90px"></textarea>
           <div class="row">
-            <select id="l-kind" style="width:auto"><option>tip</option><option>pitfall</option><option>success</option></select>
-            <input class="text" id="l-tags" placeholder="tags, comma separated" style="flex:1;width:auto">
+            <select id="l-kind" aria-label="Kind of lesson" style="width:auto"><option>tip</option><option>pitfall</option><option>success</option></select>
+            <input class="text" id="l-tags" aria-label="Tags" placeholder="tags, comma separated" style="flex:1;width:auto">
           </div>
           <label class="switch small">Private (never shared) <input type="checkbox" id="l-private"></label>
           <button class="btn primary" id="l-add">Save lesson</button>
         </div>
       </div>
+      <div class="card">
+        <h3>Move lessons</h3>
+        <p class="small muted">Take lessons and skills to another project, or bring some in.</p>
+        <div class="form">
+          <button class="btn" id="l-export">⬇ Download all as a file</button>
+          <input type="file" id="l-file" aria-label="Lessons file to bring in" accept=".zip">
+          <input class="text" id="l-path" aria-label="Or a folder to bring in from" placeholder="or a folder: another project, or a hive">
+          <button class="btn" id="l-import">⬆ Bring them in</button>
+        </div>
+      </div>
     </div>
     <div class="card">
       <div class="row">
-        <input class="text" id="l-search" placeholder="Search lessons, e.g. “docker build fails”" style="flex:1;width:auto">
+        <input class="text" id="l-search" aria-label="Search lessons" placeholder="Search lessons, e.g. “docker build fails”" style="flex:1;width:auto">
         <button class="btn" id="l-share">Share all to hive</button>
       </div>
       <div id="lessons" style="margin-top:6px"></div>
@@ -215,12 +286,29 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 </section>
 
 <section id="sessions">
-  <div class="split">
+  <div class="split wide">
     <div class="card"><h3>Conversations</h3><div class="list" id="session-list"></div></div>
-    <div class="card"><div class="msgs" id="session-msgs" style="max-height:70vh"></div></div>
+    <div class="card">
+      <div class="row"><b id="session-title">Pick a conversation</b><span class="spacer"></span>
+        <button class="btn small danger" id="session-clear" hidden>Clear it</button></div>
+      <p class="small muted" id="session-hint">Everything said in the terminal, on Telegram, on Discord and here. Your mishmish's memory files aren't affected by clearing.</p>
+      <div class="msgs" id="session-msgs" style="max-height:70vh"></div>
+    </div>
+  </div>
+</section>
+
+<section id="settings"><div class="stack" id="settings-body"></div></section>
+<section id="help">
+  <div class="split wide">
+    <div class="card"><h3>Topics</h3><div class="list" id="help-list"></div></div>
+    <div class="card"><div id="help-body"></div></div>
   </div>
 </section>
 </main>
+<div class="taskbox" id="taskbox" role="status" aria-live="polite">
+  <div class="row"><b id="task-title"></b><span class="spacer"></span><button class="btn small" id="task-close" hidden>Close</button></div>
+  <div class="lines" id="task-lines"></div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -246,7 +334,14 @@ async function api(path, body) {
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2600); }
 const fail = (e) => toast("🥀 " + e.message);
 
-// tiny, safe markdown: code blocks, inline code, bold
+// tiny, safe markdown: code blocks, inline code, bold, links
+function linked(text, into) {
+  String(text).split(/(https?:\/\/[^\s<>"')\]]+)/g).forEach((bit, i) => {
+    if (i % 2) into.append(el("a", { href: bit, target: "_blank", rel: "noopener noreferrer" }, bit));
+    else if (bit) into.append(bit);
+  });
+  return into;
+}
 function md(text) {
   const frag = document.createDocumentFragment();
   String(text || "").split(/```(?:[\w-]*)\n?([\s\S]*?)```/g).forEach((part, i) => {
@@ -254,31 +349,74 @@ function md(text) {
     part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).forEach((bit) => {
       if (bit.startsWith("`") && bit.endsWith("`") && bit.length > 2) frag.append(el("code", {}, bit.slice(1, -1)));
       else if (bit.startsWith("**") && bit.endsWith("**") && bit.length > 4) frag.append(el("b", {}, bit.slice(2, -2)));
-      else if (bit) frag.append(bit);
+      else if (bit) linked(bit, frag);
     });
   });
   return frag;
 }
+const card = (title, ...kids) => el("div", { class: "card" }, title ? el("h3", {}, title) : null, ...kids);
+const seg = (value, options, onpick) => el("div", { class: "seg" }, options.map(([v, label]) =>
+  el("button", { class: v === value ? "on" : "", onclick: () => onpick(v) }, label)));
+const sw = (label, checked, onchange) => { const i = el("input", { type: "checkbox", "aria-label": label }); i.checked = !!checked; i.addEventListener("change", () => onchange(i.checked)); return el("label", { class: "switch" }, el("span", {}, label), i); };
+const hint = (text) => el("p", { class: "small muted" }, text);
+const when = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString() : "";
+const sizeText = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+// Every button that changes something: says what happened, then shows the page as it now really is.
+const act = (fn, done) => async () => { try { const r = await fn(); if (r && r.message) toast(r.message); else if (typeof done === "string") toast(done); else if (done) done(r); refreshCurrent(true); refreshPill(); return r; } catch (e) { fail(e); } };
+const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "checkbox"; };
 
 // ---------------------------------------------------------------- tabs
-const loaders = {};
+const loaders = {}, refreshers = {};
 let current = "garden";
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 function show(tab) {
+  if (!document.getElementById(tab)) tab = "garden";
   current = tab;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === tab));
   try { sessionStorage.setItem("mishmish-tab", tab); } catch (e) {}
   (loaders[tab] || (() => {}))();
+  renderApprovals(lastApprovals);
 }
+function refreshCurrent(force) {
+  // What you're typing is never replaced. It gets its update when you leave the field.
+  if (!force && typing() && !["memory", "chat", "sessions"].includes(current)) return;
+  (refreshers[current] || loaders[current] || (() => {}))();
+}
+
+// ---------------------------------------------------------------- slow jobs, with their messages on the page
+async function runTask(start) {
+  try {
+    const { task } = await start();
+    const box = $("taskbox"), lines = $("task-lines");
+    lines.replaceChildren(); $("task-close").hidden = true; box.classList.add("on");
+    let since = 0;
+    while (true) {
+      const r = await api(`/api/tasks/${task}?since=${since}`);
+      $("task-title").replaceChildren(r.done ? (r.ok ? "✅ " : "🥀 ") : el("span", { class: "working" }, "🌼"), " ", r.title);
+      for (const line of r.lines) lines.append(linked(line, el("div", {})));
+      if (r.lines.length) lines.scrollTop = lines.scrollHeight;
+      since = r.next;
+      if (r.done) break;
+      await new Promise((ok) => setTimeout(ok, 700));
+    }
+    $("task-close").hidden = false;
+    refreshCurrent(true); refreshPill();
+  } catch (e) { fail(e); }
+}
+$("task-close").addEventListener("click", () => $("taskbox").classList.remove("on"));
 
 // ---------------------------------------------------------------- garden
 let overview = null;
-const PROVIDERS = { anthropic: "Claude", openai: "OpenAI-compatible", codex: "ChatGPT via Codex" };
 function growthPill(g) {
   $("pill").replaceChildren(el("span", { class: "flower" }, g.flower), el("span", {}, el("b", {}, g.level), el("span", { class: "lvl-xp" }, ` · ${g.xp} XP`)));
 }
 function pct(g) { return g.next_xp ? Math.max(3, Math.round(100 * (g.xp - g.level_xp) / (g.next_xp - g.level_xp))) : 100; }
+const channelWords = (st) => {
+  if (st.running) return ["ok", (st.paired_user_ids || []).length ? "running, paired" : "running, waiting for you to message it"];
+  if (st.enabled) return ["warn", "on, but not running in this dashboard"];
+  return st.token_set ? ["", "set up, off"] : ["", "not set up"];
+};
 async function loadGarden() {
   try { overview = await api("/api/overview"); } catch (e) { return fail(e); }
   const o = overview, g = o.growth;
@@ -286,17 +424,17 @@ async function loadGarden() {
   $("title").textContent = `${o.emoji} ${o.name}`;
   $("subtitle").textContent = o.project;
   growthPill(g);
-  const card = (title, ...kids) => el("div", { class: "card" }, el("h3", {}, title), ...kids);
-  const seg = (value, options, onpick) => el("div", { class: "seg" }, options.map(([v, label]) =>
-    el("button", { class: v === value ? "on" : "", onclick: () => onpick(v) }, label)));
-  const sw = (label, checked, onchange) => { const i = el("input", { type: "checkbox" }); i.checked = checked; i.addEventListener("change", () => onchange(i.checked)); return el("label", { class: "switch" }, el("span", {}, label), i); };
-  const set = async (body, msg) => { try { await api("/api/settings", body); toast(msg); loadGarden(); } catch (e) { fail(e); } };
-
+  const set = (body, msg) => act(() => api("/api/settings", body), msg)();
+  $("attention").replaceChildren(...(o.attention.length ? [el("div", { class: "notice warn" }, el("b", {}, "Needs you"),
+    o.attention.map((a) => el("button", { class: "linky", onclick: () => show(a.tab) }, `→ ${a.text}`)))] : []));
   const channelRows = Object.entries(o.channels || {}).map(([name, st]) => {
-    const ok = st.enabled && (st.paired_user_ids || []).length;
-    const state = st.enabled ? (ok ? "paired" : "waiting for pairing") : (st.token_set ? "set up, off" : "not set up");
-    return el("div", {}, el("span", { class: "dot " + (ok ? "ok" : st.enabled ? "warn" : "") }), `${name}: `, el("span", { class: "muted" }, state));
+    const [dot, word] = channelWords(st);
+    return el("div", {}, el("span", { class: "dot " + dot }), `${name}: `, el("span", { class: "muted" }, word));
   });
+  const every = el("input", { class: "text", type: "number", min: 1, value: o.heartbeat_every, "aria-label": "Minutes between check-ins" });
+  const hours = el("input", { class: "text", value: o.heartbeat_hours, placeholder: "all day", "aria-label": "Active hours" });
+  every.addEventListener("change", () => set({ heartbeat_every: Number(every.value) }, "Saved"));
+  hours.addEventListener("change", () => set({ heartbeat_hours: hours.value }, "Saved"));
   $("garden-grid").replaceChildren(...[
     el("div", { class: "card growth" },
       el("div", { class: "flower" }, g.flower),
@@ -305,63 +443,101 @@ async function loadGarden() {
         el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
         el("div", { class: "small muted" }, g.next_level ? `${g.xp} XP · ${g.next_xp - g.xp} more to grow into a ${g.next_level}` : `${g.xp} XP · fully grown`),
         el("div", { class: "stats" },
-          ...[["lessons", g.lessons], ["skills", g.skills], ["recalls", g.recalls], ["shared", g.shared]].map(([k, v]) => el("div", {}, el("b", {}, v), el("span", { class: "small muted" }, k)))))),
+          ...[["lessons", g.lessons], ["skills", g.skills], ["recalls", g.recalls], ["shared", g.shared], ["conversations", o.sessions]].map(([k, v]) => el("div", {}, el("b", {}, v), el("span", { class: "small muted" }, k)))))),
     o.bootstrapping ? card("Not born yet", el("p", {}, "Your mishmish hasn't finished its birth ritual. Say hello in Chat to start it.")) : null,
-    card("Brain", el("div", { class: "big" }, PROVIDERS[o.provider] || o.provider), el("div", { class: "muted small" }, `model: ${o.model}`),
-      o.agent_error ? el("p", { class: "small", style: "color:var(--poppy)" }, `Can't think yet: ${o.agent_error}. Run mishmish auth.`) : null),
+    card("Brain", el("div", { class: "big" }, o.brain), el("div", { class: "muted small" }, `model: ${o.model}`),
+      o.agent_error ? el("p", { class: "small", style: "color:var(--poppy)" }, `Can't think yet: ${o.agent_error}.`) : null,
+      el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("brains") }, "Manage brains")),
     card("Ask before acting", seg(o.safety_default, [["free", "🌿 Free"], ["careful", "🌼 Careful"], ["strict", "🛡️ Strict"]], (m) => set({ safety: m }, `Safety: ${m}`)),
-      el("p", { class: "small muted" }, "Careful asks before risky actions; strict before everything but reading. Requests from the dashboard chat appear right in the chat.")),
+      hint("Careful asks before risky actions; strict before everything but reading. Requests from this chat appear right in the chat."),
+      o.safety !== o.safety_default ? hint(`This dashboard's chat uses: ${o.safety}.`) : null,
+      el("button", { class: "btn small", onclick: () => show("settings") }, "Per channel, and what's always allowed")),
     card("Heartbeat", sw("Check in on its own", o.heartbeat_enabled, (v) => set({ heartbeat: v }, v ? "Heartbeat on" : "Heartbeat off")),
-      el("p", { class: "small muted" }, o.heartbeat), o.heartbeat_has_checks ? null : el("p", { class: "small muted" }, "HEARTBEAT.md has no checks yet (edit it in Memory).")),
+      hint(o.heartbeat),
+      o.heartbeat_enabled ? el("p", { class: "small" }, el("span", { class: "dot " + (o.heartbeat_running ? "ok" : "warn") }), o.heartbeat_running ? "Beating from this dashboard." : "Not beating from this dashboard. It may be beating from another mishmish window.") : null,
+      o.heartbeat_has_checks ? null : hint("HEARTBEAT.md has no checks yet, so check-ins are skipped. Add some in Memory & files."),
+      el("div", { class: "field" }, el("span", { class: "small" }, "Minutes between"), every),
+      el("div", { class: "field" }, el("span", { class: "small" }, "Active hours (08:00-22:00)"), hours),
+      el("div", { class: "row", style: "margin-top:8px" },
+        el("button", { class: "btn small", onclick: () => runTask(() => api("/api/heartbeat/now", {})) }, "Check in now"),
+        o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
+        o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/stop", {}), "Heartbeat stopped") }, "Stop") : null)),
     card("Channels", ...(channelRows.length ? channelRows : [el("div", { class: "muted" }, "Terminal only.")]),
-      el("p", { class: "small muted" }, "Connect one with: mishmish setup telegram")),
+      el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("channels") }, "Connect and run channels")),
     card("Experience & the hive", sw("Recall lessons automatically", o.auto_recall, (v) => set({ auto_recall: v }, v ? "Auto-recall on" : "Auto-recall off")),
-      el("p", { class: "small muted" }, `Hive: ${o.hive} · ${o.hive_lessons} shared lesson(s). Every mishmish on this computer learns from it.`)),
+      hint(`Hive: ${o.hive} · ${o.hive_lessons} shared lesson(s). Every mishmish on this computer learns from it.`)),
   ].filter(Boolean));
 }
 loaders.garden = loadGarden;
+async function refreshPill() { try { overview = await api("/api/overview"); growthPill(overview.growth); } catch (e) {} }
 
 // ---------------------------------------------------------------- chat
-let chatLoaded = false, busy = false;
-function bubble(role, text, tools) {
-  const b = el("div", { class: "bubble " + role }, md(text));
-  if (tools && tools.length) b.append(el("div", { class: "tools" }, "🧰 " + tools.join(" · ")));
+let chatLoaded = false, following = null, chatSig = "", lastApprovals = [];
+function bubble(m) {
+  const b = el("div", { class: `bubble ${m.role}${m.failed ? " failed" : ""}` });
+  const who = [m.role === "assistant" && m.brain ? m.brain : "", m.ts ? when(m.ts) : ""].filter(Boolean).join(" · ");
+  if (who) b.append(el("div", { class: "who" }, who));
+  b.append(md(m.failed ? `🥀 ${m.text}` : m.text));
+  if (m.truncated) b.append(el("div", { class: "tools" }, "✂️ This older message was cut when it was saved."));
+  if (m.tools && m.tools.length) b.append(el("div", { class: "tools" }, "🧰 " + m.tools.join(" · ")));
   return b;
 }
+const atBottom = (m) => m.scrollHeight - m.scrollTop - m.clientHeight < 40;
 function scrollChat() { const m = $("msgs"); m.scrollTop = m.scrollHeight; }
+const dropTag = (m) => ({ ...m, text: m.text.replace(/^\[dashboard\]\s*/, "") });
 async function loadChat() {
-  $("input").focus();
-  if (chatLoaded) return;
+  if (!typing()) $("input").focus();
+  if (chatLoaded) return refreshChat();
   chatLoaded = true;
+  await refreshChat(true);
+}
+async function refreshChat(force) {
+  if (following) return; // the job on screen is showing this already
   try {
     const s = await api("/api/session?id=dashboard");
-    const msgs = s.messages.map((m) => bubble(m.role, m.text.replace(/^\[dashboard\]\s*/, ""), m.tools));
-    $("msgs").replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, "🌱 Say hello. Your mishmish remembers you across the terminal, Telegram and here.")]));
-    scrollChat();
+    const sig = JSON.stringify(s.messages);
+    if (!force && sig === chatSig) return;
+    chatSig = sig;
+    const box = $("msgs"), stay = atBottom(box);
+    const msgs = s.messages.map((m) => bubble(dropTag(m)));
+    box.replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, s.note || "🌱 Say hello. Your mishmish remembers you across the terminal, Telegram and here.")]));
+    if (stay || force) scrollChat();
   } catch (e) { fail(e); }
 }
-loaders.chat = loadChat;
+loaders.chat = loadChat; refreshers.chat = () => refreshChat();
 function renderApprovals(list) {
-  $("approvals").replaceChildren(...list.map((a) => el("div", { class: "approval" },
+  lastApprovals = list;
+  const here = current === "chat" ? $("approvals") : $("approvals-global");
+  (current === "chat" ? $("approvals-global") : $("approvals")).replaceChildren();
+  const sig = JSON.stringify(list);
+  if (here.dataset.sig === sig && here.childElementCount === list.length) return; // keeps keyboard focus on the buttons
+  here.dataset.sig = sig;
+  here.replaceChildren(...list.map((a) => el("div", { class: "approval" },
     el("b", {}, "✋ " + a.headline), el("code", {}, a.detail),
     el("div", { class: "row" },
-      el("button", { class: "btn primary", onclick: () => answer(a.id, "allow") }, "✅ Allow"),
-      el("button", { class: "btn", onclick: () => answer(a.id, "deny") }, "❌ Deny"),
-      el("button", { class: "btn", onclick: () => answer(a.id, "always") }, `♾️ Always (${a.always})`)))));
-  if (list.length) scrollChat();
+      a.choices.length ? a.choices.map((c) => el("button", { class: "btn", onclick: () => answer(a.id, c.value) }, c.label))
+        : el("button", { class: "btn primary", onclick: () => answer(a.id, "allow") }, "✅ Allow"),
+      el("button", { class: "btn", onclick: () => answer(a.id, "deny") }, a.choices.length ? "❌ Keep things as they are" : "❌ Deny"),
+      a.always ? el("button", { class: "btn", onclick: () => answer(a.id, "always") }, `♾️ Always (${a.always})`) : null))));
+  if (list.length && current === "chat") scrollChat();
 }
-async function answer(id, ans) { try { await api(`/api/approvals/${id}`, { answer: ans }); $("approvals").replaceChildren(); } catch (e) { fail(e); } }
-async function send() {
-  const text = $("input").value.trim();
-  if (!text || busy) return;
-  busy = true; $("send").disabled = true; $("input").value = "";
+async function answer(id, ans) {
+  try {
+    const r = await api(`/api/approvals/${id}`, { answer: ans });
+    if (!r.ok) toast("That question has already closed.");
+    renderApprovals(lastApprovals.filter((a) => a.id !== id));
+  } catch (e) { fail(e); }
+}
+function setBusy(on) { $("stop").hidden = !on; $("delegate-send").disabled = on; $("input").placeholder = on ? "Add something while it works…" : "Talk to your mishmish…"; }
+// Follows a turn to its end, including one that began before this page was opened or reloaded.
+async function follow(job, resuming) {
+  if (following === job) return;
+  following = job; setBusy(true);
   $("msgs").querySelector(".empty")?.remove();
-  $("msgs").append(bubble("user", text));
   const status = el("div", { class: "activity" }, el("span", { class: "working" }, "🌸"), " Flowering…");
   $("msgs").append(status); scrollChat();
   try {
-    const { job } = await api("/api/chat", { text });
-    let since = 0;
+    let since = resuming ? 1e9 : 0;
     while (true) {
       const r = await api(`/api/chat/${job}?since=${since}`);
       since = r.next;
@@ -369,89 +545,309 @@ async function send() {
         if (ev.kind === "brain") $("msgs").insertBefore(el("div", { class: "small" }, ev.data.text), status);
         if (ev.kind === "tool_call") status.replaceChildren(el("span", { class: "working" }, "🌼"), ` ${ev.data.name}`, el("span", { class: "small" }, ev.data.args && ev.data.args !== "{}" ? `  ${ev.data.args.slice(0, 90)}` : ""));
         if (ev.kind === "tool_result" && ev.data.is_error) status.append(el("div", { class: "err small" }, `🥀 ${ev.data.content.slice(0, 160)}`));
-        if (ev.kind === "text" && !ev.data.final) $("msgs").insertBefore(bubble("assistant", ev.data.text), status);
+        if (ev.kind === "text" && !ev.data.final) { $("msgs").insertBefore(bubble({ role: "assistant", text: ev.data.text }), status); scrollChat(); }
       }
       renderApprovals(r.approvals || []);
       if (r.done) {
-        status.remove(); renderApprovals([]);
+        status.remove();
         if (r.error) $("msgs").append(el("div", { class: "activity" }, el("span", { class: "err" }, "🥀 " + r.error)));
-        else $("msgs").append(bubble("assistant", r.reply || "(no reply)"));
+        else $("msgs").append(bubble({ role: "assistant", text: r.reply || "(no reply)" }));
         break;
       }
       await new Promise((ok) => setTimeout(ok, 700));
     }
   } catch (e) { status.remove(); fail(e); }
-  busy = false; $("send").disabled = false; scrollChat(); $("input").focus();
+  following = null; setBusy(false); scrollChat();
   refreshPill();
 }
+async function send() {
+  const text = $("input").value.trim();
+  if (!text) return;
+  $("input").value = "";
+  $("msgs").querySelector(".empty")?.remove();
+  $("msgs").append(bubble({ role: "user", text })); scrollChat();
+  try {
+    const r = await api("/api/chat", { text });
+    if (!r.steered) follow(r.job);
+  } catch (e) { fail(e); $("input").value = text; }
+  $("input").focus();
+}
 $("send").addEventListener("click", send);
-$("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+$("stop").addEventListener("click", async () => { try { await api("/api/chat/stop", {}); toast("Stopping…"); } catch (e) { fail(e); } });
 $("newchat").addEventListener("click", async () => {
-  if (busy) return;
+  if (following) return toast("It's still working. Press Stop first.");
+  if (!confirm("Start a fresh conversation? Your mishmish keeps its memory, but this chat's history is cleared.")) return;
   try { await api("/api/chat/new", {}); chatLoaded = false; await loadChat(); toast("Fresh conversation (memory kept)"); } catch (e) { fail(e); }
 });
-async function refreshPill() { try { overview = await api("/api/overview"); growthPill(overview.growth); } catch (e) {} }
+$("delegate-send").addEventListener("click", async () => {
+  const task = $("delegate-task").value.trim(), program = $("delegate-program").value;
+  if (!task) return toast("Say what you want done.");
+  try {
+    const { job } = await api("/api/delegate", { program, task });
+    $("delegate-task").value = ""; $("delegate-box").open = false;
+    $("msgs").append(bubble({ role: "user", text: `🤝 ${program}: ${task}` }));
+    follow(job);
+  } catch (e) { fail(e); }
+});
 
-// ---------------------------------------------------------------- memory
-let openFile = null;
+// ---------------------------------------------------------------- memory & files
+let openFile = null, openVersion = null, fileRows = [];
 const FILE_HINTS = {
   "SOUL.md": "Personality, values and boundaries.", "IDENTITY.md": "Name, emoji, vibe, purpose.",
   "USER.md": "Who you are. Travels with the project when it's committed, so keep it professional.",
   "MEMORY.md": "Curated long-term memory.", "TOOLS.md": "Notes about this machine and project.",
   "HEARTBEAT.md": "Checklist for scheduled check-ins, one check per line.", "AGENTS.md": "How your mishmish operates.",
 };
+const GROUP_TITLES = { mind: "Its mind", notes: "Notes", lessons: "Lessons", skills: "Skills", inbox: "Sent to it", system: "Its own records" };
+function drawFiles() {
+  const q = $("file-filter").value.trim().toLowerCase();
+  const out = [];
+  for (const group of Object.keys(GROUP_TITLES)) {
+    const rows = fileRows.filter((f) => f.group === group && f.name.toLowerCase().includes(q));
+    if (!rows.length) continue;
+    out.push(el("div", { class: "group-title" }, `${GROUP_TITLES[group]} (${rows.length})`));
+    out.push(...rows.map((f) => el("button", { class: (f.name === openFile ? "on " : "") + (f.exists ? "" : "missing"), title: f.exists ? `${sizeText(f.size)} · ${when(f.modified)}` : "Empty so far", "data-name": f.name, onclick: () => openMemory(f.name) },
+      f.name.replace(/^(memory|experience|skills|inbox)\//, ""), f.editable ? "" : " 🔒")));
+  }
+  $("files").replaceChildren(...(out.length ? out : [el("div", { class: "muted small" }, "No file matches.")]));
+}
 async function loadMemory() {
   try {
-    const files = await api("/api/files");
-    $("files").replaceChildren(...files.map((f) => el("button", { class: f.name === openFile ? "on" : "", onclick: () => openMemory(f.name) }, f.name)));
-    if (!openFile && files.length) openMemory(files.find((f) => f.name === "MEMORY.md")?.name || files[0].name);
+    fileRows = await api("/api/files");
+    drawFiles();
+    const hidden = overview ? overview.hidden_files : 0;
+    $("files-note").textContent = "🔒 can be read here but not changed." + (hidden ? ` ${hidden} file(s) holding secrets stay hidden on purpose.` : "") + " Conversations have their own page.";
+    if (!openFile && fileRows.length) openMemory(fileRows.find((f) => f.name === "MEMORY.md")?.name || fileRows[0].name);
+    else if (openFile) checkOpenFile();
   } catch (e) { fail(e); }
+}
+function showFile(f) {
+  openFile = f.name; openVersion = f.version ?? null;
+  $("file-name").textContent = f.name;
+  $("file-changed").hidden = true;
+  const isText = f.kind === "text";
+  const text = $("file-text");
+  text.hidden = !isText; text.disabled = !f.editable; text.value = isText ? f.content : ""; text.dataset.saved = text.value;
+  $("file-save").disabled = !f.editable;
+  const other = $("file-other");
+  if (f.kind === "image") other.replaceChildren(el("img", { class: "viewer-img", src: f.data, alt: f.name }));
+  else if (f.kind === "binary") other.replaceChildren(el("div", { class: "empty" }, `This file (${sizeText(f.size)}) isn't text, so it can't be shown here.`));
+  else if (f.kind === "too_large") other.replaceChildren(el("div", { class: "empty" }, `This file is too large to show here (${sizeText(f.size)}).`));
+  else other.replaceChildren();
+  const extra = f.exists === false ? "It's empty so far: what you save creates it." : f.editable ? "" : "Read-only here.";
+  $("file-hint").textContent = [FILE_HINTS[f.name] || (/^memory\//.test(f.name) ? "A daily note." : ""), extra].filter(Boolean).join(" ");
+  document.querySelectorAll("#files button").forEach((b) => b.classList.toggle("on", b.dataset.name === f.name));
 }
 async function openMemory(name) {
-  try {
-    const f = await api(`/api/file?name=${encodeURIComponent(name)}`);
-    openFile = name; $("file-name").textContent = name;
-    $("file-hint").textContent = FILE_HINTS[name] || (name.startsWith("memory/") ? "A daily note." : "");
-    $("file-text").value = f.content; $("file-text").disabled = false; $("file-save").disabled = false;
-    document.querySelectorAll("#files button").forEach((b) => b.classList.toggle("on", b.textContent === name));
-  } catch (e) { fail(e); }
+  const text = $("file-text");
+  if (openFile && name !== openFile && !text.disabled && text.value !== text.dataset.saved && !confirm(`Your changes to ${openFile} aren't saved. Leave them?`)) return drawFiles();
+  try { showFile(await api(`/api/file?name=${encodeURIComponent(name)}`)); } catch (e) { fail(e); }
 }
+// Your mishmish writes to these files too. Reload what you haven't touched; never drop what you have.
+async function checkOpenFile() {
+  try {
+    const f = await api(`/api/file?name=${encodeURIComponent(openFile)}`);
+    if ((f.version ?? null) === openVersion) return;
+    const text = $("file-text");
+    if (text.value === text.dataset.saved) { const at = text.scrollTop; showFile(f); text.scrollTop = at; return; }
+    const box = $("file-changed");
+    box.hidden = false;
+    box.replaceChildren(`${openFile} changed on disk while you were editing. `, el("button", { class: "btn small", onclick: () => showFile(f) }, "Load the new version (drops your edits)"));
+  } catch (e) { /* it may have been removed; the list shows that */ }
+}
+$("file-filter").addEventListener("input", drawFiles);
+$("file-today").addEventListener("click", () => {
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  openMemory(`memory/${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.md`);
+});
 $("file-save").addEventListener("click", async () => {
-  try { await api("/api/file", { name: openFile, content: $("file-text").value }); toast(`Saved ${openFile}`); } catch (e) { fail(e); }
+  try {
+    const content = $("file-text").value;
+    const r = await api("/api/file", { name: openFile, content, version: openVersion ?? "" });
+    openVersion = r.version; $("file-text").dataset.saved = content; $("file-changed").hidden = true;
+    toast(`Saved ${openFile}`); loadMemory();
+  } catch (e) { fail(e); checkOpenFile(); }
 });
 loaders.memory = loadMemory;
 
+// ---------------------------------------------------------------- brains
+function brainActs(b, i, chain) {
+  const name = b.name, acts = [];
+  if (!b.active && b.role !== "legume") acts.push(el("button", { class: "btn small", onclick: act(() => api("/api/brains/use", { name })) }, "Use first"));
+  const names = chain.map((c) => c.name);
+  const move = (by) => act(() => { const n = [...names]; n.splice(i, 1); n.splice(i + by, 0, name); return api("/api/brains/order", { names: n }); }, "Order saved");
+  if (i > 0 && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${b.label} up`, onclick: move(-1) }, "↑"));
+  if (i < chain.length - 1 && chain[i + 1].role !== "legume" && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${b.label} down`, onclick: move(1) }, "↓"));
+  if (b.kind === "codex" || b.kind === "claude_code" || (b.kind === "anthropic" && brainData.main_auth === "oauth")) acts.push(el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/login", { name })) }, "Sign in"));
+  acts.push(el("button", { class: "btn small", onclick: act(() => api("/api/brains/block", { name })) }, "Block here"));
+  if (b.role !== "main") acts.push(el("button", { class: "btn small danger", onclick: () => confirm(`Remove ${b.label} from the chain?`) && act(() => api("/api/brains/remove", { name }))() }, "Remove"));
+  return acts;
+}
+function modelForm(kind) {
+  const m = brainData.models[kind] || {};
+  const every = el("input", { class: "text", value: m.everyday || "", placeholder: "default", "aria-label": "Everyday model" });
+  const strong = el("input", { class: "text", value: m.strong || "", placeholder: "default", "aria-label": "Strong model" });
+  const chat = el("select", { "aria-label": "Which model chat uses" }, ["everyday", "strong"].map((v) => { const o = el("option", { value: v }, `Chat uses: ${v}`); o.selected = (m.chat || "everyday") === v; return o; }));
+  return el("details", {}, el("summary", {}, `Models: ${brainLabel(kind)}`), el("div", { class: "form" },
+    el("label", { class: "small" }, "Everyday (chat and check-ins)", every), el("label", { class: "small" }, "Strong (delegated coding)", strong), chat,
+    el("button", { class: "btn small", onclick: act(() => api("/api/brains/model", { name: kind, everyday: every.value, strong: strong.value, chat: chat.value })) }, "Save models")));
+}
+const LABELS = { codex: "Codex", claude_code: "Claude Code", anthropic: "Claude API", openai: "OpenAI API", ollama: "Local models" };
+const brainLabel = (k) => LABELS[k] || k;
+let brainData = null;
+async function loadBrains() {
+  try { brainData = await api("/api/brains"); } catch (e) { return fail(e); }
+  const d = brainData;
+  const parts = [];
+  if (d.pending_consent.length) parts.push(card("A question for you", ...d.pending_consent.map((p) => el("div", {},
+    el("p", {}, `${p.label} is installed on this computer. If your main brain runs out, may it be used as a backup?`),
+    hint("It would see the conversation and use that account's allowance. This applies to every project here; “Block here” excludes one project."),
+    el("div", { class: "row" },
+      el("button", { class: "btn primary", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: true })) }, "Yes, as a backup"),
+      el("button", { class: "btn", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: false })) }, "No"))))));
+  parts.push(card("The chain", hint("Your mishmish uses the first brain that can answer, and tells you when that changes."),
+    ...(d.chain.length ? d.chain.map((b, i) => el("div", { class: "brain" },
+      el("div", { class: "rank" }, i + 1),
+      el("div", {}, el("b", {}, b.label), b.account !== "default" ? ` [${b.account}]` : "", " ", el("span", { class: "muted small" }, b.model), el("div", { class: "small muted" }, b.usage)),
+      el("span", { class: "chip " + (b.active ? "ok" : b.ok ? "" : "bad") }, b.word),
+      el("div", { class: "acts" }, brainActs(b, i, d.chain)))) : [el("p", {}, "No brain can answer: all of them are blocked. Allow one below.")]),
+    d.blocked.length ? el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Blocked in this project: "), d.blocked.map((n) => el("button", { class: "btn small", style: "margin:2px 4px", onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Allow ${brainLabel(n)} again`))) : null));
+  parts.push(card("When a brain runs out", seg(d.mode, [["auto", "Switch and tell me"], ["ask", "Ask me first"], ["off", "Only warn me"]], (m) => act(() => api("/api/brains/mode", { mode: m }))()),
+    sw("Run check-ins on the free local brain when it's ready", d.free_checkins, (v) => act(() => api("/api/brains/checkins", { on: v }))()),
+    el("div", { class: "row", style: "margin-top:10px" },
+      el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/doctor", {})) }, "Check every brain (free)"),
+      el("button", { class: "btn small", onclick: () => confirm("This sends each backup one very small real message, which uses a little allowance.") && runTask(() => api("/api/brains/drill", {})) }, "Test the backups"),
+      d.known.some((k) => k.name === "claude_code" && k.installed) ? el("button", { class: "btn small", onclick: () => confirm("This runs the real Claude Code against a malicious test project, and uses a small amount of allowance.") && runTask(() => api("/api/brains/doctor", { prove: true })) }, "Prove Claude Code is locked down") : null)));
+  // Choosing the main brain, which is what `mishmish auth` does
+  const provider = el("select", { "aria-label": "Main brain" }, d.providers.map((v) => { const o = el("option", { value: v }, brainLabel(v)); o.selected = v === d.provider; return o; }));
+  const key = el("input", { class: "text", type: "password", autocomplete: "off", placeholder: "API key (blank keeps the one you have)", "aria-label": "API key" });
+  const base = el("input", { class: "text", placeholder: "Compatible server's address (blank for api.openai.com)", "aria-label": "Server address" });
+  const model = el("input", { class: "text", placeholder: "Model (blank for the default)", "aria-label": "Model" });
+  const method = el("select", { "aria-label": "How to sign in to Claude" }, el("option", { value: "api_key" }, "With an API key"), el("option", { value: "oauth" }, "With a browser sign-in"));
+  const signIn = el("button", { class: "btn", onclick: () => runTask(() => api("/api/brains/login", { name: provider.value })) }, "Sign in in the browser");
+  const redraw = () => {
+    const v = provider.value, api_ = v === "anthropic" || v === "openai", oauth = v === "anthropic" && method.value === "oauth";
+    key.hidden = !api_ || oauth; base.hidden = v !== "openai"; method.hidden = v !== "anthropic"; signIn.hidden = api_ && !oauth;
+  };
+  provider.addEventListener("change", redraw); method.addEventListener("change", redraw); redraw();
+  parts.push(card("Main brain", hint("Claude Code and Codex use the subscription you already pay for. An API key is billed by use."),
+    el("div", { class: "form" }, provider, method, key, base, model, signIn,
+      el("button", { class: "btn primary", onclick: act(async () => { const r = await api("/api/brains/main", { provider: provider.value, method: method.value, key: key.value, base_url: base.value, model: model.value }); key.value = ""; return r; }) }, "Use this as the main brain"))));
+  // Everything that could be added
+  parts.push(card("More brains", ...d.known.filter((k) => !k.in_chain && !d.blocked.includes(k.name)).map(addRow),
+    d.known.every((k) => k.in_chain || d.blocked.includes(k.name)) ? hint("Every kind of brain is already in the chain.") : null));
+  parts.push(card("Accounts", hint("Several accounts can stay signed in. Only you ever change which one is used."), ...d.programs.map(accountRows)));
+  parts.push(card("Models", ...d.kinds.filter((k) => k !== "ollama").map(modelForm)));
+  parts.push(card("Saved for a real brain", ...(d.queue.length ? [el("ol", {}, d.queue.map((q) => el("li", {}, q))),
+    el("button", { class: "btn small danger", onclick: () => confirm("Remove every queued request?") && act(() => api("/api/brains/queue-clear", {}))() }, "Clear the queue")] : [hint("Nothing is queued. Legume mode saves requests here when no real brain can do them.")])));
+  $("brains-body").replaceChildren(...parts);
+}
+function addRow(k) {
+  if (k.type === "program") return el("div", { class: "brain" }, el("div", {}), el("div", {}, el("b", {}, k.label), el("div", { class: "small muted" }, k.installed ? (k.consent === false ? "You said no earlier." : "Installed, not used as a backup.") : "Not installed.")),
+    k.installed ? el("button", { class: "btn small", onclick: act(() => api("/api/brains/add", { name: k.name })) }, "Use as a backup")
+      : k.name === "codex" ? el("button", { class: "btn small", onclick: () => confirm("Install Codex on this computer? It tries the usual installers in turn, and needs the internet.") && runTask(() => api("/api/brains/install-codex", {})) }, "Install")
+        : el("a", { class: "small", href: "https://claude.com/product/claude-code", target: "_blank", rel: "noopener noreferrer" }, "How to install"));
+  if (k.type === "api") {
+    const cap = el("input", { class: "text", type: "number", min: 1, value: 20, "aria-label": `${k.label} monthly cap in dollars`, style: "width:90px" });
+    const key = el("input", { class: "text", type: "password", autocomplete: "off", placeholder: k.ready ? "API key already set" : "API key", "aria-label": `${k.label} API key` });
+    return el("div", { class: "brain" }, el("div", {}), el("div", {}, el("b", {}, k.label), el("div", { class: "small muted" }, "A paid brain: it needs a monthly cap in dollars."), el("div", { class: "row" }, cap, key)),
+      el("button", { class: "btn small", onclick: act(() => api("/api/brains/add", { name: k.name, cap: Number(cap.value), key: key.value })) }, "Add"));
+  }
+  return el("div", { class: "brain" }, el("div", {}), el("div", {}, el("b", {}, k.label), el("div", { class: "small muted" }, k.name === "legume" ? "A small caretaker on this computer. It stays last, for when every other brain is out." : "A bigger model on this computer, with normal tools but never less than careful.")),
+    el("button", { class: "btn small", onclick: () => addLocal(k.name) }, "Set up"));
+}
+async function addLocal(role) {
+  try {
+    const plan = await api(`/api/brains/local-plan?role=${role}`);
+    if (!plan.ollama_running) {
+      return toast(plan.ollama_installed ? "Ollama is installed but isn't running. Open it, then try again." : "This needs Ollama, a free app for local models: ollama.com/download");
+    }
+    if (!plan.model) return toast(`This computer has about ${Math.round(plan.ram || 0)} GB of memory, too little for a model I'd recommend.`);
+    if (!plan.downloaded && !confirm(`Download ${plan.model}${plan.size ? ` (about ${plan.size} GB)` : ""}?`)) return;
+    runTask(() => api("/api/brains/add-local", { role, model: plan.model }));
+  } catch (e) { fail(e); }
+}
+function accountRows(kind) {
+  const name = el("input", { class: "text", placeholder: "New account's name", "aria-label": `New ${brainLabel(kind)} account name`, style: "flex:1;width:auto" });
+  return el("details", {}, el("summary", {}, brainLabel(kind)),
+    ...brainData.accounts[kind].map((a) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { class: "dot " + (a.current ? "ok" : "") }), a.summary, el("span", { class: "spacer" }),
+      a.current ? el("span", { class: "chip" }, "in use") : [
+        el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name, project: true })) }, "Use in this project"),
+        el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name })) }, "Use on this computer")],
+      el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/login", { name: kind, account: a.name })) }, "Sign in"),
+      a.name !== "default" ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the account ${a.name}, including its login?`) && act(() => api("/api/brains/account-remove", { name: kind, account: a.name }))() }, "Delete") : null)),
+    el("div", { class: "row" }, name, el("button", { class: "btn small", onclick: () => name.value.trim() ? runTask(() => api("/api/brains/login", { name: kind, account: name.value.trim() })) : toast("Name the account first.") }, "Add and sign in")));
+}
+loaders.brains = loadBrains;
+
+// ---------------------------------------------------------------- channels
+async function loadChannels() {
+  let d;
+  try { d = await api("/api/channels"); } catch (e) { return fail(e); }
+  $("channels-body").replaceChildren(el("div", { class: "notice" }, "A channel lets you talk to your mishmish from your phone. It only answers while a mishmish program is running it: this dashboard, as long as it stays open, or a mishmish running elsewhere. Don't run the same bot in two places."),
+    ...Object.entries(d).map(([name, st]) => {
+      const [dot, word] = channelWords(st);
+      const token = el("input", { class: "text", type: "password", autocomplete: "off", placeholder: `${name} bot token`, "aria-label": `${name} bot token` });
+      const webhook = name === "discord" ? el("input", { class: "text", type: "password", autocomplete: "off", placeholder: "Webhook for notifications (optional)", "aria-label": "Discord webhook" }) : null;
+      return card(name, el("div", {}, el("span", { class: "dot " + dot }), word),
+        (st.paired_user_ids || []).length ? hint(`Only answers: ${st.paired_user_ids.join(", ")}`) : st.waiting_for_pairing && st.enabled ? hint("Pairing is on: the first person to message the bot becomes its only allowed user.") : null,
+        st.token_set ? sw("On", st.enabled, (v) => act(() => api("/api/channels/toggle", { channel: name, enabled: v }), v ? `${name} on` : `${name} off`)()) : null,
+        el("div", { class: "row", style: "margin-top:8px" },
+          st.token_set && st.enabled && !st.running ? el("button", { class: "btn primary small", onclick: act(() => api("/api/channels/start", { channel: name })) }, "Start it here") : null,
+          st.can_stop ? el("button", { class: "btn small", onclick: act(() => api("/api/channels/stop", { channel: name })) }, "Stop") : null),
+        st.running && !st.can_stop ? hint("To stop it, close this dashboard.") : null,
+        el("details", { open: !st.token_set }, el("summary", {}, st.token_set ? "Connect a different bot" : "Connect it"),
+          el("pre", { class: "help-text small" }, linked(st.guide, document.createDocumentFragment())),
+          el("div", { class: "form" }, token, webhook,
+            el("button", { class: "btn primary", onclick: act(async () => {
+              const r = await api("/api/channels/setup", { channel: name, token: token.value, webhook: webhook ? webhook.value : "" });
+              token.value = ""; if (webhook) webhook.value = "";
+              return { message: `Connected to @${r.info.username}.` + (r.info.link ? ` Open ${r.info.link} and press Start.` : "") + (r.info.invite_url ? ` Add it to a server: ${r.info.invite_url}` : "") };
+            }) }, "Connect"))));
+    }));
+}
+loaders.channels = loadChannels;
+
 // ---------------------------------------------------------------- skills
-let openSkill = null;
+let openSkill = null, openSkillSource = null;
 async function loadSkills() {
   try {
     const list = await api("/api/skills");
-    $("skill-list").replaceChildren(...(list.length ? list.map((s) => el("button", { class: s.name === openSkill ? "on" : "", title: s.description, onclick: () => showSkill(s.name) },
+    $("skill-list").replaceChildren(...(list.length ? list.map((s) => el("button", { class: s.name === openSkill ? "on" : "", title: s.description, "data-name": s.name, onclick: () => showSkill(s.name) },
       (s.source === "hive" ? "🐝 " : "✿ ") + s.name)) : [el("div", { class: "muted small" }, "No skills yet. Ask your mishmish to “save that as a skill”, or create one below.")]));
   } catch (e) { fail(e); }
 }
 async function showSkill(name) {
   try {
     const s = await api(`/api/skill?name=${encodeURIComponent(name)}`);
-    openSkill = s.name; $("skill-name").textContent = s.name;
+    openSkill = s.name; openSkillSource = s.source; $("skill-name").textContent = s.name;
     const own = s.source === "own";
-    $("skill-meta").textContent = (own ? "This mishmish's skill" : "From the hive (read-only here; install it with mishmish skills install " + s.name + ")") + (s.files.length ? ` · files: ${s.files.join(", ")}` : "");
+    $("skill-meta").textContent = (own ? "This mishmish's skill" : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Memory & files)` : "");
     $("skill-text").value = s.content; $("skill-text").disabled = !own;
-    $("skill-save").disabled = !own; $("skill-remove").disabled = !own; $("skill-share").disabled = !own;
-    document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.textContent.slice(2) === name));
+    $("skill-save").disabled = !own; $("skill-remove").disabled = !own; $("skill-share").disabled = !own; $("skill-copy").hidden = own;
+    document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
   } catch (e) { fail(e); }
 }
-$("skill-save").addEventListener("click", async () => { try { await api("/api/skill", { name: openSkill, content: $("skill-text").value }); toast("Skill saved"); loadSkills(); } catch (e) { fail(e); } });
-$("skill-share").addEventListener("click", async () => { try { await api("/api/skills/share", { name: openSkill }); toast("🐝 Shared with the hive"); refreshPill(); } catch (e) { fail(e); } });
+$("skill-save").addEventListener("click", act(() => api("/api/skill", { name: openSkill, content: $("skill-text").value }), "Skill saved"));
+$("skill-share").addEventListener("click", act(() => api("/api/skills/share", { name: openSkill }), "🐝 Shared with the hive"));
+$("skill-copy").addEventListener("click", async () => { try { await api("/api/skills/install", { source: openSkill }); toast("Installed"); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
 $("skill-remove").addEventListener("click", async () => {
   if (!confirm(`Remove the skill “${openSkill}”?`)) return;
-  try { await api("/api/skills/remove", { name: openSkill }); openSkill = null; $("skill-text").value = ""; $("skill-name").textContent = "Pick a skill"; ["skill-text", "skill-save", "skill-remove", "skill-share"].forEach((id) => $(id).disabled = true); loadSkills(); toast("Removed"); } catch (e) { fail(e); }
+  try { await api("/api/skills/remove", { name: openSkill }); openSkill = null; $("skill-text").value = ""; $("skill-name").textContent = "Pick a skill"; ["skill-text", "skill-save", "skill-remove", "skill-share"].forEach((id) => $(id).disabled = true); loadSkills(); refreshPill(); toast("Removed"); } catch (e) { fail(e); }
 });
 $("skill-create").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills", { name: $("skill-new-name").value, description: $("skill-new-desc").value });
     $("skill-new-name").value = ""; $("skill-new-desc").value = "";
     await loadSkills(); showSkill(r.name); refreshPill(); toast("New skill: write its steps, then Save");
+  } catch (e) { fail(e); }
+});
+$("skill-install").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/skills/install", { source: $("skill-source").value, force: $("skill-force").checked });
+    $("skill-source").value = ""; $("skill-force").checked = false;
+    toast(`Installed: ${r.installed.join(", ")}`); loadSkills(); refreshPill();
   } catch (e) { fail(e); }
 });
 loaders.skills = loadSkills;
@@ -464,7 +860,7 @@ async function loadExperience() {
   $("xp-card").replaceChildren(el("h3", {}, "Growth"),
     el("div", { class: "row" }, el("span", { style: "font-size:34px" }, g.flower), el("div", {}, el("div", { class: "big" }, g.level), el("div", { class: "small muted" }, `${g.xp} XP`))),
     el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
-    el("p", { class: "small muted" }, "XP: lesson learned +10 · skill +25 · lesson shared +5 · lesson recalled +2 · lesson imported +3."));
+    hint("XP: lesson learned +10 · skill +25 · lesson shared +5 · lesson recalled +2 · lesson imported +3."));
   searchLessons();
 }
 async function searchLessons() {
@@ -475,7 +871,10 @@ async function searchLessons() {
       el("div", { class: "row" }, el("span", { class: "kind " + l.kind }, l.kind),
         l.where === "hive" ? el("span", { class: "tag" }, `🐝 from ${l.source || "the hive"}`) : null,
         l.private ? el("span", { class: "tag" }, "🔒 private") : null,
+        l.unreviewed ? el("span", { class: "chip warn" }, "from a helper: check it") : null,
         el("span", { class: "small muted" }, `${l.created} · recalled ${l.uses}×`), el("span", { class: "spacer" }),
+        l.unreviewed ? el("button", { class: "btn small", onclick: act(() => api("/api/lessons/review", { id: l.id }), "Trusted") }, "Trust it") : null,
+        l.where === "own" && !l.private && !l.unreviewed ? el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/lessons/share", { ids: [l.id] }); return { message: r.shared.length ? "🐝 Shared" : `Not shared: ${r.skipped[0] || "skipped"}` }; }) }, "Share") : null,
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),
       el("div", {}, l.tags.map((t) => el("span", { class: "tag" }, "#" + t)))))
@@ -496,31 +895,188 @@ $("l-add").addEventListener("click", async () => {
 $("l-share").addEventListener("click", async () => {
   try { const r = await api("/api/lessons/share", {}); toast(`🐝 Shared ${r.shared.length} lesson(s)` + (r.skipped.length ? `, skipped ${r.skipped.length}` : "")); loadExperience(); } catch (e) { fail(e); }
 });
-loaders.experience = loadExperience;
+$("l-export").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/lessons/export");
+    const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+    const link = el("a", { href: url, download: r.name }); document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Downloaded ${r.name}`);
+  } catch (e) { fail(e); }
+});
+$("l-import").addEventListener("click", async () => {
+  try {
+    const file = $("l-file").files[0], body = {};
+    if (file) {
+      body.data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = () => no(new Error("Couldn't read that file.")); fr.readAsDataURL(file); });
+    } else body.path = $("l-path").value;
+    const r = await api("/api/lessons/import", body);
+    $("l-file").value = ""; $("l-path").value = "";
+    toast(`🌻 Learned ${r.lessons} lesson(s)` + (r.skills.length ? ` and ${r.skills.length} skill(s)` : "")); loadExperience();
+  } catch (e) { fail(e); }
+});
+loaders.experience = loadExperience; refreshers.experience = () => { if (!typing()) loadExperience(); };
 
-// ---------------------------------------------------------------- sessions
+// ---------------------------------------------------------------- conversations
+let openSessionId = null, sessionSig = "";
 async function loadSessions() {
   try {
     const list = await api("/api/sessions");
-    $("session-list").replaceChildren(...(list.length ? list.map((s) => el("button", { onclick: (ev) => openSession(s.id, ev.target) },
-      s.id, el("div", { class: "small muted" }, new Date(s.updated * 1000).toLocaleString()))) : [el("div", { class: "muted small" }, "No conversations yet.")]));
+    $("session-list").replaceChildren(...(list.length ? list.map((s) => el("button", { class: s.id === openSessionId ? "on" : "", "data-id": s.id, onclick: () => openSession(s.id) },
+      s.running ? "🌸 " : "", s.label, s.label !== s.id && !["Terminal", "Dashboard", "Check-ins", "One-off questions"].includes(s.label) ? ` · ${s.id.split("-").slice(1).join("-")}` : "",
+      el("div", { class: "small muted" }, `${s.turns} message${s.turns === 1 ? "" : "s"} from you · ${when(s.updated)}`),
+      s.preview ? el("div", { class: "small muted", style: "overflow:hidden;text-overflow:ellipsis" }, s.preview) : null)) : [el("div", { class: "muted small" }, "No conversations yet. They appear here as soon as you talk to your mishmish anywhere.")]));
+    if (openSessionId && list.some((s) => s.id === openSessionId)) openSession(openSessionId, true);
+    else if (openSessionId) { openSessionId = null; $("session-title").textContent = "Pick a conversation"; $("session-clear").hidden = true; $("session-msgs").replaceChildren(); }
+    else if (list.length) openSession(list[0].id);
   } catch (e) { fail(e); }
 }
-async function openSession(id, button) {
-  document.querySelectorAll("#session-list button").forEach((b) => b.classList.remove("on"));
-  button?.closest("button")?.classList.add("on");
+async function openSession(id, quiet) {
   try {
     const s = await api(`/api/session?id=${encodeURIComponent(id)}`);
-    const msgs = s.messages.map((m) => bubble(m.role, m.text, m.tools));
-    $("session-msgs").replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, s.note || "Empty conversation.")]));
+    const sig = id + JSON.stringify(s.messages);
+    if (quiet && sig === sessionSig) return;
+    sessionSig = sig; openSessionId = id;
+    document.querySelectorAll("#session-list button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+    $("session-title").textContent = s.label; $("session-clear").hidden = false;
+    const box = $("session-msgs"), stay = atBottom(box);
+    const msgs = s.messages.map((m) => bubble(dropTag(m)));
+    box.replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, s.note || "Empty conversation.")]));
+    if (!quiet || stay) box.scrollTop = box.scrollHeight;
   } catch (e) { fail(e); }
 }
+$("session-clear").addEventListener("click", async () => {
+  if (!confirm("Clear this conversation? Your mishmish's memory files stay.")) return;
+  try { await api("/api/session/clear", { id: openSessionId }); chatLoaded = false; toast("Cleared"); loadSessions(); } catch (e) { fail(e); }
+});
 loaders.sessions = loadSessions;
+
+// ---------------------------------------------------------------- settings
+const openConfig = new Set();
+function configField(row) {
+  const v = row.value;
+  const save = (value) => act(() => api("/api/config", { key: row.key, value }), `${row.key} saved`)();
+  let input;
+  if (typeof v === "boolean") { input = el("input", { type: "checkbox", "aria-label": row.key }); input.checked = v; input.addEventListener("change", () => save(input.checked)); return el("label", { class: "field switch" }, el("span", { class: "key small" }, row.key), input); }
+  if (typeof v === "number") { input = el("input", { class: "text", type: "number", step: "any", value: v, "aria-label": row.key }); input.addEventListener("change", () => input.value === "" ? fail(new Error("Give a number.")) : save(Number(input.value))); }
+  else if (v !== null && typeof v === "object") {
+    input = el("textarea", { class: "code", "aria-label": row.key }); input.value = JSON.stringify(v);
+    input.addEventListener("change", () => { try { save(JSON.parse(input.value)); } catch (e) { fail(new Error("That isn't valid: keep the [ ] or { } format.")); } });
+  } else { input = el("input", { class: "text", value: v ?? "", placeholder: "default", "aria-label": row.key }); input.addEventListener("change", () => save(input.value === "" ? null : input.value)); }
+  return el("div", { class: "field" }, el("span", { class: "key small" }, row.key), input);
+}
+async function loadSettings() {
+  let safety, cfg, git, update;
+  try { [safety, cfg, git, update] = await Promise.all([api("/api/safety"), api("/api/config"), api("/api/git"), api("/api/update")]); } catch (e) { return fail(e); }
+  const parts = [];
+  const timeout = el("input", { class: "text", type: "number", min: 1, value: safety.timeout, "aria-label": "Seconds before an unanswered question counts as no", style: "width:110px" });
+  timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
+  parts.push(card("Ask before acting", hint("Free never asks. Careful asks before risky actions. Strict asks before everything but reading."),
+    seg(safety.mode, safety.modes.map((m) => [m, m]), (m) => act(() => api("/api/settings", { safety: m }), `Safety: ${m}`)()),
+    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "Seconds before an unanswered question counts as no"), timeout),
+    el("details", {}, el("summary", {}, "Per channel"), ...safety.channels.map((c) => el("div", { class: "field" }, el("span", { class: "small" }, `${c.channel}: ${c.effective}`),
+      seg(c.own || "default", [["default", "default"], ...safety.modes.map((m) => [m, m])], (m) => act(() => api("/api/settings", { safety_channel: { channel: c.channel, mode: m } }), "Saved")())))),
+    el("details", {}, el("summary", {}, `Always allowed (${safety.rules.length})`),
+      ...safety.rules.map((r, i) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { style: "flex:1;overflow-wrap:anywhere" }, r), el("button", { class: "btn small danger", onclick: act(() => api("/api/rules/remove", { index: i }), "Removed") }, "Remove"))),
+      safety.rules.length ? el("button", { class: "btn small danger", onclick: () => confirm("Remove every 'always allow' rule?") && act(() => api("/api/rules/remove", {}), "Removed")() }, "Remove all") : hint("Nothing yet. Answer “Always” to a question to add one."))));
+  // git
+  const gitAct = (body) => act(async () => { const r = await api("/api/git/action", body); return { message: r.done.join(" ") || "Saved" }; })();
+  parts.push(card("Git: how the mishmish travels", git.in_git ? seg(git.mode, [["travel", "Travels with the project"], ["local", "Stays on this computer"]], (m) => m !== git.mode && gitAct({ action: "apply", mode: m })) : hint("This folder isn't a git project, so there's nothing to set up."),
+    git.in_git && git.ok ? el("p", { class: "small" }, el("span", { class: "dot ok" }), "Git agrees with this choice. ", el("code", {}, git.commit_hint)) : null,
+    git.fixes.length ? el("div", {}, el("p", { class: "small" }, "To make that work, I'd like to:"), el("ul", { class: "small" }, git.fixes.map((f) => el("li", {}, f))), el("button", { class: "btn small primary", onclick: () => gitAct({ action: "apply", mode: git.mode }) }, "Make these changes")) : null,
+    ...git.problems.map((p) => el("p", { class: "small", style: "color:var(--poppy)" }, `⚠ ${p}`)),
+    git.tracked_secrets.length ? el("button", { class: "btn small danger", onclick: () => confirm("Stop tracking these? They stay on disk. You still need to commit afterwards.") && gitAct({ action: "untrack", mode: git.mode }) }, "Stop tracking them") : null,
+    ...git.imports.map((im) => el("div", { class: "notice warn", style: "margin-top:8px" }, el("b", {}, `${im.name} settings came with this project`),
+      el("p", { class: "small" }, `Until you decide, ${im.name} is locked: nobody can talk to it. Only import if you recognise every value:`),
+      el("pre", { class: "small" }, JSON.stringify(im.values, null, 2)),
+      Object.keys(im.values).length ? el("button", { class: "btn small", onclick: () => gitAct({ action: "import", name: im.name, mode: git.mode }) }, "Import them") : hint(`Nothing safe to import. Connect ${im.name} yourself on the Channels page.`)))));
+  // update
+  const updateBody = el("div", {}, hint(update.kind === "git" ? `Version ${update.commit}${update.ref ? ` (${update.ref})` : ""}.` : update.kind === "editable" ? `This mishmish runs from the source code in ${update.source || "your checkout"}.` : "I can't tell which version this is."));
+  parts.push(card("Updates", updateBody, el("div", { class: "row" },
+    update.kind === "git" ? el("button", { class: "btn small", onclick: async () => {
+      try {
+        const u = await api("/api/update?check=1");
+        updateBody.replaceChildren(u.error ? el("p", { class: "small", style: "color:var(--poppy)" }, u.error) : u.available
+          ? el("div", {}, el("b", {}, `A new mishmish is available: ${u.commit} → ${u.latest}`), el("ul", { class: "small" }, (u.changes || []).map((c) => el("li", {}, c))), el("button", { class: "btn primary small", onclick: () => runTask(() => api("/api/update/run", {})) }, "Update now"))
+          : el("p", { class: "small" }, "✓ You have the newest mishmish."));
+      } catch (e) { fail(e); }
+    } }, "Check for updates") : null,
+    update.kind !== "editable" ? el("button", { class: "btn small", onclick: () => confirm("Reinstall the latest mishmish from GitHub?") && runTask(() => api("/api/update/run", { force: true })) }, "Reinstall") : null)));
+  // every setting there is
+  const sections = {};
+  cfg.settings.forEach((row) => (sections[row.section] = sections[row.section] || []).push(row));
+  parts.push(card("Every setting", hint("Nothing is hidden: this is the whole configuration. A change takes effect right away, and “this computer” settings never travel with the project."),
+    ...cfg.notices.concat(cfg.ignored).map((n) => el("div", { class: "notice warn small" }, n)),
+    ...Object.entries(sections).map(([name, rows]) => {
+      const box = el("details", { open: openConfig.has(name) }, el("summary", {}, name), ...rows.map(configField));
+      box.addEventListener("toggle", () => box.open ? openConfig.add(name) : openConfig.delete(name));
+      return box;
+    })));
+  // clearing
+  const rebirth = el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
+  parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),
+    el("label", { class: "switch small" }, "Also start its birth ritual again", rebirth),
+    el("button", { class: "btn danger", style: "margin-top:8px", onclick: () => confirm("Clear ALL conversations? This can't be undone.") && act(async () => { await api("/api/reset", { rebirth: rebirth.checked }); chatLoaded = false; return { message: "Conversations cleared" }; })() }, "Clear all conversations")));
+  $("settings-body").replaceChildren(...parts);
+}
+loaders.settings = loadSettings;
+
+// ---------------------------------------------------------------- help
+let helpLoaded = false, helpTopics = [];
+function showTopic(t, button) {
+  document.querySelectorAll("#help-list button").forEach((b) => b.classList.remove("on"));
+  button?.classList.add("on");
+  $("help-body").replaceChildren(el("h3", {}, t.title), el("pre", { class: "help-text" }, linked(t.body, document.createDocumentFragment())));
+}
+async function showNews(button) {
+  document.querySelectorAll("#help-list button").forEach((b) => b.classList.remove("on"));
+  button?.classList.add("on");
+  try {
+    const r = await api("/api/whatsnew");
+    $("help-body").replaceChildren(el("h3", {}, "What's new"), ...r.entries.map((e) => el("div", { class: "lesson" }, el("h4", {}, e.title), el("div", { class: "small muted" }, e.date), el("p", { class: "help-text" }, md(e.body)))));
+    if (r.unseen) { await api("/api/whatsnew/seen", {}); refreshPill(); }
+  } catch (e) { fail(e); }
+}
+async function loadHelp() {
+  if (helpLoaded) return;
+  try {
+    helpTopics = await api("/api/help");
+    helpLoaded = true;
+    const news = el("button", { onclick: (ev) => showNews(ev.currentTarget) }, "🌸 What's new");
+    $("help-list").replaceChildren(news, ...helpTopics.map((t) => el("button", { onclick: (ev) => showTopic(t, ev.currentTarget) }, t.title)));
+    showNews(news);
+  } catch (e) { fail(e); }
+}
+loaders.help = loadHelp; refreshers.help = () => {};
+
+// ---------------------------------------------------------------- staying true to what's on disk
+let lastStamp = null, lastFull = 0, wasOffline = false;
+async function poll() {
+  if (document.hidden) return;
+  try {
+    const l = await api("/api/live");
+    if (wasOffline) { wasOffline = false; $("offline").hidden = true; }
+    renderApprovals(l.approvals);
+    if (l.job && following !== l.job && chatLoaded) follow(l.job, true);
+    const changed = lastStamp !== null && l.stamp !== lastStamp;
+    lastStamp = l.stamp;
+    if (changed || Date.now() - lastFull > 30000) { lastFull = Date.now(); refreshPill(); refreshCurrent(); }
+  } catch (e) {
+    wasOffline = true;
+    $("offline").hidden = false;
+    $("offline").textContent = /token/.test(e.message)
+      ? "This link is out of date, because the dashboard was restarted. Open the new link it printed."
+      : "This page has lost contact with your mishmish, so what you see may be out of date. Is the dashboard still running?";
+  }
+}
+setInterval(poll, 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
 // ---------------------------------------------------------------- start
 let start = "garden";
 try { start = sessionStorage.getItem("mishmish-tab") || "garden"; } catch (e) {}
-loadGarden().then(() => { if (start !== "garden") show(start); });
+loadGarden().then(() => { if (start !== "garden") show(start); poll(); });
 </script>
 </body>
 </html>

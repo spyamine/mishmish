@@ -13,7 +13,8 @@ from pathlib import Path
 
 from .workspace import Workspace
 
-ENTRY_CHARS = 2000
+ENTRY_CHARS = 2000  # how much of one entry goes into a note for the next brain (older logs were also cut here when saved)
+LOG_CHARS = 200_000  # the log is also what you read back in the dashboard, so it keeps replies whole
 NOTE_CHARS = 8000
 LOCAL_NOTE_CHARS = 1500
 LAST_WORDS_CHARS = 1500
@@ -37,8 +38,8 @@ def log_path(ws: Workspace, session_id: str) -> Path:
 
 def append(ws: Workspace, session_id: str, role: str, text: str, brain: str = "", tools: list[str] | None = None,
            status: str = "ok") -> None:
-    entry = {"ts": time.time(), "role": role, "text": (text or "")[:ENTRY_CHARS], "brain": brain,
-             "tools": tools or [], "status": status}
+    entry = {"ts": time.time(), "role": role, "text": (text or "")[:LOG_CHARS], "brain": brain,
+             "tools": tools or [], "status": status, "whole": True}
     with log_path(ws, session_id).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -90,7 +91,7 @@ def build_note(log: list[dict], seen: int, me: str, local: bool = False, last_wo
         who = "Human" if entry.get("role") == "user" else entry.get("brain") or "mishmish"
         tools = f" [used: {', '.join(entry['tools'][:8])}]" if entry.get("tools") else ""
         failed = " [this turn failed]" if entry.get("status") == "failed" else ""
-        line = f"{who}{failed}{tools}: {entry.get('text', '')}"
+        line = f"{who}{failed}{tools}: {entry.get('text', '')[:ENTRY_CHARS]}"
         if used + len(line) > budget:
             room = budget - used
             if room > 80:

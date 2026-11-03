@@ -6,6 +6,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 
 - **Your own writing area in the terminal chat.** You write in a box at the bottom. What your mishmish is doing appears above it, so it never gets in the way of your text, and a line under the box shows that it's working.
 - **Pasting works.** Paste as many lines as you like: they stay together as one message, and nothing is sent until you press Enter. Before, each line went off as its own message.
+- **It shows the brain it's really using.** The chat's opening banner, `mishmish status` and the dashboard could name the brain you first set up (often Codex), even after you moved to another one. They now agree with what actually answers you.
 - **Write on several lines.** Press Alt+Enter to start a new line. On a Mac, first set Option to act as Meta in your terminal's settings, or Alt+Enter just sends the message.
 
 ## 2026-11-03 · It never goes dead, and it can hand off work

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -37,23 +38,35 @@ def usage_text(spec: BrainSpec, now: float | None = None, ws: Workspace | None =
     return " · ".join(parts) + f" · checked {usage.in_words(max(age, 60))} ago"
 
 
-def _model_text(ws: Workspace, spec: BrainSpec) -> str:
+def model_text(ws: Workspace, spec: BrainSpec) -> str:
     if spec.role == "legume":
         return legume.legume_model(ws, spec) or "not set up"
     return spec.model or "default model"
 
 
+def active_brain(ws: Workspace) -> BrainSpec | None:
+    """The brain to show as in use. The `provider` setting can't tell you: it's only where the main brain starts out."""
+    from .router import Router
+
+    return Router(ws).expected()
+
+
+def brain_text(ws: Workspace) -> str:
+    active = active_brain(ws)
+    return f"{active.label} · {model_text(ws, active)}" if active else "none (all blocked)"
+
+
 def status_lines(ws: Workspace) -> list[str]:
     chain = resolve_chain(ws)
-    if not chain:
+    active = active_brain(ws)
+    if active is None:
         return [f"{'Brain':<9}none (all blocked)"]
     now = time.time()
-    active = next((s for s in chain if brains.health(ws, s, now).ok), chain[0])
     state = brains.health(ws, active, now)
     following = [s for s in chain if s != active]
-    next_text = ", then ".join(f"{s.label} ({_model_text(ws, s)})" if s.is_local else s.label for s in following)
+    next_text = ", then ".join(f"{s.label} ({model_text(ws, s)})" if s.is_local else s.label for s in following)
     return [
-        f"{'Brain':<9}{active.label} · {_model_text(ws, active)}",
+        f"{'Brain':<9}{active.label} · {model_text(ws, active)}",
         f"{'Usage':<9}{usage_text(active, now, ws)}",
         f"{'Next':<9}{next_text or '-'}",
         f"{'Health':<9}{'OK' if state.ok else brains.describe_health(active, state, now)}",
@@ -64,9 +77,10 @@ def status_lines(ws: Workspace) -> list[str]:
 def chain_lines(ws: Workspace) -> list[str]:
     now = time.time()
     lines = []
+    active = active_brain(ws)
     for i, spec in enumerate(resolve_chain(ws), 1):
         state = brains.health(ws, spec, now)
-        word = "active" if i == 1 and state.ok else brains.describe_health(spec, state, now)
+        word = "active" if spec == active and state.ok else brains.describe_health(spec, state, now)
         account = f" [{spec.account}]" if spec.account != accounts.DEFAULT else ""
         detail = legume.legume_model(ws, spec) if spec.role == "legume" else usage_text(spec, now, ws)
         lines.append(f"  {i}  {spec.label + account:<20}{word:<26}{detail or 'not set up'}")
@@ -173,8 +187,16 @@ def use(ws: Workspace, name: str) -> str:
         raise ValueError(f"I don't know a brain called {name}. See `mishmish brain`.")
     if name in brains.PROGRAMS:
         homestore.set_consent(name, True)  # naming it yourself is the consent
+    label = brains.LABELS.get(name, name)
+    before = brains.settings(ws).get("prefer")
     ws.save_config({"brains": {"prefer": name}})
-    return f"Preferring {brains.LABELS.get(name, name)}. If it fails, failover still happens, and I come back when it recovers."
+    chain = resolve_chain(ws)
+    if not chain or chain[0].name != name:  # blocked, not installed, a paid brain with no cap, or legume mode (always last)
+        ws.save_config({"brains": {"prefer": before}})
+        chain = resolve_chain(ws)
+        stays = f"{chain[0].label} stays first" if chain else "nothing else can answer either"
+        return f"{label} can't come first right now, so {stays}. See `mishmish brain`."
+    return f"Preferring {label}. If it fails, failover still happens, and I come back when it recovers."
 
 
 def _list_setting(ws: Workspace, key: str) -> list[str]:
@@ -217,6 +239,48 @@ def remove(ws: Workspace, name: str) -> str:
     elif name in brains.PROGRAMS:
         homestore.set_consent(name, False)
     return f"Removed {name} from the chain."
+
+
+def add_local(ws: Workspace, role: str, model: str | None, say: Callable[[str], None], confirm: Callable[[str], bool],
+              no_ollama: Callable[[], None] = lambda: None, pull: Callable[[list[str]], int] | None = None) -> int:
+    """Set up legume mode or the local worker. Asks before downloading a model, and says the size."""
+    say("  Legume mode is a small caretaker that runs on this computer." if role == "legume"
+        else "  The local worker is a bigger model on this computer, with normal tools but never less than careful.")
+    if legume.installed_models(ws) is None:
+        if not shutil.which("ollama"):
+            say("Ollama runs local models and isn't installed. Get it from https://ollama.com/download, then run this again.")
+            no_ollama()
+            return 1
+        say("Ollama is installed but isn't running. Start it with `ollama serve` (or open the app), then run this again.")
+        return 1
+    ram = legume.ram_gb()
+    size = None
+    if not model:
+        pick = legume.recommend(ram, legume.LEGUME_MODELS if role == "legume" else legume.WORKER_MODELS)
+        if pick is None:
+            say(f"This computer has about {ram or 0:.0f} GB of memory, which is too little for a model I'd recommend.")
+            return 1
+        model, size = pick
+        say(f"This computer has about {ram:.0f} GB of memory. I recommend {model}.")
+    models = legume.installed_models(ws) or {}
+    if model not in models:
+        about = f" (about {size:g} GB)" if size else ""
+        if not confirm(f"Download {model}{about}?"):
+            say("Nothing was changed.")
+            return 1
+        exe = shutil.which("ollama")
+        run = pull or (lambda command: subprocess.run(command).returncode)
+        if not exe or run([exe, "pull", model]) != 0:
+            say(f"✗ Couldn't download {model}.")
+            return 1
+    ok, detail = legume.tool_call_test(ws, model)
+    say(f"{'✓' if ok else '✗'} {detail}")
+    if not ok:
+        say("It must be able to call tools, so it wasn't added. Nothing was changed.")
+        return 1
+    ws.save_config({"brains": {role: {"model": model, **({"enabled": True} if role == "legume" else {})}}})
+    say(f"Added {model} as {'legume mode' if role == 'legume' else 'the local worker'}.")
+    return 0
 
 
 # ----------------------------------------------------------------------------- chat: /brain

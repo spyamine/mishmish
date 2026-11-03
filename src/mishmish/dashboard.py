@@ -1,12 +1,12 @@
-"""`mishmish dashboard`: a small web page to see and tend your mishmish.
+"""`mishmish dashboard`: a small web page to see and tend your mishmish, with no terminal needed.
 
 Standard library only (http.server). It listens on 127.0.0.1 by default and every request needs the secret
 token from the link printed in the terminal, so other people (and other web pages open in your browser) can't
 use it. Requests with an unexpected Host header are refused, which blocks DNS-rebinding tricks.
 
-What it shows: the mishmish's growth, brain, channels and heartbeat; its memory files (editable); skills;
-lessons and the hive; past conversations; and a chat box with Allow / Deny / Always buttons for
-"ask before acting" requests.
+The page can do whatever the CLI can, and shows what is really on disk. `dashboard_data` reads the files and
+conversations, `dashboard_actions` does the rest, and CLI_COVERAGE below says where each command lives here:
+`tests/test_dashboard_parity.py` fails when a new command has no place on the page.
 """
 
 from __future__ import annotations
@@ -20,16 +20,64 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from .workspace import CONTEXT_FILES, Workspace
+from . import dashboard_actions as actions
+from . import dashboard_data as data
+from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
+from .workspace import Workspace
 
 SESSION_ID = "dashboard"
 CHANNEL = "dashboard"
-EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
-DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")
 MAX_BODY = 2_000_000
+MAX_IMPORT_BODY = 60_000_000  # a whole export of lessons and skills, as base64
+KEPT_JOBS = 20
+
+# Every command and option of the CLI, and where it is on the page. A new one fails the parity test until it gets a line here.
+# "route" entries are checked against the server. "outside" entries say why a command has no button.
+CLI_COVERAGE: dict[str, dict[str, str]] = {
+    "init": {"outside": "creates the workspace this page runs in"},
+    "git": {"route": "/api/git/action", "--travel": "mode", "--local": "mode", "--yes": "the Apply button"},
+    "auth": {"route": "/api/brains/main", "--provider": "provider"},
+    "chat": {"route": "/api/chat", "--no-channels": "channels start only when you press Start"},
+    "setup": {"route": "/api/channels/setup"},
+    "serve": {"route": "/api/channels/start"},
+    "telegram": {"route": "/api/channels/start"},
+    "discord": {"route": "/api/channels/start"},
+    "ask": {"route": "/api/chat", "--session": "the chat has one conversation; others can be read in Conversations"},
+    "status": {"route": "/api/overview"},
+    "config": {"route": "/api/config"},
+    "help": {"route": "/api/help"},
+    "brain": {"route": "/api/brains", "show": "/api/brains", "mode": "/api/brains/mode", "use": "/api/brains/use",
+              "add": "/api/brains/add", "remove": "/api/brains/remove", "block": "/api/brains/block",
+              "unblock": "/api/brains/unblock", "order": "/api/brains/order", "login": "/api/brains/login",
+              "doctor": "/api/brains/doctor", "drill": "/api/brains/drill", "queue": "/api/brains/queue-clear",
+              "accounts": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
+              "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use",
+              "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
+              "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear"},
+    "delegate": {"route": "/api/delegate"},
+    "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
+                  "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
+    "safety": {"route": "/api/safety", "--channel": "/api/settings", "--timeout": "/api/settings"},
+    "rules": {"route": "/api/safety", "--remove": "/api/rules/remove", "--clear": "/api/rules/remove"},
+    "skills": {"route": "/api/skills", "list": "/api/skills", "show": "/api/skill", "new": "/api/skills",
+               "install": "/api/skills/install", "share": "/api/skills/share", "remove": "/api/skills/remove",
+               "--description": "/api/skills", "--force": "/api/skills/install"},
+    "experience": {"route": "/api/lessons", "list": "/api/lessons", "search": "/api/lessons", "share": "/api/lessons/share",
+                   "export": "/api/lessons/export", "import": "/api/lessons/import", "forget": "/api/lessons/forget",
+                   "review": "/api/lessons/review"},
+    "dashboard": {"outside": "starts this page"},
+    "whatsnew": {"route": "/api/whatsnew", "--all": "/api/whatsnew"},
+    "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run"},
+    "mcp": {"outside": "internal: the server Codex talks to, not something people run"},
+    "reset": {"route": "/api/reset", "--rebirth": "/api/reset"},
+}
+# The chat's slash commands, for the same reason.
+CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
+                 "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
+                 "/cancel": "/api/chat/stop", "/exit": "closing the page", "/quit": "closing the page"}
 
 
 # ----------------------------------------------------------------------------- approvals
@@ -59,54 +107,27 @@ class Approvals:
     def pending(self) -> list[dict]:
         with self._lock:
             items = list(self._pending.values())
-        return [{"id": w["request"].id, "headline": w["request"].headline(self.ws.name),
-                 "detail": w["request"].detail, "always": w["request"].always_label} for w in items]
+        return [{"id": w["request"].id, "headline": w["request"].headline(self.ws.name), "detail": w["request"].detail,
+                 "always": w["request"].always_label if w["request"].offer_always and not w["request"].choices else None,
+                 "choices": [{"value": value, "label": label} for value, label in w["request"].choices]} for w in items]
 
     def answer(self, request_id: str, answer: str) -> bool:
         from . import safety
 
-        if answer not in (safety.ALLOW, safety.DENY, safety.ALWAYS):
-            return False
         with self._lock:
             waiter = self._pending.get(request_id)
         if not waiter:
             return False
+        request = waiter["request"]
+        if request.choices:
+            allowed = {value for value, _ in request.choices} | {safety.DENY}
+        else:
+            allowed = {safety.ALLOW, safety.DENY} | ({safety.ALWAYS} if request.offer_always else set())
+        if answer not in allowed:
+            return False
         waiter["answer"] = answer
         waiter["event"].set()
         return True
-
-
-# ----------------------------------------------------------------------------- reading sessions
-def _strip_experience(text: str) -> str:
-    return re.sub(r"\n*<experience>.*?</experience>\s*$", "", text, flags=re.S).strip()
-
-
-def render_session(messages: list[dict]) -> list[dict]:
-    """Provider-native history (Claude or OpenAI style) → simple {role, text, tools} bubbles."""
-    out: list[dict] = []
-    for msg in messages:
-        role = msg.get("role")
-        if role not in ("user", "assistant"):
-            continue
-        content = msg.get("content")
-        texts, used = [], []
-        if isinstance(content, str):
-            texts.append(content)
-        elif isinstance(content, list):
-            for block in content:
-                kind = block.get("type") if isinstance(block, dict) else None
-                if kind == "text" and block.get("text"):
-                    texts.append(block["text"])
-                elif kind == "tool_use":
-                    used.append(block.get("name", "?"))
-        for call in msg.get("tool_calls") or []:
-            used.append((call.get("function") or {}).get("name", "?"))
-        text = "\n".join(texts).strip()
-        if role == "user":
-            text = _strip_experience(text)
-        if text or used:
-            out.append({"role": role, "text": text, "tools": used})
-    return out
 
 
 # ----------------------------------------------------------------------------- the app
@@ -119,16 +140,20 @@ class DashboardApp:
         self.approvals = Approvals(ws)
         self.jobs: dict[str, dict] = {}
         self._jobs_lock = threading.Lock()
+        self.current_job: str | None = None
+        self.tasks: dict[str, dict] = {}
+        self.heartbeat = None
         self.allowed_hosts: set[str] = set()
 
     # ---------------------------------------------------------------- agent
     @property
     def agent(self):
-        if self._agent is None and self._agent_error is None:
+        if self._agent is None:  # tried again each time: signing in on the page is how this gets fixed
             try:
                 from .agent import Agent
 
                 self._agent = Agent(self.ws)
+                self._agent_error = None
             except Exception as e:  # e.g. no API key yet
                 self._agent_error = f"{type(e).__name__}: {e}"
         return self._agent
@@ -136,52 +161,50 @@ class DashboardApp:
     # ---------------------------------------------------------------- views
     def overview(self) -> dict:
         from . import experience, skills
-        from .channels.manager import channel_status
+        from .brain_cli import active_brain, model_text
+        from .channels.manager import MANAGER, channel_status
         from .heartbeat import checklist, describe
         from .safety import mode_for
 
-        self.ws.reload()
         cfg = self.ws.config
         try:
-            channels = channel_status(self.ws)
+            channels = channel_status(self.ws, MANAGER)
         except Exception:
             channels = {}
+        active = active_brain(self.ws)
+        beat = cfg["heartbeat"]
         return {
             "name": self.ws.name, "emoji": self.ws.emoji, "bootstrapping": self.ws.is_bootstrapping,
             "workspace": str(self.ws.root), "project": str(self.ws.project_root),
-            "provider": cfg["provider"], "model": cfg.get("model") or "default",
+            "provider": active.kind if active else None, "brain": active.label if active else "None (all blocked)",
+            "model": model_text(self.ws, active) if active else "-",
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
-            "heartbeat": describe(self.ws), "heartbeat_enabled": bool(cfg["heartbeat"].get("enabled")),
+            "heartbeat": describe(self.ws), "heartbeat_enabled": bool(beat.get("enabled")),
+            "heartbeat_running": self.heartbeat is not None, "heartbeat_every": beat.get("every_minutes", 30),
+            "heartbeat_hours": beat.get("active_hours") or "",
             "heartbeat_has_checks": bool(checklist(self.ws)),
             "auto_recall": bool((cfg.get("experience") or {}).get("auto_recall", True)),
             "channels": channels, "growth": experience.xp(self.ws),
             "hive": str(experience.hive_root(self.ws)), "hive_lessons": len(experience.hive_lessons(self.ws)),
             "skills": len(skills.all_skills(self.ws)),
-            "sessions": len(list(self.ws.sessions_dir.glob("*.json"))),
-            "agent_error": self._agent_error,
+            "sessions": len(data.session_ids(self.ws)), "hidden_files": data.hidden_count(self.ws),
+            "attention": actions.attention(self.ws), "agent_error": self._agent_error,
         }
 
-    def files(self) -> list[dict]:
-        out = [{"name": n, "exists": (self.ws.root / n).is_file()} for n in EDITABLE_FILES
-               if n != "BOOTSTRAP.md" or self.ws.is_bootstrapping]
-        notes = sorted((self.ws.root / "memory").glob("*.md"), reverse=True)[:30]
-        out += [{"name": f"memory/{p.name}", "exists": True} for p in notes]
-        return out
+    def live(self) -> dict:
+        """What the page polls: small, and enough to know when anything needs another look."""
+        job = self.jobs.get(self.current_job or "")
+        return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(),
+                "job": self.current_job if job and not job["done"] else None}
 
-    def _file_path(self, name: str) -> Path:
-        if name not in EDITABLE_FILES and not DAILY_NOTE_RE.match(name or ""):
-            raise PermissionError(f"{name!r} can't be opened from the dashboard.")
-        return self.ws.root / name
+    def files(self) -> list[dict]:
+        return data.list_files(self.ws)
 
     def read_file(self, name: str) -> dict:
-        path = self._file_path(name)
-        return {"name": name, "content": path.read_text(encoding="utf-8") if path.is_file() else ""}
+        return data.read_file(self.ws, name)
 
-    def save_file(self, name: str, content: str) -> dict:
-        path = self._file_path(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return {"saved": name}
+    def save_file(self, name: str, content: str, version: str | None = None) -> dict:
+        return data.save_file(self.ws, name, content, version)
 
     def skills(self) -> list[dict]:
         from . import skills
@@ -201,74 +224,92 @@ class DashboardApp:
         uses = experience.stats(self.ws)["uses"]
         found = ([l for _, l in experience.search(self.ws, query, limit=50)] if query.strip()
                  else list(reversed(experience.all_lessons(self.ws))))
-        return [l.as_dict(int(uses.get(l.id, 0))) for l in found]
+        return [{**l.as_dict(int(uses.get(l.id, 0))), "unreviewed": experience.unreviewed(l)} for l in found]
+
+    def _is_running(self, session_id: str) -> bool:
+        return bool(self._agent is not None and getattr(self._agent, "is_running", lambda _: False)(session_id))
 
     def sessions(self) -> list[dict]:
-        items = []
-        for path in sorted(self.ws.sessions_dir.glob("*.json"), key=lambda p: -p.stat().st_mtime):
-            items.append({"id": path.stem, "updated": path.stat().st_mtime})
-        return items
+        items = [{**data.session_summary(self.ws, i), "running": self._is_running(i)} for i in data.session_ids(self.ws)]
+        return sorted(items, key=lambda item: -item["updated"])
 
     def session(self, session_id: str) -> dict:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+", session_id or ""):
-            raise PermissionError("bad session id")
-        path = self.ws.sessions_dir / f"{session_id}.json"
-        from .agent import upgrade_session
+        return data.transcript(self.ws, session_id)
 
-        data = upgrade_session(json.loads(path.read_text()) if path.is_file() else {})
-        active = data.get("active")
-        entry = data["brains"].get(active) or {}
-        if "messages" not in entry and "state" in entry:
-            return {"id": session_id, "provider": active, "messages": [],
-                    "note": "This conversation's history is kept by Codex, so it can't be shown here."}
-        return {"id": session_id, "provider": active, "messages": render_session(entry.get("messages") or [])}
+    def clear_session(self, session_id: str) -> dict:
+        from .agent import SessionStore
+
+        if session_id not in data.session_ids(self.ws):
+            raise KeyError(session_id)
+        if self._is_running(session_id):
+            raise ValueError("That conversation is running right now.")
+        SessionStore(self.ws).reset(session_id)
+        return {"ok": True}
 
     # ---------------------------------------------------------------- actions
     def settings(self, body: dict) -> dict:
-        from .safety import MODES
-
-        updates: dict[str, Any] = {}
-        if body.get("safety") in MODES:
-            updates.setdefault("safety", {})["mode"] = body["safety"]
-        if isinstance(body.get("heartbeat"), bool):
-            updates["heartbeat"] = {"enabled": body["heartbeat"]}
-        if isinstance(body.get("auto_recall"), bool):
-            updates["experience"] = {"auto_recall": body["auto_recall"]}
-        if updates:
-            self.ws.save_config(updates)
+        actions.settings_updates(self.ws, body)
         return self.overview()
 
-    def chat(self, text: str) -> dict:
-        text = (text or "").strip()
-        if not text:
-            raise ValueError("Empty message.")
-        agent = self.agent
-        if agent is None:
-            raise RuntimeError(f"Your mishmish can't think yet ({self._agent_error}). Run `mishmish auth`.")
+    def _start_job(self, work: Callable[[Callable], str]) -> str:
         job_id = uuid.uuid4().hex[:12]
         job = {"events": [], "done": False, "reply": None, "error": None}
         with self._jobs_lock:
+            for old in [key for key, value in self.jobs.items() if value["done"]][:-KEPT_JOBS]:
+                del self.jobs[old]
             self.jobs[job_id] = job
+            self.current_job = job_id
 
         def on_event(event) -> None:
-            data = dict(event.data)
-            if "content" in data:
-                data["content"] = str(data["content"])[:400]
-            if "args" in data:
-                data["args"] = json.dumps(data["args"], ensure_ascii=False)[:200]
-            job["events"].append({"kind": event.kind, "data": data})
+            data_ = dict(event.data)
+            if "content" in data_:
+                data_["content"] = str(data_["content"])[:400]
+            if "args" in data_:
+                data_["args"] = json.dumps(data_["args"], ensure_ascii=False)[:200]
+            job["events"].append({"kind": event.kind, "data": data_})
 
-        def work() -> None:
+        def run() -> None:
             try:
-                job["reply"] = agent.run(f"[dashboard] {text}", session_id=SESSION_ID, channel=CHANNEL,
-                                         on_event=on_event, approver=self.approvals.approver)
+                job["reply"] = work(on_event)
             except Exception as e:
                 job["error"] = f"{type(e).__name__}: {e}"
             finally:
                 job["done"] = True
 
-        threading.Thread(target=work, daemon=True, name=f"dashboard-chat-{job_id}").start()
-        return {"job": job_id}
+        threading.Thread(target=run, daemon=True, name=f"dashboard-chat-{job_id}").start()
+        return job_id
+
+    def _thinking_agent(self):
+        agent = self.agent
+        if agent is None:
+            raise RuntimeError(f"Your mishmish can't think yet ({self._agent_error}). Choose a brain on the Brains page.")
+        return agent
+
+    def chat(self, text: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("Empty message.")
+        agent = self._thinking_agent()
+        if agent.steer(SESSION_ID, text):  # it's working: it reads this at its next step, as in the terminal
+            return {"job": self.current_job, "steered": True}
+        return {"job": self._start_job(lambda on_event: agent.run(
+            f"[dashboard] {text}", session_id=SESSION_ID, channel=CHANNEL, on_event=on_event, approver=self.approvals.approver))}
+
+    def delegate(self, program: str, task: str) -> dict:
+        from .brains import PROGRAMS
+
+        if program not in PROGRAMS:
+            raise ValueError(f"Choose one of: {', '.join(PROGRAMS)}.")
+        if not task.strip():
+            raise ValueError("Say what you want done.")
+        agent = self._thinking_agent()
+        if agent.is_running(SESSION_ID):
+            raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
+        return {"job": self._start_job(lambda on_event: agent.delegate(
+            program, task.strip(), SESSION_ID, CHANNEL, on_event, self.approvals.approver))}
+
+    def stop_chat(self) -> dict:
+        return {"stopped": bool(self._agent is not None and self._agent.cancel(SESSION_ID))}
 
     def job(self, job_id: str, since: int = 0) -> dict:
         job = self.jobs.get(job_id)
@@ -277,70 +318,178 @@ class DashboardApp:
         return {"events": job["events"][since:], "next": len(job["events"]), "done": job["done"],
                 "reply": job["reply"], "error": job["error"], "approvals": self.approvals.pending()}
 
-    # ---------------------------------------------------------------- routing
-    def route(self, method: str, path: str, query: dict, body: dict) -> Any:
-        from . import experience, skills
+    def task(self, title: str, work: Callable[[Callable[[str], None]], bool]) -> dict:
+        """Something slow with no chat around it: its messages appear on the page as they come."""
+        task_id = uuid.uuid4().hex[:12]
+        state: dict = {"title": title, "lines": [], "done": False, "ok": None}
+        self.tasks[task_id] = state
 
+        def run() -> None:
+            try:
+                state["ok"] = bool(work(state["lines"].append))
+            except Exception as e:
+                state["lines"].append(f"✗ {e}")
+                state["ok"] = False
+            finally:
+                state["done"] = True
+
+        threading.Thread(target=run, daemon=True, name=f"dashboard-task-{task_id}").start()
+        return {"task": task_id}
+
+    def task_state(self, task_id: str, since: int = 0) -> dict:
+        state = self.tasks.get(task_id)
+        if state is None:
+            raise KeyError(task_id)
+        return {"title": state["title"], "lines": state["lines"][since:], "next": len(state["lines"]), "done": state["done"], "ok": state["ok"]}
+
+    def start_channel(self, name: str) -> dict:
+        from .channels.manager import CHANNELS, MANAGER
+
+        if name not in CHANNELS:
+            raise ValueError("Choose telegram or discord.")
+        MANAGER.attach(self._thinking_agent())
+        return {"message": MANAGER.start(name), "channels": actions.channels_view(self.ws)}
+
+    def stop_channel(self, name: str) -> dict:
+        from .channels.manager import MANAGER
+
+        return {"message": MANAGER.stop(name), "channels": actions.channels_view(self.ws)}
+
+    def start_heartbeat(self) -> dict:
+        from .heartbeat import Heartbeat
+
+        if self.heartbeat is None:
+            self.heartbeat = Heartbeat(self._thinking_agent()).start()
+        return self.overview()
+
+    def stop_heartbeat(self) -> dict:
+        if self.heartbeat is not None:
+            self.heartbeat.stop()
+            self.heartbeat = None
+        return self.overview()
+
+    def reset(self, body: dict) -> dict:
+        if self._is_running(SESSION_ID):
+            raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
+        return actions.reset_conversations(self.ws, bool(body.get("rebirth")))
+
+    def drill(self, say: Callable[[str], None]) -> bool:
+        from .brain_cli import drill
+
+        say("This pretends your main brain died. Each backup gets one very small real message, which uses a little allowance.")
+        return drill(self.ws, say)
+
+    # ---------------------------------------------------------------- routing
+    def routes(self) -> dict[tuple[str, str], Callable[[Callable, dict], Any]]:
+        """Every fixed address, in one table, so the parity test can check CLI_COVERAGE against what really exists."""
+        from . import experience, skills
+        from .whatsnew import mark_seen
+
+        ws = self.ws
+
+        def own_skill(body: dict):
+            s = skills.get(ws, str(body.get("name", "")))
+            if s.source != "own":
+                raise PermissionError("Hive skills are read-only here. Install one to change your own copy.")
+            s.file.write_text(str(body.get("content", "")), encoding="utf-8")
+            return {"saved": s.name}
+
+        def new_chat(body: dict):
+            if self.agent is not None:
+                self.agent.reset(SESSION_ID)
+            return {"ok": True}
+
+        def forget(body: dict):
+            experience.forget(ws, str(body.get("id", "")))
+            return {"ok": True}
+
+        def share_lessons(body: dict):
+            shared, skipped = experience.share(ws, body.get("ids") or None)
+            return {"shared": shared, "skipped": skipped}
+
+        def remove_skill(body: dict):
+            skills.remove(ws, str(body.get("name", "")))
+            return {"ok": True}
+
+        def save(body: dict):
+            version = body.get("version")
+            return self.save_file(str(body.get("name", "")), str(body.get("content", "")), None if version is None else str(version))
+
+        table: dict[tuple[str, str], Callable[[Callable, dict], Any]] = {
+            ("GET", "/api/live"): lambda q, b: self.live(),
+            ("GET", "/api/overview"): lambda q, b: self.overview(),
+            ("GET", "/api/files"): lambda q, b: self.files(),
+            ("GET", "/api/file"): lambda q, b: self.read_file(q("name")),
+            ("GET", "/api/skills"): lambda q, b: self.skills(),
+            ("GET", "/api/skill"): lambda q, b: self.skill(q("name")),
+            ("GET", "/api/lessons"): lambda q, b: self.lessons(q("q")),
+            ("GET", "/api/lessons/export"): lambda q, b: actions.export_lessons(ws),
+            ("GET", "/api/sessions"): lambda q, b: self.sessions(),
+            ("GET", "/api/session"): lambda q, b: self.session(q("id")),
+            ("GET", "/api/approvals"): lambda q, b: self.approvals.pending(),
+            ("GET", "/api/brains"): lambda q, b: actions.brains_view(ws),
+            ("GET", "/api/brains/local-plan"): lambda q, b: actions.local_plan(ws, q("role", "legume")),
+            ("GET", "/api/channels"): lambda q, b: actions.channels_view(ws),
+            ("GET", "/api/safety"): lambda q, b: actions.safety_view(ws),
+            ("GET", "/api/config"): lambda q, b: actions.config_view(ws),
+            ("GET", "/api/git"): lambda q, b: actions.git_view(ws, q("mode") or None),
+            ("GET", "/api/update"): lambda q, b: actions.update_view(q("check") == "1"),  # looking online only when you ask
+            ("GET", "/api/whatsnew"): lambda q, b: actions.whatsnew_view(),
+            ("GET", "/api/help"): lambda q, b: actions.help_view(),
+            ("POST", "/api/file"): lambda q, b: save(b),
+            ("POST", "/api/settings"): lambda q, b: self.settings(b),
+            ("POST", "/api/config"): lambda q, b: actions.set_config(ws, str(b.get("key", "")), b.get("value")),
+            ("POST", "/api/chat"): lambda q, b: self.chat(str(b.get("text", ""))),
+            ("POST", "/api/chat/new"): lambda q, b: new_chat(b),
+            ("POST", "/api/chat/stop"): lambda q, b: self.stop_chat(),
+            ("POST", "/api/delegate"): lambda q, b: self.delegate(str(b.get("program", "")), str(b.get("task", ""))),
+            ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
+            ("POST", "/api/reset"): lambda q, b: self.reset(b),
+            ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},
+            ("POST", "/api/skill"): lambda q, b: own_skill(b),
+            ("POST", "/api/skills/remove"): lambda q, b: remove_skill(b),
+            ("POST", "/api/skills/share"): lambda q, b: {"path": str(skills.share(ws, str(b.get("name", ""))))},
+            ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
+            ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),
+            ("POST", "/api/lessons/forget"): lambda q, b: forget(b),
+            ("POST", "/api/lessons/share"): lambda q, b: share_lessons(b),
+            ("POST", "/api/lessons/review"): lambda q, b: experience.review(ws, str(b.get("id", ""))).as_dict(),
+            ("POST", "/api/lessons/import"): lambda q, b: actions.import_lessons(ws, b),
+            ("POST", "/api/brains/main"): lambda q, b: actions.set_main_brain(ws, b),
+            ("POST", "/api/brains/login"): lambda q, b: self.task("Signing in", lambda say: actions.login_task(ws, str(b.get("name", "")), b.get("account"), say)),
+            ("POST", "/api/brains/install-codex"): lambda q, b: self.task("Installing Codex", lambda say: actions.install_codex_task(ws, say)),
+            ("POST", "/api/brains/doctor"): lambda q, b: self.task("Checking every brain", lambda say: actions.doctor_task(ws, bool(b.get("prove")), say)),
+            ("POST", "/api/brains/drill"): lambda q, b: self.task("Testing the backups", self.drill),
+            ("POST", "/api/brains/add-local"): lambda q, b: self.task("Setting up a local brain", lambda say: actions.add_local_task(ws, str(b.get("role", "")), b.get("model") or None, say)),
+            ("POST", "/api/heartbeat/now"): lambda q, b: self.task("Checking in now", lambda say: actions.beat_task(self._thinking_agent(), say)),
+            ("POST", "/api/heartbeat/start"): lambda q, b: self.start_heartbeat(),
+            ("POST", "/api/heartbeat/stop"): lambda q, b: self.stop_heartbeat(),
+            ("POST", "/api/rules/remove"): lambda q, b: actions.remove_rule(ws, b.get("index")),
+            ("POST", "/api/channels/setup"): lambda q, b: actions.setup_channel(ws, b),
+            ("POST", "/api/channels/toggle"): lambda q, b: actions.toggle_channel(ws, b),
+            ("POST", "/api/channels/start"): lambda q, b: self.start_channel(str(b.get("channel", ""))),
+            ("POST", "/api/channels/stop"): lambda q, b: self.stop_channel(str(b.get("channel", ""))),
+            ("POST", "/api/git/action"): lambda q, b: actions.git_action(ws, b),
+            ("POST", "/api/update/run"): lambda q, b: self.task("Updating mishmish", lambda say: actions.update_task(bool(b.get("force")), say)),
+            ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
+        }
+        for action in ("mode", "use", "order", "block", "unblock", "remove", "consent", "add", "model", "checkins",
+                       "queue-clear", "account-use", "account-remove"):
+            table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
+        return table
+
+    def route(self, method: str, path: str, query: dict, body: dict) -> Any:
+        self.ws.reload()  # another mishmish process, or you, may have changed the settings since the last request
         q = lambda key, default="": (query.get(key) or [default])[0]  # noqa: E731
-        if method == "GET":
-            if path == "/api/overview":
-                return self.overview()
-            if path == "/api/files":
-                return self.files()
-            if path == "/api/file":
-                return self.read_file(q("name"))
-            if path == "/api/skills":
-                return self.skills()
-            if path == "/api/skill":
-                return self.skill(q("name"))
-            if path == "/api/lessons":
-                return self.lessons(q("q"))
-            if path == "/api/sessions":
-                return self.sessions()
-            if path == "/api/session":
-                return self.session(q("id"))
-            if path == "/api/approvals":
-                return self.approvals.pending()
-            if path.startswith("/api/chat/"):
-                return self.job(path.rsplit("/", 1)[1], int(q("since", "0") or 0))
-        if method == "POST":
-            if path == "/api/file":
-                return self.save_file(str(body.get("name", "")), str(body.get("content", "")))
-            if path == "/api/settings":
-                return self.settings(body)
-            if path == "/api/chat":
-                return self.chat(str(body.get("text", "")))
-            if path == "/api/chat/new":
-                if self.agent is not None:
-                    self.agent.reset(SESSION_ID)
-                return {"ok": True}
-            if path.startswith("/api/approvals/"):
-                return {"ok": self.approvals.answer(path.rsplit("/", 1)[1], str(body.get("answer", "")))}
-            if path == "/api/skills":
-                s = skills.create(self.ws, str(body.get("name", "")), str(body.get("description", "")),
-                                  body.get("instructions") or None)
-                return {"name": s.name}
-            if path == "/api/skill":
-                s = skills.get(self.ws, str(body.get("name", "")))
-                if s.source != "own":
-                    raise PermissionError("Hive skills are read-only here.")
-                s.file.write_text(str(body.get("content", "")), encoding="utf-8")
-                return {"saved": s.name}
-            if path == "/api/skills/remove":
-                skills.remove(self.ws, str(body.get("name", "")))
-                return {"ok": True}
-            if path == "/api/skills/share":
-                return {"path": str(skills.share(self.ws, str(body.get("name", ""))))}
-            if path == "/api/lessons":
-                l = experience.record(self.ws, str(body.get("title", "")), str(body.get("lesson", "")),
-                                      str(body.get("kind") or "tip"), body.get("tags"), bool(body.get("private")))
-                return l.as_dict()
-            if path == "/api/lessons/forget":
-                experience.forget(self.ws, str(body.get("id", "")))
-                return {"ok": True}
-            if path == "/api/lessons/share":
-                shared, skipped = experience.share(self.ws, body.get("ids") or None)
-                return {"shared": shared, "skipped": skipped}
+        handler = self.routes().get((method, path))
+        if handler is not None:
+            return handler(q, body)
+        if method == "GET" and path.startswith("/api/chat/"):
+            return self.job(path.rsplit("/", 1)[1], int(q("since", "0") or 0))
+        if method == "GET" and path.startswith("/api/tasks/"):
+            return self.task_state(path.rsplit("/", 1)[1], int(q("since", "0") or 0))
+        if method == "POST" and path.startswith("/api/approvals/"):
+            return {"ok": self.approvals.answer(path.rsplit("/", 1)[1], str(body.get("answer", "")))}
         raise KeyError(path)
 
 
@@ -391,7 +540,7 @@ def make_handler(app: DashboardApp):
             body: dict = {}
             if method == "POST":
                 length = int(self.headers.get("Content-Length") or 0)
-                if length > MAX_BODY:
+                if length > (MAX_IMPORT_BODY if url.path == "/api/lessons/import" else MAX_BODY):
                     return self._send(413, {"error": "too large"})
                 try:
                     body = json.loads(self.rfile.read(length) or b"{}")
@@ -403,6 +552,8 @@ def make_handler(app: DashboardApp):
                 return self._send(404, {"error": "not found"})
             except PermissionError as e:
                 return self._send(403, {"error": str(e)})
+            except Conflict as e:
+                return self._send(409, {"error": str(e)})
             except Exception as e:
                 return self._send(400, {"error": str(e) or type(e).__name__})
 
@@ -444,7 +595,7 @@ def run_dashboard(ws: Workspace, host: str = "127.0.0.1", port: int = 7766, open
         MANAGER.attach(app.agent)
         started = MANAGER.start_enabled()
         if ws.config["heartbeat"].get("enabled"):
-            Heartbeat(app.agent).start()
+            app.heartbeat = Heartbeat(app.agent).start()
             started.append("heartbeat")
         if started:
             print(garden.dim(f"  also running: {', '.join(started)}"))

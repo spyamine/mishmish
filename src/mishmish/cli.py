@@ -125,6 +125,7 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
         updates["model"] = _ask("Model", default_model)
     ws.save_config(updates)
     print("✓ Saved. Your mishmish can think now.")
+    _warn_if_not_first(ws, provider)
     print(garden.dim("  So it never goes dead: `mishmish brain` shows its other brains, and `mishmish brain add legume` "
                      "sets up a small local one."))
     return True
@@ -140,6 +141,16 @@ CHANNEL_GUIDES = {
   2. Bot page: Reset Token, copy it, and turn ON 'Message Content Intent'
   3. You'll get an invite link after this step to add the bot to your server""",
 }
+
+
+def _warn_if_not_first(ws: Workspace, provider: str) -> None:
+    """You signed in to one brain, but an earlier `mishmish brain use` or order can keep another one first."""
+    from . import brains
+
+    chain = brains.resolve_chain(ws)
+    if chain and chain[0].name != provider:
+        print(f"  Note: {chain[0].label} is still used first. To use {brains.LABELS.get(provider, provider)} instead: "
+              f"mishmish brain use {provider}")
 
 
 def _setup_channel_flow(ws: Workspace, channel: str) -> int:
@@ -447,22 +458,25 @@ def cmd_status(args) -> int:
 
     from . import auth
 
-    provider = ws.config["provider"]
-    if provider == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
+    from . import brain_cli
+
+    active = brain_cli.active_brain(ws)
+    kind = active.kind if active else None
+    signed_in = {True: "signed in", False: "NOT signed in", None: "can't check the sign-in"}
+    if kind is None:
+        brain = "none (all blocked)"
+    elif kind == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
         profile = ws.config["anthropic"].get("profile")
         signed = "signed in" if auth.anthropic_profile_exists(profile) else "NOT signed in"
         brain = f"Claude via browser sign-in (profile '{profile}', {signed})"
-    elif provider == "anthropic":
+    elif kind == "anthropic":
         brain = f"Claude via API key ({'set' if ws.credential('anthropic_api_key') else 'missing'})"
-    elif provider == "claude_code":
-        from .brains import claude_command
-
-        state = "signed in" if auth.claude_logged_in(claude_command(ws)) else "NOT signed in"
-        brain = f"Claude subscription via Claude Code ({state})"
-    elif provider == "codex":
-        cmd = ws.config["codex"].get("command") or "codex"
-        state = ("signed in" if auth.codex_logged_in(cmd) else "NOT signed in") if auth.codex_path(cmd) else "codex CLI not installed"
-        brain = f"ChatGPT via Codex CLI ({state})"
+    elif kind == "claude_code":
+        brain = f"Claude subscription via Claude Code ({signed_in[brain_cli.login_ok(ws, active)]})"
+    elif kind == "codex":
+        brain = f"ChatGPT via Codex CLI ({signed_in[brain_cli.login_ok(ws, active)]})"
+    elif kind == "ollama":
+        brain = "local model via Ollama"
     else:
         brain = f"OpenAI via API key ({'set' if ws.credential('openai_api_key') else 'missing'})"
     for warning in ws.pending_channel_notice():
@@ -470,10 +484,8 @@ def cmd_status(args) -> int:
     print(f"name:       {ws.emoji} {ws.name}{'  (not born yet: BOOTSTRAP.md pending)' if ws.is_bootstrapping else ''}")
     print(f"workspace:  {ws.root}")
     print(f"brain:      {brain}")
-    print(f"model:      {ws.config['model'] or 'default'}")
-    from .brain_cli import status_lines
-
-    for line in status_lines(ws):
+    print(f"model:      {brain_cli.model_text(ws, active) if active else '-'}")
+    for line in brain_cli.status_lines(ws):
         print(line)
     for name, st in channel_status(ws).items():
         state = "enabled" if st["enabled"] else ("token set" if st["token_set"] else "not set up")
@@ -580,7 +592,7 @@ def cmd_heartbeat(args) -> int:
 
 
 def cmd_safety(args) -> int:
-    from . import safety
+    from . import brains, safety
 
     ws = _load(args)
     if args.mode:
@@ -608,7 +620,7 @@ def cmd_safety(args) -> int:
         print(f"   {channel}: {mode}")
     print(garden.dim(f"   unanswered requests are denied after {int(cfg.get('timeout_seconds') or 600)}s · "
                      f"{len(safety.rules(ws))} 'always allow' rule(s): mishmish rules"))
-    if ws.config["provider"] == "codex" and safety.mode_for(ws, None) != "free":
+    if any(spec.kind == "codex" for spec in brains.resolve_chain(ws)) and safety.mode_for(ws, None) != "free":
         print(garden.dim("   ChatGPT/Codex: careful = Codex's workspace-write sandbox, strict = read-only; "
                          "approval prompts cover the mishmish's own tools."))
     return 0
@@ -857,53 +869,16 @@ def cmd_update(args) -> int:
 
 
 def _add_local(ws: Workspace, role: str, model: str | None) -> int:
-    """Set up legume mode or the local worker. Asks before installing Ollama or downloading a model, and says the size."""
-    from . import legume
+    from . import brain_cli
 
-    print(garden.dim("  Legume mode is a small caretaker that runs on this computer." if role == "legume"
-                     else "  The local worker is a bigger model on this computer, with normal tools but never less than careful."))
-    if legume.installed_models(ws) is None:
-        import shutil
-
-        if not shutil.which("ollama"):
-            print("Ollama runs local models and isn't installed. Get it from https://ollama.com/download, then run this again.")
-            if sys.platform == "darwin" and shutil.which("brew") and _yes("Install it now with Homebrew?", default=False):
-                import subprocess
-
-                subprocess.run(["brew", "install", "ollama"])
-            return 1
-        print("Ollama is installed but isn't running. Start it with `ollama serve` (or open the app), then run this again.")
-        return 1
-    ram = legume.ram_gb()
-    size = None
-    if not model:
-        pick = legume.recommend(ram, legume.LEGUME_MODELS if role == "legume" else legume.WORKER_MODELS)
-        if pick is None:
-            print(f"This computer has about {ram or 0:.0f} GB of memory, which is too little for a model I'd recommend.")
-            return 1
-        model, size = pick
-        print(f"This computer has about {ram:.0f} GB of memory. I recommend {model}.")
-    models = legume.installed_models(ws) or {}
-    if model not in models:
+    def offer_brew() -> None:
         import shutil
         import subprocess
 
-        about = f" (about {size:g} GB)" if size else ""
-        if not _yes(f"Download {model}{about}?", default=False):
-            print("Nothing was changed.")
-            return 1
-        exe = shutil.which("ollama")
-        if not exe or subprocess.run([exe, "pull", model]).returncode != 0:
-            print(f"✗ Couldn't download {model}.")
-            return 1
-    ok, detail = legume.tool_call_test(ws, model)
-    print(f"{garden.paint('✓' if ok else '✗', 'leaf' if ok else 'poppy')} {detail}")
-    if not ok:
-        print("It must be able to call tools, so it wasn't added. Nothing was changed.")
-        return 1
-    ws.save_config({"brains": {role: {"model": model, **({"enabled": True} if role == "legume" else {})}}})
-    print(f"Added {model} as {'legume mode' if role == 'legume' else 'the local worker'}.")
-    return 0
+        if sys.platform == "darwin" and shutil.which("brew") and _yes("Install it now with Homebrew?", default=False):
+            subprocess.run(["brew", "install", "ollama"])
+
+    return brain_cli.add_local(ws, role, model, print, lambda question: _yes(question, default=False), offer_brew)
 
 
 def _add_brain(ws: Workspace, args) -> int:

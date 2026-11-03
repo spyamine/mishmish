@@ -57,7 +57,7 @@ def ant_path() -> str | None:
     return shutil.which("ant")
 
 
-def anthropic_login(profile: str, no_browser: bool = False) -> bool:
+def anthropic_login(profile: str, no_browser: bool = False, run=None) -> bool:
     """Run `ant auth login` interactively. Returns True when the profile exists afterwards."""
     ant = ant_path()
     if not ant:
@@ -67,7 +67,7 @@ def anthropic_login(profile: str, no_browser: bool = False) -> bool:
     if no_browser:
         cmd.append("--no-browser")
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
-    subprocess.run(cmd, env=env)
+    (run or subprocess.run)(cmd, env=env)
     return anthropic_profile_exists(profile)
 
 
@@ -88,7 +88,7 @@ def codex_logged_in(command: str = "codex", env: dict | None = None) -> bool:
     return proc.returncode == 0
 
 
-def codex_login(command: str = "codex", device_auth: bool = False, env: dict | None = None) -> bool:
+def codex_login(command: str = "codex", device_auth: bool = False, env: dict | None = None, run=None) -> bool:
     """Run `codex login` interactively (browser, or device code for headless machines)."""
     exe = codex_path(command)
     if not exe:
@@ -96,7 +96,7 @@ def codex_login(command: str = "codex", device_auth: bool = False, env: dict | N
         return False
     cmd = [exe, "login"] + (["--device-auth"] if device_auth else [])
     full_env = {**os.environ, **env} if env else None
-    subprocess.run(cmd, env=full_env)
+    (run or subprocess.run)(cmd, env=full_env)
     return codex_logged_in(command, env)
 
 
@@ -113,13 +113,13 @@ def claude_logged_in(command: str = "claude", env: dict | None = None) -> bool:
         return False
 
 
-def claude_login(command: str = "claude", env: dict | None = None) -> bool:
+def claude_login(command: str = "claude", env: dict | None = None, run=None) -> bool:
     """Run `claude auth login` interactively. It uses Claude's own browser flow and stores its own tokens."""
     exe = shutil.which(command)
     if not exe:
         print(CLAUDE_INSTALL)
         return False
-    subprocess.run([exe, "auth", "login"], env={**os.environ, **env} if env else None)
+    (run or subprocess.run)([exe, "auth", "login"], env={**os.environ, **env} if env else None)
     return claude_logged_in(command, env)
 
 

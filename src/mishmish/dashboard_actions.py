@@ -1,0 +1,544 @@
+"""Everything you can do from the dashboard that isn't chat or files. Each action calls what the CLI command calls, so the
+two can't disagree, and `tests/test_dashboard_parity.py` fails when a new command has no way to be done here."""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from . import accounts, auth, brain_cli, brains, experience, gitsetup, heartbeat, homestore, legume, safety, updater, whatsnew
+from .brain_cli import active_brain, model_text, usage_text
+from .brains import BrainSpec, resolve_chain
+from .channels import manager as channels
+from .help import TOPICS
+from .workspace import DEFAULT_CONFIG, DEFAULT_MODELS, Workspace, split_local
+
+Say = Callable[[str], None]
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+SAFETY_CHANNELS = ("terminal", "telegram", "discord", "dashboard", "heartbeat", "cli", "python-api")
+PROVIDER_CHOICES = ("claude_code", "codex", "anthropic", "openai")
+CHANNEL_GUIDES_LINKS = {"telegram": "https://t.me/BotFather", "discord": "https://discord.com/developers/applications"}
+
+
+def relay(say: Say) -> Callable[..., subprocess.CompletedProcess]:
+    """A stand-in for subprocess.run that shows a program's output on the page rather than in a terminal nobody is watching."""
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", **kwargs)
+        for line in proc.stdout:
+            line = ANSI.sub("", line).strip()
+            if line:
+                say(line)
+        return subprocess.CompletedProcess(command, proc.wait())
+
+    return run
+
+
+# ----------------------------------------------------------------------------- brains
+def _brain_row(ws: Workspace, spec: BrainSpec, active: BrainSpec | None, now: float) -> dict:
+    state = brains.health(ws, spec, now)
+    return {"name": spec.name, "label": spec.label, "kind": spec.kind, "role": spec.role, "account": spec.account,
+            "model": model_text(ws, spec), "usage": usage_text(spec, now, ws), "status": state.status, "ok": state.ok,
+            "word": "active" if spec == active and state.ok else brains.describe_health(spec, state, now),
+            "active": spec == active, "cap": spec.cap_usd}
+
+
+def _anthropic_ready(ws: Workspace) -> bool:
+    return bool(ws.credential("anthropic_api_key")) or ws.config["anthropic"].get("auth") == "oauth"
+
+
+def _openai_ready(ws: Workspace) -> bool:
+    return bool(ws.credential("openai_api_key") or ws.config["openai"].get("base_url"))
+
+
+def brains_view(ws: Workspace) -> dict:
+    now = time.time()
+    cfg = brains.settings(ws)
+    chain = resolve_chain(ws)
+    active = active_brain(ws)
+    in_chain = {s.name for s in chain}
+    blocked = [str(b) for b in cfg.get("blocked") or []]
+    items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+    local_ok = legume.installed_models(ws) is not None
+    known = []
+    for program in brains.PROGRAMS:
+        known.append({"name": program, "label": brains.LABELS[program], "type": "program", "installed": bool(brains.program_path(ws, program)),
+                      "consent": homestore.consent(program), "in_chain": program in in_chain})
+    for kind in brains.API_KINDS:
+        ready = _anthropic_ready(ws) if kind == "anthropic" else _openai_ready(ws)
+        known.append({"name": kind, "label": brains.LABELS[kind], "type": "api", "ready": ready, "in_chain": kind in in_chain,
+                      "cap": (items.get(kind) or {}).get("cap_usd") if isinstance(items.get(kind), dict) else None})
+    for name in ("legume", "worker"):
+        known.append({"name": name, "label": brains.LABELS[name], "type": "local", "ollama": local_ok, "in_chain": name in in_chain})
+    return {
+        "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
+        "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
+        "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
+        "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],
+        "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name)}
+                            for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
+        "models": {kind: brains._models(ws, kind) for kind in brains.KINDS},
+        "main_auth": ws.config["anthropic"].get("auth"), "kinds": list(brains.KINDS), "programs": list(brains.PROGRAMS),
+        "providers": list(PROVIDER_CHOICES), "provider": ws.config.get("provider"),
+    }
+
+
+def brain_action(ws: Workspace, action: str, body: dict) -> dict:
+    """The quick ones: each returns the sentence the CLI would have printed, for the page to show."""
+    name = str(body.get("name") or "")
+    if action == "mode":
+        message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
+    elif action == "use":
+        message = brain_cli.use(ws, name)
+    elif action == "order":
+        message = brain_cli.set_order(ws, [str(n) for n in body.get("names") or []]).split("\n")[0]
+    elif action == "block":
+        message = brain_cli.block(ws, name, True)
+    elif action == "unblock":
+        message = brain_cli.block(ws, name, False)
+    elif action == "remove":
+        message = brain_cli.remove(ws, name)
+    elif action == "consent":
+        if name not in brains.PROGRAMS:
+            raise ValueError(f"{name} isn't a program mishmish asks about.")
+        homestore.set_consent(name, bool(body.get("allow")))
+        message = f"{brains.LABELS[name]} {'can now be used as a backup' if body.get('allow') else 'will not be used'} on this computer."
+    elif action == "add":
+        message = _add_brain(ws, name, body)
+    elif action == "model":
+        message = brain_cli.set_models(ws, name, body.get("everyday") or None, body.get("strong") or None, body.get("chat") or None)
+    elif action == "checkins":
+        message = brain_cli.set_checkins(ws, bool(body.get("on")))
+    elif action == "queue-clear":
+        message = brain_cli.queue_text(ws, clear=True)
+    elif action == "account-use":
+        message = brain_cli.use_account(ws, name, str(body.get("account") or ""), bool(body.get("project")))
+    elif action == "account-remove":
+        account = str(body.get("account") or "")
+        accounts.remove(ws, name, account)
+        message = f"Deleted account {account}."
+    else:
+        raise KeyError(action)
+    return {"message": message, "brains": brains_view(ws)}
+
+
+def _add_brain(ws: Workspace, name: str, body: dict) -> str:
+    if name in brains.API_KINDS:
+        try:
+            cap = float(body.get("cap"))
+        except (TypeError, ValueError):
+            raise ValueError("A paid brain needs a monthly cap: how many dollars at most?") from None
+        key = str(body.get("key") or "").strip()
+        ready = _anthropic_ready(ws) if name == "anthropic" else _openai_ready(ws)
+        if not ready and not key:
+            raise ValueError("This brain needs an API key.")
+        if cap <= 0:
+            raise ValueError("A paid brain needs a monthly cap above zero.")
+        if key:
+            ws.save_credentials(**{f"{name}_api_key": key})
+        return brain_cli.add_api(ws, name, cap, body.get("model") or None)
+    if name in brains.PROGRAMS:
+        if not brains.program_path(ws, name):
+            raise ValueError(f"{brains.LABELS[name]} isn't installed on this computer.")
+        homestore.set_consent(name, True)
+        return f"{brains.LABELS[name]} can now be used as a backup on this computer."
+    raise ValueError("Add one of: legume, worker, anthropic, openai, codex, claude_code.")
+
+
+def local_plan(ws: Workspace, role: str) -> dict:
+    """What setting up a local brain would do, so you can say yes knowing the download size."""
+    models = legume.installed_models(ws)
+    ram = legume.ram_gb()
+    pick = legume.recommend(ram, legume.LEGUME_MODELS if role == "legume" else legume.WORKER_MODELS)
+    return {"role": role, "ollama_running": models is not None, "ollama_installed": bool(shutil.which("ollama")),
+            "ram": ram, "model": pick[0] if pick else None, "size": pick[1] if pick else None,
+            "downloaded": bool(pick and models and pick[0] in models)}
+
+
+def add_local_task(ws: Workspace, role: str, model: str | None, say: Say) -> bool:
+    """You already confirmed on the page, after seeing the size."""
+    if role not in ("legume", "worker"):
+        raise ValueError("Choose legume or worker.")
+    run = relay(say)
+    return brain_cli.add_local(ws, role, model, say, lambda question: True, pull=lambda command: run(command).returncode) == 0
+
+
+def login_task(ws: Workspace, name: str, account: str | None, say: Say) -> bool:
+    """The vendor's own sign-in, with its messages and links on the page. A new account gets its own folder first."""
+    account = account or accounts.DEFAULT
+    if name not in brains.PROGRAMS and name != "anthropic":
+        raise ValueError(f"I don't know how to sign in to {name}.")
+    if account != accounts.DEFAULT:
+        if not accounts.valid_name(account):
+            raise ValueError("An account name uses letters, numbers, dashes and underscores.")
+        accounts.add(name, account)
+    run = relay(say)
+    say("Starting the sign-in. If your browser doesn't open by itself, use the link below.")
+    if name == "codex":
+        ok = auth.codex_login(ws.config["codex"].get("command") or "codex", auth.is_headless(), accounts.env_for(name, account), run)
+    elif name == "claude_code":
+        ok = auth.claude_login(brains.claude_command(ws), accounts.env_for(name, account), run)
+    else:
+        profile = ws.config["anthropic"].get("profile") or "mishmish"
+        ok = auth.anthropic_login(profile, auth.is_headless(), run)
+        if ok:
+            ws.save_config({"anthropic": {"auth": "oauth", "profile": profile}})
+    if ok:
+        homestore.clear_cooldown(f"{name}:{account}")
+    say("✓ Signed in." if ok else f"✗ That sign-in didn't finish. In a terminal, this always works: mishmish brain login {name}")
+    return ok
+
+
+def install_codex_task(ws: Workspace, say: Say) -> bool:
+    from .installer import install_codex
+
+    path = install_codex(ask=lambda question: True, run=relay(say), out=say)
+    if path:
+        ws.save_config({"codex": {"command": path}})
+    return bool(path)
+
+
+def set_main_brain(ws: Workspace, body: dict) -> dict:
+    """`mishmish auth`: which brain is the main one, with an API key or an existing sign-in."""
+    provider = str(body.get("provider") or "")
+    if provider not in PROVIDER_CHOICES:
+        raise ValueError(f"Choose one of: {', '.join(PROVIDER_CHOICES)}.")
+    key = str(body.get("key") or "").strip()
+    updates: dict[str, Any] = {"provider": provider}
+    if provider == "anthropic":
+        if body.get("method") == "oauth":
+            profile = ws.config["anthropic"].get("profile") or "mishmish"
+            if not auth.anthropic_profile_exists(profile):
+                raise ValueError("Sign in to Claude first, then choose it.")
+            updates["anthropic"] = {"auth": "oauth", "profile": profile}
+        else:
+            if key:
+                ws.save_credentials(anthropic_api_key=key)
+            elif not ws.credential("anthropic_api_key"):
+                raise ValueError("Paste your Anthropic API key first.")
+            updates["anthropic"] = {"auth": "api_key"}
+    elif provider == "openai":
+        base_url = str(body.get("base_url") or "").strip() or None
+        if key:
+            ws.save_credentials(openai_api_key=key)
+        elif not ws.credential("openai_api_key") and not base_url:
+            raise ValueError("Paste your OpenAI API key first, or give a compatible server's address.")
+        updates["openai"] = {"base_url": base_url}
+    elif not brains.program_path(ws, provider):
+        raise ValueError(f"{brains.LABELS[provider]} isn't installed on this computer.")
+    elif provider == "codex" and not auth.codex_logged_in(ws.config["codex"].get("command") or "codex"):
+        raise ValueError("Sign in to Codex first, then choose it.")
+    elif provider == "claude_code" and not auth.claude_logged_in(brains.claude_command(ws)):
+        raise ValueError("Sign in to Claude Code first, then choose it.")
+    updates["model"] = str(body.get("model") or "").strip() or DEFAULT_MODELS[provider]
+    ws.save_config(updates)
+    chain = resolve_chain(ws)
+    message = f"{brains.LABELS[provider]} is now your main brain."
+    if chain and chain[0].name != provider:
+        message += f" {chain[0].label} is still used first, because you prefer it. Choose “Use first” to change that."
+    return {"message": message, "brains": brains_view(ws)}
+
+
+def doctor_task(ws: Workspace, prove: bool, say: Say) -> bool:
+    lines = brain_cli.doctor_lines(ws)
+    for line in lines or ["No brains."]:
+        say(line.strip())
+    ok = not any(line.strip().startswith("✗") for line in lines)
+    if prove:
+        from .providers.claude_code import prove_lockdown
+
+        say("Running the real Claude Code against a malicious test project. This uses a small amount of allowance.")
+        proven, ran = prove_lockdown(ws)
+        say(("✓ Nothing hostile ran" if proven else "✗ Not proven") + (f": {', '.join(ran)} ran" if ran else ""))
+        ok = ok and proven
+    return ok
+
+
+# ----------------------------------------------------------------------------- safety and heartbeat
+def settings_updates(ws: Workspace, body: dict) -> dict:
+    """The switches on the Garden page, which all take effect immediately."""
+    updates: dict[str, Any] = {}
+    if body.get("safety") in safety.MODES:
+        updates.setdefault("safety", {})["mode"] = body["safety"]
+    if isinstance(body.get("safety_timeout"), int) and not isinstance(body.get("safety_timeout"), bool):
+        if body["safety_timeout"] < 1:
+            raise ValueError("Give at least one second.")
+        updates.setdefault("safety", {})["timeout_seconds"] = body["safety_timeout"]
+    beat: dict[str, Any] = {}
+    if isinstance(body.get("heartbeat"), bool):
+        beat["enabled"] = body["heartbeat"]
+    if body.get("heartbeat_every") is not None:
+        every = int(body["heartbeat_every"])
+        if every < heartbeat.MIN_MINUTES:
+            raise ValueError(f"The heartbeat can't beat more often than every {heartbeat.MIN_MINUTES} minute.")
+        beat["every_minutes"] = every
+    if body.get("heartbeat_hours") is not None:
+        hours = str(body["heartbeat_hours"]).strip()
+        hours = "" if hours.lower() in ("all", "always") else hours
+        heartbeat.parse_active_hours(hours)  # raises ValueError with a plain message
+        beat["active_hours"] = hours
+    if beat:
+        updates["heartbeat"] = beat
+    if isinstance(body.get("auto_recall"), bool):
+        updates["experience"] = {"auto_recall": body["auto_recall"]}
+    if updates:
+        ws.save_config(updates)
+    if isinstance(body.get("safety_channel"), dict):
+        set_channel_safety(ws, str(body["safety_channel"].get("channel") or ""), str(body["safety_channel"].get("mode") or ""))
+    return updates
+
+
+def set_channel_safety(ws: Workspace, channel: str, mode: str) -> None:
+    if channel not in SAFETY_CHANNELS:
+        raise ValueError(f"Choose one of: {', '.join(SAFETY_CHANNELS)}.")
+    if mode not in safety.MODES and mode != "default":
+        raise ValueError(f"Choose one of: {', '.join(safety.MODES)}, default.")
+    current = dict(ws.config["safety"].get("channels") or {})
+    current.pop(channel, None)
+    if mode != "default":
+        current[channel] = mode
+    ws.save_config({"safety": {"channels": None}})  # replace, not merge, so removals stick
+    ws.save_config({"safety": {"channels": current}})
+
+
+def safety_view(ws: Workspace) -> dict:
+    cfg = ws.config["safety"]
+    return {"mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
+            "channels": [{"channel": c, "effective": safety.mode_for(ws, c), "own": (cfg.get("channels") or {}).get(c)} for c in SAFETY_CHANNELS],
+            "rules": [safety.describe_rule(rule) for rule in safety.rules(ws)]}
+
+
+def remove_rule(ws: Workspace, index: int | None) -> dict:
+    current = safety.rules(ws)
+    if index is None:
+        ws.save_config({"safety": {"rules": []}})
+    else:
+        if not 0 <= index < len(current):
+            raise ValueError("That rule is gone already.")
+        current.pop(index)
+        ws.save_config({"safety": {"rules": current}})
+    return safety_view(ws)
+
+
+def beat_task(agent, say: Say) -> bool:
+    say("Checking on the garden…")
+    result = heartbeat.beat(agent, force=True)
+    say(f"{result.status}: {result.message}")
+    if result.delivered_to:
+        say(f"Sent via {', '.join(result.delivered_to)}.")
+    return result.status != "error"
+
+
+# ----------------------------------------------------------------------------- channels
+def channels_view(ws: Workspace) -> dict:
+    from .cli import CHANNEL_GUIDES
+
+    status = channels.channel_status(ws, channels.MANAGER)
+    for name, st in status.items():
+        st["can_stop"] = channels.MANAGER.can_stop(name)
+        st["guide"] = CHANNEL_GUIDES[name]
+        st["link"] = CHANNEL_GUIDES_LINKS[name]
+    return status
+
+
+def setup_channel(ws: Workspace, body: dict) -> dict:
+    channel = str(body.get("channel") or "")
+    token = str(body.get("token") or "").strip()
+    if not token:
+        raise ValueError("Paste the bot token first.")
+    try:
+        info = channels.configure_channel(ws, channel, token, str(body.get("webhook") or "").strip() or None)
+    except channels.SetupError as e:
+        raise ValueError(str(e)) from None
+    return {"info": info, "channels": channels_view(ws)}
+
+
+def toggle_channel(ws: Workspace, body: dict) -> dict:
+    channel = str(body.get("channel") or "")
+    if channel not in channels.CHANNELS:
+        raise ValueError("Choose telegram or discord.")
+    ws.save_config({channel: {"enabled": bool(body.get("enabled"))}})
+    return channels_view(ws)
+
+
+# ----------------------------------------------------------------------------- settings (`mishmish config`)
+def _open_ended(path: str) -> bool:
+    """A map that starts empty, like safety.channels: entries come and go, so it's one setting and not a shifting list."""
+    node: Any = DEFAULT_CONFIG
+    for part in path.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node == {}
+
+
+def _flatten(node: dict, prefix: str = "") -> list[tuple[str, Any]]:
+    out: list[tuple[str, Any]] = []
+    for key, value in node.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict) and value and not _open_ended(path):
+            out += _flatten(value, f"{path}.")
+        else:
+            out.append((path, value))
+    return out
+
+
+def _nested(key: str, value: Any) -> dict:
+    update: dict = {}
+    node = update
+    parts = key.split(".")
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    node[parts[-1]] = value
+    return update
+
+
+def config_view(ws: Workspace) -> dict:
+    rows = []
+    for key, value in _flatten(ws.config):
+        shared, _ = split_local(_nested(key, value))
+        rows.append({"key": key, "value": value, "section": key.split(".")[0], "where": "project" if shared else "this computer"})
+    return {"settings": rows, "ignored": ws.ignored_shared_settings(), "notices": ws.pending_channel_notice()}
+
+
+def set_config(ws: Workspace, key: str, value: Any) -> dict:
+    known = dict(_flatten(ws.config))
+    if key not in known:
+        raise ValueError(f"There is no setting called {key}.")
+    if isinstance(value, dict) or isinstance(known[key], dict):
+        ws.save_config(_nested(key, None))  # replace, not merge, so removals stick
+    ws.save_config(_nested(key, value))
+    return config_view(ws)
+
+
+def reset_conversations(ws: Workspace, rebirth: bool) -> dict:
+    ws.wipe_sessions()
+    if rebirth:
+        ws.reset_bootstrap()
+    return {"ok": True, "rebirth": rebirth}
+
+
+# ----------------------------------------------------------------------------- git
+def git_view(ws: Workspace, mode: str | None = None) -> dict:
+    report = gitsetup.check(ws, mode)
+    return {"in_git": report.in_git, "mode": report.mode, "ok": report.ok, "problems": report.problems, "fixes": report.fixes,
+            "tracked_secrets": report.tracked_secrets, "commit_hint": gitsetup.commit_hint(ws, report) if report.in_git else None,
+            "imports": [{"name": name, "values": ws.reviewed_channel_import(name)} for name in ws.pending_channel_import()]}
+
+
+def git_action(ws: Workspace, body: dict) -> dict:
+    mode = body.get("mode") if body.get("mode") in ("travel", "local") else None
+    action = body.get("action")
+    report = gitsetup.check(ws, mode)
+    done: list[str] = []
+    if action == "apply":
+        if not report.in_git:
+            ws.save_config({"git": {"mode": report.mode}})
+        elif report.fixes:
+            done = gitsetup.apply_fixes(ws, report)
+        else:
+            ws.save_config({"git": {"mode": report.mode}})
+    elif action == "untrack":
+        gitsetup.untrack(ws, report)
+        done = ["Stopped tracking them. They stay on disk. Consider changing any key or token they contained."]
+    elif action == "import":
+        done = [f"Imported {name}." for name in ws.move_local_settings([str(body.get("name") or "")])]
+    else:
+        raise KeyError(str(action))
+    return {**git_view(ws, mode), "done": done}
+
+
+# ----------------------------------------------------------------------------- update and what's new
+def update_view(check: bool = True) -> dict:
+    install = updater.installed()
+    view: dict[str, Any] = {"kind": install.kind, "commit": updater.short(install.commit), "ref": install.ref,
+                            "source": str(install.source_dir) if install.source_dir else None, "available": False}
+    if check and install.kind == "git":
+        status = updater.check(install)
+        view.update(available=status.available, latest=updater.short(status.latest), error=status.error)
+        if status.available:
+            view["changes"] = updater.changes(install.commit, status.latest)
+    return view
+
+
+def update_task(force: bool, say: Say) -> bool:
+    install = updater.installed()
+    if install.kind == "editable":
+        say(f"This mishmish runs straight from the source code in {install.source_dir or 'your checkout'}. Update it with git pull.")
+        return False
+    command = updater.upgrade_command(install)
+    if command is None:
+        say("I don't know how this mishmish was installed, so I can't update it safely. Reinstall it from the project's page.")
+        return False
+    say(" ".join(command))
+    if updater.run_upgrade(command, run=relay(say)) != 0:
+        say("✗ The update didn't finish. Your current mishmish still works.")
+        return False
+    say("✓ Updated. Restart this dashboard and any running mishmish to use the new version.")
+    return True
+
+
+def whatsnew_view() -> dict:
+    found = whatsnew.entries()
+    return {"entries": [{"date": e.date, "title": e.title, "body": e.body} for e in found], "unseen": len(whatsnew.unseen(found))}
+
+
+def help_view() -> list[dict]:
+    return [{"key": key, "title": title, "body": body} for key, (title, body) in TOPICS.items()]
+
+
+# ----------------------------------------------------------------------------- lessons as files
+def export_lessons(ws: Workspace) -> dict:
+    with tempfile.TemporaryDirectory() as folder:
+        name = f"{ws.name.lower()}-experience.zip"
+        path = experience.export(ws, Path(folder) / name)
+        return {"name": name, "data": base64.b64encode(Path(path).read_bytes()).decode()}
+
+
+def import_lessons(ws: Workspace, body: dict) -> dict:
+    if body.get("data"):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "import.zip"
+            path.write_bytes(base64.b64decode(str(body["data"])))
+            lessons, new_skills = experience.import_from(ws, path)
+    else:
+        source = str(body.get("path") or "").strip()
+        if not source:
+            raise ValueError("Choose a file, or give a folder.")
+        lessons, new_skills = experience.import_from(ws, os.path.expanduser(source))
+    return {"lessons": lessons, "skills": new_skills}
+
+
+# ----------------------------------------------------------------------------- what needs you
+def attention(ws: Workspace) -> list[dict]:
+    """Things the terminal would have asked or warned about. Here they wait on the first page."""
+    items: list[dict] = []
+    add = lambda text, tab: items.append({"text": text, "tab": tab})  # noqa: E731
+    if active_brain(ws) is None:
+        add("No brain can answer: all of them are blocked.", "brains")
+    for program in brains.pending_consent(ws):
+        add(f"{brains.LABELS[program]} is installed. May it be used as a backup?", "brains")
+    queued = legume.queued(ws)
+    if queued:
+        add(f"{len(queued)} request(s) are waiting for a real brain.", "brains")
+    waiting = [l for l in experience.own_lessons(ws) if experience.unreviewed(l)]
+    if waiting:
+        add(f"{len(waiting)} lesson(s) from helpers need checking before they're trusted.", "experience")
+    for name in ws.pending_channel_import():
+        add(f"{name} settings came with this project, and {name} is locked until you review them.", "settings")
+    for ignored in ws.ignored_shared_settings():
+        add(f"The project tried to set {ignored.split(' (')[0]}, which is ignored: only this computer may set it.", "settings")
+    try:
+        if updater.notice():
+            add("A new version of mishmish is available.", "settings")
+        if whatsnew.unseen():
+            add("There's something new in mishmish.", "help")
+    except Exception:  # a note must never stop the page from showing
+        pass
+    return items
