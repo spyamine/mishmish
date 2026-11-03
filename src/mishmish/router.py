@@ -12,10 +12,10 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from . import brains, handoff, homestore, legume, usage
+from . import accounts, brains, handoff, homestore, legume, usage
 from .brains import BrainSpec, Health
 from .failures import BrainFailure
 from .safety import ALLOW, ALWAYS, ApprovalRequest
@@ -55,6 +55,7 @@ class Turn:
     failure: BrainFailure | None = None
     declined_cross_vendor: bool = False
     partial: bool = False
+    out_account: BrainSpec | None = None  # an account that ran out this turn
 
 
 def one_shot_request(summary: str, detail: str, reason: str) -> ApprovalRequest:
@@ -83,8 +84,6 @@ class Router:
     def _resolved(self, spec: BrainSpec) -> BrainSpec:
         if spec.role != "legume" or spec.model:
             return spec
-        from dataclasses import replace
-
         return replace(spec, model=legume.legume_model(self.ws, spec))
 
     def brain(self, spec: BrainSpec) -> Brain:
@@ -116,8 +115,6 @@ class Router:
         """The newest usage this account has reported. Costs nothing."""
         reading = None
         if spec.kind == "codex":
-            from . import accounts
-
             env = accounts.env_for(spec.kind, spec.account)
             reading = usage.read_codex(usage.codex_home(env) if env else None)
         if reading:
@@ -168,7 +165,41 @@ class Router:
             return None
         self._announce(spec, turn)
         self.warn_usage(spec, turn)
-        return self.brain(spec)
+        return self.brain(self._choose_model(spec, turn, mode))
+
+    def _choose_model(self, spec: BrainSpec, turn: Turn, mode: str) -> BrainSpec:
+        """Check-ins use the everyday model. When usage runs low on the strong model, step down before changing vendor."""
+        everyday = spec.everyday_model
+        if spec.model == everyday or spec.role in ("legume", "worker"):
+            return spec
+        if turn.channel == "heartbeat":
+            return replace(spec, model=everyday)
+        top = self._highest(spec)
+        if not top or top["used_percent"] < brains.percent(self.ws, "warn_percent", WARN_PERCENT):
+            return spec
+        stamp = f"{spec.key}:{top['name']}:{top.get('resets_at')}"
+        state = self._state()
+        if state.get("cheaper_window") == stamp:
+            return replace(spec, model=everyday)
+        if mode == "off" or state.get("cheaper_declined") == stamp:
+            return spec
+        if mode == "auto":
+            self._save_state(cheaper_window=stamp)
+            turn.emit(f"🌿 {spec.label} is at {top['used_percent']:.0f}%, so I'm using its everyday model ({everyday or 'default'}).")
+            return replace(spec, model=everyday)
+        self._save_state(cheaper_declined=stamp)  # one question per window
+        question = (f"{spec.label} has used {top['used_percent']:.0f}% of its {usage.window_label(top)} limit. "
+                    f"Use its everyday model ({everyday or 'default'}) to make it last?")
+        if turn.approver is not None and self._yes(question, "using a cheaper model", turn):
+            self._save_state(cheaper_window=stamp)
+            return replace(spec, model=everyday)
+        return spec
+
+    def _yes(self, question: str, summary: str, turn: Turn) -> bool:
+        try:
+            return turn.approver(one_shot_request(summary, question, "this changes which model answers")) in (ALLOW, ALWAYS)
+        except Exception:
+            return False
 
     def _free_checkin(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
         if turn.channel == "heartbeat" and brains.settings(self.ws).get("free_checkins"):
@@ -305,6 +336,8 @@ class Router:
             return "retry"
         self._cool_down(spec, failure)
         turn.tried.add(spec.name)
+        if failure.kind == "limit":
+            turn.out_account = spec
         if failure.kind == "network":
             turn.local_only = True
         turn.emit(self._failure_text(spec, failure))
@@ -334,6 +367,29 @@ class Router:
         if failure.kind in ("overloaded", "network"):
             return f"🥀 {spec.label} isn't reachable right now ({failure.kind})."
         return f"🥀 {spec.label} failed: {str(failure)[:300]}"
+
+    # ---------------------------------------------------------------- accounts
+    def offer_accounts(self, spec: BrainSpec, turn: Turn) -> None:
+        """An account ran out, and mishmish has moved on. It never hops to another account by itself: the owner taps."""
+        others = [a for a in accounts.all_accounts(spec.kind) if a != spec.account]
+        if not others:
+            return
+        lines = [accounts.summary(spec.kind, a, self.clock()) for a in others]
+        text = f"{spec.label} account {spec.account} is out. Your other accounts: " + "; ".join(lines) + "."
+        if turn.approver is None:
+            turn.emit(f"{text} Change with: mishmish brain use {spec.kind} --account NAME")
+            return
+        request = one_shot_request(f"changing {spec.label} account", text, "only you change accounts")
+        request.choices = [(a, accounts.summary(spec.kind, a, self.clock())) for a in others]
+        try:
+            answer = turn.approver(request)
+        except Exception:
+            return
+        if answer in others:  # stays until the owner changes it: going back by itself would be cycling around limits
+            current = dict(brains.settings(self.ws).get("accounts") or {})
+            current[spec.kind] = answer
+            self.ws.save_config({"brains": {"accounts": current}})
+            turn.emit(f"🌿 {spec.label} will use account {answer} from now on.")
 
     # ---------------------------------------------------------------- last words
     def wants_last_words(self, spec: BrainSpec, session: str) -> str | None:

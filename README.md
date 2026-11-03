@@ -388,7 +388,7 @@ Health   OK
 Switch   ask
 
   1  Codex               active                    5-hour 67% · weekly 28%
-  2  Claude Code         ready                     usage unknown
+  2  Claude Code         ready                     5-hour 12% · weekly 16%
   3  Legume mode         ready                     qwen2.5:3b
 ```
 
@@ -416,6 +416,14 @@ have partly finished, so the next brain checks before repeating anything.
 backup. Until you answer, only local brains can step in. `mishmish brain block` excludes one project. API-key brains are
 only used if you add them, each with a monthly cap (`mishmish brain add anthropic --cap 20`). A project's committed
 `config.json` can't choose any of this.
+
+**Several accounts stay signed in at once**, each in its own folder (`mishmish brain add codex --account work`), and each
+project can have its own default. mishmish never hops between accounts of one kind when one runs out, since limits assume
+ordinary individual use and a ban would be worse than waiting. It moves on to another kind of brain and offers you the
+others, with a button each. Your choice stays until you change it.
+
+Each brain has an everyday and a strong model (`mishmish brain model`). When usage runs low on the strong one, it steps
+down to the everyday one first, before changing vendor.
 
 ```bash
 mishmish brain doctor    # check every brain, for free
@@ -522,7 +530,7 @@ Shell commands run inside `.mishmish/` by default; `mishmish config shell.cwd pr
   command, and installs only if you say yes. It tries OpenAI's official installer first (no Node.js, no admin rights), then Homebrew or npm.
 - **Your sign-in tokens stay with `ant` and `codex`**; the mishmish never reads or stores them. Without a browser,
   sign-in uses a code you paste (`--no-browser` / `--device-auth`).
-- **Not possible:** Claude.ai Pro/Max subscriptions can't power third-party tools (Anthropic's terms). Use option 1 or 2.
+- **Claude subscription:** works through Anthropic's own Claude Code CLI, with your own sign-in (`mishmish auth`, option 5). mishmish runs it unmodified and never sees your login.
 - **With ChatGPT, Codex is the brain:** it uses its own shell and file tools, reaches the mishmish's extras (`notify`,
   `setup_channel`, `channel_status`) through a built-in MCP server (`mishmish mcp`), and reads the mishmish's memory files
   on every message. It runs with full access by default; `mishmish config codex.bypass_sandbox false` uses Codex's sandbox.

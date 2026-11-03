@@ -151,7 +151,9 @@ class TelegramBot:
         if command == "/brain":
             from ..brain_cli import chat_command
 
-            for chunk in split_message(chat_command(self.ws, text)):
+            reply = chat_command(self.ws, text, private=msg["chat"]["type"] == "private",
+                                 send=lambda line: self.api.call("sendMessage", chat_id=chat_id, text=line))
+            for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
         if command == "/start" and len(text.split()) == 1:

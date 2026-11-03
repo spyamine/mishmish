@@ -3,13 +3,15 @@
 - Claude: `ant auth login` (Anthropic CLI) signs in to a Claude Console account and stores an OAuth
   profile in ~/.config/anthropic/. The Anthropic SDK reads and refreshes it. Usage is billed to that
   Console account like API usage; there's just no key to copy.
-  Claude.ai Pro/Max subscriptions can't be used by third-party tools.
+- Claude subscription: `claude auth login` (Claude Code). The mishmish then runs `claude -p` as its brain, so your
+  subscription is used through Anthropic's own client (see providers/claude_code.py).
 - OpenAI: `codex login` (OpenAI Codex CLI) signs in with your ChatGPT account. The mishmish then runs
   `codex exec` as its brain, so your ChatGPT plan is used through OpenAI's own client.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -29,6 +31,12 @@ Or install it yourself:
   macOS / Linux:  curl -fsSL https://chatgpt.com/codex/install.sh | sh
   Windows:        powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
   With Node.js:   npm install -g @openai/codex"""
+
+
+CLAUDE_INSTALL = """Claude Code (`claude`) is needed to use your Claude subscription. Install it:
+  macOS / Linux / WSL:  curl -fsSL https://claude.ai/install.sh | bash
+  With Node.js:         npm install -g @anthropic-ai/claude-code
+Then run `mishmish brain add claude_code`."""
 
 
 # ----------------------------------------------------------------------------- Anthropic
@@ -90,6 +98,29 @@ def codex_login(command: str = "codex", device_auth: bool = False, env: dict | N
     full_env = {**os.environ, **env} if env else None
     subprocess.run(cmd, env=full_env)
     return codex_logged_in(command, env)
+
+
+# ----------------------------------------------------------------------------- Claude Code
+def claude_logged_in(command: str = "claude", env: dict | None = None) -> bool:
+    exe = shutil.which(command)
+    if not exe:
+        return False
+    try:
+        proc = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, **env} if env else None, stdin=subprocess.DEVNULL)
+        return bool(json.loads(proc.stdout).get("loggedIn"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def claude_login(command: str = "claude", env: dict | None = None) -> bool:
+    """Run `claude auth login` interactively. It uses Claude's own browser flow and stores its own tokens."""
+    exe = shutil.which(command)
+    if not exe:
+        print(CLAUDE_INSTALL)
+        return False
+    subprocess.run([exe, "auth", "login"], env={**os.environ, **env} if env else None)
+    return claude_logged_in(command, env)
 
 
 def is_headless() -> bool:

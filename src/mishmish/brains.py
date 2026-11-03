@@ -35,9 +35,10 @@ class BrainSpec:
     kind: str
     role: str = "main"  # "main" | "backup" | "api" | "worker" | "legume"
     account: str = "default"
-    model: str | None = None
-    strong_model: str | None = None
+    model: str | None = None  # what chat uses right now
+    strong_model: str | None = None  # delegated coding uses this
     cap_usd: float | None = None
+    everyday_model: str | None = None  # check-ins use this, and the cheaper-model step falls back to it
 
     @property
     def label(self) -> str:
@@ -143,7 +144,9 @@ def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = No
     models = _models(ws, kind)
     # The project's own `model` only ever applied to its own provider, and only while there's no local chain.
     legacy = ws.config.get("model") if kind == ws.config.get("provider") and not _order(ws) else None
-    return BrainSpec(name, kind, role, account_for(ws, kind), models.get("everyday") or legacy, models.get("strong"), cap)
+    everyday, strong = models.get("everyday") or legacy, models.get("strong")
+    chat = strong if models.get("chat") == "strong" and strong else everyday
+    return BrainSpec(name, kind, role, account_for(ws, kind), chat, strong, cap, everyday)
 
 
 def resolve_chain(ws: Workspace) -> list[BrainSpec]:

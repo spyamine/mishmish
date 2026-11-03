@@ -12,14 +12,16 @@ from . import garden
 from .help import topic as help_topic
 from .workspace import DEFAULT_MODELS, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
-PROVIDERS = ("anthropic", "openai", "codex")
+PROVIDERS = ("anthropic", "openai", "codex", "claude_code")
 
 AUTH_MENU = """How should your mishmish think?
   1) Claude:  sign in with your browser   (Claude Console account, no API key to copy)
   2) Claude:  paste an API key
   3) ChatGPT: sign in with your ChatGPT account   (uses OpenAI's Codex CLI)
-  4) OpenAI:  paste an API key   (or any OpenAI-compatible server, e.g. Ollama)"""
-AUTH_CHOICES = {"1": ("anthropic", "oauth"), "2": ("anthropic", "api_key"), "3": ("codex", "oauth"), "4": ("openai", "api_key")}
+  4) OpenAI:  paste an API key   (or any OpenAI-compatible server, e.g. Ollama)
+  5) Claude:  your Claude subscription   (uses Anthropic's Claude Code CLI)"""
+AUTH_CHOICES = {"1": ("anthropic", "oauth"), "2": ("anthropic", "api_key"), "3": ("codex", "oauth"), "4": ("openai", "api_key"),
+                "5": ("claude_code", "oauth")}
 
 
 def _ask(prompt: str, default: str | None = None, secret: bool = False) -> str:
@@ -39,6 +41,8 @@ def _choose_auth(provider: str | None) -> tuple[str, str]:
         return "codex", "oauth"
     if provider == "openai":
         return "openai", "api_key"
+    if provider == "claude_code":
+        return "claude_code", "oauth"
     print(AUTH_MENU if provider is None else AUTH_MENU.split("\n  3)")[0])
     while True:
         choice = _ask("Choose", "1")
@@ -94,6 +98,15 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
         if not ok:
             print("✗ Codex is not signed in. Nothing was changed.")
             return False
+    elif provider == "claude_code":
+        from .brains import claude_command
+
+        command = claude_command(ws)
+        if not auth.claude_logged_in(command):
+            print("\nSigning in to Claude Code.")
+            if not auth.claude_login(command):
+                print("✗ Claude Code is not signed in. Nothing was changed.")
+                return False
     else:
         base_url = _ask("OpenAI-compatible base URL (blank for api.openai.com)", ws.config["openai"].get("base_url") or "")
         updates["openai"] = {"base_url": base_url or None}
@@ -105,12 +118,15 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
             return False
 
     default_model = ws.config["model"] if same else DEFAULT_MODELS[provider]
-    if provider == "codex":
-        updates["model"] = _ask("Model (blank = Codex's default for your plan)", default_model or "") or None
+    if provider in ("codex", "claude_code"):
+        name = "Codex" if provider == "codex" else "Claude Code"
+        updates["model"] = _ask(f"Model (blank = {name}'s default for your plan)", default_model or "") or None
     else:
         updates["model"] = _ask("Model", default_model)
     ws.save_config(updates)
     print("✓ Saved. Your mishmish can think now.")
+    print(garden.dim("  So it never goes dead: `mishmish brain` shows its other brains, and `mishmish brain add legume` "
+                     "sets up a small local one."))
     return True
 
 
@@ -435,6 +451,11 @@ def cmd_status(args) -> int:
         brain = f"Claude via browser sign-in (profile '{profile}', {signed})"
     elif provider == "anthropic":
         brain = f"Claude via API key ({'set' if ws.credential('anthropic_api_key') else 'missing'})"
+    elif provider == "claude_code":
+        from .brains import claude_command
+
+        state = "signed in" if auth.claude_logged_in(claude_command(ws)) else "NOT signed in"
+        brain = f"Claude subscription via Claude Code ({state})"
     elif provider == "codex":
         cmd = ws.config["codex"].get("command") or "codex"
         state = ("signed in" if auth.codex_logged_in(cmd) else "NOT signed in") if auth.codex_path(cmd) else "codex CLI not installed"
@@ -864,6 +885,16 @@ def _add_brain(ws: Workspace, args) -> int:
         if not brains.program_path(ws, name):
             print(f"{brains.LABELS[name]} isn't installed on this computer.")
             return 1
+        if args.account:
+            from . import accounts
+
+            accounts.add(name, args.account)
+            print(f"Signing in to a new {brains.LABELS[name]} account, {args.account}. Its login stays in its own folder.")
+            if _brain_login(ws, name, args.account) != 0:
+                print("✗ Not signed in. The account is listed but won't work until you do: "
+                      f"mishmish brain login {name} --account {args.account}")
+                return 1
+            print(f"✓ Added. Choose it with: mishmish brain use {name} --account {args.account}")
         homestore.set_consent(name, True)
         print(f"{brains.LABELS[name]} can now be used as a backup on this computer.")
         return 0
@@ -877,6 +908,8 @@ def _brain_login(ws: Workspace, name: str, account: str | None) -> int:
     if name == "codex":
         command = ws.config["codex"].get("command") or "codex"
         return 0 if auth.codex_login(command, device_auth=auth.is_headless(), env=accounts.env_for("codex", account or "default")) else 1
+    if name == "claude_code":
+        return 0 if auth.claude_login(brains.claude_command(ws), env=accounts.env_for(name, account or "default")) else 1
     if name == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
         return 0 if auth.anthropic_login(ws.config["anthropic"].get("profile") or "mishmish", no_browser=auth.is_headless()) else 1
     if name in brains.API_KINDS:
@@ -901,11 +934,44 @@ def cmd_brain(args) -> int:
             print(brain_cli.set_mode(ws, names[0]) if names else f"Switch mode: {ws.config['brains'].get('mode')}. "
                   "Change it with: mishmish brain mode auto|ask|off")
         elif action == "use":
-            print(brain_cli.use(ws, names[0]) if names else "Usage: mishmish brain use NAME")
+            if not names:
+                print("Usage: mishmish brain use NAME [--account ACCOUNT [--project]]")
+                return 1
+            if args.account:
+                print(brain_cli.use_account(ws, names[0], args.account, args.project))
+            else:
+                print(brain_cli.use(ws, names[0]))
+        elif action == "accounts":
+            for kind in names or ("codex", "claude_code"):
+                print(f"{kind}:")
+                for line in brain_cli.account_lines(ws, kind):
+                    print(line)
+        elif action == "model":
+            if not names:
+                print("Usage: mishmish brain model NAME [--everyday MODEL] [--strong MODEL] [--chat everyday|strong]")
+                return 1
+            print(brain_cli.set_models(ws, names[0], args.everyday, args.strong, args.chat))
+        elif action == "checkins":
+            if not names or names[0] not in ("on", "off"):
+                print("Usage: mishmish brain checkins on|off")
+                return 1
+            print(brain_cli.set_checkins(ws, names[0] == "on"))
         elif action == "add":
             return _add_brain(ws, args)
         elif action == "remove":
-            print(brain_cli.remove(ws, names[0]) if names else "Usage: mishmish brain remove NAME")
+            if not names:
+                print("Usage: mishmish brain remove NAME [--account ACCOUNT]")
+                return 1
+            if args.account:
+                from . import accounts
+
+                if not sys.stdin.isatty() or not _yes(f"Delete account {args.account}, including its login?", default=False):
+                    print("Nothing was changed.")
+                    return 1
+                accounts.remove(ws, names[0], args.account)
+                print(f"Deleted account {args.account}.")
+            else:
+                print(brain_cli.remove(ws, names[0]))
         elif action in ("block", "unblock"):
             print(brain_cli.block(ws, names[0], action == "block") if names else f"Usage: mishmish brain {action} NAME")
         elif action == "order":
@@ -915,6 +981,13 @@ def cmd_brain(args) -> int:
         elif action == "doctor":
             for line in brain_cli.doctor_lines(ws):
                 print(line)
+            if args.prove:
+                from .providers.claude_code import prove_lockdown
+
+                print("Running the real Claude Code against a malicious test project. This uses a small amount of allowance.")
+                ok, ran = prove_lockdown(ws)
+                print(f"  {'✓ Nothing hostile ran' if ok else '✗ Not proven'}" + (f": {', '.join(ran)} ran" if ran else ""))
+                return 0 if ok else 1
         elif action == "drill":
             print("This pretends your main brain died. Each backup gets one very small real message, which uses a little allowance.")
             return 0 if brain_cli.drill(ws) else 1
@@ -995,11 +1068,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue")
     s.add_argument("action", nargs="?", default="show",
-                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill", "queue"))
+                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill",
+                            "queue", "accounts", "model", "checkins"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")
     s.add_argument("--account", help="which account to use")
+    s.add_argument("--project", action="store_true", help="for `use --account`: only this project's default")
+    s.add_argument("--everyday", help="for `model`: the model for chat and check-ins")
+    s.add_argument("--strong", help="for `model`: the model for delegated coding")
+    s.add_argument("--chat", choices=("everyday", "strong"), help="for `model`: which one chat uses")
+    s.add_argument("--prove", action="store_true", help="for `doctor`: test Claude Code against a malicious project (small real cost)")
     s.add_argument("--clear", action="store_true", help="for `queue`: remove what's queued")
     s.set_defaults(func=cmd_brain)
 

@@ -101,7 +101,11 @@ class MishmishBot(discord.Client):
         if text.strip().lower().split()[0] in ("/brain", "!brain"):
             from ..brain_cli import chat_command
 
-            for chunk in split_message(await asyncio.to_thread(chat_command, self.agent.ws, text.strip())):
+            brain_loop = asyncio.get_running_loop()
+            reply = await asyncio.to_thread(
+                chat_command, self.agent.ws, text.strip(), isinstance(message.channel, discord.DMChannel),
+                lambda line: asyncio.run_coroutine_threadsafe(message.channel.send(line[:MAX_LEN]), brain_loop))
+            for chunk in split_message(reply):
                 await message.channel.send(chunk)
             return
 

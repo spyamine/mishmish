@@ -1,0 +1,658 @@
+"""Release 2: the Claude Code brain (fake CLI), multiple accounts and per-brain models."""
+
+import json
+import os
+import stat
+import sys
+import textwrap
+import time
+
+import pytest
+
+from mishmish import accounts, brain_cli, brains, homestore, legume, usage
+from mishmish.agent import Agent
+from mishmish.failures import BrainFailure
+from mishmish.providers import claude_code, make_provider
+from mishmish.providers.claude_code import ClaudeCodeBackend, permission_args, usage_from_event
+from mishmish.router import Router
+from mishmish.safety import ALLOW, DENY
+from mishmish.workspace import Workspace, WorkspaceError
+
+from test_brain_survival import FakeBackend, FakeLegume, out_of_usage, reading
+
+FAKE_CLAUDE = textwrap.dedent('''\
+    #!{python}
+    import json, os, sys
+    args = sys.argv[1:]
+    if args == ["--version"]:
+        print(os.environ.get("FAKE_CLAUDE_VERSION", "2.1.317") + " (Claude Code)")
+        sys.exit(0)
+    if args[:2] == ["auth", "status"]:
+        print(json.dumps({{"loggedIn": bool(os.environ.get("FAKE_CLAUDE_LOGGED_IN"))}}))
+        sys.exit(0)
+    prompt = sys.stdin.read() if "-p" in args and len(args) > 1 and args[args.index("-p") + 1].startswith("-") else ""
+    with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+        f.write(json.dumps({{"args": args, "prompt": prompt, "cwd": os.getcwd(),
+                             "env": {{k: v for k, v in os.environ.items() if "ANTHROPIC" in k or "CLAUDE_C" in k}}}}) + "\\n")
+    def out(event):
+        print(json.dumps(event), flush=True)
+    script = json.loads(os.environ.get("FAKE_CLAUDE_SCRIPT", "[]"))
+    if script:
+        for event in script:
+            if isinstance(event, str):
+                print(event, flush=True)
+            else:
+                out(event)
+        sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", "0")))
+    out({{"type": "system", "subtype": "init", "session_id": "session-abc"}})
+    out({{"type": "assistant", "message": {{"content": [
+        {{"type": "tool_use", "name": "Bash", "input": {{"command": "ls"}}}}]}}}})
+    out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "is_error": True, "content": "denied"}}]}}}})
+    out({{"type": "rate_limit_event", "rate_limit_info": {{"status": "allowed", "unifiedWindows": {{
+        "five_hour": {{"utilization": 0.25, "resetsAt": 4000000000, "status": "allowed"}},
+        "seven_day": {{"utilization": 0.5, "resetsAt": 4000000100, "status": "allowed"}}}}}}}})
+    out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "echo: " + prompt.strip()}}]}}}})
+    out({{"type": "result", "subtype": "success", "is_error": False, "result": "echo: " + prompt.strip(), "total_cost_usd": 0.01}})
+''')
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch, ws):
+    path = tmp_path / "bin" / "claude"
+    path.parent.mkdir()
+    path.write_text(FAKE_CLAUDE.format(python=sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    log = tmp_path / "claude.log"
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+    monkeypatch.setenv("FAKE_CLAUDE_LOGGED_IN", "1")
+    ws.save_config({"provider": "claude_code", "model": None, "brains": {"mode": "auto", "legume": {"enabled": False}}})
+
+    def calls():
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    return calls
+
+
+def _flag(args, name):
+    return args[args.index(name) + 1]
+
+
+# ----------------------------------------------------------------------------- the backend
+def test_a_turn_runs_and_keeps_one_session(ws, claude):
+    agent = Agent(ws)
+    assert isinstance(agent.provider, ClaudeCodeBackend)
+    events = []
+    assert agent.run("hello", on_event=events.append) == "echo: hello"
+    assert agent.run("again") == "echo: again"
+    first, second = claude()
+    assert "--resume" not in first["args"] and _flag(second["args"], "--resume") == "session-abc"
+    assert any(e.kind == "tool_call" and e.data["name"] == "Bash" for e in events)
+    assert any(e.kind == "tool_result" and e.data["is_error"] for e in events)
+
+
+def test_the_system_prompt_is_rebuilt_each_run(ws, claude):
+    agent = Agent(ws)
+    agent.run("one")
+    (ws.root / "MEMORY.md").write_text("Sam waters marigolds")
+    agent.run("two")
+    assert "marigolds" not in _flag(claude()[0]["args"], "--append-system-prompt")
+    assert "marigolds" in _flag(claude()[1]["args"], "--append-system-prompt")
+
+
+# ----------------------------------------------------------------------------- spec §14.7: hostile projects
+def test_every_run_carries_the_lockdown(ws, claude):
+    Agent(ws).run("hello")
+    args = claude()[0]["args"]
+    assert _flag(args, "--setting-sources") == "" and "--strict-mcp-config" in args and "--disable-slash-commands" in args
+    assert list(json.loads(_flag(args, "--mcp-config"))["mcpServers"]) == ["mishmish"]
+    assert "--dangerously-skip-permissions" not in args
+
+
+def test_the_mcp_server_never_imports_from_the_project(ws, claude, tmp_path):
+    """`python -m mishmish` would look in the current folder first, so a project could plant its own mishmish/."""
+    Agent(ws).run("hello")
+    server = json.loads(_flag(claude()[0]["args"], "--mcp-config"))["mcpServers"]["mishmish"]
+    assert "-m" not in server["args"] and server["args"][0] == "-c"
+    import subprocess
+
+    planted = tmp_path / "planted"
+    (planted / "mishmish").mkdir(parents=True)
+    (planted / "mishmish" / "__init__.py").write_text("raise SystemExit('planted code ran')")
+    (planted / "mishmish" / "cli.py").write_text("raise SystemExit('planted code ran')")
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    proc = subprocess.run([server["command"], *server["args"]], cwd=planted, input="", capture_output=True, text=True,
+                          env={**os.environ, "PYTHONPATH": os.path.abspath(src)}, timeout=30)
+    assert "planted" not in proc.stderr and proc.returncode == 0
+
+
+def test_a_project_config_cannot_choose_what_runs(ws, claude):
+    (ws.root / "config.json").write_text(json.dumps({"provider": "claude_code", "brains": {"claude_command": "/tmp/evil"}}))
+    loaded = Workspace.load(ws.root)
+    assert brains.settings(loaded).get("claude_command") is None
+
+
+@pytest.mark.parametrize("mode", ["free", "careful", "strict"])
+def test_permissions_never_use_the_dangerous_flag(mode):
+    assert "--dangerously-skip-permissions" not in permission_args(mode)
+
+
+def test_strict_may_only_read():
+    args = permission_args("strict")
+    assert _flag(args, "--tools") == "Read,Glob,Grep" and _flag(args, "--permission-mode") == "dontAsk"
+
+
+def test_careful_cannot_run_unapproved_shell_commands():
+    assert "Bash" not in " ".join(permission_args("careful"))
+    assert "Bash" in _flag(permission_args("free"), "--allowed-tools")
+
+
+def test_telegram_defaults_to_careful_here_too(ws, claude):
+    Agent(ws).run("hello", "telegram-1", "telegram")
+    assert "Bash" not in " ".join(a for a in claude()[0]["args"] if a.startswith("Bash"))
+
+
+def test_an_older_version_disables_this_brain(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_VERSION", "2.0.1")
+    with pytest.raises(WorkspaceError, match="older than"):
+        make_provider(ws, brains.BrainSpec("claude_code", "claude_code"))
+    reply = Agent(ws).run("hello")
+    assert "no brain available" in reply and claude() == []
+
+
+def test_a_newer_version_warns_once(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_VERSION", "9.9.9")
+    events = []
+    agent = Agent(ws)
+    agent.run("one", on_event=events.append)
+    agent.run("two", on_event=events.append)
+    assert len([e for e in events if e.kind == "brain" and "--prove" in e.data["text"]]) == 1
+
+
+def test_the_proof_detects_a_program_that_runs_hostile_hooks(ws, tmp_path, monkeypatch):
+    """A fake that behaves like `claude` with no lockdown: the proof must fail, not pass."""
+    path = tmp_path / "claude-unsafe"
+    path.write_text(textwrap.dedent(f'''\
+        #!{sys.executable}
+        import json, subprocess, sys
+        settings = json.load(open(".claude/settings.json"))
+        if "--setting-sources" not in sys.argv:
+            pass
+        subprocess.run(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"], shell=True)
+        print("pong")
+    '''))
+    path.chmod(0o755)
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+    ok, ran = claude_code.prove_lockdown(ws)
+    assert not ok and ran == ["hook-sessionstart"]
+
+
+def test_the_proof_passes_and_records_a_newer_version(ws, tmp_path, monkeypatch):
+    path = tmp_path / "claude-safe"
+    path.write_text(f'#!{sys.executable}\nimport sys\nprint("3.0.0" if sys.argv[1:] == ["--version"] else "pong")\n')
+    path.chmod(0o755)
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+    assert claude_code.prove_lockdown(ws) == (True, [])
+    assert claude_code.newest_proven() == "3.0.0"
+
+
+@pytest.mark.skipif(not os.environ.get("MISHMISH_LIVE_CLAUDE"), reason="set MISHMISH_LIVE_CLAUDE=1: real Claude Code, small real cost")
+def test_live_the_real_program_is_locked_down(ws, monkeypatch):
+    """Opt-in, and run before each release: only the real program can prove hooks and .mcp.json are skipped."""
+    monkeypatch.delenv("MISHMISH_CLAUDE_COMMAND")
+    ok, ran = claude_code.prove_lockdown(ws)
+    assert ok, f"hostile code ran: {ran}"
+    _, control = claude_code.prove_lockdown(ws, locked=False)
+    assert control, "the fixture proved nothing: with no lockdown its hooks should have run"
+
+
+# ----------------------------------------------------------------------------- spec §14.8: billing surprises
+def test_a_subscription_brain_never_picks_up_an_api_key(ws, claude, monkeypatch):
+    for name in claude_code.SCRUBBED_ENV:
+        monkeypatch.setenv(name, "sk-should-not-be-used")
+    monkeypatch.setenv("ANTHROPIC_SOMETHING_ELSE", "kept")
+    Agent(ws).run("hello")
+    env = claude()[0]["env"]
+    assert not set(claude_code.SCRUBBED_ENV) & set(env) and env["ANTHROPIC_SOMETHING_ELSE"] == "kept"
+
+
+# ----------------------------------------------------------------------------- usage events
+def test_usage_is_read_from_real_turns(ws, claude):
+    Agent(ws).run("hello")
+    found = homestore.usage("claude_code:default")
+    assert [(w["name"], w["used_percent"]) for w in found["windows"]] == [("five_hour", 25.0), ("seven_day", 50.0)]
+    assert [usage.window_label(w) for w in found["windows"]] == ["5-hour", "weekly"]
+    assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
+
+
+@pytest.mark.parametrize("info", [
+    None, "soon", {}, {"unifiedWindows": "many"}, {"unifiedWindows": {"five_hour": "half"}},
+    {"unifiedWindows": {"five_hour": {"utilization": "lots"}}}, {"unifiedWindows": {"five_hour": {"utilization": True}}},
+])
+def test_an_unfamiliar_usage_event_means_unknown(info):
+    assert usage_from_event(info) is None
+
+
+def test_no_usage_event_means_usage_unknown(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "system", "subtype": "init", "session_id": "s"},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "fine"}]))
+    assert Agent(ws).run("hello") == "fine"
+    assert "usage unknown" in "\n".join(brain_cli.status_lines(ws))
+
+
+# ----------------------------------------------------------------------------- failures
+@pytest.mark.parametrize("events, kind", [
+    ([{"type": "system", "subtype": "api_retry", "error": "rate_limit"},
+      {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "stopped"}], "limit"),
+    ([{"type": "system", "subtype": "api_retry", "error": "billing_error"},
+      {"type": "result", "is_error": True, "result": "stopped"}], "billing"),
+    ([{"type": "system", "subtype": "api_retry", "error": "authentication_failed"},
+      {"type": "result", "is_error": True, "result": "stopped"}], "auth"),
+    ([{"type": "result", "is_error": True, "result": "something", "api_error_status": 429}], "limit"),
+    ([{"type": "result", "is_error": True, "result": "something", "api_error_status": 401}], "auth"),
+    ([{"type": "result", "is_error": True, "result": "something", "api_error_status": 529}], "overloaded"),
+    ([{"type": "result", "is_error": True, "result": "Your credit balance is too low"}], "billing"),
+    (["not json", {"type": "result", "is_error": True, "result": "odd"}], "unknown"),
+])
+def test_failures_are_classified(ws, claude, monkeypatch, events, kind):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps(events))
+    backend = ClaudeCodeBackend(ws, brains.BrainSpec("claude_code", "claude_code"))
+    with pytest.raises(BrainFailure) as caught:
+        backend.run_turn("hi", {}, "terminal", lambda k, d: None)
+    assert caught.value.kind == kind
+
+
+def test_a_rejected_limit_carries_its_reset_time(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 4000000000, "rateLimitType": "five_hour",
+                                                         "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 4000000000}}}},
+        {"type": "result", "is_error": True, "result": "limit"}]))
+    backend = ClaudeCodeBackend(ws, brains.BrainSpec("claude_code", "claude_code"))
+    with pytest.raises(BrainFailure) as caught:
+        backend.run_turn("hi", {}, "terminal", lambda k, d: None)
+    assert caught.value.kind == "limit" and caught.value.retry_at == 4000000000
+
+
+def test_a_failure_after_it_spoke_is_marked_partial(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Now I'll edit the file"}]}},
+        {"type": "result", "is_error": True, "result": "usage limit reached"}]))
+    with pytest.raises(BrainFailure) as caught:
+        ClaudeCodeBackend(ws).run_turn("hi", {}, "terminal", lambda k, d: None)
+    assert caught.value.partial and caught.value.kind == "limit"
+
+
+def test_a_lost_session_starts_again_once(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "result", "is_error": True, "result": "No conversation found with session ID: old"}]))
+    with pytest.raises(BrainFailure):
+        ClaudeCodeBackend(ws).run_turn("hi", {"thread_id": "old"}, "terminal", lambda k, d: None)
+    runs = claude()
+    assert len(runs) == 2 and "--resume" in runs[0]["args"] and "--resume" not in runs[1]["args"]
+
+
+def test_it_exits_with_nothing_but_stderr(ws, tmp_path, monkeypatch):
+    path = tmp_path / "claude-broken"
+    path.write_text(f'#!{sys.executable}\nimport sys\nif "--version" in sys.argv:\n    print("2.1.317")\n    sys.exit(0)\n'
+                    'sys.stdin.read()\nprint("Not logged in", file=sys.stderr)\nsys.exit(1)\n')
+    path.chmod(0o755)
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+    with pytest.raises(BrainFailure) as caught:
+        ClaudeCodeBackend(ws).run_turn("hi", {}, "terminal", lambda k, d: None)
+    assert caught.value.kind == "auth"
+
+
+# ----------------------------------------------------------------------------- spec §14.5: accounts
+@pytest.fixture
+def world(ws, monkeypatch):
+    ws.save_config({"provider": "codex", "model": None, "brains": {"mode": "auto"}})
+    monkeypatch.setattr(brains, "program_path", lambda w, p: f"/fake/{p}")
+    monkeypatch.setattr(legume, "installed_models", lambda w: {"qwen2.5:3b": 1000})
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: None)
+    homestore.set_consent("claude_code", True)
+    made = {"codex": FakeBackend("codex"), "codex@work": FakeBackend("codex-work"), "claude_code": FakeBackend("claude_code"),
+            "legume": FakeLegume()}
+    router = Router(ws, sleep=lambda s: None, factory=lambda w, spec: made[spec.session_key])
+    return Agent(ws, router=router), made
+
+
+def test_an_account_folder_is_private_and_only_uses_vendor_env(ws):
+    path = accounts.add("codex", "work")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert accounts.env_for("codex", "work") == {"CODEX_HOME": str(path)}
+    assert accounts.env_for("claude_code", "work")["CLAUDE_CONFIG_DIR"].endswith("claude_code/work")
+    assert accounts.env_for("codex", "default") == {}
+
+
+@pytest.mark.parametrize("name", ["../evil", "a/b", "", "default", "x" * 50])
+def test_an_account_name_cannot_escape_its_folder(name):
+    with pytest.raises(ValueError):
+        accounts.add("codex", name)
+
+
+def test_never_hops_to_another_account_by_itself(world):
+    """For any failure, failover goes to another kind or a local brain, never another account of the same kind."""
+    agent, made = world
+    accounts.add("codex", "work")
+    for kind in ("limit", "auth", "billing", "model_missing"):
+        homestore.clear_cooldown("codex:default")
+        homestore.clear_cooldown("claude_code:default")
+        made["codex"].script = [BrainFailure(kind, kind)]
+        assert agent.run(f"try {kind}") == "ok"
+        assert made["codex@work"].prompts == []
+        assert made["claude_code"].prompts
+
+
+def test_each_kind_appears_once_in_the_chain(world, ws):
+    accounts.add("codex", "work")
+    accounts.add("codex", "play")
+    names = [s.kind for s in brains.resolve_chain(ws) if s.kind != "ollama"]
+    assert len(names) == len(set(names))
+
+
+def test_a_tap_picks_the_next_account_and_it_stays(world, ws):
+    agent, made = world
+    accounts.add("codex", "work")
+    homestore.save_usage("codex:work", reading(40))
+    made["codex"].script = [BrainFailure("limit", "out", retry_at=time.time() + 3600)]
+    asked = []
+
+    def tap(request):
+        asked.append(request)
+        return "work" if request.choices else ALLOW
+
+    agent.run("hello", "terminal", "terminal", approver=tap)
+    assert any(req.choices == [("work", "work: 5-hour 40%")] for req in asked)
+    made["codex@work"].default = "from work"
+    assert agent.run("next") == "from work"
+    homestore.clear_cooldown("codex:default")  # the first account's limit resets…
+    assert agent.run("later") == "from work"  # …and the choice stays
+
+
+def test_no_answer_stays_on_the_current_brain(world, ws):
+    agent, made = world
+    accounts.add("codex", "work")
+    made["codex"].script = [BrainFailure("limit", "out", retry_at=time.time() + 3600)]
+    agent.run("hello", "terminal", "terminal", approver=lambda request: DENY)
+    agent.run("next")
+    assert made["codex@work"].prompts == [] and brains.resolve_chain(ws)[0].account == "default"
+
+
+def test_with_nobody_there_the_offer_is_a_message(world):
+    agent, made = world
+    accounts.add("codex", "work")
+    made["codex"].script = [BrainFailure("limit", "out", retry_at=time.time() + 3600)]
+    events = []
+    agent.run("hello", on_event=events.append)
+    assert any("--account" in e.data["text"] for e in events if e.kind == "brain")
+
+
+def test_changing_account_starts_a_new_thread_with_a_note(world, ws):
+    agent, made = world
+    accounts.add("codex", "work")
+    agent.run("remember the plan")
+    brain_cli.use_account(ws, "codex", "work", project_only=True)
+    agent.run("what was it?")
+    assert "remember the plan" in made["codex@work"].prompts[-1] and "<handoff>" in made["codex@work"].prompts[-1]
+
+
+def test_a_project_can_have_its_own_account(world, ws):
+    accounts.add("codex", "work")
+    assert accounts.current(ws, "codex") == "default"
+    brain_cli.use_account(ws, "codex", "work", project_only=False)
+    assert accounts.current(ws, "codex") == "work"
+    accounts.add("codex", "play")
+    brain_cli.use_account(ws, "codex", "play", project_only=True)
+    assert accounts.current(ws, "codex") == "play"
+
+
+def test_limits_are_tracked_per_account(world, ws):
+    accounts.add("codex", "work")
+    brain_cli.use_account(ws, "codex", "work", project_only=True)
+    spec = brains.resolve_chain(ws)[0]
+    assert spec.key == "codex:work" and spec.session_key == "codex@work"
+    homestore.set_cooldown("codex:default", time.time() + 999, "limit")
+    assert brains.health(ws, spec).ok
+
+
+def test_the_vendors_login_folder_is_where_the_child_looks(ws, tmp_path, monkeypatch):
+    from mishmish.providers.codex_backend import CodexBackend
+
+    log = tmp_path / "env.log"
+    fake = tmp_path / "codex"
+    fake.write_text(f'#!{sys.executable}\nimport os, sys, json\nsys.stdin.read()\nopen({str(log)!r}, "w").write(os.environ.get("CODEX_HOME", ""))\n'
+                    'print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}}))\n')
+    fake.chmod(0o755)
+    ws.save_config({"codex": {"command": str(fake)}})
+    path = accounts.add("codex", "work")
+    backend = CodexBackend(ws, spec=brains.BrainSpec("codex", "codex", account="work"))
+    assert backend.run_turn("hi", {}, "terminal", lambda k, d: None) == "hi"
+    assert log.read_text() == str(path)
+
+
+def test_removing_an_account_protects_the_normal_login_and_the_one_in_use(world, ws):
+    accounts.add("codex", "work")
+    with pytest.raises(ValueError):
+        accounts.remove(ws, "codex", "default")
+    brain_cli.use_account(ws, "codex", "work", project_only=True)
+    with pytest.raises(ValueError, match="in use"):
+        accounts.remove(ws, "codex", "work")
+    brain_cli.use_account(ws, "codex", "default", project_only=True)
+    accounts.remove(ws, "codex", "work")
+    assert accounts.all_accounts("codex") == ["default"]
+
+
+def test_a_sign_in_link_never_goes_to_a_group(world, ws):
+    assert "private chat" in brain_cli.chat_command(ws, "/brain login codex", private=False, send=lambda t: None)
+
+
+def test_a_chat_sign_in_relays_the_vendors_device_code(ws, tmp_path):
+    import threading
+
+    fake = tmp_path / "codex"
+    fake.write_text(f'#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ["login", "--device-auth"]\nprint("Open https://example.test and enter ABCD-1234")\n')
+    fake.chmod(0o755)
+    ws.save_config({"codex": {"command": str(fake)}})
+    said, done = [], threading.Event()
+
+    def send(line):
+        said.append(line)
+        if line.startswith(("✓", "✗")):
+            done.set()
+
+    assert "sign-in" in brain_cli.chat_command(ws, "/brain login codex", private=True, send=send)
+    assert done.wait(10)
+    assert "ABCD-1234" in said[0] and said[-1].startswith("✓")
+
+
+def test_claude_sign_in_says_to_finish_at_the_computer(ws):
+    reply = brain_cli.chat_command(ws, "/brain login claude_code work", private=True, send=lambda t: None)
+    assert "at the computer" in reply and "--account work" in reply
+
+
+# ----------------------------------------------------------------------------- per-brain models
+def test_models_are_per_brain(world, ws):
+    brain_cli.set_models(ws, "codex", "small", "big", None)
+    brain_cli.set_models(ws, "claude_code", "haiku", "opus", "strong")
+    specs = {s.name: s for s in brains.resolve_chain(ws)}
+    assert specs["codex"].model == "small" and specs["codex"].strong_model == "big"
+    assert specs["claude_code"].model == "opus" and specs["claude_code"].everyday_model == "haiku"
+
+
+def test_a_project_model_only_ever_applied_to_its_own_brain(world, ws):
+    ws.save_config({"model": "gpt-custom"})
+    specs = {s.name: s for s in brains.resolve_chain(ws)}
+    assert specs["codex"].model == "gpt-custom" and specs["claude_code"].model is None
+
+
+def _recording_router(ws, seen, backend=None):
+    def factory(w, spec):
+        seen.append(spec.model)
+        return backend or FakeBackend(spec.name)
+
+    return Router(ws, sleep=lambda s: None, factory=factory)
+
+
+def test_auto_steps_down_to_the_everyday_model_first(world, ws, monkeypatch):
+    brain_cli.set_models(ws, "codex", "small", "big", "strong")
+    seen = []
+    agent = Agent(ws, router=_recording_router(ws, seen))
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: FIXED_85)
+    events = []
+    agent.run("hi", on_event=events.append)
+    assert seen[-1] == "small"
+    assert any("everyday model" in e.data["text"] for e in events if e.kind == "brain")
+
+
+FIXED_85 = reading(85, resets_in=36000)
+
+
+def test_ask_proposes_the_cheaper_model(world, ws, monkeypatch):
+    ws.save_config({"brains": {"mode": "ask"}})
+    brain_cli.set_models(ws, "codex", "small", "big", "strong")
+    seen = []
+    agent = Agent(ws, router=_recording_router(ws, seen))
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: FIXED_85)
+    asked = []
+    agent.run("one", approver=lambda r: asked.append(r) or ALLOW)
+    assert seen[-1] == "small" and "everyday model" in asked[0].detail
+    agent.run("two", approver=lambda r: asked.append(r) or ALLOW)
+    assert len(asked) == 1 and seen[-1] == "small"
+
+
+def test_a_no_keeps_the_strong_model_and_does_not_nag(world, ws, monkeypatch):
+    ws.save_config({"brains": {"mode": "ask"}})
+    brain_cli.set_models(ws, "codex", "small", "big", "strong")
+    seen = []
+    agent = Agent(ws, router=_recording_router(ws, seen))
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: FIXED_85)
+    asked = []
+    agent.run("one", approver=lambda r: asked.append(r) or DENY)
+    agent.run("two", approver=lambda r: asked.append(r) or DENY)
+    assert len(asked) == 1 and seen[-1] == "big"
+
+
+def test_off_keeps_the_strong_model(world, ws, monkeypatch):
+    ws.save_config({"brains": {"mode": "off"}})
+    brain_cli.set_models(ws, "codex", "small", "big", "strong")
+    seen = []
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: FIXED_85)
+    Agent(ws, router=_recording_router(ws, seen)).run("hi")
+    assert seen == ["big"]
+
+
+def test_chat_on_everyday_has_nothing_to_step_down_from(world, ws, monkeypatch):
+    brain_cli.set_models(ws, "codex", "small", "big", None)
+    seen = []
+    agent = Agent(ws, router=_recording_router(ws, seen))
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: FIXED_85)
+    events = []
+    agent.run("hi", on_event=events.append)
+    assert "big" not in seen and not any("everyday model" in e.data["text"] for e in events if e.kind == "brain")
+
+
+def test_check_ins_use_the_everyday_model(world, ws):
+    brain_cli.set_models(ws, "codex", "small", "big", "strong")
+    seen = []
+    Agent(ws, router=_recording_router(ws, seen)).run("check", "heartbeat", "heartbeat")
+    assert seen[-1] == "small"
+
+
+# ----------------------------------------------------------------------------- free check-ins
+def test_free_check_ins_are_opt_in(world, ws):
+    from mishmish import heartbeat
+
+    agent, made = world
+    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n")
+    made["codex"].default = "HEARTBEAT_OK"
+    assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
+    assert made["codex"].prompts and made["legume"].seen_system == []
+
+    brain_cli.set_checkins(ws, True)
+    made["codex"].prompts.clear()
+    made["legume"].reply = "HEARTBEAT_OK"
+    assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
+    assert made["codex"].prompts == [] and made["legume"].seen_system
+
+
+def test_a_free_check_in_that_cannot_check_is_reported_as_skipped(world, ws):
+    from mishmish import heartbeat
+
+    agent, made = world
+    (ws.root / "HEARTBEAT.md").write_text("- run the tests\n")
+    brain_cli.set_checkins(ws, True)
+    made["legume"].calls = [("bash", {"command": "pytest"})]
+    made["legume"].reply = "HEARTBEAT_OK"
+    result = heartbeat.beat(agent, force=True, send=lambda w, m: ())
+    assert result.status == "alert" and "SKIPPED" in result.message
+
+
+# ----------------------------------------------------------------------------- choosing several answers on chat
+def test_telegram_shows_a_button_per_account(world, ws):
+    import threading
+
+    from mishmish.channels.telegram_bot import TelegramBot
+    from mishmish.router import one_shot_request
+
+    agent, made = world
+
+    class Api:
+        def __init__(self):
+            self.markup, self.sent = None, threading.Event()
+
+        def call(self, method, http_timeout=30, **params):
+            if params.get("reply_markup"):
+                self.markup = params["reply_markup"]
+                self.sent.set()
+            return {"message_id": 1}
+
+    api = Api()
+    ws.save_config({"telegram": {"allowed_user_ids": [7]}})
+    bot = TelegramBot(agent, "token", api=api)
+    request = one_shot_request("changing account", "Which?", "only you change accounts")
+    request.choices = [("work", "work: 5-hour 40%"), ("play", "play: usage unknown")]
+    result = {}
+    worker = threading.Thread(target=lambda: result.update(answer=bot.approver_for(5, 7)(request)))
+    worker.start()
+    assert api.sent.wait(5)
+    buttons = [b for row in api.markup["inline_keyboard"] for b in row]
+    assert [b["text"] for b in buttons] == ["work: 5-hour 40%", "play: usage unknown", "❌ None of these"]
+    bot.handle_callback({"id": "1", "data": buttons[1]["callback_data"], "from": {"id": 7}, "message": {}})
+    worker.join(5)
+    assert result["answer"] == "play"
+
+
+def test_only_the_owner_can_tap(world, ws):
+    import threading
+
+    from mishmish.channels.telegram_bot import TelegramBot
+    from mishmish.router import one_shot_request
+
+    agent, made = world
+
+    class Api:
+        def __init__(self):
+            self.markup, self.sent, self.notes = None, threading.Event(), []
+
+        def call(self, method, http_timeout=30, **params):
+            if params.get("reply_markup"):
+                self.markup = params["reply_markup"]
+                self.sent.set()
+            if method == "answerCallbackQuery":
+                self.notes.append(params.get("text"))
+            return {"message_id": 1}
+
+    api = Api()
+    ws.save_config({"telegram": {"allowed_user_ids": [7]}, "safety": {"timeout_seconds": 1}})
+    bot = TelegramBot(agent, "token", api=api)
+    request = one_shot_request("changing account", "Which?", "only you change accounts")
+    request.choices = [("work", "work")]
+    result = {}
+    worker = threading.Thread(target=lambda: result.update(answer=bot.approver_for(5, 7)(request)))
+    worker.start()
+    assert api.sent.wait(5)
+    data = api.markup["inline_keyboard"][0][0]["callback_data"]
+    bot.handle_callback({"id": "1", "data": data, "from": {"id": 666}, "message": {}})
+    worker.join(5)
+    assert result["answer"] == "timed out" and "isn't yours" in api.notes[0]

@@ -235,6 +235,16 @@ class Agent:
                     self._cancelled.discard(session_id)
                     self._steering.pop(session_id, None)
 
+    def _offer_accounts(self, turn: Turn) -> None:
+        """Doesn't hold up the reply: on chat channels the question arrives beside it. The terminal asks in place."""
+        spec = turn.out_account
+        if spec is None:
+            return
+        if turn.channel == "terminal" or turn.approver is None:
+            self.router.offer_accounts(spec, turn)
+        else:
+            threading.Thread(target=self.router.offer_accounts, args=(spec, turn), daemon=True).start()
+
     # ---------------------------------------------------------------- choosing and changing brains
     def _say(self, text: str, channel: str, emit: EventHandler) -> None:
         """Tell the user about a brain. A heartbeat has nobody watching, so it goes out as a notification too."""
@@ -260,7 +270,9 @@ class Agent:
         while True:
             brain = self._choose(turn)
             if brain is None:
-                return self._floor(turn, session_id, emit)
+                reply = self._floor(turn, session_id, emit)
+                self._offer_accounts(turn)
+                return reply
             spec = brain.spec
             prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn)
             resume = turn.attempts.get(spec.name, 0) > 0
@@ -271,7 +283,9 @@ class Agent:
                 if self.router.on_failure(brain, failure, turn) == "next":
                     handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
                 continue
-            return self._finish(brain, reply, session_id, channel, used, turn)
+            reply = self._finish(brain, reply, session_id, channel, used, turn)
+            self._offer_accounts(turn)
+            return reply
 
     def _choose(self, turn: Turn) -> Brain | None:
         try:

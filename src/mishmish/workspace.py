@@ -64,6 +64,7 @@ DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-5",
     "codex": None,  # None = Codex's own default model for your ChatGPT plan
+    "claude_code": None,  # None = Claude Code's own default for your subscription
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {

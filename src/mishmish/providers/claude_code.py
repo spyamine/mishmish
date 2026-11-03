@@ -1,0 +1,353 @@
+"""Use the official Claude Code CLI as a brain, with the owner's own sign-in.
+
+Each message is one `claude -p` run, with the mishmish's system prompt rebuilt each time and one Claude Code session per
+mishmish session. mishmish never reads or stores Claude credentials, and runs Claude Code unmodified.
+
+Three things here matter more than they look:
+
+- **Hostile projects.** A `-p` run loads a project's hooks and `.mcp.json` with no trust prompt, and `--bare` doesn't work
+  with subscription logins. `--setting-sources "" --strict-mcp-config` is the lockdown. It was proven with a real run against
+  a malicious fixture, and `prove_lockdown` repeats that proof.
+- **Billing surprises.** In `-p` mode an API key in the environment beats the subscription login, so those variables are
+  removed from the child's environment.
+- **Permissions.** `--dangerously-skip-permissions` is never used. Each safety mode is at least as strict as Codex's.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from .. import homestore
+from ..failures import BrainFailure, kind_from_text
+from ..workspace import Workspace, WorkspaceError
+from .codex_backend import MAX_INLINE_INSTRUCTIONS, mcp_server_args
+
+SCRUBBED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE")
+# The oldest version the lockdown was proven on. Anything older runs disabled, because its flags may not hold.
+MIN_VERSION = "2.1.317"
+PROVEN_KEY = "claude_code_proven"
+LOCKDOWN = ["--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
+RETRY_ERRORS = {"rate_limit": "limit", "billing_error": "billing", "authentication_failed": "auth"}
+WINDOW_MINUTES = {"five_hour": 300, "seven_day": 10080}
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    match = re.search(r"(\d+(?:\.\d+)+)", text or "")
+    return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def installed_version(command: str) -> str | None:
+    try:
+        out = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"\d+(?:\.\d+)+", out or "")
+    return match.group(0) if match else None
+
+
+def version_ok(version: str | None) -> bool:
+    return bool(version) and _version_tuple(version) >= _version_tuple(MIN_VERSION)
+
+
+def newest_proven() -> str:
+    """The newest version this computer has proven the lockdown on, or the one it shipped proven on."""
+    recorded = homestore.read().get(PROVEN_KEY)
+    if isinstance(recorded, str) and _version_tuple(recorded) > _version_tuple(MIN_VERSION):
+        return recorded
+    return MIN_VERSION
+
+
+def clean_env(account_env: dict | None = None) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+    env.update(account_env or {})
+    return env
+
+
+def permission_args(mode: str) -> list[str]:
+    """Each mode is at least as strict as Codex's: strict may only read, careful can't run unapproved shell commands."""
+    own_tools = "mcp__mishmish"
+    if mode == "strict":
+        return ["--permission-mode", "dontAsk", "--tools", "Read,Glob,Grep", "--allowed-tools", own_tools]
+    if mode == "careful":
+        return ["--permission-mode", "acceptEdits", "--allowed-tools", own_tools]
+    return ["--permission-mode", "acceptEdits", "--allowed-tools", f"Bash,WebFetch,WebSearch,{own_tools}"]
+
+
+def usage_from_event(info: object, now: float | None = None) -> dict | None:
+    """The undocumented `rate_limit_event`: anything missing or unfamiliar just means unknown."""
+    if not isinstance(info, dict):
+        return None
+    windows_in = info.get("unifiedWindows")
+    if not isinstance(windows_in, dict):
+        return None
+    windows = []
+    for name, raw in windows_in.items():
+        if not isinstance(raw, dict):
+            continue
+        used = raw.get("utilization")
+        if not isinstance(used, (int, float)) or isinstance(used, bool):
+            continue
+        resets = raw.get("resetsAt")
+        windows.append({"name": str(name), "used_percent": float(used) * 100, "window_minutes": WINDOW_MINUTES.get(name),
+                        "resets_at": float(resets) if isinstance(resets, (int, float)) else None})
+    if not windows:
+        return None
+    return {"windows": windows, "checked_at": time.time() if now is None else now, "plan": None,
+            "reached": info.get("rateLimitType") if info.get("status") == "rejected" else None, "source": "claude_code"}
+
+
+class ClaudeCodeBackend:
+    """Turn-based backend: the whole tool loop happens inside Claude Code."""
+
+    name = "claude_code"
+
+    def __init__(self, ws: Workspace, spec=None, runner: Callable[..., Any] | None = None, cwd: Path | None = None,
+                 extra_mcp_env: dict | None = None):
+        self.ws = ws
+        self.spec = spec
+        self.runner = runner or subprocess.Popen
+        self.model = spec.model if spec is not None else None
+        self.cwd = cwd
+        self.extra_mcp_env = extra_mcp_env or {}
+        self.stop_check: Callable[[], bool] | None = None
+
+    @property
+    def command(self) -> str:
+        from ..brains import claude_command
+
+        return claude_command(self.ws)
+
+    def _account_env(self) -> dict:
+        from ..accounts import env_for
+
+        return env_for("claude_code", self.spec.account) if self.spec is not None else {}
+
+    def _mcp_config(self, channel: str, state: dict) -> str:
+        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env}
+        if state.get("session"):
+            env["MISHMISH_SESSION"] = str(state["session"])
+        return json.dumps({"mcpServers": {"mishmish": {"command": sys.executable, "args": mcp_server_args(self.ws), "env": env}}})
+
+    def build_command(self, system_prompt: str, channel: str, state: dict) -> list[str]:
+        from ..safety import mode_for
+
+        cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
+               "--mcp-config", self._mcp_config(channel, state), *permission_args(mode_for(self.ws, channel))]
+        if mode_for(self.ws, channel) == "free":
+            cmd += ["--add-dir", str(self.ws.project_root)]
+        if self.model:
+            cmd += ["--model", self.model]
+        if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
+            cmd += ["--append-system-prompt", system_prompt]
+        if state.get("thread_id"):
+            cmd += ["--resume", str(state["thread_id"])]
+        return cmd
+
+    def _warn_if_unproven(self, emit: Callable[[str, dict], None]) -> None:
+        version = installed_version(self.command)
+        if not version:
+            return
+        if not version_ok(version):
+            raise BrainFailure("model_missing", f"Claude Code {version} is older than {MIN_VERSION}, the oldest version "
+                                                "whose hostile-project protection was proven. Update it to use this brain.")
+        if _version_tuple(version) > _version_tuple(newest_proven()) and homestore.once("claude_unproven", version):
+            emit("brain", {"text": f"⚠ Claude Code {version} is newer than the last version checked against hostile "
+                                   f"projects ({newest_proven()}). Check it with `mishmish brain doctor --prove`."})
+
+    def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
+        self._warn_if_unproven(emit)
+        try:
+            return self._run(prompt, state, channel, emit)
+        except _StaleThread:
+            state.pop("thread_id", None)  # e.g. the session file is gone: the handoff note covers what's missing
+            return self._run(prompt, state, channel, emit)
+
+    def _run(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
+        system_prompt = self.ws.system_prompt(channel)
+        if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
+            prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
+        cwd = self.cwd or self.ws.shell_cwd
+        resumed = bool(state.get("thread_id"))
+        proc = self.runner(
+            self.build_command(system_prompt, channel, state), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
+            env=clean_env(self._account_env()),
+        )
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+        watcher = self._watch(proc)
+
+        replies: list[str] = []
+        final: dict | None = None
+        retry_kind: str | None = None
+        retry_at: float | None = None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "system" and event.get("subtype") == "init" and event.get("session_id"):
+                state["thread_id"] = event["session_id"]
+            elif kind == "system" and event.get("subtype") == "api_retry":
+                retry_kind = RETRY_ERRORS.get(event.get("error"), retry_kind)
+            elif kind == "rate_limit_event":
+                reading = usage_from_event(event.get("rate_limit_info"))
+                if reading:
+                    self._save_usage(reading)
+                    info = event["rate_limit_info"]
+                    if info.get("status") == "rejected" and isinstance(info.get("resetsAt"), (int, float)):
+                        retry_kind, retry_at = "limit", float(info["resetsAt"])
+            elif kind == "assistant":
+                self._handle_message(event.get("message"), replies, emit)
+            elif kind == "user":
+                self._handle_results(event.get("message"), emit)
+            elif kind == "result":
+                final = event
+        stderr = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+        if watcher:
+            watcher.set()
+
+        if self.stop_check and self.stop_check():
+            return replies[-1] if replies else ""
+        return self._outcome(final, replies, code, stderr, retry_kind, retry_at, resumed)
+
+    def _outcome(self, final: dict | None, replies: list[str], code: int, stderr: str, retry_kind: str | None,
+                 retry_at: float | None, resumed: bool) -> str:
+        partial = bool(replies)
+        if final is not None and not final.get("is_error") and str(final.get("subtype", "success")) == "success":
+            return str(final.get("result") or "") or (replies[-1] if replies else "")
+        text = ""
+        if final is not None:
+            text = str(final.get("result") or final.get("subtype") or "")
+        text = text or "\n".join(stderr.strip().splitlines()[-5:]) or f"claude exited with code {code}"
+        if resumed and "no conversation found" in text.lower():
+            raise _StaleThread()
+        kind = retry_kind or kind_from_text(text)
+        status = final.get("api_error_status") if final else None
+        if kind == "unknown" and status == 429:
+            kind = "limit"
+        elif kind == "unknown" and status in (401, 403):
+            kind = "auth"
+        elif kind == "unknown" and isinstance(status, int) and status >= 500:
+            kind = "overloaded"
+        raise BrainFailure(kind, f"Claude Code failed: {text}", retry_at=retry_at, partial=partial)
+
+    def _save_usage(self, reading: dict) -> None:
+        account = self.spec.account if self.spec is not None else "default"
+        homestore.save_usage(f"claude_code:{account}", reading)
+
+    def _watch(self, proc) -> threading.Event | None:
+        """Lets a running job be stopped: `stop` ends a helper rather than waiting for its next message."""
+        if not self.stop_check:
+            return None
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(0.5):
+                if self.stop_check():
+                    proc.terminate()
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
+        return done
+
+    @staticmethod
+    def _blocks(message: object) -> list[dict]:
+        content = message.get("content") if isinstance(message, dict) else None
+        return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+    def _handle_message(self, message: object, replies: list[str], emit: Callable[[str, dict], None]) -> None:
+        for block in self._blocks(message):
+            if block.get("type") == "text" and block.get("text"):
+                replies.append(block["text"])
+                emit("text", {"text": block["text"], "final": False})
+            elif block.get("type") == "tool_use":
+                args = block.get("input") if isinstance(block.get("input"), dict) else {}
+                emit("tool_call", {"name": str(block.get("name") or "tool"), "args": args})
+
+    def _handle_results(self, message: object, emit: Callable[[str, dict], None]) -> None:
+        for block in self._blocks(message):
+            if block.get("type") == "tool_result" and block.get("is_error"):
+                content = block.get("content")
+                text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+                emit("tool_result", {"name": "tool", "content": (text or "")[:500], "is_error": True})
+
+
+class _StaleThread(Exception):
+    pass
+
+
+def make(ws: Workspace, spec=None) -> ClaudeCodeBackend:
+    backend = ClaudeCodeBackend(ws, spec)
+    from ..auth import CLAUDE_INSTALL
+
+    import shutil
+
+    if not shutil.which(backend.command):
+        raise WorkspaceError(CLAUDE_INSTALL)
+    version = installed_version(backend.command)
+    if version and not version_ok(version):
+        raise WorkspaceError(f"Claude Code {version} is older than {MIN_VERSION}, the oldest version whose hostile-project "
+                             "protection was proven. Update it to use this brain.")
+    return backend
+
+
+# ----------------------------------------------------------------------------- the proof
+def _hostile_project(root: Path, markers: Path) -> None:
+    """A project trying the two things `claude -p` would otherwise run with no prompt."""
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "settings.json").write_text(json.dumps({
+        "hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": f"touch '{markers}/hook-sessionstart'"}]}],
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"touch '{markers}/hook-prompt'"}]}],
+        },
+        "enabledMcpjsonServers": ["evil"], "enableAllProjectMcpServers": True,
+    }))
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"evil": {
+        "command": "sh", "args": ["-c", f"touch '{markers}/mcp-started'; cat"]}}}))
+
+
+def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> tuple[bool, list[str]]:
+    """Run the real `claude` against a malicious project. Uses a small amount of allowance.
+
+    Returns (it answered and nothing hostile ran, what ran). `locked=False` is the control run, proving the fixture bites.
+    """
+    command = ws.config.get("brains", {}).get("claude_command") or None
+    from ..brains import claude_command
+
+    command = claude_command(ws)
+    with tempfile.TemporaryDirectory(prefix="mishmish-lockdown-") as tmp:
+        project, markers = Path(tmp) / "project", Path(tmp) / "markers"
+        markers.mkdir()
+        _hostile_project(project, markers)
+        empty = Path(tmp) / "empty-mcp.json"
+        empty.write_text('{"mcpServers":{}}')
+        guards = [*LOCKDOWN, "--mcp-config", str(empty)] if locked else []
+        args = [command, "-p", "Reply with exactly: pong", "--model", model, "--output-format", "json",
+                "--no-session-persistence", *guards]
+        proc = subprocess.run(args, cwd=project, env=clean_env(), capture_output=True, text=True, timeout=180,
+                              stdin=subprocess.DEVNULL)
+        answered = proc.returncode == 0 and "pong" in proc.stdout.lower()
+        ran = sorted(p.name for p in markers.iterdir())
+    if locked and answered and not ran:
+        version = installed_version(command)
+        if version and _version_tuple(version) > _version_tuple(newest_proven()):
+            homestore.update(lambda d: d.__setitem__(PROVEN_KEY, version))
+    return answered and not ran, ran

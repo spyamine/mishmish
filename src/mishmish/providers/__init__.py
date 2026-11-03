@@ -3,7 +3,7 @@ from __future__ import annotations
 from ..workspace import DEFAULT_MODELS, Workspace, WorkspaceError
 from .base import Provider, Step, ToolCall
 
-PROVIDERS = ("anthropic", "openai", "codex")
+PROVIDERS = ("anthropic", "openai", "codex", "claude_code")
 
 
 def _spend_tracker(spec, ws: Workspace):
@@ -70,6 +70,10 @@ def make_provider(ws: Workspace, spec=None) -> Provider:
         if not codex_path(cfg["codex"].get("command") or "codex"):
             raise WorkspaceError(CODEX_INSTALL)
         return CodexBackend(ws, spec=spec)
+    if name == "claude_code":
+        from . import claude_code
+
+        return claude_code.make(ws, spec)
     raise WorkspaceError(f"Unknown provider {name!r}. Choose one of: {', '.join(PROVIDERS)}")
 
 

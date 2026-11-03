@@ -20,7 +20,7 @@ src/mishmish/
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
-├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in)
+├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
@@ -117,6 +117,7 @@ sequenceDiagram
 | `anthropic` | `AnthropicProvider` | Streaming Messages API, adaptive thinking, `effort`, prompt caching, server-side compaction, server-side refusal fallback. Auth: API key or the `ant auth login` OAuth profile (`Anthropic(profile=…)`). |
 | `openai` | `OpenAIProvider` | Chat Completions with function tools. `base_url` makes it work with any OpenAI-compatible server (Ollama, vLLM…). Long histories are trimmed at user-message boundaries. |
 | `codex` | `CodexBackend` | ChatGPT sign-in. Drives the official Codex CLI, see below. |
+| `claude_code` | `ClaudeCodeBackend` | Claude subscription. Drives the official Claude Code CLI, see below. |
 
 Step-based providers implement `add_user_message`, `step`, `add_tool_results` and `pending_tool_calls`. Turn-based
 backends (Codex) implement `run_turn` instead, and the agent hands them the whole turn.
@@ -140,6 +141,20 @@ mishmish ──▶ codex exec --json -C <cwd> -c developer_instructions="<mishmi
   because its stdin/stdout carry the protocol.
 - Login tokens stay inside Codex. `installer.py` can install Codex (official installer → Homebrew → npm), always
   asking first.
+
+### The Claude Code bridge (Claude subscription)
+
+`ClaudeCodeBackend` mirrors the Codex bridge: one `claude -p --output-format stream-json` run per message, one session per
+mishmish session, and the mishmish-only tools over MCP. Three things differ, because a `-p` run loads a project's hooks and
+`.mcp.json` with no trust prompt:
+
+- **Lockdown:** `--setting-sources "" --strict-mcp-config --disable-slash-commands`. `mishmish brain doctor --prove` runs the real
+  program against a malicious fixture. Versions older than the proven one disable this brain, and newer ones warn.
+- **No surprise billing:** `ANTHROPIC_API_KEY` and friends are removed from the child, because they'd beat the subscription.
+- **Permissions:** `strict` is `dontAsk` with read-only tools. `careful` is `acceptEdits`, where unapproved shell commands are refused.
+  `free` adds shell and web. `--dangerously-skip-permissions` is never used.
+
+Usage comes from its `rate_limit_event`, which is undocumented, so it's parsed as tolerantly as Codex's logs.
 
 ### Surviving a brain running out
 

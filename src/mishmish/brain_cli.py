@@ -166,6 +166,7 @@ def set_mode(ws: Workspace, value: str) -> str:
 
 
 def use(ws: Workspace, name: str) -> str:
+    """A preference, not a lock."""
     known = {s.name for s in resolve_chain(ws)} | set(brains.PROGRAMS) | set(brains.API_KINDS)
     if name not in known:
         raise ValueError(f"I don't know a brain called {name}. See `mishmish brain`.")
@@ -225,16 +226,19 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain block NAME         never use it in this project\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear]      requests saved for a real brain\n"
+              "/brain login NAME [ACCOUNT]  sign in, in a private chat\n"
               "/brain doctor             check every brain (free)\n"
               "/brain drill              test the backups (uses a little allowance)")
 
 
-def chat_command(ws: Workspace, text: str) -> str:
+def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print) -> str:
     """Handles `/brain ...` in the terminal, Telegram and Discord. Those channels only reach here for their paired owner."""
     words = text.split()[1:]
     action = words[0].lower() if words else ""
     args = words[1:]
     try:
+        if action == "login" and args:
+            return chat_login(ws, args[0], args[1] if len(args) > 1 else accounts.DEFAULT, private, send)
         if not action:
             return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
         if action == "mode" and args:
@@ -270,3 +274,76 @@ def queue_text(ws: Workspace, clear: bool = False) -> str:
     if not items:
         return "Nothing is queued."
     return "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
+
+
+# ----------------------------------------------------------------------------- models and check-ins
+def set_models(ws: Workspace, name: str, everyday: str | None, strong: str | None, chat: str | None) -> str:
+    if chat not in (None, "everyday", "strong"):
+        raise ValueError("--chat is everyday or strong.")
+    if name not in brains.KINDS:
+        raise ValueError(f"Choose one of: {', '.join(brains.KINDS)}.")
+    update = {k: v for k, v in (("everyday", everyday), ("strong", strong), ("chat", chat)) if v}
+    if update:
+        ws.save_config({"brains": {"models": {name: update}}})
+    current = (brains.settings(ws).get("models") or {}).get(name) or {}
+    return (f"{brains.LABELS.get(name, name)}: everyday {current.get('everyday') or 'default'}, "
+            f"strong {current.get('strong') or 'default'}, chat uses {current.get('chat') or 'everyday'}.")
+
+
+def set_checkins(ws: Workspace, on: bool) -> str:
+    ws.save_config({"brains": {"free_checkins": on}})
+    if on:
+        return ("Check-ins now run on legume mode when it's ready, so they spend nothing. It has no shell or web, so a "
+                "check that needs them is reported as skipped, never as passing.")
+    return "Check-ins use your active brain's everyday model."
+
+
+# ----------------------------------------------------------------------------- accounts
+def use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> str:
+    if account not in accounts.all_accounts(kind):
+        raise ValueError(f"No {kind} account called {account}. Add it: mishmish brain add {kind} --account {account}")
+    if project_only:
+        current = dict(brains.settings(ws).get("accounts") or {})
+        current[kind] = account
+        ws.save_config({"brains": {"accounts": current}})
+        return f"This project now uses {kind} account {account}."
+    accounts.set_current(kind, account)
+    return f"This computer now uses {kind} account {account}, except in projects with their own default."
+
+
+def account_lines(ws: Workspace, kind: str) -> list[str]:
+    current = accounts.current(ws, kind)
+    return [f"  {'*' if name == current else ' '} {accounts.summary(kind, name)}" for name in accounts.all_accounts(kind)]
+
+
+def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Callable[[str], None]) -> str:
+    """Sign-ins from a chat run the vendor's own command. Links only go to the paired owner, and never into a group."""
+    if not private:
+        return "For safety, I only handle sign-ins in a private chat with you."
+    env = accounts.env_for(name, account)
+    if name != "codex":
+        flag = f"--account {account} " if account != accounts.DEFAULT else ""
+        return ("This sign-in has to finish at the computer. Run this there:\n"
+                f"mishmish brain login {name} {flag}".rstrip())
+    exe = brains.program_path(ws, "codex")
+    if not exe:
+        return "Codex isn't installed."
+
+    def relay() -> None:
+        import os
+
+        try:
+            proc = subprocess.Popen([exe, "login", "--device-auth"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, env={**os.environ, **env})
+        except OSError as e:
+            send(f"Couldn't start the sign-in: {e}")
+            return
+        for line in proc.stdout:
+            if line.strip():
+                send(line.strip())
+        send("✓ Codex is signed in." if proc.wait() == 0 else "✗ That sign-in didn't finish.")
+
+    import threading
+
+    threading.Thread(target=relay, daemon=True, name="mishmish-login").start()
+    return "Starting Codex's own sign-in. I'll send you its link and code here."

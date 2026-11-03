@@ -83,9 +83,10 @@ Answer every message in a group/channel:
     3) ChatGPT sign-in           needs a ChatGPT plan + the Codex CLI
                                  (offered automatically: it asks before installing)
     4) OpenAI, API key           sk-..., or a local OpenAI-compatible server (Ollama...)
+    5) Claude subscription       needs Claude Code, signed in with your own account
 
 No browser on this machine? Sign-in prints a link/code to finish on another device.
-Claude.ai Pro/Max subscriptions can't be used by third-party tools; use 1 or 2.
+A Claude subscription works through Claude Code: option 5, which uses your own sign-in.
 With ChatGPT sign-in the mishmish runs on Codex (`codex exec`), so ChatGPT usage limits apply.
 Check what's active: mishmish status"""),
 
@@ -121,12 +122,20 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain add anthropic --cap 20   an API-key brain with a monthly spending cap
   mishmish brain remove NAME         take one out of the chain
   mishmish brain block NAME          never use it in this project (unblock to undo)
-  mishmish brain doctor              check every brain, for free
+  mishmish brain add codex --account work   sign in another account (each keeps its own login folder)
+  mishmish brain use codex --account work [--project]   choose an account, here or on this whole computer
+  mishmish brain accounts            your accounts and what's known of their usage
+  mishmish brain model NAME --everyday M --strong M [--chat strong]   models per brain and per kind of work
+  mishmish brain checkins on|off     run check-ins on legume mode (a check it can't do is reported as skipped)
+  mishmish brain doctor [--prove]    check every brain, for free (--prove tests Claude Code against a malicious project)
   mishmish brain drill               test each backup with one tiny real message
   mishmish brain queue [--clear]     requests legume mode saved for a real brain
 
 Legume mode is a caretaker: it can reply, read project files, notify you and queue requests. It can't run commands,
 change project files or browse. If it can't run either, you still get a plain reply saying what's out and what to do.
+
+mishmish never hops between accounts by itself. When one runs out, it continues on the next brain and offers you the
+others with a button each. Your choice stays until you change it.
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has
 already reported, so checking it never spends any."""),
