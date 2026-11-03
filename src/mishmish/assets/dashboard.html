@@ -422,8 +422,36 @@ const channelWords = (st) => {
   if (st.enabled) return ["warn", "on, but not running in this dashboard"];
   return st.token_set ? ["", "set up, off"] : ["", "not set up"];
 };
+// The line under the terminal chat box. Every choice here is the same as /statusline in the terminal.
+function statuslineCard(sl) {
+  const send = (body, msg) => act(() => api("/api/statusline", body), msg)();
+  const picks = sl.elements.filter((e) => !e.custom || e.approved);
+  const toggle = (name, on) => send({ action: "items", items: on ? [...sl.order, name] : sl.order.filter((n) => n !== name) }, "Saved");
+  const nameIn = el("input", { class: "text", placeholder: "name, like changes", maxlength: 20, "aria-label": "Name of the new element" });
+  const cmdIn = el("input", { class: "text", placeholder: "git status -s | wc -l", "aria-label": "Command that prints the text" });
+  const add = () => send({ action: "add", name: nameIn.value, command: cmdIn.value }, "Added and approved");
+  const waiting = sl.elements.filter((e) => e.custom && !e.approved);
+  return card("Status line",
+    sw("Show it under the chat box", sl.enabled, (v) => send({ action: "enabled", value: v }, v ? "Status line on" : "Status line off")),
+    el("p", { class: "small", style: "font-family:monospace;overflow-wrap:anywhere" }, sl.preview),
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:2px 14px;margin:6px 0" }, ...picks.map((e) => {
+      const box = el("input", { type: "checkbox", "aria-label": e.name }); box.checked = e.on;
+      box.addEventListener("change", () => toggle(e.name, box.checked));
+      return el("label", { title: e.what, style: "display:inline-flex;gap:6px;align-items:center;cursor:pointer" }, box, e.custom ? `${e.name} (custom)` : e.name);
+    })),
+    hint("Hover an element to see what it shows."),
+    ...waiting.map((e) => el("div", { class: "notice warn" }, el("b", {}, `${e.name} wants to run:`), el("code", {}, e.command),
+      el("div", { class: "row" }, el("button", { class: "btn small", onclick: () => send({ action: "approve", name: e.name }, "Approved") }, "Approve"),
+        el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, "Remove")))),
+    hint(`Your own element: a command that prints one line, run every 15 seconds. Pressing Add approves exactly that command.`),
+    el("div", { class: "row" }, nameIn, cmdIn, el("button", { class: "btn small", onclick: add }, "Add")),
+    ...sl.elements.filter((e) => e.custom && e.approved).map((e) => el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, `Remove ${e.name}`)),
+    el("button", { class: "btn small", onclick: () => send({ action: "reset" }, "Back to the default") }, "Back to the default"));
+}
+
 async function loadGarden() {
-  try { overview = await api("/api/overview"); } catch (e) { return fail(e); }
+  let sl = null;
+  try { overview = await api("/api/overview"); sl = await api("/api/statusline"); } catch (e) { return fail(e); }
   const o = overview, g = o.growth;
   document.title = `${o.name} · Mishmish`;
   $("title").textContent = `${o.emoji} ${o.name}`;
@@ -467,6 +495,7 @@ async function loadGarden() {
         el("button", { class: "btn small", onclick: () => runTask(() => api("/api/heartbeat/now", {})) }, "Check in now"),
         o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
         o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/stop", {}), "Heartbeat stopped") }, "Stop") : null)),
+    statuslineCard(sl),
     card("Channels", ...(channelRows.length ? channelRows : [el("div", { class: "muted" }, "Terminal only.")]),
       el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("channels") }, "Connect and run channels")),
     card("Experience & the hive", sw("Recall lessons automatically", o.auto_recall, (v) => set({ auto_recall: v }, v ? "Auto-recall on" : "Auto-recall off")),

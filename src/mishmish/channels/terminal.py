@@ -66,6 +66,7 @@ class _Live:
         self._session = session
         self.status: _Status | None = None  # the run in progress, if any
         self.asking = False  # a question is waiting for your answer
+        self.bar = None  # the status line (statusline.StatusBar), once the chat has one
 
     @property
     def session(self) -> PromptSession:
@@ -86,7 +87,8 @@ class _Live:
             hint = self.status.line()
         else:
             hint = garden.dim("  Enter to send · Alt+Enter for a new line · /help")
-        return ANSI(self._rule() + "\n" + hint)
+        line = self.bar.line(self.session.app.output.get_size().columns) if self.bar else ""
+        return ANSI(self._rule() + "\n" + (line + "\n" if line else "") + hint)
 
     def read(self) -> str:
         session = self.session
@@ -378,6 +380,9 @@ def run_terminal(agent: Agent) -> None:
         _chat(agent, None)
         return
     live = _Live()
+    from ..statusline import StatusBar
+
+    live.bar = StatusBar(ws).start()
     tools.SECRET_PROMPT = live.secret
     _start_heartbeat(agent, reprompt=False)  # the prompt redraws itself
     # Once for the whole chat, not around each prompt: closing it can drop a line a run is printing as you press Enter.
@@ -438,6 +443,12 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             if text == "/help" or text.startswith("/help "):
                 print(help_topic(text[5:].strip() or "chat"))
                 continue
+            if text == "/statusline" or text.startswith("/statusline "):
+                from .. import statusline
+
+                shown, ask = statusline.command(ws, text)  # a plain change works now; one needing a brain waits
+                print(shown if not ask else "  That one needs your mishmish to think: try /statusline again when it's done.")
+                continue
             if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
@@ -482,6 +493,17 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             from ..brain_cli import chat_command
 
             print(chat_command(ws, text))
+            continue
+        if text == "/statusline" or text.startswith("/statusline "):
+            from .. import statusline
+
+            shown, ask = statusline.command(ws, text)
+            if shown:
+                print(shown)
+            if ask:
+                start_turn(ask)
+            elif live and live.bar:
+                live.bar.refresh()  # show the change now, not at the next tick
             continue
         if text == "/new":
             agent.reset(SESSION)

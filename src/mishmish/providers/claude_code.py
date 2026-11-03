@@ -120,6 +120,7 @@ class ClaudeCodeBackend:
         self.model = spec.model if spec is not None else None
         self.cwd = cwd
         self.extra_mcp_env = extra_mcp_env or {}
+        self._context_used = 0  # prompt size of the newest reply in the run
         self.stop_check: Callable[[], bool] | None = None
         self.system_text: Callable[[str], str] | None = None
 
@@ -216,11 +217,13 @@ class ClaudeCodeBackend:
                     if info.get("status") == "rejected" and isinstance(info.get("resetsAt"), (int, float)):
                         retry_kind, retry_at = "limit", float(info["resetsAt"])
             elif kind == "assistant":
+                self._note_context(event)
                 self._handle_message(event.get("message"), replies, emit)
             elif kind == "user":
                 self._handle_results(event.get("message"), emit)
             elif kind == "result":
                 final = event
+                self._save_context(event)
         stderr = proc.stderr.read() if proc.stderr else ""
         code = proc.wait()
         if watcher:
@@ -250,6 +253,26 @@ class ClaudeCodeBackend:
         elif kind == "unknown" and isinstance(status, int) and status >= 500:
             kind = "overloaded"
         raise BrainFailure(kind, f"Claude Code failed: {text}", retry_at=retry_at, partial=partial)
+
+    def _note_context(self, event: dict) -> None:
+        """The prompt size of the newest reply is how full the context is (helpers' replies are their own context)."""
+        usage = (event.get("message") or {}).get("usage") if isinstance(event.get("message"), dict) else None
+        if not isinstance(usage, dict) or event.get("parent_tool_use_id"):
+            return
+        used = sum(v for k, v in usage.items() if k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+                                                       "output_tokens") and isinstance(v, (int, float)) and not isinstance(v, bool))
+        if used:
+            self._context_used = int(used)
+
+    def _save_context(self, result: dict) -> None:
+        used, self._context_used = self._context_used, 0
+        if not used:
+            return
+        windows = [m.get("contextWindow") for m in (result.get("modelUsage") or {}).values() if isinstance(m, dict)] \
+            if isinstance(result.get("modelUsage"), dict) else []
+        window = max((w for w in windows if isinstance(w, (int, float)) and not isinstance(w, bool)), default=None)
+        account = self.spec.account if self.spec is not None else "default"
+        homestore.save_context(f"claude_code:{account}", used, window)
 
     def _save_usage(self, reading: dict) -> None:
         account = self.spec.account if self.spec is not None else "default"

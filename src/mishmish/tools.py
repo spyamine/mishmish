@@ -341,9 +341,9 @@ BUILTIN_TOOLS: list[Tool] = [
 
 
 def _growth_tools() -> list[Tool]:
-    from . import delegate, experience, skills, whatsnew
+    from . import delegate, experience, skills, statusline, whatsnew
 
-    return skills.tools() + experience.tools() + delegate.tool_list() + whatsnew.tool_list()
+    return skills.tools() + experience.tools() + delegate.tool_list() + whatsnew.tool_list() + statusline.tool_list()
 
 
 BUILTIN_TOOLS += _growth_tools()

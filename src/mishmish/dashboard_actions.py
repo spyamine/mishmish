@@ -262,6 +262,52 @@ def doctor_task(ws: Workspace, prove: bool, say: Say) -> bool:
     return ok
 
 
+# ----------------------------------------------------------------------------- status line
+def statusline_view(ws: Workspace) -> dict:
+    """What the chat's status line shows, every element you can pick, and the custom ones waiting for your yes."""
+    from . import statusline
+
+    conf = statusline.settings(ws)
+    bar = statusline.StatusBar(ws)
+    bar.refresh()
+    rows = [{"name": n, "what": what, "on": n in conf["items"], "custom": False} for n, what in statusline.ELEMENTS.items()]
+    rows += [{"name": n, "what": item["command"], "on": n in conf["items"], "custom": True, "command": item["command"],
+              "approved": statusline.is_approved(item)} for n, item in conf["custom"].items()]
+    return {"enabled": conf["enabled"], "elements": rows, "order": conf["items"],
+            "preview": statusline.SEPARATOR.join(t for t, _ in bar.parts()) or "nothing to show yet",
+            "default": statusline.DEFAULT_ITEMS}
+
+
+def statusline_action(ws: Workspace, body: dict) -> dict:
+    """Pressing a button here is the same as the /statusline command in the chat (and approving is the button)."""
+    from . import statusline
+
+    action = str(body.get("action") or "")
+    try:
+        if action == "enabled":
+            statusline.save(ws, enabled=bool(body.get("value")))
+        elif action == "items":
+            items = body.get("items")
+            if not isinstance(items, list):
+                raise statusline.StatuslineError("Pick the elements to show.")
+            statusline.set_items(ws, [str(i) for i in items])
+        elif action == "add":  # the button says exactly what will run: pressing it is the approval
+            name = str(body.get("name") or "").strip().lower()
+            statusline.propose(ws, name, str(body.get("command") or ""))
+            statusline.approve(ws, name)
+        elif action == "approve":
+            statusline.approve(ws, str(body.get("name") or ""))
+        elif action == "remove":
+            statusline.remove_custom(ws, str(body.get("name") or ""))
+        elif action == "reset":
+            statusline.reset(ws)
+        else:
+            raise statusline.StatuslineError("Unknown status line action.")
+    except statusline.StatuslineError as e:
+        raise ValueError(str(e)) from None
+    return statusline_view(ws)
+
+
 # ----------------------------------------------------------------------------- safety and heartbeat
 def settings_updates(ws: Workspace, body: dict) -> dict:
     """The switches on the Garden page, which all take effect immediately."""

@@ -83,7 +83,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
-                 "/cancel": "/api/chat/stop", "/exit": "closing the page", "/quit": "closing the page"}
+                 "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/exit": "closing the page", "/quit": "closing the page"}
 
 
 # ----------------------------------------------------------------------------- approvals
@@ -492,6 +492,7 @@ class DashboardApp:
             ("GET", "/api/channels"): lambda q, b: actions.channels_view(ws),
             ("GET", "/api/safety"): lambda q, b: actions.safety_view(ws),
             ("GET", "/api/config"): lambda q, b: actions.config_view(ws),
+            ("GET", "/api/statusline"): lambda q, b: actions.statusline_view(ws),
             ("GET", "/api/git"): lambda q, b: actions.git_view(ws, q("mode") or None),
             ("GET", "/api/update"): lambda q, b: actions.update_view(q("check") == "1"),  # looking online only when you ask
             ("GET", "/api/whatsnew"): lambda q, b: actions.whatsnew_view(),
@@ -499,6 +500,7 @@ class DashboardApp:
             ("POST", "/api/file"): lambda q, b: save(b),
             ("POST", "/api/settings"): lambda q, b: self.settings(b),
             ("POST", "/api/config"): lambda q, b: actions.set_config(ws, str(b.get("key", "")), b.get("value")),
+            ("POST", "/api/statusline"): lambda q, b: actions.statusline_action(ws, b),
             ("POST", "/api/chat"): lambda q, b: self.chat(str(b.get("text", ""))),
             ("POST", "/api/chat/new"): lambda q, b: new_chat(b),
             ("POST", "/api/chat/stop"): lambda q, b: self.stop_chat(),

@@ -50,6 +50,7 @@ Terminal:
   /heartbeat      run one heartbeat check now
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
+  /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /whatsnew [all] what changed in mishmish
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next

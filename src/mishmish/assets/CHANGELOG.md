@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-03 · A status line under the chat box
+
+- **See the brain, the context and the usage at a glance.** A line under the chat box always shows which brain is answering, how full its context is, and how much usage is left, even while it works. Unknown numbers show a dash, never an error.
+- **Say what you want to see.** Type `/statusline brain, context and my git branch`, `/statusline add the time` or `/statusline no usage`. Elements to pick from: brain, context, usage, spend, project, git, heartbeat, channels, next, safety, time.
+- **Ask for anything else.** `/statusline show how many files changed` makes your mishmish propose a small read-only command. It never runs until you type `/statusline approve NAME` (or press Approve on the dashboard), and you see the exact command first.
+- **On the dashboard too.** The Garden page has a Status line card with the same choices.
+
 ## 2026-11-03 · The real logo in the chat
 
 - **The chat opens with your flower.** The little text bouquet is replaced by the actual mishmish logo (blue flower, yellow flower, the leaves) drawn in full color. Terminals that are small or have no color keep the small bouquet.

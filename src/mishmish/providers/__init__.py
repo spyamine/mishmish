@@ -7,17 +7,22 @@ PROVIDERS = ("anthropic", "openai", "codex", "claude_code")
 
 
 def _spend_tracker(spec, ws: Workspace):
-    """Adds up estimated spend for capped API brains. It's an estimate, so setup also suggests a limit in the vendor's console."""
-    if spec is None or spec.cap_usd is None:
+    """Remembers how full the context was, and adds up estimated spend for capped API brains (an estimate, so setup also
+    suggests a limit in the vendor's console)."""
+    if spec is None:
         return None
     from .. import homestore
     from ..brains import DEFAULT_PRICE, settings
 
     item = (settings(ws).get("items") or {}).get(spec.kind) or {}
     price = {**DEFAULT_PRICE, **(item.get("price") if isinstance(item.get("price"), dict) else {})}
+    window = item.get("context_window") if isinstance(item.get("context_window"), int) else None
 
     def record(input_tokens: int, output_tokens: int) -> None:
-        homestore.add_spend(spec.key, (input_tokens * price["input"] + output_tokens * price["output"]) / 1_000_000)
+        if input_tokens:
+            homestore.save_context(spec.key, input_tokens + output_tokens, window or (200_000 if spec.kind == "anthropic" else None))
+        if spec.cap_usd is not None:
+            homestore.add_spend(spec.key, (input_tokens * price["input"] + output_tokens * price["output"]) / 1_000_000)
 
     return record
 

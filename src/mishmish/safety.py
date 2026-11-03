@@ -35,7 +35,7 @@ ALLOW, DENY, ALWAYS = "allow", "deny", "always"
 
 READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons", "whats_new", "queue_request",
                    "propose_delegation"}  # these two only write a note: the real decision is asked for separately
-OWN_FOLDER_TOOLS = {"record_lesson", "create_skill", "write_note"}  # only write inside the mishmish's own folder
+OWN_FOLDER_TOOLS = {"record_lesson", "create_skill", "write_note", "set_statusline"}  # set_statusline only proposes commands: you approve them  # only write inside the mishmish's own folder
 FILE_WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")
 

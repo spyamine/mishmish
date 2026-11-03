@@ -656,3 +656,22 @@ def test_only_the_owner_can_tap(world, ws):
     bot.handle_callback({"id": "1", "data": data, "from": {"id": 666}, "message": {}})
     worker.join(5)
     assert result["answer"] == "timed out" and "isn't yours" in api.notes[0]
+
+
+def test_claude_code_replies_tell_the_status_line_how_full_the_context_is(ws, claude, monkeypatch):
+    """The newest reply's prompt size is the context in use; helpers' replies don't count, and the window comes from the result."""
+    script = [
+        {"type": "system", "subtype": "init", "session_id": "s1"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "a"}],
+                                          "usage": {"input_tokens": 10, "cache_read_input_tokens": 30_000, "output_tokens": 5}}},
+        {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [], "usage": {"input_tokens": 999_999}}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}],
+                                          "usage": {"input_tokens": 20, "cache_creation_input_tokens": 1_000,
+                                                    "cache_read_input_tokens": 41_000, "output_tokens": 80}}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "done",
+         "modelUsage": {"claude-opus": {"contextWindow": 200_000}}},
+    ]
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps(script))
+    assert Agent(ws).run("hello") == "done"
+    entry = homestore.context("claude_code:default")
+    assert entry["used"] == 42_100 and entry["window"] == 200_000

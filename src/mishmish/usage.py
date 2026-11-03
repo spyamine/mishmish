@@ -121,6 +121,35 @@ def read_codex(home: Path | None = None) -> dict | None:
     return None
 
 
+def read_codex_context(home: Path | None = None) -> dict | None:
+    """How much of the context window Codex's newest session has used, or None when unknown."""
+    root = (home or codex_home()) / "sessions"
+    try:
+        for path in _newest_logs(root):
+            mtime = path.stat().st_mtime
+            for line in reversed(_tail_lines(path)):
+                if "token_count" not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                payload = event.get("payload") if isinstance(event, dict) else None
+                info = payload.get("info") if isinstance(payload, dict) and payload.get("type") == "token_count" else None
+                last = info.get("last_token_usage") if isinstance(info, dict) else None
+                if not isinstance(last, dict):
+                    continue
+                used = last.get("total_tokens")
+                if not isinstance(used, (int, float)) or isinstance(used, bool):
+                    used = (last.get("input_tokens") or 0) + (last.get("output_tokens") or 0)
+                window = info.get("model_context_window")
+                return {"used": int(used), "checked_at": _parse_time(event.get("timestamp"), mtime),
+                        "window": int(window) if isinstance(window, (int, float)) and not isinstance(window, bool) and window > 0 else None}
+    except (OSError, TypeError):
+        return None
+    return None
+
+
 def live_windows(reading: dict | None, now: float | None = None) -> list[dict]:
     """Windows that still apply: one that has already reset says nothing about today."""
     if not reading:

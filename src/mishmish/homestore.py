@@ -120,6 +120,39 @@ def usage(key: str) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
+# ----------------------------------------------------------------------------- context size
+def save_context(key: str, used: int, window: int | None) -> None:
+    """How full a brain's context was at its last reply. `window` is None when the brain didn't say how big it is."""
+    entry = {"used": int(used), "window": int(window) if window else None, "checked_at": time.time()}
+    update(lambda d: d.setdefault("context", {}).__setitem__(key, entry))
+
+
+def context(key: str) -> dict | None:
+    entry = (read().get("context") or {}).get(key)
+    return entry if isinstance(entry, dict) else None
+
+
+# ----------------------------------------------------------------------------- statusline commands you approved
+def _command_id(command: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(command.strip().encode()).hexdigest()[:24]
+
+
+def approve_command(command: str) -> None:
+    """Only a command you said yes to (here, on this computer) may run in the status line, whatever a config file says."""
+    update(lambda d: d.setdefault("approved_commands", []).append(_command_id(command))
+           if _command_id(command) not in d.setdefault("approved_commands", []) else None)
+
+
+def revoke_command(command: str) -> None:
+    update(lambda d: d.__setitem__("approved_commands", [c for c in d.get("approved_commands") or [] if c != _command_id(command)]))
+
+
+def command_approved(command: str) -> bool:
+    return _command_id(command) in (read().get("approved_commands") or [])
+
+
 def once(group: str, key: str) -> bool:
     """True the first time this exact (group, key) is seen, so a warning goes out once per limit window."""
 

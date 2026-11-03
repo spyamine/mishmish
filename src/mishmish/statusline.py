@@ -1,0 +1,578 @@
+"""The status line: one always-visible line under the chat box with the brain, how full its context is, its usage, and
+whatever else you ask for (see docs/superpowers/specs/2026-11-03-statusline-design.md).
+
+Reading it never spends usage and never blocks the chat: a background thread gathers the pieces, and the chat box only
+shows the latest text. Anything unknown shows as "–"; nothing here is allowed to raise into the chat.
+
+Custom elements run a shell command, so they are the careful part: the command must look read-only, it only runs after
+you approved that exact text on this computer (`homestore.approve_command`, never a config file), and it runs in the
+background with a short timeout, one line of output, control characters stripped.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+import threading
+import time
+from typing import Any, Callable
+
+from . import garden, homestore, usage
+from .tools import Tool, _schema
+from .workspace import Workspace
+
+# name -> what it shows
+ELEMENTS: dict[str, str] = {
+    "brain": "the brain in use and its model",
+    "context": "how full the brain's context window is",
+    "usage": "the brain's usage limits (5-hour, weekly) or its spend against a cap",
+    "spend": "estimated spend this month (only for brains with a monthly cap)",
+    "project": "the project's folder name",
+    "git": "the git branch, with * when there are uncommitted changes",
+    "heartbeat": "whether scheduled check-ins are on, and how often",
+    "channels": "which chat channels (Telegram, Discord) are running",
+    "next": "the brain mishmish would switch to next",
+    "safety": "the safety mode (free, careful or strict)",
+    "time": "the time",
+}
+DEFAULT_ITEMS = ["brain", "context", "usage", "project"]
+SEPARATOR = " · "
+
+# words people use for each element, for the quick offline reading of /statusline (see parse_request)
+SYNONYMS: dict[str, tuple[str, ...]] = {
+    "brain": ("brain", "model", "engine", "llm"),
+    "context": ("context", "ctx", "tokens", "window"),
+    "usage": ("usage", "limit", "limits", "quota", "5-hour", "weekly", "5h", "rate"),
+    "spend": ("spend", "cost", "money", "dollars", "budget", "price"),
+    "project": ("project", "folder", "directory", "dir", "workspace"),
+    "git": ("git", "branch"),
+    "heartbeat": ("heartbeat", "beat", "checkins"),
+    "channels": ("channels", "channel", "telegram", "discord"),
+    "next": ("next", "fallback", "backup"),
+    "safety": ("safety", "approvals"),
+    "time": ("time", "clock"),
+}
+_WORD_TO_ELEMENT = {word: name for name, words in SYNONYMS.items() for word in words}
+_FILLER = {"show", "me", "the", "a", "an", "and", "only", "just", "also", "my", "i", "want", "to", "see", "please", "with",
+           "in", "on", "of", "status", "line", "statusline", "bar", "it", "should", "have", "need", "can", "you", "make",
+           "set", "use", "display", "put", "for", "is", "be", "like", "would", "some", "info", "information", "level",
+           "mode", "left", "size", "current", "used", "remaining", "but", "too", "as", "well"}
+_ADDERS = {"add", "include", "plus"}
+_REMOVERS = {"no", "not", "without", "hide", "remove", "drop", "minus", "except", "skip", "dont", "don't", "stop"}
+
+CUSTOM_REFRESH = 15.0  # seconds between runs of a custom command
+CUSTOM_TIMEOUT = 2.0
+CUSTOM_WIDTH = 30  # characters kept from a custom command's output
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,19}$")
+MAX_COMMAND = 300
+
+# What a custom command may be made of: these programs only read. A command that merely looks read-only here can still
+# be refused later; this is a first line of defence, and your approval is the second.
+READ_ONLY_PROGRAMS = {"git", "wc", "grep", "rg", "head", "tail", "cut", "sort", "uniq", "date", "whoami", "hostname",
+                      "uptime", "ls", "echo", "pwd", "basename", "dirname", "tr", "df", "du", "uname", "cat", "which"}
+READ_ONLY_GIT = {"status", "diff", "log", "branch", "rev-parse", "describe", "rev-list", "shortlog"}
+FORBIDDEN_TEXT = ("credentials", ".env", "config.local", ".ssh", "id_rsa", "secret", "token", "password", ".aws", "keychain")
+SHELL_TRICKS = (";", "&", ">", "<", "`", "$", "\n", "\r", "||")
+
+
+class StatuslineError(ValueError):
+    """A plain-language reason a request can't be done."""
+
+
+# ----------------------------------------------------------------------------- settings
+def settings(ws: Workspace) -> dict:
+    cfg = ws.config.get("statusline") if isinstance(ws.config.get("statusline"), dict) else {}
+    items = [i for i in (cfg.get("items") or []) if isinstance(i, str)]
+    custom = {k: v for k, v in (cfg.get("custom") or {}).items() if isinstance(v, dict) and isinstance(v.get("command"), str)}
+    return {"enabled": cfg.get("enabled") is not False, "items": items if items else list(DEFAULT_ITEMS), "custom": custom}
+
+
+def known(ws: Workspace) -> list[str]:
+    return [*ELEMENTS, *settings(ws)["custom"]]
+
+
+def check_command(command: str) -> str:
+    """The command, cleaned up, or StatuslineError saying why it can't be a status line element."""
+    command = (command or "").strip()
+    if not command:
+        raise StatuslineError("A custom element needs a command.")
+    if len(command) > MAX_COMMAND:
+        raise StatuslineError(f"That command is too long (over {MAX_COMMAND} characters).")
+    if any(trick in command for trick in SHELL_TRICKS):
+        raise StatuslineError("A status line command can't chain commands, redirect, or use substitutions. Plain pipes are fine.")
+    lowered = command.lower()
+    if any(word in lowered for word in FORBIDDEN_TEXT):
+        raise StatuslineError("A status line command can't touch anything that looks like a secret.")
+    for part in command.split("|"):
+        try:
+            tokens = shlex.split(part)
+        except ValueError:
+            raise StatuslineError("I couldn't read that command (unbalanced quotes).") from None
+        if not tokens:
+            raise StatuslineError("There is an empty step in that command.")
+        program = tokens[0].rsplit("/", 1)[-1]
+        if program not in READ_ONLY_PROGRAMS:
+            raise StatuslineError(f"'{program}' isn't on the read-only list for the status line "
+                                  f"({', '.join(sorted(READ_ONLY_PROGRAMS))}).")
+        if program == "git":
+            sub = next((t for t in tokens[1:] if not t.startswith("-")), "")
+            if sub not in READ_ONLY_GIT:
+                raise StatuslineError(f"'git {sub}' isn't read-only. Allowed: {', '.join(sorted(READ_ONLY_GIT))}.")
+        if program in ("grep", "rg") and any(t in ("-r", "-R", "--recursive") for t in tokens):
+            raise StatuslineError("Searching whole folders is too slow for a status line.")
+    return command
+
+
+def save(ws: Workspace, enabled: bool | None = None, items: list[str] | None = None, custom: dict | None = None) -> None:
+    update: dict[str, Any] = {}
+    if enabled is not None:
+        update["enabled"] = bool(enabled)
+    if items is not None:
+        update["items"] = list(items)
+    if update:
+        ws.save_config({"statusline": update})
+    if custom is not None:  # replaced, not merged, so removals stick
+        ws.save_config({"statusline": {"custom": None}})
+        ws.save_config({"statusline": {"custom": custom}})
+
+
+def propose(ws: Workspace, name: str, command: str) -> str:
+    """Save a custom element as a proposal. It doesn't run until you approve it (approve())."""
+    name = (name or "").strip().lower()
+    if not NAME_RE.match(name):
+        raise StatuslineError("Name it with lowercase letters, digits, - or _ (up to 20 characters), starting with a letter.")
+    if name in ELEMENTS:
+        raise StatuslineError(f"'{name}' is already a built-in element: pick another name.")
+    command = check_command(command)
+    custom = dict(settings(ws)["custom"])
+    custom[name] = {"command": command}
+    save(ws, custom=custom)
+    return command
+
+
+def is_approved(item: dict) -> bool:
+    return homestore.command_approved(str(item.get("command") or ""))
+
+
+def pending(ws: Workspace) -> dict[str, str]:
+    """Custom elements waiting for your yes: name -> exact command."""
+    return {n: v["command"] for n, v in settings(ws)["custom"].items() if not is_approved(v)}
+
+
+def approve(ws: Workspace, name: str) -> str:
+    item = settings(ws)["custom"].get(name)
+    if not item:
+        raise StatuslineError(f"There's no custom element called '{name}'.")
+    command = check_command(item["command"])  # the same rules, whatever the config says
+    homestore.approve_command(command)
+    items = settings(ws)["items"]
+    if name not in items:
+        save(ws, items=[*items, name])
+    return command
+
+
+def remove_custom(ws: Workspace, name: str) -> None:
+    custom = dict(settings(ws)["custom"])
+    item = custom.pop(name, None)
+    if item is None:
+        raise StatuslineError(f"There's no custom element called '{name}'.")
+    homestore.revoke_command(str(item.get("command") or ""))
+    save(ws, items=[i for i in settings(ws)["items"] if i != name] or list(DEFAULT_ITEMS), custom=custom)
+
+
+def set_items(ws: Workspace, items: list[str]) -> list[str]:
+    names = known(ws)
+    bad = [i for i in items if i not in names]
+    if bad:
+        raise StatuslineError(f"I don't know the element {', '.join(bad)}. Known: {', '.join(names)}.")
+    ordered = list(dict.fromkeys(items))
+    if not ordered:
+        raise StatuslineError("Pick at least one element (or turn the status line off).")
+    save(ws, items=ordered)
+    return ordered
+
+
+def reset(ws: Workspace) -> None:
+    for name in list(settings(ws)["custom"]):
+        remove_custom(ws, name)
+    save(ws, enabled=True, items=list(DEFAULT_ITEMS))
+
+
+# ----------------------------------------------------------------------------- reading a request without a brain
+def parse_request(text: str, current: list[str], custom: list[str] = ()) -> list[str] | None:
+    """The element list a plain request means ("brain, context and git", "add the time", "no usage"), or None when
+    some of it isn't understood and a brain should read it instead."""
+    words = re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", text.lower())
+    if not words:
+        return None
+    adding = words[0] in _ADDERS
+    positives: list[str] = []
+    negatives: list[str] = []
+    negate = False
+    for word in words:
+        if word in _REMOVERS:
+            negate = True
+            continue
+        name = word if word in custom else _WORD_TO_ELEMENT.get(word)
+        if name:
+            (negatives if negate else positives).append(name)
+            negate = False
+        elif word in _FILLER or word in _ADDERS:
+            continue
+        else:
+            return None
+    if not positives and not negatives:
+        return None
+    if positives and not adding:
+        out = [p for p in positives if p not in negatives]
+    else:
+        out = [*current, *positives]
+        out = [i for i in out if i not in negatives]
+    out = list(dict.fromkeys(out))
+    return out or None
+
+
+# ----------------------------------------------------------------------------- the pieces
+Piece = tuple[str, "str | None"]  # (text, brand color or None)
+
+
+def _level(percent: float | None) -> str:
+    if percent is None:
+        return "ink"
+    return "leaf" if percent < 60 else "marigold" if percent < 85 else "poppy"
+
+
+def _tokens(n: float) -> str:
+    n = int(n)
+    return f"{n / 1_000_000:.1f}M" if n >= 1_000_000 else f"{round(n / 1000)}k" if n >= 1000 else str(n)
+
+
+_SHORT = {"5-hour": "5h", "weekly": "wk"}
+
+
+def _brain(ws: Workspace):
+    from .brain_cli import active_brain
+
+    return active_brain(ws)
+
+
+def piece_brain(ws: Workspace, spec) -> Piece:
+    from .brain_cli import model_text
+
+    return (f"{spec.label} · {model_text(ws, spec)}", "sky") if spec else ("no brain", "poppy")
+
+
+def piece_context(ws: Workspace, spec) -> Piece:
+    if spec is None:
+        return "ctx –", None
+    entry = homestore.context(spec.key)
+    if spec.kind == "codex":  # Codex's own log beats an earlier note
+        fresh = usage.read_codex_context(usage.codex_home(_codex_env(spec)))
+        if fresh:
+            entry = fresh
+    if not entry or not entry.get("used"):
+        return "ctx –", None
+    used, window = int(entry["used"]), entry.get("window")
+    if not window:
+        return f"ctx {_tokens(used)}", None
+    percent = min(used * 100 / window, 100)
+    return f"ctx {percent:.0f}% ({_tokens(used)}/{_tokens(window)})", _level(percent)
+
+
+def _codex_env(spec) -> dict | None:
+    from . import accounts
+
+    return accounts.env_for(spec.kind, spec.account) or None
+
+
+def piece_usage(ws: Workspace, spec) -> Piece:
+    if spec is None:
+        return "usage –", None
+    if spec.cap_usd is not None:
+        spent = homestore.spend(spec.key)
+        return f"${spent:.2f}/${spec.cap_usd:g}", _level(spent * 100 / spec.cap_usd if spec.cap_usd else None)
+    if spec.is_local:
+        return "local", "leaf"
+    reading = None
+    if spec.kind == "codex":
+        reading = usage.read_codex(usage.codex_home(_codex_env(spec)))
+        if reading:
+            homestore.save_usage(spec.key, reading)
+    reading = reading or homestore.usage(spec.key)
+    windows = usage.live_windows(reading)
+    if not windows:
+        return "usage –", None
+    text = " · ".join(f"{_SHORT.get(usage.window_label(w), usage.window_label(w))} {w['used_percent']:.0f}%" for w in windows)
+    return text, _level(max(w["used_percent"] for w in windows))
+
+
+def piece_spend(ws: Workspace, spec) -> Piece | None:
+    if spec is None or spec.cap_usd is None:
+        return None
+    return f"${homestore.spend(spec.key):.2f} this month", "marigold"
+
+
+def piece_project(ws: Workspace, spec) -> Piece:
+    return ws.project_root.name or str(ws.project_root), "ink"
+
+
+def piece_git(ws: Workspace, spec) -> Piece | None:
+    try:
+        run = lambda *args: subprocess.run(["git", *args], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
+                                           timeout=2, stdin=subprocess.DEVNULL)
+        branch = run("symbolic-ref", "--short", "HEAD")  # also works before the first commit
+        if branch.returncode != 0:
+            branch = run("rev-parse", "--short", "HEAD")  # a detached HEAD: show the commit
+        if branch.returncode != 0 or not branch.stdout.strip():
+            return None
+        dirty = bool(run("status", "--porcelain").stdout.strip())
+        return f"⎇ {branch.stdout.strip()}{'*' if dirty else ''}", "marigold" if dirty else "leaf"
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def piece_heartbeat(ws: Workspace, spec) -> Piece:
+    beat = ws.config["heartbeat"]
+    return (f"♥ {beat.get('every_minutes', 30)}m", "leaf") if beat.get("enabled") else ("♥ off", "ink")
+
+
+def piece_channels(ws: Workspace, spec) -> Piece | None:
+    from .channels.manager import MANAGER, channel_status
+
+    parts = [f"{name} {'on' if st['running'] else 'ready'}" for name, st in channel_status(ws, MANAGER).items() if st["enabled"]]
+    return (" ".join(parts), "sky") if parts else None
+
+
+def piece_next(ws: Workspace, spec) -> Piece | None:
+    from .brains import resolve_chain
+
+    following = [s for s in resolve_chain(ws) if s != spec]
+    return (f"next: {following[0].label}", "ink") if following else None
+
+
+def piece_safety(ws: Workspace, spec) -> Piece:
+    from .safety import mode_for
+
+    mode = mode_for(ws, "terminal")
+    return f"safety: {mode}", "leaf" if mode == "free" else "marigold"
+
+
+def piece_time(ws: Workspace, spec) -> Piece:
+    return time.strftime("%H:%M"), "ink"
+
+
+PIECES: dict[str, Callable[[Workspace, Any], "Piece | None"]] = {
+    "brain": piece_brain, "context": piece_context, "usage": piece_usage, "spend": piece_spend, "project": piece_project,
+    "git": piece_git, "heartbeat": piece_heartbeat, "channels": piece_channels, "next": piece_next, "safety": piece_safety,
+    "time": piece_time,
+}
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b.")
+
+
+def clean_output(text: str) -> str:
+    """One short plain line: escape codes (which could redraw your screen) and extra lines are dropped."""
+    lines = (_ANSI.sub("", ln) for ln in (text or "").splitlines())
+    first = next((ln for ln in lines if ln.strip()), "")
+    first = "".join(ch for ch in first if ch.isprintable()).strip()
+    return first if len(first) <= CUSTOM_WIDTH else first[: CUSTOM_WIDTH - 1] + "…"
+
+
+def run_custom(ws: Workspace, command: str, run: Callable[..., Any] = subprocess.run) -> str:
+    """One run of an approved custom command: its first line, or "–" if anything goes wrong."""
+    try:
+        check_command(command)
+        done = run(command, shell=True, cwd=ws.project_root, capture_output=True, text=True, errors="replace",
+                   timeout=CUSTOM_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (StatuslineError, OSError, subprocess.SubprocessError):
+        return "–"
+    return clean_output(done.stdout) or "–"
+
+
+# ----------------------------------------------------------------------------- the bar
+class StatusBar:
+    """Gathers the pieces in the background; `line()` only reads what was gathered, so drawing it is instant."""
+
+    def __init__(self, ws: Workspace, interval: float = 3.0, run: Callable[..., Any] = subprocess.run,
+                 clock: Callable[[], float] = time.monotonic):
+        self.ws = ws
+        self.interval = interval
+        self._run = run
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._pieces: dict[str, Piece | None] = {}
+        self._custom: dict[str, tuple[float, str]] = {}  # name -> (when run, text)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> "StatusBar":
+        if self._thread is None:
+            self.refresh()
+            self._thread = threading.Thread(target=self._loop, daemon=True, name="mishmish-statusline")
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.refresh()
+
+    def refresh(self) -> None:
+        """Gather what the current settings ask for. Never raises."""
+        try:
+            conf = settings(self.ws)
+            if not conf["enabled"]:
+                return
+            spec = None
+            try:
+                spec = _brain(self.ws)
+            except Exception:  # noqa: BLE001  (a broken brain setup must not break the chat)
+                pass
+            gathered: dict[str, Piece | None] = {}
+            for name in conf["items"]:
+                if name in PIECES:
+                    try:
+                        gathered[name] = PIECES[name](self.ws, spec)
+                    except Exception:  # noqa: BLE001
+                        gathered[name] = ("–", None)
+                elif name in conf["custom"]:
+                    gathered[name] = self._custom_piece(name, conf["custom"][name])
+            with self._lock:
+                self._pieces = gathered
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _custom_piece(self, name: str, item: dict) -> Piece | None:
+        if not is_approved(item):
+            return f"{name}: needs /statusline approve {name}", "marigold"
+        now = self._clock()
+        last = self._custom.get(name)
+        if last is None or now - last[0] >= CUSTOM_REFRESH:
+            self._custom[name] = (now, run_custom(self.ws, item["command"], self._run))
+        return f"{name} {self._custom[name][1]}", "ink"  # named, so a bare "0" still says what it counts
+
+    def parts(self) -> list[tuple[str, str | None]]:
+        conf = settings(self.ws)
+        with self._lock:
+            return [p for p in (self._pieces.get(name) for name in conf["items"]) if p and p[0]]
+
+    def line(self, width: int, color: bool | None = None) -> str:
+        """The bar as one line of at most `width` cells; elements fall off the right end when it's narrow."""
+        if not settings(self.ws)["enabled"]:
+            return ""
+        parts = self.parts()
+        while len(parts) > 1 and 2 + len(SEPARATOR.join(t for t, _ in parts)) > width:
+            parts.pop()
+        if not parts:
+            return ""
+        text = [t for t, _ in parts]
+        if 2 + len(SEPARATOR.join(text)) > width:  # even one element is too wide
+            text[0] = text[0][: max(width - 3, 1)] + "…"
+        sep = garden.dim(SEPARATOR, color)
+        return "  " + sep.join(garden.paint(t, c or "ink", enabled=color) for t, (_, c) in zip(text, parts))
+
+
+# ----------------------------------------------------------------------------- the /statusline command
+def describe(ws: Workspace) -> str:
+    conf = settings(ws)
+    lines = []
+    shown = ", ".join(conf["items"]) if conf["enabled"] else "off"
+    lines.append(f"Status line: {shown}")
+    lines.append("")
+    lines.append("Elements you can use:")
+    for name, what in ELEMENTS.items():
+        mark = "✓" if name in conf["items"] else " "
+        lines.append(f"  {mark} {name:<10} {what}")
+    for name, item in conf["custom"].items():
+        state = "✓" if name in conf["items"] and is_approved(item) else " "
+        note = "" if is_approved(item) else f"   ← waiting for you: /statusline approve {name}"
+        lines.append(f"  {state} {name:<10} custom: {item['command']}{note}")
+    lines += ["", "Change it by describing it:  /statusline brain, context and my git branch",
+              "  /statusline add the time     /statusline no usage     /statusline show how many files changed",
+              "  /statusline on | off | reset | approve NAME | remove NAME"]
+    return "\n".join(lines)
+
+
+def agent_request(ws: Workspace, text: str) -> str:
+    """What the brain is told when the request isn't one a simple reading understands."""
+    conf = settings(ws)
+    return (f"My human typed /statusline {text}\n\nThey are changing the status line under the chat box. Use the "
+            f"set_statusline tool to make it show what they described. Built-in elements: "
+            f"{'; '.join(f'{n} ({d})' for n, d in ELEMENTS.items())}. Showing now: {', '.join(conf['items'])}. "
+            "If they want something no built-in element covers, add a custom element: a short name and ONE read-only shell "
+            "command whose first output line is the text (for example `git status -s | wc -l`). It only runs after they "
+            "type /statusline approve NAME, so tell them that, and show the exact command. Reply in one or two short lines.")
+
+
+def command(ws: Workspace, text: str) -> tuple[str, str | None]:
+    """Run a /statusline command. Returns (what to show, a request for the brain or None)."""
+    body = text.strip()[len("/statusline"):].strip()
+    try:
+        if not body:
+            return describe(ws), None
+        word, _, rest = body.partition(" ")
+        word, rest = word.lower(), rest.strip()
+        if word in ("on", "off") and not rest:
+            save(ws, enabled=word == "on")
+            return f"Status line {word}.", None
+        if word == "reset" and not rest:
+            reset(ws)
+            return "Status line back to the default: " + ", ".join(DEFAULT_ITEMS), None
+        if word == "approve":
+            cmd = approve(ws, rest)
+            return f"Approved. '{rest}' will run `{cmd}` every {int(CUSTOM_REFRESH)} seconds, in the background.", None
+        if word in ("remove", "delete") and rest in settings(ws)["custom"]:
+            remove_custom(ws, rest)
+            return f"Removed '{rest}'.", None
+        conf = settings(ws)
+        items = parse_request(body, conf["items"], list(conf["custom"]))
+        if items is not None:
+            return "Status line: " + ", ".join(set_items(ws, items)), None
+        return "", agent_request(ws, body)
+    except StatuslineError as e:
+        return str(e), None
+
+
+# ----------------------------------------------------------------------------- the tool a brain uses
+def _tool(ws: Workspace, args: dict) -> str:
+    try:
+        notes = []
+        for entry in args.get("custom") or []:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "")
+            propose(ws, name, str(entry.get("command") or ""))
+            notes.append(f"Saved custom element '{name}', but it does NOT run yet: your human must type "
+                         f"/statusline approve {name.strip().lower()}. Tell them, and show the exact command.")
+        items = args.get("items")
+        if isinstance(items, list) and items:
+            wanted = [str(i) for i in items]
+            shown = set_items(ws, wanted)
+            notes.append("The status line now shows: " + ", ".join(shown) + ".")
+        if args.get("enabled") is not None:
+            save(ws, enabled=bool(args["enabled"]))
+            notes.append("The status line is " + ("on." if args["enabled"] else "off."))
+        return " ".join(notes) or "Nothing to change: give items, custom or enabled."
+    except StatuslineError as e:
+        return f"Could not change the status line: {e}"
+
+
+def tool_list() -> list[Tool]:
+    return [Tool(
+        "set_statusline",
+        "Change what the status line under the chat box shows. `items` is the full ordered list of element names to show "
+        f"(built-in: {', '.join(ELEMENTS)}; plus any custom ones). `custom` adds elements: each has a short `name` and a "
+        "read-only shell `command` (git, wc, grep, head, tail, cut, sort, uniq, date, ls, cat and similar, joined by pipes "
+        "only). Custom commands run only after your human approves them with /statusline approve NAME.",
+        _schema({
+            "items": {"type": "array", "items": {"type": "string"}, "description": "ordered element names to show"},
+            "custom": {"type": "array", "items": _schema({"name": {"type": "string"}, "command": {"type": "string"}},
+                                                         ["name", "command"]), "description": "new custom elements"},
+            "enabled": {"type": "boolean", "description": "turn the status line on or off"},
+        }, []),
+        _tool,
+    )]

@@ -27,7 +27,7 @@ CREDENTIALS_FILE = "credentials.json"
 # mishmish can travel with the project without carrying one machine's paths or one person's chat pairing.
 LOCAL_SECTIONS = ("telegram", "discord")
 # Everything in these sections is honoured from config.local.json only, and is never imported from a project.
-LOCAL_ONLY_SECTIONS = ("brains",)
+LOCAL_ONLY_SECTIONS = ("brains", "statusline")  # statusline: it can name commands to run, so a project can't set it
 CHANNEL_ID_KEYS = {"telegram": ("allowed_user_ids", "notify_chat_ids", "chat_ids"), "discord": ("allowed_user_ids", "channel_ids")}
 CHANNEL_FLAG_KEYS = ("status_messages", "show_tool_calls")
 LOCAL_KEYS = (
@@ -135,6 +135,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_score": 3,
         "hive": None,  # shared folder for every mishmish on this computer; None = ~/.mishmish-hive ($MISHMISH_HIVE wins)
     },
+    # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
+    "statusline": {"enabled": True, "items": ["brain", "context", "usage", "project"], "custom": {}},
     "dashboard": {"port": 7766},
     "shell": {
         "timeout": 300,
