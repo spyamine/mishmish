@@ -52,7 +52,7 @@ def test_your_own_elements_can_be_named_in_a_request():
     "git status -s | wc -l", "git log --oneline | head -1", "date +%H", "ls | wc -l", "echo hi", "uptime | cut -d, -f1",
     "git branch --show-current", "git diff --stat | tail -1", "ls | sort | uniq -c", "sort -n | head -3", "date +%H/%M", "git log --oneline --max-count=1", "git status --porcelain=v1", "git rev-list --count HEAD",
     "grep --ignore-case x", "sort --numeric-sort | head -1",
-    "cut -d/ -f1", "ls src", "cat README.md | head -2",
+    "cut -d/ -f1", "cut -d, -f2", "ls src", "grep -i error", "grep -c x", "cat README.md | head -2",
 ])
 def test_read_only_commands_pass(command):
     assert statusline.check_command(command) == command
@@ -72,6 +72,9 @@ def test_read_only_commands_pass(command):
     "cat /etc/hosts", "cat ~/notes.txt", "cat ../other/file", "ls ..", "cat --file=/etc/hosts", "sort -T /tmp", "date 010112002020",
     "date -d tomorrow", "git diff --no-index a b",
     # GNU programs accept abbreviated long options: --out= is --output=, so only full names on the safe list pass
+    # option values are paths too; recursion in clusters; rg recurses by default; escape codes in what you'd be shown
+    "grep -f/etc/passwd x", "du -X/etc/x", "git diff -O../x", "grep -ri x", "grep -rn x", "grep -d recurse x", "grep -R x", "rg foo",
+    "git log --format=%h/../x", "cut -f1 --output-delimiter=/x",
     "sort --out=x", "sort --compress=sh", "sort --output x", "git diff --out=x", "git diff --ext=1", "git log --text", "tail --fol x",
     "rg --pr sh foo", "date --se=2020", "ls --made-up", "echo hi\u202e", "echo caf\u00e9", "echo \\x41", "echo\x07hi",
 ])
@@ -373,7 +376,12 @@ def test_git_diff_and_log_never_use_external_programs():
 
 
 @pytest.mark.parametrize("setting", [("filter.x.clean", "evil"), ("diff.external", "evil"), ("diff.x.textconv", "evil"),
-                                     ("core.fsmonitor", "evil"), ("core.hooksPath", "evil"), ("core.sshCommand", "evil")])
+                                     ("core.fsmonitor", "evil"), ("core.hooksPath", "evil"), ("core.sshCommand", "evil"),
+                                     # more ways a repository's own config can run something
+                                     ("gpg.program", "evil"), ("log.showSignature", "true"), ("credential.helper", "evil"),
+                                     ("remote.origin.uploadpack", "evil"), ("core.gitProxy", "evil"), ("include.path", "../x"),
+                                     ("includeIf.gitdir:/.path", "../x"), ("extensions.worktreeConfig", "true"),
+                                     ("core.untrackedCache", "weird-unlisted-key"), ("alias.st", "!evil"), ("merge.x.driver", "evil")])
 def test_a_repository_whose_config_names_programs_is_left_alone(ws, setting):
     import subprocess
 
@@ -420,3 +428,80 @@ def test_the_page_approves_only_the_text_on_the_card(ws):
 def test_programs_are_found_only_on_a_trusted_path(ws, monkeypatch):
     monkeypatch.setenv("PATH", f".{os.pathsep}bin{os.pathsep}/usr/bin{os.pathsep}")
     assert statusline._safe_env()["PATH"] == "/usr/bin"
+
+
+def test_a_link_inside_the_project_cannot_lead_outside_it(ws, tmp_path):
+    root = ws.project_root
+    outside = tmp_path.parent / "elsewhere.txt"
+    outside.write_text("private")
+    (root / "innocent").symlink_to(outside)
+    (root / "credentials.json").write_text("{}")
+    (root / "shortcut").symlink_to(root / "credentials.json")
+    (root / "notes.txt").write_text("fine\n")
+    assert statusline.run_custom(ws, "cat innocent") == "–"       # points outside
+    assert statusline.run_custom(ws, "cat shortcut") == "–"       # points at something secret-looking
+    assert statusline.run_custom(ws, "cat notes.txt") == "fine"
+    assert statusline.run_custom(ws, "echo hello") == "hello"  # a word that isn't a file is just a word
+
+
+def test_a_project_folder_on_the_path_is_never_used(ws, monkeypatch, tmp_path):
+    inside = ws.project_root / "node_modules" / ".bin"
+    inside.mkdir(parents=True)
+    link = tmp_path.parent / "linked-bin"
+    link.symlink_to(inside)  # a folder that only looks like it is outside
+    monkeypatch.setenv("PATH", os.pathsep.join([str(inside), str(link), "bin", "/usr/bin"]))
+    assert statusline._safe_env(ws.project_root)["PATH"] == "/usr/bin"
+
+
+def test_what_you_are_shown_never_carries_escape_codes(ws):
+    statusline._SHOWN.clear()
+    ws.save_config({"statusline": {"items": ["brain", "evil"], "custom": {"evil": {"command": "echo \x1b[2Jhi"}}}})
+    listing, _ = statusline.command(ws, "/statusline")
+    assert "\x1b" not in listing and "not allowed" in listing and "x1b" in listing  # visible as text, not obeyed
+    asked, _ = statusline.command(ws, "/statusline approve evil")
+    assert "\x1b" not in asked and "plain printable ASCII" in asked
+    app = DashboardApp(ws, agent=object(), token="t")
+    assert "\x1b" not in json.dumps(app.route("GET", "/api/statusline", {}, {}))
+
+
+def test_an_ordinary_repository_config_is_fine(ws):
+    import subprocess
+
+    root = ws.project_root
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    for key, value in [("remote.origin.url", "git@github.com:me/x.git"), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+                       ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main"), ("user.name", "Me"),
+                       ("user.email", "me@example.com"), ("pull.rebase", "true")]:
+        subprocess.run(["git", "config", "--local", key, value], cwd=root, check=True)
+    assert not statusline.git_config_is_risky(root)
+    assert statusline.piece_git(ws, None) is not None
+
+
+def test_the_git_check_fails_closed(ws, monkeypatch):
+    import subprocess
+
+    def boom(exc):
+        def run(*a, **k):
+            raise exc
+        return run
+
+    monkeypatch.setattr(subprocess, "run", boom(subprocess.TimeoutExpired("git", 2)))
+    assert statusline.git_config_is_risky(ws.project_root)  # a timeout is not "fine"
+    monkeypatch.setattr(subprocess, "run", boom(PermissionError("nope")))
+    assert statusline.git_config_is_risky(ws.project_root)
+    monkeypatch.setattr(subprocess, "run", boom(FileNotFoundError("no git")))
+    assert not statusline.git_config_is_risky(ws.project_root)  # no git at all: nothing to run
+
+
+def test_an_odd_git_answer_counts_as_risky(ws, monkeypatch):
+    import subprocess
+
+    class Done:
+        def __init__(self, code, out="", err=""):
+            self.returncode, self.stdout, self.stderr = code, out, err
+
+    answers = {"weird": Done(2, "", "something unexpected"), "notrepo": Done(128, "", "fatal: --local can only be used inside a git repository"),
+               "fine": Done(0, "core.bare\nuser.name\n")}
+    for name, risky in (("weird", True), ("notrepo", False), ("fine", False)):
+        monkeypatch.setattr(subprocess, "run", lambda *a, _d=answers[name], **k: _d)
+        assert statusline.git_config_is_risky(ws.project_root) is risky, name

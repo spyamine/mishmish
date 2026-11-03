@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from . import garden, homestore, usage
@@ -70,7 +71,7 @@ MAX_COMMAND = 300
 
 # What a custom command may be made of: these programs only read. A command that merely looks read-only here can still
 # be refused later; this is a first line of defence, and your approval is the second.
-READ_ONLY_PROGRAMS = {"git", "wc", "grep", "rg", "head", "tail", "cut", "sort", "uniq", "date", "whoami", "hostname",
+READ_ONLY_PROGRAMS = {"git", "wc", "grep", "head", "tail", "cut", "sort", "uniq", "date", "whoami", "hostname",
                       "uptime", "ls", "echo", "pwd", "basename", "dirname", "tr", "df", "du", "uname", "cat", "which"}
 READ_ONLY_GIT = {"status", "diff", "log", "branch", "rev-parse", "describe", "rev-list", "shortlog"}
 GIT_BRANCH_FLAGS = {"--show-current", "--list", "-l", "-a", "-r", "-v", "-vv", "--all", "--remotes"}
@@ -137,17 +138,39 @@ def check_command(command: str) -> str:
             raise StatuslineError(f"'{program}' isn't on the read-only list for the status line "
                                   f"({', '.join(sorted(READ_ONLY_PROGRAMS))}).")
         for token in tokens[1:]:
-            if _outside_project(token):
+            if _outside_project(program, token):
                 raise StatuslineError(f"'{token[:40]}' points outside the project. Use paths inside it.")
         _check_flags(program, tokens[1:])
     return command
 
 
-def _outside_project(token: str) -> bool:
-    if token.startswith(("-", "+")) and "=/" not in token and "=~" not in token and "=.." not in token:
-        return False  # an option or a date format, like -d/ or +%H/%M
-    value = token.split("=", 1)[-1] if token.startswith("-") else token
-    return value.startswith(("/", "~")) or value == ".." or "../" in value or value.endswith("/..")
+def _outside_project(program: str, token: str) -> bool:
+    """Does this argument point outside the project? Option values count (-f/etc/x, --file=../x), except what is plainly
+    a delimiter or a date format."""
+    if token.startswith("+"):
+        return False  # a date format, like +%H/%M
+    if token.startswith("-"):
+        if program == "cut" and token.startswith("-d"):
+            return False  # a delimiter, like -d/
+        return "/" in token or "~" in token or ".." in token
+    return token.startswith(("/", "~")) or token == ".." or "../" in token or token.endswith("/..")
+
+
+def check_operands(command: str, cwd) -> None:
+    """When it runs: anything that names a real file must really be inside the project (a symlink in the project can
+    point anywhere) and must not resolve to something that looks like a secret."""
+    root = Path(cwd).resolve()
+    for part in command.split("|"):
+        for token in shlex.split(part)[1:]:
+            if token.startswith(("-", "+")):
+                continue
+            candidate = Path(cwd) / token
+            if candidate.exists() or candidate.is_symlink():
+                real = candidate.resolve()
+                if real != root and root not in real.parents:
+                    raise StatuslineError(f"'{token[:40]}' leads outside the project (it is a link).")
+                if any(word in str(real).lower() for word in FORBIDDEN_TEXT):
+                    raise StatuslineError(f"'{token[:40]}' leads to something that looks like a secret.")
 
 
 def _check_flags(program: str, args: list[str]) -> None:
@@ -175,8 +198,8 @@ def _check_flags(program: str, args: list[str]) -> None:
         refuse("it would rename this computer")
     if program == "uniq" and any(not t.isdigit() for t in positional):
         refuse("a second file name is where uniq writes")
-    if program in ("grep", "rg") and any(t in ("-r", "-R", "--recursive") for t in args):
-        refuse("searching whole folders is too slow for a status line")
+    if program == "grep" and any(c in t[1:] for t in short for c in "rRd"):  # also clusters like -ri
+        refuse("searching folders is too slow for a status line, and could read what you didn't mean")
     if program == "git":
         sub = args[0] if args else ""
         if sub not in READ_ONLY_GIT:  # the subcommand comes first: no `git -c core.pager=... log`
@@ -225,6 +248,15 @@ def pending(ws: Workspace) -> dict[str, str]:
 
 
 _SHOWN: dict[str, str] = {}  # name -> id of the command you were last shown for it (this chat only)
+
+
+def display(command: str) -> str:
+    """A command as it is safe to print: the text itself if it passes the rules, otherwise a visible, escaped version
+    marked as not allowed (a hand-edited config could hold escape codes meant to redraw your screen)."""
+    try:
+        return check_command(command)
+    except StatuslineError as e:
+        return f"{ascii(command)[:80]}  (not allowed: {e})"
 
 
 def _shown(name: str, command: str) -> None:
@@ -397,7 +429,7 @@ def piece_git(ws: Workspace, spec) -> Piece | None:
         if git_config_is_risky(ws.project_root):
             return None
         run = lambda *args: subprocess.run(["git", *args], cwd=ws.project_root, capture_output=True, text=True,  # noqa: E731
-                                           timeout=2, stdin=subprocess.DEVNULL, env=_safe_env())
+                                           timeout=2, stdin=subprocess.DEVNULL, env=_safe_env(ws.project_root))
         branch = run("symbolic-ref", "--short", "HEAD")  # also works before the first commit
         if branch.returncode != 0:
             branch = run("rev-parse", "--short", "HEAD")  # a detached HEAD: show the commit
@@ -457,17 +489,42 @@ def clean_output(text: str) -> str:
     return first if len(first) <= CUSTOM_WIDTH else first[: CUSTOM_WIDTH - 1] + "…"
 
 
-# git settings that make git run a program. These can be set per repository in .git/config, so a folder you didn't write
-# could carry them: they are overridden for every git run here, and a repository that defines any is not touched at all.
+# git settings that make git run a program, overridden for every git run here (belt and braces: the real guard is
+# git_config_is_risky below, which refuses repositories whose own config holds anything unfamiliar).
 GIT_NEUTRAL = {"core.fsmonitor": "false", "core.hooksPath": "/dev/null", "diff.external": "", "core.pager": "cat",
                "core.attributesFile": "/dev/null"}
-RISKY_GIT_CONFIG = r"^(filter\..*|diff\..*\.(command|textconv)|diff\.external|core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass))$"
+# A repository's own .git/config can name programs git will run: filter.*, diff.*.textconv, core.fsmonitor, gpg.program,
+# credential.*, remote.*.uploadpack, core.gitProxy, include.path (pulls in another file) and more. A list of bad keys can't
+# be complete, so it is the other way round: git is run only in a repository whose local config has nothing but these.
+BENIGN_GIT_CONFIG = re.compile(
+    r"^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|safecrlf"
+    r"|eol|quotepath)"
+    r"|remote\..+\.(url|fetch|pushurl|tagopt|prune)"
+    r"|branch\..+\.(remote|merge|rebase|description|pushremote)"
+    r"|user\.(name|email|signingkey)"
+    r"|init\.defaultbranch"
+    r"|(pull|push)\.(default|rebase|ff|autosetupremote)"
+    r"|(commit|tag)\.(gpgsign|template|verbose)"
+    r"|submodule\.[^.]+\.(url|active)"
+    r"|diff\.(renames|algorithm))$", re.I)
 
 
-def _safe_env() -> dict:
-    """The environment for anything run here: only absolute folders on PATH (never "." or a project folder), git told not
-    to run what a repository's config names, and no index locks that would get in the way of your own git."""
-    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d))
+def _safe_env(root=None) -> dict:
+    """The environment for anything run here: PATH only has absolute folders outside the project (a project's own bin
+    folder could hold a program named like a trusted one), git is told not to run what a repository's config names, and
+    it takes no index locks that would get in the way of your own git."""
+    project = Path(root).resolve() if root else None
+
+    def outside(folder: str) -> bool:
+        if not os.path.isabs(folder):
+            return False
+        try:
+            real = Path(folder).resolve()
+        except OSError:
+            return False
+        return project is None or (real != project and project not in real.parents)
+
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if outside(d))
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND")}
     env.update({"PATH": path or "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
                 "GIT_CONFIG_COUNT": str(len(GIT_NEUTRAL))})
@@ -477,13 +534,20 @@ def _safe_env() -> dict:
 
 
 def git_config_is_risky(root) -> bool:
-    """True when this repository's own config names a program git would run (reading config runs nothing)."""
+    """True unless this repository's own config holds nothing but harmless keys (reading config runs nothing). It fails
+    closed: a timeout, an odd exit code or an unreadable answer counts as risky. Only "git isn't installed" and "this
+    isn't a repository" are safe, because then there is nothing for git to run."""
     try:
-        found = subprocess.run(["git", "config", "--local", "--name-only", "--get-regexp", RISKY_GIT_CONFIG], cwd=root,
-                               capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL, env=_safe_env())
+        found = subprocess.run(["git", "config", "--local", "--name-only", "--list"], cwd=root, capture_output=True, text=True,
+                               timeout=2, stdin=subprocess.DEVNULL, env=_safe_env(root))
+    except FileNotFoundError:
+        return False
     except (OSError, subprocess.SubprocessError):
-        return False  # no git at all: nothing to run
-    return bool(found.stdout.strip())
+        return True
+    if found.returncode != 0:
+        err = found.stderr.lower()
+        return not ("not a git repository" in err or "inside a git repository" in err)
+    return any(not BENIGN_GIT_CONFIG.match(key.strip()) for key in found.stdout.splitlines() if key.strip())
 
 
 def _argv(stage: list[str]) -> list[str]:
@@ -498,7 +562,8 @@ def execute(command: str, cwd, timeout: float = CUSTOM_TIMEOUT) -> str:
     stages = [_argv(shlex.split(part)) for part in command.split("|")]
     if any(stage[0] == "git" for stage in stages) and git_config_is_risky(cwd):
         raise StatuslineError("This repository's own git config names programs to run, so git isn't run here.")
-    env, procs, previous = _safe_env(), [], None
+    check_operands(command, cwd)
+    env, procs, previous = _safe_env(cwd), [], None
     try:
         for argv in stages:
             proc = subprocess.Popen(argv, stdin=previous.stdout if previous else subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -625,7 +690,7 @@ def describe(ws: Workspace) -> str:
         _shown(name, item["command"])
         state = "✓" if name in conf["items"] and is_approved(item) else " "
         note = "" if is_approved(item) else f"   ← waiting for you: /statusline approve {name}"
-        lines.append(f"  {state} {name:<10} custom: {item['command']}{note}")
+        lines.append(f"  {state} {name:<10} custom: {display(item['command'])}{note}")
     lines += ["", "Change it by describing it:  /statusline brain, context and my git branch",
               "  /statusline add the time     /statusline no usage     /statusline show how many files changed",
               "  /statusline on | off | reset | approve NAME | remove NAME"]
@@ -661,6 +726,7 @@ def command(ws: Workspace, text: str) -> tuple[str, str | None]:
             item = settings(ws)["custom"].get(rest)
             if not item:
                 raise StatuslineError(f"There's no custom element called '{rest}'.")
+            check_command(item["command"])  # a command that breaks the rules is refused, not shown
             if _SHOWN.get(rest) != homestore._command_id(item["command"]):  # you haven't seen this exact text yet
                 _shown(rest, item["command"])
                 return (f"'{rest}' would run this every {int(CUSTOM_REFRESH)} seconds:\n    {item['command']}\n"

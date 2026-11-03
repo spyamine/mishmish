@@ -271,7 +271,7 @@ def statusline_view(ws: Workspace) -> dict:
     bar = statusline.StatusBar(ws)
     bar.refresh()
     rows = [{"name": n, "what": what, "on": n in conf["items"], "custom": False} for n, what in statusline.ELEMENTS.items()]
-    rows += [{"name": n, "what": item["command"], "on": n in conf["items"], "custom": True, "command": item["command"],
+    rows += [{"name": n, "what": item["command"], "on": n in conf["items"], "custom": True, "command": statusline.display(item["command"]),
               "approved": statusline.is_approved(item)} for n, item in conf["custom"].items()]
     return {"enabled": conf["enabled"], "elements": rows, "order": conf["items"],
             "preview": statusline.SEPARATOR.join(t for t, _ in bar.parts()) or "nothing to show yet",
