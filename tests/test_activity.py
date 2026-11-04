@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from test_more_brains import claude  # noqa: F401 (a fixture: a fake Claude Code
 from test_steering import Scripted
 
 from mishmish import brain_cli, cli, statusline, tools
-from mishmish.activity import ActivityLog, StatusScreen, preview, serving_bar, session_label, showing_status
+from mishmish.activity import LONG_PREVIEW_CHARS, ActivityLog, StatusScreen, preview, serving_bar, session_label, short_command, showing_status
 from mishmish.agent import Agent, Event
 from mishmish.brains import BrainSpec
 from mishmish.channels import manager as mgr
@@ -399,6 +400,45 @@ def test_a_turned_off_status_line_prints_nothing_to_a_file_either(ws, monkeypatc
     assert not any(line.split()[1] == "status" for line in lines)
 
 
+# ----------------------------------------------------------------------------- output that may be kept
+@pytest.mark.parametrize("command, shown", [
+    ("mysql -phunter2 mydb", "mysql"), ("sshpass -p hunter2 ssh host", "sshpass"), ("somecmd hunter", "somecmd"),
+    ("git push origin main", "git push"), ("git -c user.password=hunter2 push", "git"), ("npm test", "npm test"),
+    ("git hunter2", "git"), ("/usr/local/bin/pytest tests/x.py", "pytest"), ("TOKEN=hunter2 deploy prod", "deploy"),
+    ('A="hunter2 more" B=2 git status', "git status"), ("/bin/zsh -lc 'git status --short'", "git status"),
+    ("bash -c 'PASSWORD=hunter2 mysql -phunter2'", "mysql"), ("zsh script.sh", "zsh"), (["git", "log", "-p"], "git log"),
+    ('mysql "-phunter2', "a command"), ("", "a command"), ("$(cat hunter2)", "a command"), ("TOKEN=hunter2", "a command"),
+])
+def test_a_short_command_shows_what_ran_and_no_arguments(command, shown):
+    assert short_command(command) == shown
+
+
+def test_a_short_commands_log_shows_no_arguments_but_a_terminal_log_does():
+    args = {"name": "bash", "args": {"command": "mysql -phunter2 mydb"}}
+    kept, live = Log(), Log()
+    kept.activity = ActivityLog(kept.lines.append, short_commands=True)
+    kept.activity("s", Event("tool_call", args))
+    live.activity("s", Event("tool_call", args))
+    assert "mysql" in kept.text() and "hunter2" not in kept.text() and "mydb" not in kept.text()
+    assert "mysql -phunter2 mydb" in live.text()
+
+
+def test_serve_shortens_commands_only_when_the_output_may_be_kept(ws, monkeypatch):
+    made = []
+    monkeypatch.setattr(mgr.MANAGER, "attach", made.append)
+    monkeypatch.setattr(cli, "_load", lambda args: ws)
+    monkeypatch.setattr(cli, "_start_login_checks", lambda agent: None)
+    monkeypatch.setattr(cli, "_whatsnew_message", lambda ws: None)
+    monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
+    monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    cli.cmd_serve(SimpleNamespace())
+    monkeypatch.setattr(sys, "stdout", FakeTerminal())
+    monkeypatch.delenv("TERM", raising=False)
+    cli.cmd_serve(SimpleNamespace())
+    assert [agent.watcher.short_commands for agent in made] == [True, False]
+
+
 # ----------------------------------------------------------------------------- what's safe to print
 @pytest.mark.parametrize("text", [
     "curl -H 'Authorization: Bearer abc123def' x", "export API_KEY=abc123def", "deploy --token abc123def",
@@ -407,6 +447,10 @@ def test_a_turned_off_status_line_prints_nothing_to_a_file_either(ws, monkeypatc
     "tool -token abc123def", 'API_KEY="abc123def and more"', "git clone https://sam:abc123def@github.com/x/y",
     "curl -u sam:abc123def x", 'curl -u "sam:abc123def" x', "curl --user sam:abc123def x", "curl -H 'Authorization: Basic abc123def' x",
     "github_pat_abc123defabc123defabc123", "glpat-abc123defabc123def",
+    "redis://:abc123def@host", "https://u:abc@123def@host", "https://abc123def@github.com/x", 'curl -u "sam:x abc123def" y',
+    'tool --token "x\\"abc123def"', 'tool --token x"abc123def"', "tool --user sam:x'abc123def'", "curl -usam:abc123def y",
+    "curl -H 'Authorization: abc123def' x", "Authorization: Digest user=a, response=abc123def", '{"Authorization": "abc123def"}',
+    "curl -H 'Cookie: session=abc123def' x",
 ])
 def test_things_that_look_like_secrets_are_hidden(text):
     shown = preview(text)
@@ -426,6 +470,23 @@ def test_talking_about_secrets_stays_readable(text):
 def test_a_message_cannot_rewrite_the_screen():
     shown = preview("hello\x1b[2J\x1b[Hgone\nnext line")
     assert "\x1b" not in shown and "\n" not in shown and "next line" in shown
+
+
+def test_a_url_without_a_password_keeps_its_address():
+    assert preview("npm i https://registry.example/@scope/pkg?by=a@b.c") == "npm i https://registry.example/@scope/pkg?by=a@b.c"
+
+
+@pytest.mark.parametrize("text", ["a-" * 500_000, "-" * 1_000_000, "token" * 200_000, '"' * 1_000_000, "x=" * 500_000])
+def test_a_huge_text_cannot_hold_up_the_turn(text):
+    start = time.monotonic()
+    assert len(preview(text)) <= 100
+    assert time.monotonic() - start < 2  # the watcher runs inside the turn; this took minutes before the limit
+
+
+def test_a_secret_straddling_the_search_limit_is_never_shown():
+    assert "abc123def" not in preview("x " * 480 + "--token abc123def" * 5, limit=LONG_PREVIEW_CHARS)
+    shown = preview("--token " + "abc123def" * 200, limit=LONG_PREVIEW_CHARS)
+    assert "abc123def" not in shown
 
 
 def test_long_text_is_cut_after_hiding_secrets():

@@ -389,12 +389,12 @@ def cmd_serve(args) -> int:
 
     from .channels.manager import MANAGER
 
-    from .activity import ActivityLog, LONG_PREVIEW_CHARS, preview, serving_bar, showing_status
+    from .activity import ActivityLog, LONG_PREVIEW_CHARS, is_live_terminal, preview, serving_bar, showing_status
     from .heartbeat import Heartbeat, describe
 
     ws = _load(args)
     agent = _agent(ws)
-    activity = ActivityLog()
+    activity = ActivityLog(short_commands=not is_live_terminal(sys.stdout))
     agent.watcher = activity
     _start_login_checks(agent)
     MANAGER.attach(agent)
