@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,14 +114,38 @@ def claude_logged_in(command: str = "claude", env: dict | None = None) -> bool:
         return False
 
 
-def claude_login(command: str = "claude", env: dict | None = None, run=None) -> bool:
-    """Run `claude auth login` interactively. It uses Claude's own browser flow and stores its own tokens."""
+def check_email(email: str) -> None:
+    """It goes on a command line, so it must look like an address and never like an option."""
+    if not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+\.[^\s@]+", email):
+        raise ValueError(f"{email} doesn't look like an email address.")
+
+
+def claude_login(command: str = "claude", env: dict | None = None, run=None, email: str | None = None) -> bool:
+    """Run `claude auth login` interactively. It uses Claude's own browser flow and stores its own tokens.
+
+    `email` only fills in the sign-in page. A browser already signed in can still choose its own account.
+    """
+    if email:
+        check_email(email)
     exe = shutil.which(command)
     if not exe:
         print(CLAUDE_INSTALL)
         return False
-    (run or subprocess.run)([exe, "auth", "login"], env={**os.environ, **env} if env else None)
+    (run or subprocess.run)([exe, "auth", "login"] + (["--email", email] if email else []),
+                            env={**os.environ, **env} if env else None)
     return claude_logged_in(command, env)
+
+
+def sign_out(kind: str, exe: str, env: dict) -> bool | None:
+    """Run the vendor's own sign-out for one account. True = signed out, False = still signed in, None = can't tell."""
+    full = {k: v for k, v in {**os.environ, **env}.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    logout, status = ([exe, "logout"], [exe, "login", "status"]) if kind == "codex" else ([exe, "auth", "logout"], [exe, "auth", "status"])
+    try:
+        subprocess.run(logout, capture_output=True, text=True, timeout=30, env=full, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(status, capture_output=True, text=True, timeout=30, env=full, stdin=subprocess.DEVNULL)
+        return proc.returncode != 0 if kind == "codex" else not json.loads(proc.stdout).get("loggedIn")
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
 
 
 def is_headless() -> bool:

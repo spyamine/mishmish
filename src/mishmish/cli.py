@@ -905,9 +905,14 @@ def _add_local(ws: Workspace, role: str, model: str | None) -> int:
 
 
 def _add_brain(ws: Workspace, args) -> int:
-    from . import brain_cli, brains, homestore
+    from . import auth, brain_cli, brains, homestore
 
     name = args.names[0] if args.names else ""
+    if args.email:
+        if name != "claude_code" or not args.account:
+            print("--email works when adding a Claude Code account: mishmish brain add claude_code --account NAME --email ADDRESS")
+            return 1
+        auth.check_email(args.email)  # before the folder exists, so a typo doesn't leave an empty account behind
     if name in ("legume", "worker"):
         return _add_local(ws, name, args.model)
     if name in brains.API_KINDS:
@@ -943,9 +948,8 @@ def _add_brain(ws: Workspace, args) -> int:
 
             accounts.add(name, args.account)
             print(f"Signing in to a new {brains.LABELS[name]} account, {args.account}. Its login stays in its own folder.")
-            if _brain_login(ws, name, args.account) != 0:
-                print("✗ Not signed in. The account is listed but won't work until you do: "
-                      f"mishmish brain login {name} --account {args.account}")
+            if _brain_login(ws, name, args.account, args.email) != 0:
+                print(f"✗ Not signed in. The account is listed but won't work until you do: {accounts.login_command(name, args.account)}")
                 return 1
             print(f"✓ Added. Choose it with: mishmish brain use {name} --account {args.account}")
         homestore.set_consent(name, True)
@@ -955,14 +959,22 @@ def _add_brain(ws: Workspace, args) -> int:
     return 1
 
 
-def _brain_login(ws: Workspace, name: str, account: str | None) -> int:
-    from . import accounts, auth, brains
+def _brain_login(ws: Workspace, name: str, account: str | None, email: str | None = None) -> int:
+    from . import accounts, auth, brain_cli, brains
 
-    if name == "codex":
-        command = ws.config["codex"].get("command") or "codex"
-        return 0 if auth.codex_login(command, device_auth=auth.is_headless(), env=accounts.env_for("codex", account or "default")) else 1
-    if name == "claude_code":
-        return 0 if auth.claude_login(brains.claude_command(ws), env=accounts.env_for(name, account or "default")) else 1
+    account = account or accounts.DEFAULT
+    if email and name != "claude_code":
+        raise ValueError("Only Claude Code can start a sign-in with a chosen email.")
+    accounts.require(name, account)
+    if name in accounts.ENV_VAR:
+        env = accounts.env_for(name, account)
+        if name == "codex":
+            ok = auth.codex_login(ws.config["codex"].get("command") or "codex", device_auth=auth.is_headless(), env=env)
+        else:
+            ok = auth.claude_login(brains.claude_command(ws), env=env, email=email)
+        for line in brain_cli.sign_in_report(ws, name, account, email) if ok else []:
+            print(line)
+        return 0 if ok else 1
     if name == "anthropic" and ws.config["anthropic"].get("auth") == "oauth":
         return 0 if auth.anthropic_login(ws.config["anthropic"].get("profile") or "mishmish", no_browser=auth.is_headless()) else 1
     if name in brains.API_KINDS:
@@ -1024,8 +1036,7 @@ def cmd_brain(args) -> int:
                 if not sys.stdin.isatty() or not _yes(f"Delete account {args.account}, including its login?", default=False):
                     print("Nothing was changed.")
                     return 1
-                accounts.remove(ws, names[0], args.account)
-                print(f"Deleted account {args.account}.")
+                print(accounts.remove(ws, names[0], args.account))
             else:
                 print(brain_cli.remove(ws, names[0]))
         elif action in ("block", "unblock"):
@@ -1033,7 +1044,7 @@ def cmd_brain(args) -> int:
         elif action == "order":
             print(brain_cli.set_order(ws, names) if names else "Usage: mishmish brain order NAME NAME ...")
         elif action == "login":
-            return _brain_login(ws, names[0], args.account) if names else 1
+            return _brain_login(ws, names[0], args.account, args.email) if names else 1
         elif action == "doctor":
             for line in brain_cli.doctor_lines(ws):
                 print(line)
@@ -1148,6 +1159,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")
     s.add_argument("--account", help="which account to use")
+    s.add_argument("--email", help="for `add --account` and `login`: fill in the Claude Code sign-in page with this address")
     s.add_argument("--project", action="store_true", help="for `use --account`: only this project's default")
     s.add_argument("--everyday", help="for `model`: the model for chat and check-ins")
     s.add_argument("--strong", help="for `model`: the model for delegated coding")

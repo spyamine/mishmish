@@ -12,6 +12,8 @@ def isolated_computer(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MISHMISH_HIVE", str(home / "hive"))
     monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", "definitely-not-claude")
+    monkeypatch.setenv("CODEX_HOME", str(home / "codex"))  # the real ~/.codex holds this computer's real usage
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     tools.RUNTIME.channel = None  # thread-local: a channel test must not leak into the next test
     tools.RUNTIME.approver = None
 

@@ -433,6 +433,28 @@ def identity(ws: Workspace, kind: str, account: str, now: float | None = None) -
     return found
 
 
+def forget_identities() -> None:
+    """A login just changed, so what we remember about who is signed in is out of date."""
+    _identities.clear()
+
+
+def sign_in_report(ws: Workspace, kind: str, account: str, wanted: str | None = None) -> list[str]:
+    """Who you really signed in as. A browser reuses its own session, so that may not be who you meant."""
+    forget_identities()
+    email = identity(ws, kind, account).get("email")
+    if not email:
+        return []
+    again = accounts.login_command(kind, account) + (" --email ADDRESS" if kind == "claude_code" else "")
+    lines = [f"✓ Signed in as {email}."]
+    if wanted and email.lower() != wanted.lower():
+        lines.append(f"⚠ You asked for {wanted}, but this signed in as {email}. Switch account in your browser, then run: {again}")
+    same = [a for a in accounts.all_accounts(kind) if a != account and (identity(ws, kind, a).get("email") or "").lower() == email.lower()]
+    if same:
+        lines.append(f"⚠ This is the same email as {', '.join(same)}, so this account adds no extra usage. "
+                     f"To use a different one, switch account in your browser, then run: {again}")
+    return lines
+
+
 def list_lines(ws: Workspace) -> list[str]:
     """Every brain that is set up, and for the program ones each account with the email it is signed in as."""
     chain = resolve_chain(ws)
@@ -485,11 +507,10 @@ def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Call
     """Sign-ins from a chat run the vendor's own command. Links only go to the paired owner, and never into a group."""
     if not private:
         return "For safety, I only handle sign-ins in a private chat with you."
+    accounts.require(name, account)
     env = accounts.env_for(name, account)
     if name != "codex":
-        flag = f"--account {account} " if account != accounts.DEFAULT else ""
-        return ("This sign-in has to finish at the computer. Run this there:\n"
-                f"mishmish brain login {name} {flag}".rstrip())
+        return f"This sign-in has to finish at the computer. Run this there:\n{accounts.login_command(name, account)}"
     exe = brains.program_path(ws, "codex")
     if not exe:
         return "Codex isn't installed."

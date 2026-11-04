@@ -467,6 +467,7 @@ def test_a_chat_sign_in_relays_the_vendors_device_code(ws, tmp_path):
 
 
 def test_claude_sign_in_says_to_finish_at_the_computer(ws):
+    accounts.add("claude_code", "work")
     reply = brain_cli.chat_command(ws, "/brain login claude_code work", private=True, send=lambda t: None)
     assert "at the computer" in reply and "--account work" in reply
 

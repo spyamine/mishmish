@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-04 · Safer accounts
+
+- **See who you signed in as.** After signing in, mishmish shows the account's email, and warns you if another account already uses it or it isn't the one you asked for. Your browser's current session decides who gets signed in, so this is easy to get wrong. On Claude Code, `--email` or the new box on the dashboard fills in the sign-in page.
+- **Deleting an account really signs it out.** Its login used to stay in the macOS Keychain. If it can't be signed out, nothing is deleted and mishmish tells you.
+- **Sign-in hints name the right account.** They used to leave out the account, so following one could replace your normal login.
+- **You can't delete the account this computer is using** from a project that chose another one.
+
 ## 2026-11-04 · Chat history, and new chats that remember
 
 - **New chats are saved, not deleted.** `/new` (or New on the dashboard) moves the old chat to History. In the terminal, `/history` lists them and `/resume 2` picks one up again. On the dashboard, the History button opens saved chats: read them, pick one up, or delete it.

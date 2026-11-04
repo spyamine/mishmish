@@ -809,14 +809,17 @@ async function addLocal(role) {
 }
 function accountRows(kind) {
   const name = el("input", { class: "text", placeholder: "New account's name", "aria-label": `New ${brainLabel(kind)} account name`, style: "flex:1;width:auto" });
+  const email = kind === "claude_code" ? el("input", { class: "text", type: "email", placeholder: "Email to sign in with (optional)", "aria-label": "Email to fill in on the sign-in page", style: "flex:1;width:auto" }) : null;
+  const signIn = (account) => runTask(() => api("/api/brains/login", { name: kind, account, email: email ? email.value.trim() : "" }));
   return el("details", {}, el("summary", {}, brainLabel(kind)),
+    email ? el("div", { class: "row" }, email) : null,
     ...brainData.accounts[kind].map((a) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { class: "dot " + (a.current ? "ok" : "") }), a.summary, el("span", { class: "muted" }, ` · ${a.email ? a.email + (a.plan ? " (" + a.plan + ")" : "") : "not signed in"}`), el("span", { class: "spacer" }),
       a.current ? el("span", { class: "chip" }, "in use") : [
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name, project: true })) }, "Use in this project"),
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name })) }, "Use on this computer")],
-      el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/login", { name: kind, account: a.name })) }, "Sign in"),
+      el("button", { class: "btn small", onclick: () => signIn(a.name) }, "Sign in"),
       a.name !== "default" ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the account ${a.name}, including its login?`) && act(() => api("/api/brains/account-remove", { name: kind, account: a.name }))() }, "Delete") : null)),
-    el("div", { class: "row" }, name, el("button", { class: "btn small", onclick: () => name.value.trim() ? runTask(() => api("/api/brains/login", { name: kind, account: name.value.trim() })) : toast("Name the account first.") }, "Add and sign in")));
+    el("div", { class: "row" }, name, el("button", { class: "btn small", onclick: () => name.value.trim() ? signIn(name.value.trim()) : toast("Name the account first.") }, "Add and sign in")));
 }
 loaders.brains = loadBrains;
 

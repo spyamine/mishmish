@@ -207,6 +207,7 @@ def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:
 
 
 def describe_health(spec: BrainSpec, state: Health, now: float | None = None) -> str:
+    from .accounts import login_command
     from .usage import clock
 
     if state.status == "ready":
@@ -214,7 +215,7 @@ def describe_health(spec: BrainSpec, state: Health, now: float | None = None) ->
     if state.status == "cooling" and state.until:
         return f"out until {clock(state.until, now)}"
     if state.status == "login":
-        return f"needs sign-in (mishmish brain login {spec.name})"
+        return f"needs sign-in ({login_command(spec.name, spec.account)})"
     if state.status == "billing":
         return "billing problem"
     return state.detail or state.status

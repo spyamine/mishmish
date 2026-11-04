@@ -431,6 +431,10 @@ project can have its own default. mishmish never hops between accounts of one ki
 ordinary individual use and a ban would be worse than waiting. It moves on to another kind of brain and offers you the
 others, with a button each. Your choice stays until you change it.
 
+Your browser's current session decides who gets signed in, so mishmish shows the email afterwards and warns you if
+another account already uses it. For Claude Code, `--email` fills in the sign-in page. `mishmish brain remove codex
+--account work` signs an account out and then deletes it.
+
 Each brain has an everyday and a strong model (`mishmish brain model`). When usage runs low on the strong one, it steps
 down to the everyday one first, before changing vendor.
 

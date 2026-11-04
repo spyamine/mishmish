@@ -124,8 +124,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.use_account(ws, name, str(body.get("account") or ""), bool(body.get("project")))
     elif action == "account-remove":
         account = str(body.get("account") or "")
-        accounts.remove(ws, name, account)
-        message = f"Deleted account {account}."
+        message = accounts.remove(ws, name, account)
+        brain_cli.forget_identities()
     else:
         raise KeyError(action)
     return {"message": message, "brains": brains_view(ws)}
@@ -172,11 +172,15 @@ def add_local_task(ws: Workspace, role: str, model: str | None, say: Say) -> boo
     return brain_cli.add_local(ws, role, model, say, lambda question: True, pull=lambda command: run(command).returncode) == 0
 
 
-def login_task(ws: Workspace, name: str, account: str | None, say: Say) -> bool:
+def login_task(ws: Workspace, name: str, account: str | None, say: Say, email: str | None = None) -> bool:
     """The vendor's own sign-in, with its messages and links on the page. A new account gets its own folder first."""
     account = account or accounts.DEFAULT
     if name not in brains.PROGRAMS and name != "anthropic":
         raise ValueError(f"I don't know how to sign in to {name}.")
+    if email:
+        if name != "claude_code":
+            raise ValueError("Only Claude Code can start a sign-in with a chosen email.")
+        auth.check_email(email)  # before the folder exists, so a typo doesn't leave an empty account behind
     if account != accounts.DEFAULT:
         if not accounts.valid_name(account):
             raise ValueError("An account name uses letters, numbers, dashes and underscores.")
@@ -186,7 +190,7 @@ def login_task(ws: Workspace, name: str, account: str | None, say: Say) -> bool:
     if name == "codex":
         ok = auth.codex_login(ws.config["codex"].get("command") or "codex", auth.is_headless(), accounts.env_for(name, account), run)
     elif name == "claude_code":
-        ok = auth.claude_login(brains.claude_command(ws), accounts.env_for(name, account), run)
+        ok = auth.claude_login(brains.claude_command(ws), accounts.env_for(name, account), run, email)
     else:
         profile = ws.config["anthropic"].get("profile") or "mishmish"
         ok = auth.anthropic_login(profile, auth.is_headless(), run)
@@ -194,8 +198,13 @@ def login_task(ws: Workspace, name: str, account: str | None, say: Say) -> bool:
             ws.save_config({"anthropic": {"auth": "oauth", "profile": profile}})
     if ok:
         homestore.clear_cooldown(f"{name}:{account}")
-    say("✓ Signed in." if ok else f"✗ That sign-in didn't finish. In a terminal, this always works: mishmish brain login {name}")
-    return ok
+    if not ok:
+        say(f"✗ That sign-in didn't finish. In a terminal, this always works: {accounts.login_command(name, account)}")
+        return False
+    report = brain_cli.sign_in_report(ws, name, account, email) if name in accounts.ENV_VAR else []
+    for line in report or ["✓ Signed in."]:
+        say(line)
+    return True
 
 
 def install_codex_task(ws: Workspace, say: Say) -> bool:

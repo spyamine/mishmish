@@ -393,7 +393,7 @@ class Router:
             state = brains.health(self.ws, spec, self.clock())
             return f"🥀 {spec.label} hit its limit ({brains.describe_health(spec, state, self.clock())})."
         if failure.kind == "auth":
-            return f"🔑 {spec.label} needs you to sign in again: `mishmish brain login {spec.name}`."
+            return f"🔑 {spec.label} needs you to sign in again: `{accounts.login_command(spec.name, spec.account)}`."
         if failure.kind == "billing":
             return f"💳 {spec.label} has a billing problem: {str(failure)[:200]}"
         if failure.kind == "model_missing":
@@ -452,7 +452,7 @@ class Router:
             before = homestore.login_state(spec.key)
             homestore.set_login_state(spec.key, ok)
             if before is True and not ok and notify:
-                notify(f"🔑 {spec.label} is no longer signed in. Before you need it: `mishmish brain login {spec.name}`.")
+                notify(f"🔑 {spec.label} is no longer signed in. Before you need it: `{accounts.login_command(spec.name, spec.account)}`.")
 
 
 __all__ = ["Brain", "Health", "Router", "Turn", "one_shot_request"]
