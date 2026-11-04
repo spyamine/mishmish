@@ -212,6 +212,15 @@ refuses to do anything but help, so a helper's shell can't delegate, share or ch
 their own (`mishmish serve`). Channels the mishmish enables during a conversation, even from the Codex MCP process,
 start right after that turn.
 
+`mishmish serve` has nobody watching a chat box, so it sets `agent.watcher` to an `ActivityLog` (`activity.py`), which
+prints one line per thing a turn does: who sent the message (never what it says), the brain and model, each tool, and how
+it ended. Each line is short and hides what looks like a secret, because a server's output often ends up in a log file. A
+watcher that fails can't affect the turn. Other ways of running leave `watcher` unset.
+
+It also shows a status line with everything on (`SERVE_ITEMS`), using the chat's `StatusBar`. In a terminal, `StatusScreen`
+stands in for stdout, so whatever any thread prints lands above the line. When output goes to a file, one status line is
+printed after each turn instead.
+
 ### Setup and pairing
 
 1. `setup_channel` (a tool the mishmish calls during onboarding) or `mishmish setup …` validates the token with the

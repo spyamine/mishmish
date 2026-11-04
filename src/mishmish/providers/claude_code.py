@@ -207,6 +207,7 @@ class ClaudeCodeBackend:
             kind = event.get("type")
             if kind == "system" and event.get("subtype") == "init" and event.get("session_id"):
                 state["thread_id"] = event["session_id"]
+                emit("model", {"brain": "Claude Code", "model": str(event.get("model") or "default model")})
             elif kind == "system" and event.get("subtype") == "api_retry":
                 retry_kind = RETRY_ERRORS.get(event.get("error"), retry_kind)
             elif kind == "rate_limit_event":

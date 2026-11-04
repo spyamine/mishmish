@@ -600,8 +600,11 @@ class StatusBar:
     """Gathers the pieces in the background; `line()` only reads what was gathered, so drawing it is instant."""
 
     def __init__(self, ws: Workspace, interval: float = 3.0, run: Callable[..., str] | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, items: Callable[[Workspace], list[str]] | None = None,
+                 pieces: dict[str, Callable[[Workspace, Any], "Piece | None"]] | None = None):
         self.ws = ws
+        self._items = items or (lambda ws: settings(ws)["items"])  # `mishmish serve` shows more than the chat does
+        self._makers = {**PIECES, **(pieces or {})}
         self.interval = interval
         self._run = run
         self._clock = clock
@@ -637,10 +640,10 @@ class StatusBar:
             except Exception:  # noqa: BLE001  (a broken brain setup must not break the chat)
                 pass
             gathered: dict[str, Piece | None] = {}
-            for name in conf["items"]:
-                if name in PIECES:
+            for name in self._items(self.ws):
+                if name in self._makers:
                     try:
-                        gathered[name] = PIECES[name](self.ws, spec)
+                        gathered[name] = self._makers[name](self.ws, spec)
                     except Exception:  # noqa: BLE001
                         gathered[name] = ("–", None)
                 elif name in conf["custom"]:
@@ -660,9 +663,8 @@ class StatusBar:
         return f"{name} {self._custom[name][1]}", "ink"  # named, so a bare "0" still says what it counts
 
     def parts(self) -> list[tuple[str, str | None]]:
-        conf = settings(self.ws)
         with self._lock:
-            return [p for p in (self._pieces.get(name) for name in conf["items"]) if p and p[0]]
+            return [p for p in (self._pieces.get(name) for name in self._items(self.ws)) if p and p[0]]
 
     def line(self, width: int, color: bool | None = None) -> str:
         """The bar as one line of at most `width` cells; elements fall off the right end when it's narrow."""
@@ -678,6 +680,21 @@ class StatusBar:
             text[0] = text[0][: max(width - 3, 1)] + "…"
         sep = garden.dim(SEPARATOR, color)
         return "  " + sep.join(garden.paint(t, c or "ink", enabled=color) for t, (_, c) in zip(text, parts))
+
+
+    def rows(self, width: int, color: bool | None = None) -> list[str]:
+        """The whole bar, on as many lines as it takes. Nothing falls off, for places with room to spare."""
+        if not settings(self.ws)["enabled"]:
+            return []
+        rows: list[list[tuple[str, str | None]]] = []
+        for text, piece_color in self.parts():
+            text = text if len(text) <= width - 3 else text[: max(width - 4, 1)] + "…"
+            if rows and 2 + len(SEPARATOR.join(t for t, _ in rows[-1])) + len(SEPARATOR) + len(text) <= width:
+                rows[-1].append((text, piece_color))
+            else:
+                rows.append([(text, piece_color)])
+        sep = garden.dim(SEPARATOR, color)
+        return ["  " + sep.join(garden.paint(t, c or "ink", enabled=color) for t, c in row) for row in rows]
 
 
 # ----------------------------------------------------------------------------- the /statusline command

@@ -1,0 +1,433 @@
+"""What `mishmish serve` prints: the model, and what each turn is doing, without getting in its way."""
+
+import io
+import json
+import sys
+import threading
+from types import SimpleNamespace
+
+import pytest
+from test_more_brains import claude  # noqa: F401 (a fixture: a fake Claude Code program)
+from test_steering import Scripted
+
+from mishmish import brain_cli, cli, statusline, tools
+from mishmish.activity import ActivityLog, StatusScreen, preview, serving_bar, session_label, showing_status
+from mishmish.agent import Agent, Event
+from mishmish.brains import BrainSpec
+from mishmish.channels import manager as mgr
+from mishmish.failures import BrainFailure
+from mishmish.router import one_shot_request
+
+
+class Log:
+    def __init__(self):
+        self.lines, self.now = [], 100.0
+        self.activity = ActivityLog(self.lines.append, clock=lambda: self.now)
+
+    def text(self):
+        return "\n".join(self.lines)
+
+
+@pytest.fixture
+def log():
+    return Log()
+
+
+# ----------------------------------------------------------------------------- a whole turn
+def test_a_turn_shows_message_model_tools_and_how_it_ended(ws, log):
+    agent = Agent(ws, provider=Scripted(tool_rounds=2))
+    agent.watcher = log.activity
+    reply = agent.run("[Telegram, private chat] Sam (id 42): fix the login", "telegram-123456789", "telegram")
+    assert reply == "done"
+    message, model, *steps, end = log.lines
+    used = [line for line in steps if "digging in the soil" in line]
+    assert "telegram-6789" in message and "message from Sam" in message and "id 42" not in message
+    assert "fix the login" not in log.text()
+    assert "Claude API · default model" in model
+    assert len(used) == 2 and all("bash" in line and "true" in line for line in used)
+    assert "done in 0s · 2 tools" in end
+
+
+def test_nothing_is_watched_unless_serve_asks(ws):
+    assert Agent(ws, provider=Scripted(tool_rounds=0)).watcher is None
+
+
+def test_the_providers_real_model_is_named(ws, log):
+    provider = Scripted(tool_rounds=0)
+    provider.model = "claude-sonnet-5-5"
+    agent = Agent(ws, provider=provider)
+    agent.watcher = log.activity
+    agent.run("hi", "s", "telegram")
+    assert "claude-sonnet-5-5" in log.text()
+
+
+def test_a_broken_watcher_never_stops_a_turn(ws):
+    agent = Agent(ws, provider=Scripted(tool_rounds=1))
+
+    def broken(session_id, event):
+        raise OSError("the pipe is gone")
+
+    agent.watcher = broken
+    assert agent.run("hi", "s", "telegram") == "done"
+
+
+def test_a_turn_that_raises_says_so_and_still_raises(ws, log):
+    provider = Scripted(tool_rounds=0)
+    provider.step = lambda *a: (_ for _ in ()).throw(ValueError("boom"))
+    agent = Agent(ws, provider=provider)
+    agent.watcher = log.activity
+    with pytest.raises(ValueError):
+        agent.run("hi", "s", "telegram")
+    assert "stopped after 0s: ValueError: boom" in log.lines[-1]
+
+
+def test_waiting_for_an_answer_is_shown(ws, log):
+    provider = Scripted(tool_rounds=0)
+    original = provider.step
+    answers = []
+
+    def step(*args):
+        answers.append(tools.RUNTIME.approver(one_shot_request("deleting a file", "rm x", "it can't be undone")))
+        return original(*args)
+
+    provider.step = step
+    agent = Agent(ws, provider=provider)
+    agent.watcher = log.activity
+    agent.run("hi", "s", "telegram", approver=lambda request: "allow")
+    assert answers == ["allow"]
+    assert "asks before deleting a file" in log.text() and "waiting for your answer" in log.text()
+    assert "your answer: allow" in log.text()
+
+
+def test_nobody_to_ask_stays_nobody_to_ask(ws, log):
+    agent = Agent(ws, provider=Scripted(tool_rounds=0))
+    agent.watcher = log.activity
+    seen = []
+    provider = agent._fixed
+    original = provider.step
+    provider.step = lambda *a: (seen.append(tools.RUNTIME.approver), original(*a))[1]
+    agent.run("hi", "s", "telegram", approver=None)
+    assert seen == [None]  # a wrapper here would turn "ask nobody" into a question nobody can answer
+
+
+# ----------------------------------------------------------------------------- the model
+def test_claude_code_names_the_model_it_really_uses(ws, claude, monkeypatch, log):  # noqa: F811
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "system", "subtype": "init", "session_id": "s", "model": "claude-opus-5-5"},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "fine"}]))
+    agent = Agent(ws)
+    agent.watcher = log.activity
+    events = []
+    assert agent.run("hello", "telegram-1", "telegram", events.append) == "fine"
+    assert "Claude Code · claude-opus-5-5" in log.text() and "default model" not in log.text()
+    assert not [e for e in events if e.kind == "model"]  # channels never see it
+
+
+@pytest.mark.parametrize("config, expected", [
+    ('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "low"\n', "gpt-6.1-sol"),
+    ('[profiles.fast]\nmodel = "not-this-one"\n', "default model"),
+    ('effort = "low"\n', "default model"),
+])
+def test_codex_names_the_model_in_its_config(ws, tmp_path, monkeypatch, config, expected):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text(config)
+    assert brain_cli.model_text(ws, BrainSpec("codex", "codex")) == expected
+
+
+def test_a_chosen_model_beats_codex_config(ws, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('model = "from-config"\n')
+    assert brain_cli.model_text(ws, BrainSpec("codex", "codex", model="chosen")) == "chosen"
+
+
+def test_without_a_codex_config_it_says_default(ws):
+    assert brain_cli.model_text(ws, BrainSpec("codex", "codex")) == "default model"
+
+
+def test_only_codex_reads_codex_config(ws, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('model = "gpt-6.1-sol"\n')
+    assert brain_cli.model_text(ws, BrainSpec("claude_code", "claude_code")) == "default model"
+
+
+# ----------------------------------------------------------------------------- one line for each thing
+def _feed(log, *events, session="telegram-1", channel="telegram"):
+    log.activity(session, Event("turn_start", {"channel": channel, "text": "hi"}))
+    for kind, data in events:
+        log.activity(session, Event(kind, data))
+
+
+def test_a_retry_on_the_same_model_is_one_line_but_after_a_failure_it_is_named_again(log):
+    same = ("model", {"brain": "Codex", "model": "gpt"})
+    _feed(log, same, same)
+    assert len([ln for ln in log.lines if "Codex · gpt" in ln]) == 1
+    _feed(log, same, ("failure", {"brain": "Codex", "failure": "overloaded", "text": "503"}), same)
+    assert "Codex failed (overloaded): 503" in log.text()
+    assert len([ln for ln in log.lines if "Codex · gpt" in ln]) == 3
+
+
+def test_steps_along_the_way_are_shown_but_a_final_reply_only_once(log):
+    _feed(log, ("text", {"text": "looking at the tests", "final": False}), ("turn_end", {"reply": "looking at the tests"}))
+    assert sum("looking at the tests" in ln for ln in log.lines) == 1
+    log.lines.clear()
+    _feed(log, ("text", {"text": "all fixed", "final": True}), ("turn_end", {"reply": "all fixed"}))
+    assert sum("all fixed" in ln for ln in log.lines) == 1
+
+
+def test_a_failed_tool_is_shown_and_a_good_one_stays_quiet(log):
+    _feed(log, ("tool_result", {"name": "shell", "content": "fine", "is_error": False}),
+          ("tool_result", {"name": "shell", "content": "exit code 2", "is_error": True}))
+    assert "shell failed: exit code 2" in log.text() and "fine" not in log.text()
+
+
+def test_a_check_in_has_a_plain_name_and_leaves_its_result_to_the_heartbeat_line(log):
+    log.activity("heartbeat", Event("turn_start", {"channel": "heartbeat", "text": "[Heartbeat · Tue] long instructions"}))
+    log.activity("heartbeat", Event("turn_end", {"reply": "HEARTBEAT_OK"}))
+    assert "scheduled check-in" in log.lines[0] and "long instructions" not in log.text()
+    assert "HEARTBEAT_OK" not in log.text()
+
+
+def test_how_long_it_took(log):
+    log.activity("s", Event("turn_start", {"text": "hi"}))
+    log.now += 185
+    log.activity("s", Event("turn_end", {"reply": ""}))
+    assert "done in 3m 05s" in log.lines[-1]
+
+
+def test_unknown_kinds_are_ignored(log):
+    log.activity("s", Event("something_new", {"x": 1}))
+    assert log.lines == []
+
+
+def test_claude_codes_tool_names_get_their_verbs_too(log):
+    _feed(log, ("tool_call", {"name": "Bash", "args": {"command": "ls"}}))
+    assert "digging in the soil · Bash" in log.text()
+
+
+def test_only_a_tools_main_argument_is_shown(log):
+    _feed(log, ("tool_call", {"name": "mcp_thing", "args": {"note": "my private value"}}),
+          ("tool_call", {"name": "edit", "args": {"files": ["a.py", "b.py"]}}))
+    assert "private" not in log.text() and "a.py, b.py" in log.text()
+
+
+@pytest.mark.parametrize("session, expected", [
+    ("telegram-123456789", "telegram-6789"), ("telegram--1001234567", "telegram-4567"), ("heartbeat", "heartbeat"),
+    ("discord-12", "discord-12"), ("terminal", "terminal"),
+])
+def test_session_labels(session, expected):
+    assert session_label(session) == expected
+
+
+# ----------------------------------------------------------------------------- what you wrote stays out of it
+@pytest.mark.parametrize("text, shown", [
+    ("[Telegram, private chat] Sam (id 42): my private words", "message from Sam"),
+    ("[Discord, #general] Sam (id 42): my private words", "message from Sam"),
+    ("my private words", "message"),
+    ("[Telegram, private chat]  (id 42): my private words", "message"),
+    ("my private words (id 42): more private words", "message"),
+])
+def test_only_the_sender_of_a_message_is_shown(log, text, shown):
+    log.activity("s", Event("turn_start", {"channel": "telegram", "text": text}))
+    assert log.lines[0].endswith(f"› {shown}") and "private" not in log.text()
+
+
+def test_a_note_sent_mid_turn_shows_only_its_sender(log):
+    _feed(log, ("steer", {"text": "[Telegram, private chat] Sam (id 42): my private words"}))
+    assert "read a new message from Sam" in log.text() and "private" not in log.text()
+
+
+def test_a_delegated_job_is_named_without_its_task(ws, log, monkeypatch):
+    agent = Agent(ws, provider=Scripted(tool_rounds=0))
+    agent.watcher = log.activity
+    monkeypatch.setattr(agent, "_run_helper_then_report", lambda *a: "finished")
+    assert agent.delegate("codex", "my private task", "s", "telegram") == "finished"
+    assert "handing a job to codex" in log.text() and "private" not in log.text()
+
+
+# ----------------------------------------------------------------------------- the status line
+def _bar(ws, activity=None):
+    if not ws.config["telegram"].get("enabled") and not ws.config["discord"].get("enabled"):
+        ws.save_config({"telegram": {"enabled": True}})  # serve always has something running
+    bar = serving_bar(ws, activity or ActivityLog(lambda line: None))
+    bar.refresh()
+    return bar
+
+
+def _texts(bar):
+    return [text for text, _ in bar.parts()]
+
+
+def test_the_status_line_names_the_model_and_the_rest(ws):
+    ws.save_config({"provider": "codex", "model": "gpt-6.1-sol"})
+    text = " · ".join(_texts(_bar(ws)))
+    assert "Codex · gpt-6.1-sol" in text and "ctx" in text and "usage" in text and "♥" in text and "safety" in text
+
+
+def test_the_status_line_learns_the_real_model(ws, log):
+    ws.save_config({"provider": "claude_code", "model": None})
+    assert "Claude Code · default model" in _texts(_bar(ws, log.activity))
+    log.activity("s", Event("model", {"brain": "Claude Code", "model": "claude-opus-5-5"}))
+    assert "Claude Code · claude-opus-5-5" in _texts(_bar(ws, log.activity))
+
+
+def test_a_model_you_chose_is_not_replaced(ws, log):
+    ws.save_config({"provider": "claude_code", "model": "chosen"})
+    log.activity("s", Event("model", {"brain": "Claude Code", "model": "something-else"}))
+    assert "Claude Code · chosen" in _texts(_bar(ws, log.activity))
+
+
+def test_safety_shows_each_channels_mode_not_the_terminals(ws):
+    ws.save_config({"telegram": {"enabled": True}, "discord": {"enabled": True},
+                    "safety": {"mode": "free", "channels": {"telegram": "careful", "discord": "strict"}}})
+    assert "safety: telegram careful, discord strict" in _texts(_bar(ws))
+    ws.save_config({"safety": {"mode": "free", "channels": {"telegram": "careful", "discord": "careful"}}})
+    assert "safety: careful" in _texts(_bar(ws))
+
+
+def test_a_custom_element_shows_up_and_the_chats_own_bar_is_unchanged(ws):
+    statusline.propose(ws, "todo", "echo 3")
+    statusline.set_items(ws, ["brain", "todo"])
+    assert any(text.startswith("todo") for text in _texts(_bar(ws)))
+    chat = statusline.StatusBar(ws)
+    chat.refresh()
+    assert len(chat.parts()) == 2
+
+
+def test_rows_wrap_so_nothing_falls_off(ws):
+    bar = _bar(ws)
+    wanted = _texts(bar)
+    rows = bar.rows(30, color=False)
+    assert len(rows) > 1 and all(len(row) <= 30 for row in rows)
+    assert all(text[:20] in " ".join(rows) for text in wanted)  # a very long one is shortened, never dropped
+
+
+def test_turned_off_means_off(ws):
+    statusline.save(ws, enabled=False)
+    assert _bar(ws).rows(80, color=False) == []
+
+
+class FakeTerminal(io.StringIO):
+    encoding = "utf-8"
+
+    def isatty(self):
+        return True
+
+
+def test_printing_lands_above_the_status_line_from_any_print():
+    out = FakeTerminal()
+    screen = StatusScreen(out, lambda width: ["  the bar"])
+    screen.redraw()
+    screen.write("[telegram] online")
+    assert out.getvalue() == "  the bar"  # not a whole line yet
+    screen.write("\n")
+    assert out.getvalue() == "  the bar\r\033[K[telegram] online\n  the bar"
+
+
+def test_a_two_row_bar_is_erased_completely():
+    out = FakeTerminal()
+    screen = StatusScreen(out, lambda width: ["one", "two"])
+    screen.redraw()
+    out.truncate(0), out.seek(0)
+    screen.close()
+    assert out.getvalue() == "\r\033[K\033[1A\033[K"
+
+
+def test_a_console_without_flowers_does_not_break_the_screen():
+    class Ascii(FakeTerminal):
+        encoding = "ascii"
+
+        def write(self, text):
+            text.encode("ascii")
+            return super().write(text)
+
+    out = Ascii()
+    StatusScreen(out, lambda width: ["✿ bar"]).write("🧠 model\n")
+    assert "? model" in out.getvalue() and "? bar" in out.getvalue()
+
+
+def test_in_a_terminal_it_stays_at_the_bottom_and_stdout_comes_back(ws, monkeypatch):
+    terminal = FakeTerminal()
+    monkeypatch.setattr(sys, "stdout", terminal)
+    activity = ActivityLog()
+    with showing_status(_bar(ws), activity):
+        assert isinstance(sys.stdout, StatusScreen)
+        activity.say("telegram-1", "hello")
+    assert sys.stdout is terminal
+    assert "hello" in terminal.getvalue() and "safety" in terminal.getvalue()
+    assert activity.after_turn is None
+
+
+def test_going_to_a_file_it_prints_a_status_line_after_each_turn(ws, monkeypatch):
+    plain = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", plain)
+    lines = []
+    activity = ActivityLog(lines.append)
+    with showing_status(_bar(ws), activity):
+        assert sys.stdout is plain
+        activity("s", Event("turn_start", {"channel": "telegram", "text": ""}))
+        activity("s", Event("turn_end", {"reply": "ok"}))
+        for thread in threading.enumerate():
+            if thread.name == "mishmish-status":
+                thread.join(5)
+    assert any("status" in line and "safety" in line for line in lines)
+    assert "\033[" not in plain.getvalue()
+
+
+def test_a_turned_off_status_line_prints_nothing_to_a_file_either(ws, monkeypatch):
+    statusline.save(ws, enabled=False)
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    lines = []
+    activity = ActivityLog(lines.append)
+    with showing_status(_bar(ws), activity):
+        activity("s", Event("turn_end", {"reply": ""}))
+        for thread in threading.enumerate():
+            if thread.name == "mishmish-status":
+                thread.join(5)
+    assert not any(line.split()[1] == "status" for line in lines)
+
+
+# ----------------------------------------------------------------------------- what's safe to print
+@pytest.mark.parametrize("text", [
+    "curl -H 'Authorization: Bearer abc123def' x", "export API_KEY=abc123def", "deploy --token abc123def",
+    '{"password": "abc123def"}', "use sk-ant-abc123defabc123defabc", "ghp_abc123defabc123defabc123", "12345678:abc123defabc123defabc123defabc123",
+])
+def test_things_that_look_like_secrets_are_hidden(text):
+    shown = preview(text)
+    assert "abc123def" not in shown and "[hidden]" in shown
+
+
+@pytest.mark.parametrize("text", ["the token check is broken", "my password was wrong", "git commit -m 'fix secret handling'"])
+def test_talking_about_secrets_stays_readable(text):
+    assert preview(text) == text
+
+
+def test_a_message_cannot_rewrite_the_screen():
+    shown = preview("hello\x1b[2J\x1b[Hgone\nnext line")
+    assert "\x1b" not in shown and "\n" not in shown and "next line" in shown
+
+
+def test_long_text_is_cut_after_hiding_secrets():
+    shown = preview("x" * 90 + " sk-" + "a" * 40)
+    assert len(shown) <= 100 and "aaaa" not in shown
+
+
+# ----------------------------------------------------------------------------- `mishmish serve`
+def test_serve_shows_the_model_and_watches_the_agent(ws, monkeypatch, capsys):
+    ws.save_config({"provider": "codex", "model": "gpt-6.1-sol"})
+    agents = []
+    monkeypatch.setattr(cli, "_load", lambda args: ws)
+    monkeypatch.setattr(cli, "_start_login_checks", lambda agent: None)
+    monkeypatch.setattr(cli, "_whatsnew_message", lambda ws: None)
+    monkeypatch.setattr(mgr.MANAGER, "attach", agents.append)
+    monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
+    monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)
+    assert cli.cmd_serve(SimpleNamespace()) == 1
+    out = capsys.readouterr().out
+    assert "is serving: telegram" in out and "Codex · gpt-6.1-sol" in out
+    assert isinstance(agents[0].watcher, ActivityLog)
+
+
+def test_serve_starts_even_if_the_summary_fails(ws, monkeypatch, capsys):
+    monkeypatch.setattr(brain_cli, "status_lines", lambda ws: (_ for _ in ()).throw(BrainFailure("unknown", "no")))
+    cli._print_brain_summary(ws)
+    assert capsys.readouterr().out == ""

@@ -28,7 +28,7 @@ from .workspace import Workspace
 
 @dataclass
 class Event:
-    kind: str  # "text" | "tool_call" | "tool_result" | "error" | "steer" | "brain"
+    kind: str  # "text" | "tool_call" | "tool_result" | "error" | "steer" | "brain", and "model" for the watcher only
     data: dict[str, Any]
 
 
@@ -125,6 +125,7 @@ class Agent:
         self.sessions = SessionStore(workspace)
         self.last_turns: dict[str, dict] = {}  # how each session's latest turn went, e.g. for the heartbeat
         self.helper_factory = None  # how helpers are built (tests replace this)
+        self.watcher: Callable[[str, Event], None] | None = None  # sees what each turn does (`mishmish serve` prints it)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         # Live steering: messages sent while a turn runs are read by the model at its next step.
@@ -137,6 +138,55 @@ class Agent:
     def provider(self):
         """The provider given by hand, or else the main brain's (None when it can't be built right now)."""
         return self._fixed if self.router is None else self.router.main_provider()
+
+    # ---------------------------------------------------------------- watching (see activity.py)
+    def _notify(self, session_id: str, kind: str, **data: Any) -> None:
+        """Nothing about showing what happens may stop it from happening."""
+        if self.watcher is None:
+            return
+        try:
+            self.watcher(session_id, Event(kind, data))
+        except Exception:
+            pass
+
+    def _watched(self, session_id: str, on_event: EventHandler | None) -> EventHandler:
+        def emit(event: Event) -> None:
+            self._notify(session_id, event.kind, **event.data)
+            if on_event and event.kind != "model":  # channels show their own status: this one is for the watcher
+                on_event(event)
+
+        return emit
+
+    def _watched_approver(self, session_id: str, approver):
+        """A turn waiting for your answer looks stuck unless it says so."""
+        if approver is None or self.watcher is None:
+            return approver
+
+        def ask(request) -> str:
+            self._notify(session_id, "waiting", text=request.headline(self.ws.name))
+            answer = approver(request)
+            self._notify(session_id, "answered", answer=answer)
+            return answer
+
+        return ask
+
+    def _watched_turn(self, session_id: str, channel: str, work: Callable[[], str], text: str = "", doing: str = "") -> str:
+        self._notify(session_id, "turn_start", channel=channel, text=text, doing=doing)
+        try:
+            reply = work()
+        except Exception as error:
+            self._notify(session_id, "turn_end", error=f"{type(error).__name__}: {error}")
+            raise
+        self._notify(session_id, "turn_end", reply=reply)
+        return reply
+
+    def _notify_model(self, session_id: str, spec: BrainSpec, provider: Any = None) -> None:
+        from .brain_cli import model_text
+
+        if not spec.model and spec.kind == "claude_code":
+            return  # it names the model it really uses as soon as it starts
+        model = spec.model or getattr(provider, "model", None) or model_text(self.ws, spec)
+        self._notify(session_id, "model", brain=spec.label, model=model)
 
     # ---------------------------------------------------------------- steering (talk to it while it works)
     def is_running(self, session_id: str) -> bool:
@@ -243,7 +293,8 @@ class Agent:
 
         `approver` answers "ask before acting" requests for this turn (see safety.py); None = nobody to ask.
         """
-        emit = on_event or (lambda e: None)
+        emit = self._watched(session_id, on_event)
+        approver = self._watched_approver(session_id, approver)
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
             tools.RUNTIME.approver = approver
@@ -251,7 +302,8 @@ class Agent:
             with self._steer_guard:
                 self._running.add(session_id)
                 self._cancelled.discard(session_id)
-            try:
+
+            def work() -> str:
                 if self.router is None:
                     brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
                                   self.ws.system_prompt)
@@ -260,6 +312,9 @@ class Agent:
                     reply = self._run_routed(user_text, session_id, channel, emit, approver)
                 self._start_requested_chat(session_id, emit)
                 return reply
+
+            try:
+                return self._watched_turn(session_id, channel, work, text=user_text)
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)
@@ -311,6 +366,7 @@ class Agent:
                 reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
             except Exception as error:
                 failure = classify(error)
+                self._notify(session_id, "failure", brain=spec.label, failure=failure.kind, text=str(failure))
                 if self.router.on_failure(brain, failure, turn) == "next":
                     handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
                 continue
@@ -329,7 +385,8 @@ class Agent:
     def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
                  on_event: EventHandler | None = None, approver=None) -> str:
         """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""
-        emit = on_event or (lambda e: None)
+        emit = self._watched(session_id, on_event)
+        approver = self._watched_approver(session_id, approver)
         if channel == "heartbeat":
             return "A check-in can't delegate: nobody is here to ask."
         if delegate.is_helper():
@@ -340,10 +397,15 @@ class Agent:
             tools.RUNTIME.session = session_id
             with self._steer_guard:
                 self._cancelled.discard(session_id)
+
+            def work() -> str:
+                try:
+                    return self._run_helper_then_report(program, task, session_id, channel, emit, approver)
+                except delegate.DelegationError as error:
+                    return str(error)
+
             try:
-                return self._run_helper_then_report(program, task, session_id, channel, emit, approver)
-            except delegate.DelegationError as error:
-                return str(error)
+                return self._watched_turn(session_id, channel, work, doing=f"handing a job to {program}")
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)
@@ -398,6 +460,7 @@ class Agent:
             self._running.add(session_id)
         say = lambda text: self._say(text, channel, emit)
         say(f"🤝 {spec.label} is on it. Say /stop to end it. Anything you send meanwhile goes to me when it's done.")
+        self._notify_model(session_id, spec)
         result = delegate.run_helper(self.ws, program, task, channel, lambda kind, data: emit(Event(kind, data)),
                                      lambda: self._was_cancelled(session_id), self.router.read_usage if self.router else None,
                                      self.helper_factory)
@@ -517,6 +580,7 @@ class Agent:
         try:
             if self._was_cancelled(session_id) or not self.router.wants_last_words(brain.spec, session_id):
                 return
+            self._notify(session_id, "brain", text="📝 Leaving a note for whichever brain comes next.")
             note = self._run_on(brain, handoff.LAST_WORDS_PROMPT, session_id, channel, lambda e: None)
             if note:
                 self.sessions.update_meta(session_id, last_words={"brain": brain.spec.session_key, "text": note})
@@ -532,6 +596,7 @@ class Agent:
     def _run_on(self, brain: Brain, user_text: str, session_id: str, channel: str, emit: EventHandler,
                 resume: bool = False) -> str:
         provider, key = brain.provider, brain.spec.session_key
+        self._notify_model(session_id, brain.spec, provider)
         if hasattr(provider, "run_turn"):
             # Codex runs its own loop, so it can't be nudged mid-run: what you add is sent as the very next turn.
             reply = self._run_backend_turn(brain, user_text, session_id, channel, emit)

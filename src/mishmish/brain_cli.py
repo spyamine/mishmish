@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -41,7 +42,24 @@ def usage_text(spec: BrainSpec, now: float | None = None, ws: Workspace | None =
 def model_text(ws: Workspace, spec: BrainSpec) -> str:
     if spec.role == "legume":
         return legume.legume_model(ws, spec) or "not set up"
-    return spec.model or "default model"
+    return spec.model or _codex_config_model(spec) or "default model"
+
+
+def _codex_config_model(spec: BrainSpec) -> str | None:
+    """With no model of ours, Codex uses the one in its own config file, so that's the one to name."""
+    if spec.kind != "codex":
+        return None
+    try:
+        text = (usage.codex_home(accounts.env_for(spec.kind, spec.account) or None) / "config.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        if line.lstrip().startswith("["):  # top-level settings come first: a `model` below here belongs to something else
+            return None
+        match = re.match(r"""\s*model\s*=\s*["']([^"']+)["']""", line)
+        if match:
+            return match[1]
+    return None
 
 
 def active_brain(ws: Workspace) -> BrainSpec | None:

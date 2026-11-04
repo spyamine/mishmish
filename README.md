@@ -604,7 +604,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 |---|---|
 | `mishmish init` | create a mishmish in `./.mishmish`, pick a brain, meet it |
 | `mishmish chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
-| `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers) |
+| `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers), printing the model and what it's working on |
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |

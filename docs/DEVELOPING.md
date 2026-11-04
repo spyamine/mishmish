@@ -92,6 +92,7 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | which brain answers, and failover | `src/mishmish/router.py`, `src/mishmish/brains.py` |
 | what legume mode may do | `src/mishmish/legume.py` |
 | delegating and learning from helpers | `src/mishmish/delegate.py` |
+| what `mishmish serve` prints | `src/mishmish/activity.py` |
 | the built-in help | `src/mishmish/help.py` |
 | what people see after an update | `src/mishmish/assets/CHANGELOG.md`: add an entry for anything users would notice, newest first |
 

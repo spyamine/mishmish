@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-04 · See what `mishmish serve` is doing
+
+- **See the model.** `mishmish serve` shows the brain and model when it starts, and again for each message it works on, including the real model name when Codex or Claude Code picks its own.
+- **See the work as it happens.** One line each for who messaged, every tool it uses, a question waiting for your answer, a brain failing or switching, and how long it took. What you wrote is never shown. Its replies and commands are, cut short and with anything that looks like a password or key hidden, so keep that in mind if you save this output to a file.
+- **A status line while it serves.** The model, context, usage, the next brain, channels, heartbeat, safety, project and git branch stay at the bottom of your terminal. If the output goes to a file, you get one status line after each turn. Turn it off with `/statusline off`; any custom elements you've added appear here too.
+
 ## 2026-11-04 · Safer accounts
 
 - **See who you signed in as.** After signing in, mishmish shows the account's email, and warns you if another account already uses it or it isn't the one you asked for. Your browser's current session decides who gets signed in, so this is easy to get wrong. On Claude Code, `--email` or the new box on the dashboard fills in the sign-in page.

@@ -19,7 +19,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish init                  create a mishmish in ./.mishmish and onboard it
   mishmish chat                  talk in the terminal (connected channels run alongside)
       --no-channels            terminal only
-  mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal
+  mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal, showing what it's doing
   mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)

@@ -373,16 +373,29 @@ def cmd_chat(args) -> int:
     return 0
 
 
+def _print_brain_summary(ws) -> None:
+    """Which brain and model will answer. Showing this must never stop the mishmish from starting."""
+    from .brain_cli import status_lines
+
+    try:
+        print("\n".join(f"  {line}" for line in status_lines(ws)) + "\n", flush=True)
+    except Exception:
+        pass
+
+
 def cmd_serve(args) -> int:
     """Run every enabled channel without a terminal REPL (e.g. on a server)."""
     import time
 
     from .channels.manager import MANAGER
 
+    from .activity import ActivityLog, LONG_PREVIEW_CHARS, preview, serving_bar, showing_status
     from .heartbeat import Heartbeat, describe
 
     ws = _load(args)
     agent = _agent(ws)
+    activity = ActivityLog()
+    agent.watcher = activity
     _start_login_checks(agent)
     MANAGER.attach(agent)
     started = MANAGER.start_enabled()
@@ -394,16 +407,17 @@ def cmd_serve(args) -> int:
         return 1
 
     def log(result) -> None:
-        stamp = time.strftime("%H:%M")
-        print(f"[{stamp}] heartbeat {result.status}: {result.message}"
-              + (f" (sent via {', '.join(result.delivered_to)})" if result.delivered_to else ""), flush=True)
+        activity.say("heartbeat", f"{result.status}: {preview(result.message, LONG_PREVIEW_CHARS)}"
+                     + (f" (sent via {', '.join(result.delivered_to)})" if result.delivered_to else ""))
 
     if beating:
         Heartbeat(agent, on_result=log).start()
     parts = started + ([f"heartbeat ({describe(ws)})"] if beating else [])
     print(f"{ws.name} is serving: {', '.join(parts)} (Ctrl-C to stop)")
-    while (any(MANAGER.is_running(name) for name in started)) or (beating and not started):
-        time.sleep(1)
+    _print_brain_summary(ws)
+    with showing_status(serving_bar(ws, activity), activity):
+        while (any(MANAGER.is_running(name) for name in started)) or (beating and not started):
+            time.sleep(1)
     return 1
 
 
@@ -1125,7 +1139,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("channel", choices=("telegram", "discord"))
     s.set_defaults(func=cmd_setup)
 
-    s = sub.add_parser("serve", help="run all enabled channels without a terminal (for servers)")
+    s = sub.add_parser("serve", help="run all enabled channels without a terminal, showing the model and what it's working on")
     s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("telegram", help="run only the Telegram bot")
