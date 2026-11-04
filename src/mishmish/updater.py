@@ -237,7 +237,10 @@ def run_upgrade(cmd: list[str], run: Runner = subprocess.run) -> int:
     """Run the upgrade. On Windows the running mishmish.exe is locked, so a new window finishes the job."""
     if os.name == "nt" and "tool" in cmd:
         line = subprocess.list2cmdline(cmd)
-        script = f"timeout /t 2 /nobreak >nul & {line} & echo. & echo Done. Press any key to close. & pause >nul"
+        # The exe can stay locked a moment after we exit (antivirus, another mishmish window), so retry twice.
+        wait = "timeout /t 3 /nobreak >nul"
+        script = (f"{wait} & {line} || ({wait} & {line}) || ({wait} & {line}) "
+                  "& echo. & echo Done. Press any key to close. & pause >nul")
         # One string, not a list: cmd strips the outer quotes and runs the rest as written.
         subprocess.Popen(f'cmd /c "{script}"', env=git_env(), cwd=safe_cwd(),
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
