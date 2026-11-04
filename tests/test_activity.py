@@ -496,6 +496,16 @@ def test_half_a_key_at_the_search_limit_is_never_shown():
     assert "sk-hunt" not in preview(head + pad + "sk-hunter2hunter2hunter2hunter2", LONG_PREVIEW_CHARS)
 
 
+def test_half_a_key_is_dropped_even_with_no_spaces():
+    head = "sk-" + "a" * 800 + ","
+    text = head + "y" * (MAX_SCAN_CHARS - len(head) - 9) + ",sk-hunter2hunter2hunter2"
+    assert "sk-hunt" not in preview(text, LONG_PREVIEW_CHARS)
+
+
+def test_long_text_with_no_spaces_in_any_language_still_shows():
+    assert preview("修" * 2000).startswith("修修修")
+
+
 def test_long_text_is_cut_after_hiding_secrets():
     shown = preview("x" * 90 + " sk-" + "a" * 40)
     assert len(shown) <= 100 and "aaaa" not in shown

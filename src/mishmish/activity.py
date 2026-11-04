@@ -73,7 +73,8 @@ def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
     text = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
     text = " ".join(text.split())
     if len(text) > MAX_SCAN_CHARS:  # the cut word goes too: half a key no longer looks like a key, but it still is one
-        text = text[:MAX_SCAN_CHARS].rpartition(" ")[0] or text[:MAX_SCAN_CHARS]
+        cut = text[:MAX_SCAN_CHARS]
+        text = cut.rpartition(" ")[0] or re.sub(r"[A-Za-z0-9_-]+$", "", cut)  # with no space to cut back to, the key's own letters
     for pattern in _SECRETS:
         text = pattern.sub("[hidden]", text)
     for pattern in _KEEP_FIRST:
