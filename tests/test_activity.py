@@ -12,7 +12,7 @@ from test_more_brains import claude  # noqa: F401 (a fixture: a fake Claude Code
 from test_steering import Scripted
 
 from mishmish import brain_cli, cli, statusline, tools
-from mishmish.activity import LONG_PREVIEW_CHARS, MAX_SCAN_CHARS, ActivityLog, StatusScreen, preview, serving_bar, session_label, short_command, showing_status
+from mishmish.activity import LONG_BLOB, LONG_PREVIEW_CHARS, MAX_SCAN_CHARS, ActivityLog, StatusScreen, preview, serving_bar, session_label, short_command, showing_status
 from mishmish.agent import Agent, Event
 from mishmish.brains import BrainSpec
 from mishmish.channels import manager as mgr
@@ -502,8 +502,21 @@ def test_half_a_key_is_dropped_even_with_no_spaces():
     assert "sk-hunt" not in preview(text, LONG_PREVIEW_CHARS)
 
 
-def test_long_text_with_no_spaces_in_any_language_still_shows():
-    assert preview("修" * 2000).startswith("修修修")
+@pytest.mark.parametrize("tail", ["https://u:pa%73s.abc123def", "https://u:pa,ss.abc123def", "sk-abc123defabc123def", "x=abc.123%def"])
+def test_nothing_of_a_long_text_with_no_spaces_is_shown(tail):
+    head = "sk-" + "a" * 800 + ","
+    text = head + "y" * (MAX_SCAN_CHARS - len(head) - len(tail) + 6) + "," + tail
+    shown = preview(text, LONG_PREVIEW_CHARS)
+    assert shown == LONG_BLOB
+
+
+def test_long_text_with_spaces_still_shows_cut_at_a_word():
+    shown = preview("word " * 400, LONG_PREVIEW_CHARS)
+    assert shown.startswith("word word") and len(shown) <= LONG_PREVIEW_CHARS
+
+
+def test_short_text_with_no_spaces_still_shows():
+    assert preview("修" * 90) == "修" * 90
 
 
 def test_long_text_is_cut_after_hiding_secrets():

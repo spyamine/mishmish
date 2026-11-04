@@ -31,6 +31,7 @@ PREVIEW_CHARS = 100
 LONG_PREVIEW_CHARS = 300  # for mishmish's own notes, which are worth reading whole
 # Only this much is searched for secrets: more than is ever shown, and on a long text those searches could hold up the turn.
 MAX_SCAN_CHARS = 1000
+LONG_BLOB = "[long text with no spaces, not shown]"
 TOOL_DETAIL_KEYS = ("command", "path", "file_path", "url", "query", "pattern", "channel", "files")
 WHO_WIDTH = 13  # "telegram-1234"
 DEFAULT_MODEL = "default model"
@@ -72,9 +73,10 @@ def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
     """One short line that is safe to print: secrets are hidden first, so cutting the text can't leave half of one."""
     text = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
     text = " ".join(text.split())
-    if len(text) > MAX_SCAN_CHARS:  # the cut word goes too: half a key no longer looks like a key, but it still is one
-        cut = text[:MAX_SCAN_CHARS]
-        text = cut.rpartition(" ")[0] or re.sub(r"[A-Za-z0-9_-]+$", "", cut)  # with no space to cut back to, the key's own letters
+    if len(text) > MAX_SCAN_CHARS:
+        # The cut word goes too: half a secret no longer looks like one, but it still is. With no space to cut back to,
+        # nothing here can tell which part of it is safe to keep, so none of it is shown.
+        text = text[:MAX_SCAN_CHARS].rpartition(" ")[0] or LONG_BLOB
     for pattern in _SECRETS:
         text = pattern.sub("[hidden]", text)
     for pattern in _KEEP_FIRST:
