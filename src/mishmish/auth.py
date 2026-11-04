@@ -34,6 +34,11 @@ Or install it yourself:
   With Node.js:   npm install -g @openai/codex"""
 
 
+# In `-p` mode these beat the login in the account's folder, so real runs remove them. Checks must too, or they describe a
+# login that no real run would use: with one set, `claude auth status` says signed in, even for an empty folder, with no email.
+SCRUBBED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE")
+
+
 CLAUDE_INSTALL = """Claude Code (`claude`) is needed to use your Claude subscription. Install it:
   macOS / Linux / WSL:  curl -fsSL https://claude.ai/install.sh | bash
   With Node.js:         npm install -g @anthropic-ai/claude-code
@@ -102,13 +107,20 @@ def codex_login(command: str = "codex", device_auth: bool = False, env: dict | N
 
 
 # ----------------------------------------------------------------------------- Claude Code
+def claude_env(account_env: dict | None = None) -> dict:
+    """The environment for every `claude` we start: the account's folder, and no other login that could beat it."""
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+    env.update(account_env or {})
+    return env
+
+
 def claude_logged_in(command: str = "claude", env: dict | None = None) -> bool:
     exe = shutil.which(command)
     if not exe:
         return False
     try:
         proc = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30,
-                              env={**os.environ, **env} if env else None, stdin=subprocess.DEVNULL)
+                              env=claude_env(env), stdin=subprocess.DEVNULL)
         return bool(json.loads(proc.stdout).get("loggedIn"))
     except (OSError, subprocess.SubprocessError, ValueError):
         return False
@@ -131,14 +143,13 @@ def claude_login(command: str = "claude", env: dict | None = None, run=None, ema
     if not exe:
         print(CLAUDE_INSTALL)
         return False
-    (run or subprocess.run)([exe, "auth", "login"] + (["--email", email] if email else []),
-                            env={**os.environ, **env} if env else None)
+    (run or subprocess.run)([exe, "auth", "login"] + (["--email", email] if email else []), env=claude_env(env))
     return claude_logged_in(command, env)
 
 
 def sign_out(kind: str, exe: str, env: dict) -> bool | None:
     """Run the vendor's own sign-out for one account. True = signed out, False = still signed in, None = can't tell."""
-    full = {k: v for k, v in {**os.environ, **env}.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    full = claude_env(env)
     logout, status = ([exe, "logout"], [exe, "login", "status"]) if kind == "codex" else ([exe, "auth", "logout"], [exe, "auth", "status"])
     try:
         subprocess.run(logout, capture_output=True, text=True, timeout=30, env=full, stdin=subprocess.DEVNULL)

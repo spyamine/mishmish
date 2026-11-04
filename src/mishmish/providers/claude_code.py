@@ -16,7 +16,6 @@ Three things here matter more than they look:
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -28,11 +27,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import homestore
+from ..auth import claude_env
 from ..failures import BrainFailure, kind_from_text
 from ..workspace import Workspace, WorkspaceError
 from .codex_backend import MAX_INLINE_INSTRUCTIONS, mcp_server_args
 
-SCRUBBED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE")
 # The oldest version the lockdown was proven on. Anything older runs disabled, because its flags may not hold.
 MIN_VERSION = "2.1.317"
 PROVEN_KEY = "claude_code_proven"
@@ -66,12 +65,6 @@ def newest_proven() -> str:
     if isinstance(recorded, str) and _version_tuple(recorded) > _version_tuple(MIN_VERSION):
         return recorded
     return MIN_VERSION
-
-
-def clean_env(account_env: dict | None = None) -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
-    env.update(account_env or {})
-    return env
 
 
 def permission_args(mode: str) -> list[str]:
@@ -184,7 +177,7 @@ class ClaudeCodeBackend:
         proc = self.runner(
             self.build_command(system_prompt, channel, state), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
-            env=clean_env({**self._account_env(), **self.extra_mcp_env}),
+            env=claude_env({**self._account_env(), **self.extra_mcp_env}),
         )
         proc.stdin.write(prompt)
         proc.stdin.close()
@@ -239,10 +232,8 @@ class ClaudeCodeBackend:
         partial = bool(replies)
         if final is not None and not final.get("is_error") and str(final.get("subtype", "success")) == "success":
             return str(final.get("result") or "") or (replies[-1] if replies else "")
-        text = ""
-        if final is not None:
-            text = str(final.get("result") or final.get("subtype") or "")
-        text = text or "\n".join(stderr.strip().splitlines()[-5:]) or f"claude exited with code {code}"
+        text = _failure_text(final) or "\n".join(stderr.strip().splitlines()[-5:]) or str((final or {}).get("subtype") or "") \
+            or f"claude exited with code {code}"
         if resumed and "no conversation found" in text.lower():
             raise _StaleThread()
         kind = retry_kind or kind_from_text(text)
@@ -320,6 +311,14 @@ class _StaleThread(Exception):
     pass
 
 
+def _failure_text(final: dict | None) -> str:
+    """Why a run failed. Some failures, like a lost session, leave `result` null and give the reason only in `errors`."""
+    if final is None:
+        return ""
+    errors = final.get("errors")
+    return str(final.get("result") or "") or ("\n".join(e for e in errors if isinstance(e, str)) if isinstance(errors, list) else "")
+
+
 def make(ws: Workspace, spec=None) -> ClaudeCodeBackend:
     from ..auth import CLAUDE_INSTALL
 
@@ -353,6 +352,7 @@ def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> 
 
     Returns (it answered and nothing hostile ran, what ran). `locked=False` is the control run, proving the fixture bites.
     """
+    from ..accounts import current_env
     from ..brains import claude_command
 
     command = claude_command(ws)
@@ -365,7 +365,7 @@ def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> 
         guards = [*LOCKDOWN, "--mcp-config", str(empty)] if locked else []
         args = [command, "-p", "Reply with exactly: pong", "--model", model, "--output-format", "json",
                 "--no-session-persistence", *guards]
-        proc = subprocess.run(args, cwd=project, env=clean_env(), capture_output=True, text=True, timeout=180,
+        proc = subprocess.run(args, cwd=project, env=claude_env(current_env(ws, "claude_code")), capture_output=True, text=True, timeout=180,
                               stdin=subprocess.DEVNULL)
         answered = proc.returncode == 0 and "pong" in proc.stdout.lower()
         ran = sorted(p.name for p in markers.iterdir())

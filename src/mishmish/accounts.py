@@ -23,7 +23,7 @@ def _project_choice(ws: Workspace, kind: str) -> str | None:
     return str(chosen) if chosen and (chosen == DEFAULT or valid_name(str(chosen))) else None
 
 
-def _computer_choice(kind: str) -> str:
+def computer_choice(kind: str) -> str:
     entry = (homestore.read().get("accounts") or {}).get(kind) or {}
     chosen = str(entry.get("current") or DEFAULT)
     return chosen if chosen == DEFAULT or valid_name(chosen) else DEFAULT
@@ -31,7 +31,7 @@ def _computer_choice(kind: str) -> str:
 
 def current(ws: Workspace, kind: str) -> str:
     """This project's default account, else this computer's current one, else the vendor's normal login."""
-    return _project_choice(ws, kind) or _computer_choice(kind)
+    return _project_choice(ws, kind) or computer_choice(kind)
 
 
 def folder(kind: str, account: str) -> Path:
@@ -46,6 +46,11 @@ def env_for(kind: str, account: str) -> dict:
     if account == DEFAULT or kind not in ENV_VAR:
         return {}
     return {ENV_VAR[kind]: str(folder(kind, account))}
+
+
+def current_env(ws: Workspace, kind: str) -> dict:
+    """The environment that points a vendor's program at the account this project really uses."""
+    return env_for(kind, current(ws, kind))
 
 
 def all_accounts(kind: str) -> list[str]:
@@ -104,7 +109,7 @@ def remove(ws: Workspace, kind: str, account: str) -> str:
         raise ValueError(f"No account called {account}.")
     if _project_choice(ws, kind) == account:
         raise ValueError(f"{account} is in use in this project. Choose another first: mishmish brain use {kind} --account NAME --project")
-    if _computer_choice(kind) == account:
+    if computer_choice(kind) == account:
         raise ValueError(f"{account} is in use on this computer. Choose another first: mishmish brain use {kind} --account NAME")
     exe = brains.program_path(ws, kind)
     signed_out = auth.sign_out(kind, exe, env_for(kind, account)) if exe else None

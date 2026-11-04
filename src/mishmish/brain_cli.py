@@ -9,9 +9,10 @@ import shutil
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from typing import Callable
 
-from . import accounts, brains, homestore, legume, usage
+from . import accounts, auth, brains, homestore, legume, usage
 from .brains import BrainSpec, resolve_chain
 from .safety import printable
 from .workspace import Workspace
@@ -112,17 +113,17 @@ def chain_lines(ws: Workspace) -> list[str]:
 # ----------------------------------------------------------------------------- free checks
 def login_ok(ws: Workspace, spec: BrainSpec) -> bool | None:
     """Is this brain signed in? Uses the vendors' free status commands. None = doesn't apply or can't tell."""
-    env = {**os.environ, **accounts.env_for(spec.kind, spec.account)}
+    account_env = accounts.env_for(spec.kind, spec.account)
     try:
         if spec.kind == "codex":
             exe = brains.program_path(ws, "codex")
-            return subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=30, env=env,
+            return subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=30, env={**os.environ, **account_env},
                                   stdin=subprocess.DEVNULL).returncode == 0 if exe else None
         if spec.kind == "claude_code":
             exe = brains.program_path(ws, "claude_code")
             if not exe:
                 return None
-            out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, env=env,
+            out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, env=auth.claude_env(account_env),
                                  stdin=subprocess.DEVNULL).stdout
             return bool(json.loads(out).get("loggedIn"))
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -151,8 +152,6 @@ def doctor_lines(ws: Workspace) -> list[str]:
 
 
 def _with_model(ws: Workspace, spec: BrainSpec) -> BrainSpec:
-    from dataclasses import replace
-
     return replace(spec, model=legume.legume_model(ws, spec)) if spec.role == "legume" else spec
 
 
@@ -431,7 +430,7 @@ def _claude_identity(ws: Workspace, env: dict) -> dict:
         return {}
     try:
         out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-                             env={**os.environ, **env}).stdout
+                             env=auth.claude_env(env)).stdout
         data = json.loads(out)
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
@@ -471,6 +470,25 @@ def sign_in_report(ws: Workspace, kind: str, account: str, wanted: str | None = 
         lines.append(f"⚠ This is the same email as {', '.join(same)}, so this account adds no extra usage. "
                      f"To use a different one, switch account in your browser, then run: {again}")
     return lines
+
+
+def accounts_to_offer(ws: Workspace, spec: BrainSpec) -> tuple[list[str], list[str]]:
+    """When an account runs out: the other accounts that could really help, and why the rest can't.
+
+    Only what's known to be useless is left out. The owner decides, so not being able to check is no reason to hide one.
+    """
+    email = (identity(ws, spec.kind, spec.account).get("email") or "").lower()
+    useful, left_out = [], []
+    for name in accounts.all_accounts(spec.kind):
+        if name == spec.account:
+            continue
+        if login_ok(ws, replace(spec, account=name)) is False:
+            left_out.append(f"{name} isn't signed in ({accounts.login_command(spec.name, name)})")
+        elif email and (identity(ws, spec.kind, name).get("email") or "").lower() == email:
+            left_out.append(f"{name} has the same email as {spec.account}, so it shares its limits")
+        else:
+            useful.append(name)
+    return useful, left_out
 
 
 def list_lines(ws: Workspace) -> list[str]:

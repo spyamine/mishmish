@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from mishmish import accounts, brain_cli, brains, homestore, legume, usage
+from mishmish import accounts, auth, brain_cli, brains, homestore, legume, usage
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.providers import claude_code, make_provider
@@ -196,6 +196,21 @@ def test_the_proof_passes_and_records_a_newer_version(ws, tmp_path, monkeypatch)
     assert claude_code.newest_proven() == "3.0.0"
 
 
+def test_the_proof_runs_on_the_account_in_use(ws, tmp_path, monkeypatch):
+    """It spends allowance, and a signed-out normal login must not fail the proof for an account that works."""
+    seen = tmp_path / "config-dir"
+    path = tmp_path / "claude-records"
+    path.write_text(f'#!{sys.executable}\nimport os, pathlib, sys\n'
+                    f'if "-p" in sys.argv:\n    pathlib.Path({str(seen)!r}).write_text(os.environ.get("CLAUDE_CONFIG_DIR", "normal login"))\n'
+                    'print("pong")\n')
+    path.chmod(0o755)
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+    work = accounts.add("claude_code", "work")
+    accounts.set_current("claude_code", "work")
+    assert claude_code.prove_lockdown(ws) == (True, [])
+    assert seen.read_text() == str(work)
+
+
 @pytest.mark.skipif(not os.environ.get("MISHMISH_LIVE_CLAUDE"), reason="set MISHMISH_LIVE_CLAUDE=1: real Claude Code, small real cost")
 def test_live_the_real_program_is_locked_down(ws, monkeypatch):
     """Opt-in, and run before each release: only the real program can prove hooks and .mcp.json are skipped."""
@@ -208,12 +223,12 @@ def test_live_the_real_program_is_locked_down(ws, monkeypatch):
 
 # ----------------------------------------------------------------------------- spec §14.8: billing surprises
 def test_a_subscription_brain_never_picks_up_an_api_key(ws, claude, monkeypatch):
-    for name in claude_code.SCRUBBED_ENV:
+    for name in auth.SCRUBBED_ENV:
         monkeypatch.setenv(name, "sk-should-not-be-used")
     monkeypatch.setenv("ANTHROPIC_SOMETHING_ELSE", "kept")
     Agent(ws).run("hello")
     env = claude()[0]["env"]
-    assert not set(claude_code.SCRUBBED_ENV) & set(env) and env["ANTHROPIC_SOMETHING_ELSE"] == "kept"
+    assert not set(auth.SCRUBBED_ENV) & set(env) and env["ANTHROPIC_SOMETHING_ELSE"] == "kept"
 
 
 # ----------------------------------------------------------------------------- usage events
@@ -254,6 +269,9 @@ def test_no_usage_event_means_usage_unknown(ws, claude, monkeypatch):
     ([{"type": "result", "is_error": True, "result": "something", "api_error_status": 529}], "overloaded"),
     ([{"type": "result", "is_error": True, "result": "Your credit balance is too low"}], "billing"),
     (["not json", {"type": "result", "is_error": True, "result": "odd"}], "unknown"),
+    ([{"type": "result", "subtype": "error_during_execution", "is_error": True, "result": None, "errors": ["usage limit reached"]}], "limit"),
+    ([{"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": "usage limit reached"}], "unknown"),
+    ([{"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [None, 3]}], "unknown"),
 ])
 def test_failures_are_classified(ws, claude, monkeypatch, events, kind):
     monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps(events))
@@ -290,6 +308,44 @@ def test_a_lost_session_starts_again_once(ws, claude, monkeypatch):
         ClaudeCodeBackend(ws).run_turn("hi", {"thread_id": "old"}, "terminal", lambda k, d: None)
     runs = claude()
     assert len(runs) == 2 and "--resume" in runs[0]["args"] and "--resume" not in runs[1]["args"]
+
+
+def _program(tmp_path, monkeypatch, body: str) -> None:
+    path = tmp_path / "claude-real-shape"
+    path.write_text(f'#!{sys.executable}\nimport json, os, sys\nif "--version" in sys.argv:\n    print("2.1.317")\n    sys.exit(0)\n'
+                    + textwrap.dedent(body))
+    path.chmod(0o755)
+    monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
+
+
+def test_the_real_programs_lost_session_output_starts_a_fresh_thread(ws, tmp_path, monkeypatch):
+    """Captured from `claude` 2.1.318: `result` is null, and the reason is only in `errors` and on stderr."""
+    _program(tmp_path, monkeypatch, """\
+        sys.stdin.read()
+        if "--resume" in sys.argv:
+            print(json.dumps({"type": "result", "subtype": "error_during_execution", "duration_ms": 0, "is_error": True, "num_turns": 0,
+                              "stop_reason": None, "session_id": "old", "result": None, "api_error_status": None,
+                              "errors": ["No conversation found with session ID: old"]}))
+            print("No conversation found with session ID: old", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps({"type": "system", "subtype": "init", "session_id": "new"}))
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "fresh"}))
+    """)
+    state = {"thread_id": "old"}
+    assert ClaudeCodeBackend(ws).run_turn("hi", state, "terminal", lambda k, d: None) == "fresh"
+    assert state["thread_id"] == "new"
+
+
+def test_a_bare_error_subtype_does_not_hide_the_reason_on_stderr(ws, tmp_path, monkeypatch):
+    _program(tmp_path, monkeypatch, """\
+        sys.stdin.read()
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+        print("Not logged in", file=sys.stderr)
+        sys.exit(1)
+    """)
+    with pytest.raises(BrainFailure) as caught:
+        ClaudeCodeBackend(ws).run_turn("hi", {}, "terminal", lambda k, d: None)
+    assert caught.value.kind == "auth" and "Not logged in" in str(caught.value)
 
 
 def test_it_exits_with_nothing_but_stderr(ws, tmp_path, monkeypatch):

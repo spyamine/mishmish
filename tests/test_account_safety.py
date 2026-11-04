@@ -6,9 +6,11 @@ import sys
 
 import pytest
 
-from mishmish import accounts, auth, brain_cli, brains, dashboard_actions, homestore
+from mishmish import accounts, auth, brain_cli, brains, cli, dashboard_actions, homestore, projects
 from mishmish.brains import BrainSpec
 from mishmish.cli import _brain_login, build_parser, cmd_brain
+from mishmish.router import Router, Turn
+from mishmish.safety import DENY
 
 # Like the macOS Keychain, this stores logins outside the account's folder, so deleting the folder doesn't remove them.
 FAKE_CLAUDE = """#!{python}
@@ -25,6 +27,8 @@ elif args[:2] == ["auth", "login"]:
     login.write_text({browser_email!r} if {ignores_hint!r} else email)
 elif args[:2] == ["auth", "status"]:
     out = {{"loggedIn": True, "email": login.read_text(), "subscriptionType": "pro"}} if login.exists() else {{"loggedIn": False}}
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        out = {{"loggedIn": True}}  # seen on the real 2.1.318: true even for an empty folder, and with no email
     print(json.dumps(out))
 """
 
@@ -302,3 +306,166 @@ def test_no_test_reads_this_computers_real_codex_usage():
     from mishmish import usage
 
     assert usage.codex_home() != Path("~/.codex").expanduser()
+
+
+# ----------------------------------------------------------------------------- what the checks say matches what runs do
+SHELL_LOGINS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+
+
+@pytest.mark.parametrize("var", SHELL_LOGINS)
+def test_a_login_in_the_shell_does_not_make_an_empty_account_look_signed_in(ws, fake_claude, monkeypatch, var):
+    """A real turn removes these, so the empty account would fail. The checks must say so."""
+    fake_claude()
+    accounts.add("claude_code", "work")
+    monkeypatch.setenv(var, "fake")
+    assert auth.claude_logged_in(brains.claude_command(ws), accounts.env_for("claude_code", "work")) is False
+    assert brain_cli.login_ok(ws, BrainSpec("claude_code", "claude_code", account="work")) is False
+
+
+@pytest.mark.parametrize("var", SHELL_LOGINS)
+def test_a_login_in_the_shell_does_not_hide_who_is_signed_in(ws, fake_claude, monkeypatch, var):
+    fake_claude()
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    monkeypatch.setenv(var, "fake")
+    brain_cli.forget_identities()
+    assert brain_cli.identity(ws, "claude_code", "work")["email"] == "work@example.test"
+
+
+@pytest.mark.parametrize("var", SHELL_LOGINS)
+def test_a_login_in_the_shell_does_not_block_deleting_an_account(ws, fake_claude, monkeypatch, var):
+    keychain = fake_claude()
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    monkeypatch.setenv(var, "fake")
+    assert "signed it out" in accounts.remove(ws, "claude_code", "work")
+    assert list(keychain.iterdir()) == []
+
+
+def test_signing_in_hides_a_login_in_the_shell_from_the_vendor(ws, fake_claude, monkeypatch):
+    fake_claude()
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "fake")
+    seen = {}
+    auth.claude_login(brains.claude_command(ws), run=lambda cmd, env=None: seen.update(env or {"inherited": "yes"}))
+    assert "inherited" not in seen and "CLAUDE_CODE_OAUTH_TOKEN" not in seen
+
+
+# ----------------------------------------------------------------------------- checks ask about the account in use
+def _choose(ws, provider="claude_code"):
+    return dashboard_actions.set_main_brain(ws, {"provider": provider})
+
+
+def test_the_dashboard_accepts_a_brain_whose_chosen_account_works_when_the_normal_login_is_out(ws, fake_claude):
+    fake_claude()
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    accounts.set_current("claude_code", "work")
+    assert "main brain" in _choose(ws)["message"]
+
+
+def test_the_dashboard_refuses_a_brain_whose_chosen_account_is_out_and_names_it(ws, fake_claude):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "work")
+    accounts.set_current("claude_code", "work")
+    with pytest.raises(ValueError, match="--account work"):
+        _choose(ws)
+
+
+def test_the_dashboard_asks_codex_about_the_chosen_account_too(ws, monkeypatch):
+    work = accounts.add("codex", "work")
+    accounts.set_current("codex", "work")
+    monkeypatch.setattr(brains, "program_path", lambda w, p: f"/bin/{p}")
+    asked = []
+    monkeypatch.setattr(auth, "codex_logged_in", lambda command="codex", env=None: asked.append(env) or True)
+    _choose(ws, "codex")
+    assert asked == [{"CODEX_HOME": str(work)}]
+
+
+def test_mishmish_auth_signs_in_the_account_in_use_and_leaves_the_normal_login_alone(ws, fake_claude, monkeypatch):
+    fake_claude()
+    accounts.add("claude_code", "work")
+    accounts.set_current("claude_code", "work")
+    monkeypatch.setattr(cli, "_ask", lambda *a, **k: "")
+    assert cli._auth_flow(ws, "claude_code") is True
+    assert brain_cli.identity(ws, "claude_code", "work")["email"] == "browser@example.test"
+    assert brain_cli.identity(ws, "claude_code", "default") == {}
+
+
+def test_mishmish_auth_asks_codex_about_the_account_in_use(ws, monkeypatch):
+    work = accounts.add("codex", "work")
+    accounts.set_current("codex", "work")
+    seen = []
+    monkeypatch.setattr(auth, "codex_path", lambda command="codex": "/bin/codex")
+    monkeypatch.setattr(auth, "codex_logged_in", lambda command="codex", env=None: False)
+    monkeypatch.setattr(auth, "codex_login", lambda command="codex", device_auth=False, env=None, run=None: seen.append(env) or True)
+    monkeypatch.setattr(cli, "_ask", lambda *a, **k: "")
+    assert cli._auth_flow(ws, "codex") is True
+    assert seen == [{"CODEX_HOME": str(work)}]
+
+
+def test_a_new_project_sees_the_login_of_the_account_this_computer_uses(ws, fake_claude, tmp_path, monkeypatch):
+    fake_claude()
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    accounts.set_current("claude_code", "work")
+    on_path = tmp_path / "on-path"
+    on_path.mkdir()
+    (on_path / "claude").symlink_to(brains.claude_command(ws))
+    monkeypatch.setenv("PATH", str(on_path))
+    assert projects.best_brain() == "claude_code"
+
+
+# ----------------------------------------------------------------------------- the offer when an account runs out
+def _out_of(ws, account="default"):
+    """What the owner sees when an account runs out: (accounts to tap, what the request says, messages)."""
+    said, asked = [], []
+
+    def tap(request):
+        asked.append(request)
+        return DENY
+
+    Router(ws).offer_accounts(BrainSpec("claude_code", "claude_code", account=account), Turn("s", "terminal", tap, said.append))
+    return [value for value, _ in asked[0].choices] if asked else [], asked[0].detail if asked else "", " ".join(said)
+
+
+def test_a_different_signed_in_account_is_offered(ws, fake_claude):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    assert _out_of(ws)[0] == ["work"]
+
+
+def test_a_signed_out_account_is_not_offered_but_you_learn_how_to_sign_in(ws, fake_claude):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "work")
+    choices, _, said = _out_of(ws)
+    assert choices == [] and "mishmish brain login claude_code --account work" in said
+
+
+def test_an_account_with_the_same_email_is_not_offered_because_it_shares_the_limits(ws, fake_claude):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "personal")
+    assert _login(ws, "personal", "ME@example.test") == 0
+    choices, _, said = _out_of(ws)
+    assert choices == [] and "personal" in said and "same email" in said
+
+
+def test_the_offer_also_says_why_the_other_accounts_were_left_out(ws, fake_claude):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "work")
+    assert _login(ws, "work", "work@example.test") == 0
+    accounts.add("claude_code", "spare")
+    choices, detail, _ = _out_of(ws)
+    assert choices == ["work"] and "--account spare" in detail
+
+
+def test_an_account_it_cannot_check_is_still_offered(ws, monkeypatch):
+    """Only you decide, so not knowing is no reason to hide one."""
+    accounts.add("claude_code", "work")
+    monkeypatch.setattr(brains, "program_path", lambda w, k: None)
+    assert _out_of(ws)[0] == ["work"]

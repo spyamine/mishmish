@@ -244,10 +244,10 @@ def set_main_brain(ws: Workspace, body: dict) -> dict:
         updates["openai"] = {"base_url": base_url}
     elif not brains.program_path(ws, provider):
         raise ValueError(f"{brains.LABELS[provider]} isn't installed on this computer.")
-    elif provider == "codex" and not auth.codex_logged_in(ws.config["codex"].get("command") or "codex"):
-        raise ValueError("Sign in to Codex first, then choose it.")
-    elif provider == "claude_code" and not auth.claude_logged_in(brains.claude_command(ws)):
-        raise ValueError("Sign in to Claude Code first, then choose it.")
+    elif provider == "codex" and not auth.codex_logged_in(ws.config["codex"].get("command") or "codex", accounts.current_env(ws, "codex")):
+        raise ValueError(f"Sign in to Codex first, then choose it: {accounts.login_command('codex', accounts.current(ws, 'codex'))}")
+    elif provider == "claude_code" and not auth.claude_logged_in(brains.claude_command(ws), accounts.current_env(ws, "claude_code")):
+        raise ValueError(f"Sign in to Claude Code first, then choose it: {accounts.login_command('claude_code', accounts.current(ws, 'claude_code'))}")
     updates["model"] = str(body.get("model") or "").strip() or DEFAULT_MODELS[provider]
     ws.save_config(updates)
     chain = resolve_chain(ws)

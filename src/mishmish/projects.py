@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import auth, brains, gitsetup, homestore
+from . import accounts, auth, brains, gitsetup, homestore
 from .compat import LEGACY_DIRNAME
 from .workspace import CONFIG_FILE, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
@@ -78,9 +78,9 @@ def _too_broad(folder: Path) -> bool:
 
 def best_brain() -> str:
     """A subscription you're already signed in to needs no key and costs nothing extra, so it comes first."""
-    if shutil.which("claude") and auth.claude_logged_in("claude"):
+    if shutil.which("claude") and auth.claude_logged_in("claude", accounts.env_for("claude_code", accounts.computer_choice("claude_code"))):
         return "claude_code"
-    if shutil.which("codex") and auth.codex_logged_in("codex"):
+    if shutil.which("codex") and auth.codex_logged_in("codex", accounts.env_for("codex", accounts.computer_choice("codex"))):
         return "codex"
     return "anthropic"
 

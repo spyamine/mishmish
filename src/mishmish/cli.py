@@ -53,7 +53,7 @@ def _choose_auth(provider: str | None) -> tuple[str, str]:
 
 def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
     """Set provider, model and credentials. Returns True when the mishmish can think."""
-    from . import auth
+    from . import accounts, auth
 
     provider, method = _choose_auth(provider)
     same = provider == ws.config["provider"]
@@ -90,11 +90,12 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
                 return False
             command = installed
             updates["codex"] = {"command": installed}  # absolute path: works before PATH is refreshed
-        if auth.codex_logged_in(command) and _yes("Codex is already signed in. Use that account?"):
+        env = accounts.current_env(ws, "codex")
+        if auth.codex_logged_in(command, env) and _yes("Codex is already signed in. Use that account?"):
             ok = True
         else:
             print("\nSigning in to Codex. Choose 'Sign in with ChatGPT'.")
-            ok = auth.codex_login(command, device_auth=auth.is_headless())
+            ok = auth.codex_login(command, device_auth=auth.is_headless(), env=env)
         if not ok:
             print("✗ Codex is not signed in. Nothing was changed.")
             return False
@@ -102,9 +103,10 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
         from .brains import claude_command
 
         command = claude_command(ws)
-        if not auth.claude_logged_in(command):
+        env = accounts.current_env(ws, "claude_code")
+        if not auth.claude_logged_in(command, env):
             print("\nSigning in to Claude Code.")
-            if not auth.claude_login(command):
+            if not auth.claude_login(command, env):
                 print("✗ Claude Code is not signed in. Nothing was changed.")
                 return False
     else:

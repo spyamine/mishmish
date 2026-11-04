@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-04 · Accounts that tell the truth
+
+- **Only useful accounts are offered.** When an account runs out, mishmish no longer offers one that isn't signed in, or one with the same email, which shares the same limits. It tells you why it left them out, and how to sign in.
+- **Checks look at the account you're really using.** Choosing a main brain, `mishmish auth`, `mishmish brain doctor --prove` and new projects used to ask about your normal login, even with another account chosen. `mishmish auth` could sign in to the wrong one.
+- **A key in your terminal no longer confuses sign-in checks.** With `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set, an empty account looked signed in, a real one showed no email, and deleting an account could be refused. mishmish now checks accounts the same way it runs them.
+- **A lost Claude Code conversation starts fresh.** It used to fail with an unclear error, for example after deleting an account and adding it back under the same name.
+
 ## 2026-11-04 · See what `mishmish serve` is doing
 
 - **See the model.** `mishmish serve` shows the brain and model when it starts, and again for each message it works on, including the real model name when Codex or Claude Code picks its own.

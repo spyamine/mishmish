@@ -405,11 +405,18 @@ class Router:
     # ---------------------------------------------------------------- accounts
     def offer_accounts(self, spec: BrainSpec, turn: Turn) -> None:
         """An account ran out, and mishmish has moved on. It never hops to another account by itself: the owner taps."""
-        others = [a for a in accounts.all_accounts(spec.kind) if a != spec.account]
+        from .brain_cli import accounts_to_offer
+
+        others, left_out = accounts_to_offer(self.ws, spec)
+        why_not = "; ".join(left_out)
         if not others:
+            if left_out:
+                turn.emit(f"{spec.label} account {spec.account} is out, and no other account can take over: {why_not}.")
             return
         lines = [accounts.summary(spec.kind, a, self.clock()) for a in others]
         text = f"{spec.label} account {spec.account} is out. Your other accounts: " + "; ".join(lines) + "."
+        if left_out:
+            text += f" Not offered: {why_not}."
         if turn.approver is None:
             turn.emit(f"{text} Change with: mishmish brain use {spec.kind} --account NAME")
             return
