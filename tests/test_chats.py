@@ -155,3 +155,13 @@ def test_the_dashboard_lists_views_resumes_and_deletes(ws):
     [again] = app.route("GET", "/api/history", {}, {})
     app.route("POST", "/api/history/delete", {}, {"id": again["id"]})
     assert app.route("GET", "/api/history", {}, {}) == []
+
+
+def test_a_picked_up_chat_keeps_its_title_and_summary_when_saved_again(ws):
+    agent = agent_for(ws, NEW_CHAT, "Bye!", "more")
+    agent.run("let's wrap up", session_id="terminal")
+    agent.resume_chat(chats.history(ws)[0]["id"], "terminal")
+    agent.run("one more thing", session_id="terminal")
+    agent.new_chat("terminal")
+    [entry] = chats.history(ws)
+    assert entry["title"] == "Fixing the login bug" and "expired cookie" in entry["summary"]

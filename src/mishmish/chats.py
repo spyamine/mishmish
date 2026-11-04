@@ -78,6 +78,14 @@ def _first_words(text: str, limit: int = 60) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _kept_words(session_file: Path) -> dict:
+    try:
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        return dict((data.get("meta") or {}).get("history") or {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def archive(ws: Workspace, session_id: str, title: str = "", summary: str = "") -> str | None:
     """Move a conversation into history and return its id; None when there was nothing worth keeping."""
     from . import dashboard_data as data
@@ -94,6 +102,8 @@ def archive(ws: Workspace, session_id: str, title: str = "", summary: str = "") 
         return None
     if not source.is_file() and not log.is_file():
         return None
+    kept = _kept_words(source)  # a chat that was picked up again keeps the title and summary it had in History
+    title, summary = title or kept.get("title", ""), summary or kept.get("summary", "")
     first = next((b["text"] for b in bubbles if b["role"] == "user" and b["text"]), "")
     last = next((b["text"] for b in reversed(bubbles) if b["text"]), "")
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -150,6 +160,14 @@ def resume(ws: Workspace, archive_id: str, into: str) -> dict:
     archive(ws, into)  # the chat being left isn't thrown away
     if (folder / "session.json").is_file():
         os.replace(folder / "session.json", _json_path(ws, into))
+    words = {k: meta[k] for k in ("title", "summary") if meta.get(k)}
+    if words and _json_path(ws, into).is_file():
+        try:
+            data = json.loads(_json_path(ws, into).read_text(encoding="utf-8"))
+            data.setdefault("meta", {})["history"] = words
+            _json_path(ws, into).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError, AttributeError):
+            pass
     if (folder / "session.log.jsonl").is_file():
         os.replace(folder / "session.log.jsonl", handoff.log_path(ws, into))
     shutil.rmtree(folder, ignore_errors=True)
