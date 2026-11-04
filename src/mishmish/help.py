@@ -20,7 +20,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish chat                  talk in the terminal (connected channels run alongside)
       --no-channels            terminal only
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal
-  mishmish brain [mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
+  mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
   mishmish safety [free|careful|strict]   ask before acting (see: mishmish help safety)
@@ -137,6 +137,7 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain add codex --account work   sign in another account (each keeps its own login folder)
   mishmish brain use codex --account work [--project]   choose an account, here or on this whole computer
   /brain account claude_code personal   the same switch, from a chat (add "project" for this project only)
+  mishmish brain list                every brain, and the email each account is signed in as (/brain list in a chat)
   mishmish brain accounts            your accounts and what's known of their usage
   mishmish brain model NAME --everyday M --strong M [--chat strong]   models per brain and per kind of work
   mishmish brain checkins on|off     run check-ins on legume mode (a check it can't do is reported as skipped)

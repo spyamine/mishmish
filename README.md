@@ -559,7 +559,7 @@ Shell commands run inside `.mishmish/` by default; `mishmish config shell.cwd pr
 
 - **Codex auto-install:** the mishmish detects your OS (macOS / Linux / WSL / Windows) and tools, shows the exact
   command, and installs only if you say yes. It tries OpenAI's official installer first (no Node.js, no admin rights), then Homebrew or npm.
-- **Your sign-in tokens stay with `ant` and `codex`**; the mishmish never reads or stores them. Without a browser,
+- **Your sign-in tokens stay with `ant` and `codex`**; the mishmish never stores them. To show which email each account is signed in as (`mishmish brain list`), it asks `claude auth status`, and reads only the email and plan from Codex's sign-in file. It never shows or keeps the token. Without a browser,
   sign-in uses a code you paste (`--no-browser` / `--device-auth`).
 - **Claude subscription:** works through Anthropic's own Claude Code CLI, with your own sign-in (`mishmish auth`, option 5). mishmish runs it unmodified and never sees your login.
 - **With ChatGPT, Codex is the brain:** it uses its own shell and file tools, reaches the mishmish's extras (`notify`,
@@ -602,7 +602,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
 | `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers) |
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
-| `mishmish brain [mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
+| `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
 | `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |
 | `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S]` | ask before acting |

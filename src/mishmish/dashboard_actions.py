@@ -83,7 +83,8 @@ def brains_view(ws: Workspace) -> dict:
         "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
         "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
         "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],
-        "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name)}
+        "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name),
+                             "email": brain_cli.identity(ws, kind, name).get("email"), "plan": brain_cli.identity(ws, kind, name).get("plan")}
                             for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
         "models": {kind: brains._models(ws, kind) for kind in brains.KINDS},
         "main_auth": ws.config["anthropic"].get("auth"), "kinds": list(brains.KINDS), "programs": list(brains.PROGRAMS),

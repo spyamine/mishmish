@@ -59,7 +59,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "add": "/api/brains/add", "remove": "/api/brains/remove", "block": "/api/brains/block",
               "unblock": "/api/brains/unblock", "order": "/api/brains/order", "login": "/api/brains/login",
               "doctor": "/api/brains/doctor", "drill": "/api/brains/drill", "queue": "/api/brains/queue-clear",
-              "accounts": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
+              "accounts": "/api/brains", "list": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear"},

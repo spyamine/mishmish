@@ -291,6 +291,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain block NAME         never use it in this project\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear]      requests saved for a real brain\n"
+              "/brain list               every brain and the email each account is signed in as\n"
               "/brain account            list accounts (* = in use)\n"
               "/brain account KIND NAME [project]  switch account, e.g. claude_code personal\n"
               "/brain login NAME [ACCOUNT]  sign in, in a private chat\n"
@@ -308,6 +309,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return chat_login(ws, args[0], args[1] if len(args) > 1 else accounts.DEFAULT, private, send)
         if not action:
             return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
+        if action == "list":
+            return "\n".join(list_lines(ws))
         if action == "account":
             return chat_account(ws, args)
         if action == "mode" and args:
@@ -383,6 +386,76 @@ def use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> s
 def account_lines(ws: Workspace, kind: str) -> list[str]:
     current = accounts.current(ws, kind)
     return [f"  {'*' if name == current else ' '} {accounts.summary(kind, name)}" for name in accounts.all_accounts(kind)]
+
+
+# ----------------------------------------------------------------------------- who is signed in
+_IDENTITY_TTL = 60.0
+_identities: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
+def _codex_identity(env: dict) -> dict:
+    """Email and plan from the display claims of Codex's id_token. Nothing else is read, kept or shown."""
+    import base64
+
+    try:
+        auth = json.loads((usage.codex_home(env or None) / "auth.json").read_text(encoding="utf-8"))
+        part = str(auth["tokens"]["id_token"]).split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return {}
+    plan = (claims.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type")
+    return {"email": claims.get("email"), "plan": plan}
+
+
+def _claude_identity(ws: Workspace, env: dict) -> dict:
+    exe = brains.program_path(ws, "claude_code")
+    if not exe:
+        return {}
+    try:
+        out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                             env={**os.environ, **env}).stdout
+        data = json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return {"email": data.get("email"), "plan": data.get("subscriptionType")} if data.get("loggedIn") else {}
+
+
+def identity(ws: Workspace, kind: str, account: str, now: float | None = None) -> dict:
+    """{"email", "plan"} of a signed-in Codex or Claude Code account, or {} when signed out or unknown. Cached for a minute."""
+    now = time.time() if now is None else now
+    hit = _identities.get((kind, account))
+    if hit and now - hit[0] < _IDENTITY_TTL:
+        return hit[1]
+    env = accounts.env_for(kind, account)
+    found = _codex_identity(env) if kind == "codex" else _claude_identity(ws, env) if kind == "claude_code" else {}
+    found = {k: str(v) for k, v in found.items() if v}
+    _identities[(kind, account)] = (now, found)
+    return found
+
+
+def list_lines(ws: Workspace) -> list[str]:
+    """Every brain that is set up, and for the program ones each account with the email it is signed in as."""
+    chain = resolve_chain(ws)
+    place = {(s.kind, s.account): i for i, s in enumerate(chain, 1)}
+    rows = [("BRAIN", "ACCOUNT", "SIGNED IN AS", "PLAN", "IN CHAIN")]
+    for kind in brains.PROGRAMS:
+        if not brains.program_path(ws, kind):
+            continue
+        current = accounts.current(ws, kind)
+        for name in accounts.all_accounts(kind):
+            who = identity(ws, kind, name)
+            slot = place.get((kind, name))
+            rows.append((brains.LABELS[kind], name + (" *" if name == current else ""), who.get("email") or "not signed in",
+                         who.get("plan") or "-", f"#{slot}" if slot else "no"))
+    for spec in chain:
+        if spec.kind in brains.API_KINDS:
+            cap = f"API key, ${spec.cap_usd:g}/month cap" if spec.cap_usd else "API key"
+            rows.append((spec.label, "-", cap, "-", f"#{place[(spec.kind, spec.account)]}"))
+        elif spec.is_local:
+            rows.append((spec.label, "-", "local, no account", "-", f"#{place[(spec.kind, spec.account)]}"))
+    widths = [max(len(r[i]) for r in rows) for i in range(5)]
+    lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows]
+    return lines + ["", "* = the account in use. Switch: mishmish brain use claude_code --account NAME"]
 
 
 def chat_account(ws: Workspace, args: list[str]) -> str:

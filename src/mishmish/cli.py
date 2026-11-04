@@ -994,6 +994,9 @@ def cmd_brain(args) -> int:
                 print(brain_cli.use_account(ws, names[0], args.account, args.project))
             else:
                 print(brain_cli.use(ws, names[0]))
+        elif action == "list":
+            for line in brain_cli.list_lines(ws):
+                print(line)
         elif action == "accounts":
             for kind in names or ("codex", "claude_code"):
                 print(f"{kind}:")
@@ -1140,7 +1143,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue")
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill",
-                            "queue", "accounts", "model", "checkins"))
+                            "queue", "accounts", "model", "checkins", "list"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")

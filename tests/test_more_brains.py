@@ -688,3 +688,26 @@ def test_chat_switches_account(world, ws):
     assert accounts.current(ws, "claude_code") == "personal"
     assert "No claude_code account" in brain_cli.chat_command(ws, "/brain account claude_code nope")
     assert "Only" in brain_cli.chat_command(ws, "/brain account anthropic x")
+
+
+# ----------------------------------------------------------------------------- brain list
+def test_list_shows_the_email_of_each_account(world, ws, tmp_path, monkeypatch):
+    import base64
+    import json as _json
+
+    home = tmp_path / "codexhome"
+    home.mkdir()
+    body = base64.urlsafe_b64encode(_json.dumps({"email": "me@example.test", "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}).encode()).decode().rstrip("=")
+    (home / "auth.json").write_text(_json.dumps({"tokens": {"id_token": f"x.{body}.y", "access_token": "SECRET"}}))
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    brain_cli._identities.clear()
+    assert brain_cli.identity(ws, "codex", "default") == {"email": "me@example.test", "plan": "plus"}
+    text = "\n".join(brain_cli.list_lines(ws))
+    assert "SECRET" not in text
+    assert brain_cli.chat_command(ws, "/brain list").startswith("BRAIN")
+
+
+def test_identity_is_empty_when_signed_out(ws, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nothing"))
+    brain_cli._identities.clear()
+    assert brain_cli.identity(ws, "codex", "default") == {}
