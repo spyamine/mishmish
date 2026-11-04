@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
-from . import launcher, projects
+from . import chats, launcher, projects
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .workspace import Workspace
 
@@ -81,7 +81,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "reset": {"route": "/api/reset", "--rebirth": "/api/reset"},
 }
 # The chat's slash commands, for the same reason.
-CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
+CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
                  "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/exit": "closing the page", "/quit": "closing the page"}
 
@@ -441,8 +441,31 @@ class DashboardApp:
 
         def new_chat(body: dict):
             if self.agent is not None:
-                self.agent.reset(SESSION_ID)
+                if self._is_running(SESSION_ID):
+                    raise ValueError("It's still working. Press Stop first.")
+                return {"ok": True, "saved": bool(self.agent.new_chat(SESSION_ID))}
+            return {"ok": True, "saved": False}
+
+        def resume_chat(body: dict):
+            if self.agent is None:
+                raise RuntimeError("Your mishmish can't think yet. Choose a brain on the Brains page.")
+            try:
+                return {"ok": True, "title": self.agent.resume_chat(str(body.get("id", "")), SESSION_ID).get("title")}
+            except chats.ChatError as error:
+                raise ValueError(str(error))
+
+        def delete_chat(body: dict):
+            try:
+                chats.delete(ws, str(body.get("id", "")))
+            except chats.ChatError as error:
+                raise ValueError(str(error))
             return {"ok": True}
+
+        def view_chat(id_: str):
+            try:
+                return chats.view(ws, id_)
+            except chats.ChatError as error:
+                raise KeyError(str(error))
 
         def forget(body: dict):
             experience.forget(ws, str(body.get("id", "")))
@@ -486,6 +509,10 @@ class DashboardApp:
             ("GET", "/api/lessons/export"): lambda q, b: actions.export_lessons(ws),
             ("GET", "/api/sessions"): lambda q, b: self.sessions(),
             ("GET", "/api/session"): lambda q, b: self.session(q("id")),
+            ("GET", "/api/history"): lambda q, b: chats.history(ws),
+            ("GET", "/api/history/view"): lambda q, b: view_chat(q("id")),
+            ("POST", "/api/history/resume"): lambda q, b: resume_chat(b),
+            ("POST", "/api/history/delete"): lambda q, b: delete_chat(b),
             ("GET", "/api/approvals"): lambda q, b: self.approvals.pending(),
             ("GET", "/api/brains"): lambda q, b: actions.brains_view(ws),
             ("GET", "/api/brains/local-plan"): lambda q, b: actions.local_plan(ws, q("role", "legume")),

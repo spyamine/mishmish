@@ -634,6 +634,19 @@ def test_a_new_conversation_forgets_the_log_too(world):
     assert handoff.entries(agent.ws, "terminal") == []
 
 
+def test_a_new_conversation_keeps_the_log_in_history_and_resume_brings_it_back(world):
+    from mishmish import chats
+
+    agent, made = world
+    agent.run("secret plan")
+    agent.new_chat("terminal")
+    assert handoff.entries(agent.ws, "terminal") == []
+    [saved] = chats.history(agent.ws)
+    assert any("secret plan" in m["text"] for m in chats.view(agent.ws, saved["id"])["messages"])
+    agent.resume_chat(saved["id"], "terminal")
+    assert any(e["text"] == "secret plan" for e in handoff.entries(agent.ws, "terminal"))
+
+
 def test_an_old_workspace_is_a_one_brain_chain_and_needs_nothing(ws, monkeypatch):
     monkeypatch.setattr(brains, "program_path", lambda w, p: f"/fake/{p}")
     chain = brains.resolve_chain(ws)

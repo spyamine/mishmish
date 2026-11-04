@@ -675,3 +675,16 @@ def test_claude_code_replies_tell_the_status_line_how_full_the_context_is(ws, cl
     assert Agent(ws).run("hello") == "done"
     entry = homestore.context("claude_code:default")
     assert entry["used"] == 42_100 and entry["window"] == 200_000
+
+
+# ----------------------------------------------------------------------------- /brain account
+def test_chat_switches_account(world, ws):
+    accounts.add("claude_code", "personal")
+    assert "personal" in brain_cli.chat_command(ws, "/brain account")
+    reply = brain_cli.chat_command(ws, "/brain account claude_code personal")
+    assert "personal" in reply and accounts.current(ws, "claude_code") == "personal"
+    brain_cli.chat_command(ws, "/brain account claude_code default")
+    brain_cli.chat_command(ws, "/brain account personal project")  # a bare name finds its kind
+    assert accounts.current(ws, "claude_code") == "personal"
+    assert "No claude_code account" in brain_cli.chat_command(ws, "/brain account claude_code nope")
+    assert "Only" in brain_cli.chat_command(ws, "/brain account anthropic x")

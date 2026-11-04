@@ -145,7 +145,7 @@ class TelegramBot:
             self.api.call("sendMessage", chat_id=chat_id, text=chat_help(self.ws.name, self.ws.emoji))
             return
         if command == "/new":
-            self.agent.reset(f"telegram-{chat_id}")
+            self.agent.new_chat(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="🌱 Fresh soil: new conversation started (I still remember you).")
             return
         if command == "/brain":

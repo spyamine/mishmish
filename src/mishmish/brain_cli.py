@@ -291,6 +291,8 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain block NAME         never use it in this project\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear]      requests saved for a real brain\n"
+              "/brain account            list accounts (* = in use)\n"
+              "/brain account KIND NAME [project]  switch account, e.g. claude_code personal\n"
               "/brain login NAME [ACCOUNT]  sign in, in a private chat\n"
               "/brain doctor             check every brain (free)\n"
               "/brain drill              test the backups (uses a little allowance)")
@@ -306,6 +308,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return chat_login(ws, args[0], args[1] if len(args) > 1 else accounts.DEFAULT, private, send)
         if not action:
             return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
+        if action == "account":
+            return chat_account(ws, args)
         if action == "mode" and args:
             return set_mode(ws, args[0].lower())
         if action == "mode":
@@ -379,6 +383,29 @@ def use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> s
 def account_lines(ws: Workspace, kind: str) -> list[str]:
     current = accounts.current(ws, kind)
     return [f"  {'*' if name == current else ' '} {accounts.summary(kind, name)}" for name in accounts.all_accounts(kind)]
+
+
+def chat_account(ws: Workspace, args: list[str]) -> str:
+    """`/brain account` lists; `/brain account claude_code personal [project]` switches. Takes effect on the next message."""
+    project_only = bool(args) and args[-1].lower() == "project"
+    args = args[:-1] if project_only else args
+    kinds = list(accounts.ENV_VAR)
+    if not args:
+        lines = []
+        for kind in kinds:
+            lines.append(f"{brains.LABELS[kind]} ({kind}):")
+            lines += account_lines(ws, kind)
+        return "\n".join(lines + ["", "Switch: /brain account KIND NAME [project]"])
+    if len(args) == 1:  # a bare name works when only one kind has it
+        matches = [k for k in kinds if args[0] in accounts.all_accounts(k) and args[0] != accounts.DEFAULT]
+        if len(matches) != 1:
+            raise ValueError("Say which brain: /brain account claude_code NAME or /brain account codex NAME.")
+        args = [matches[0], args[0]]
+    kind, name = args[0], args[1]
+    if kind not in kinds:
+        raise ValueError(f"Only {' and '.join(kinds)} have accounts.")
+    message = use_account(ws, kind, name, project_only)
+    return message + " It applies from the next message."
 
 
 def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Callable[[str], None]) -> str:

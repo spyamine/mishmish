@@ -94,7 +94,7 @@ class MishmishBot(discord.Client):
             await message.channel.send(chat_help(self.agent.ws.name, self.agent.ws.emoji))
             return
         if text.strip().lower() in ("/new", "!new"):
-            self.agent.reset(f"discord-{message.channel.id}")
+            self.agent.new_chat(f"discord-{message.channel.id}")
             await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
             return
 

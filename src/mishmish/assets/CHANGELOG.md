@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-04 · Chat history, and new chats that remember
+
+- **New chats are saved, not deleted.** `/new` (or New on the dashboard) moves the old chat to History. In the terminal, `/history` lists them and `/resume 2` picks one up again. On the dashboard, the History button opens saved chats: read them, pick one up, or delete it.
+- **Ask your mishmish to start fresh.** It writes down a summary and what's left in today's note, lasting facts in MEMORY.md, what it learned about you in USER.md and its lessons, then closes the chat, so the next one starts clean but knows where you were.
+- **Ask it what happened before.** "What did we do about the login bug?" makes it search your saved chats and read the right one. Each saved chat shows a title and a short summary of what happened.
+- **Clear all conversations** in Settings now also empties History.
+
 ## 2026-11-03 · A status line under the chat box
 
 - **See the brain, the context and the usage at a glance.** A line under the chat box always shows which brain is answering, how full its context is, and how much usage is left, even while it works. Unknown numbers show a dash, never an error.

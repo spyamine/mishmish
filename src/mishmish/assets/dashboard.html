@@ -192,7 +192,8 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       <div class="actions">
         <button class="btn primary" id="send">Send</button>
         <button class="btn small danger" id="stop" hidden>Stop</button>
-        <button class="btn small" id="newchat" title="Start a fresh conversation (memory is kept)">New</button>
+        <button class="btn small" id="newchat" title="Start a fresh conversation (memory is kept, the old chat goes to History)">New</button>
+        <button class="btn small" id="openhistory" title="Saved chats: read them, or pick one up again">History</button>
       </div>
     </div>
   </div>
@@ -292,10 +293,13 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 
 <section id="sessions">
   <div class="split wide">
-    <div class="card"><h3>Conversations</h3><div class="list" id="session-list"></div></div>
+    <div class="card"><h3>Conversations</h3><div class="list" id="session-list"></div>
+      <h3 style="margin-top:14px">History <span class="small muted">saved chats</span></h3><div class="list" id="history-list"></div></div>
     <div class="card">
       <div class="row"><b id="session-title">Pick a conversation</b><span class="spacer"></span>
+        <button class="btn small primary" id="history-resume" hidden>Pick it up in the chat</button>
         <button class="btn small danger" id="session-clear" hidden>Clear it</button></div>
+      <div class="small" id="history-summary" style="margin:6px 0" hidden></div>
       <p class="small muted" id="session-hint">Everything said in the terminal, on Telegram, on Discord and here. Your mishmish's memory files aren't affected by clearing.</p>
       <div class="msgs" id="session-msgs" style="max-height:70vh"></div>
     </div>
@@ -611,9 +615,10 @@ $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shif
 $("stop").addEventListener("click", async () => { try { await api("/api/chat/stop", {}); toast("Stopping…"); } catch (e) { fail(e); } });
 $("newchat").addEventListener("click", async () => {
   if (following) return toast("It's still working. Press Stop first.");
-  if (!confirm("Start a fresh conversation? Your mishmish keeps its memory, but this chat's history is cleared.")) return;
-  try { await api("/api/chat/new", {}); chatLoaded = false; await loadChat(); toast("Fresh conversation (memory kept)"); } catch (e) { fail(e); }
+  if (!confirm("Start a fresh conversation? Your mishmish keeps its memory, and this chat is saved under History.")) return;
+  try { const r = await api("/api/chat/new", {}); chatLoaded = false; await loadChat(); toast(r.saved ? "Fresh conversation (old one saved in History)" : "Fresh conversation (memory kept)"); } catch (e) { fail(e); }
 });
+$("openhistory").addEventListener("click", () => show("sessions"));
 $("delegate-send").addEventListener("click", async () => {
   const task = $("delegate-task").value.trim(), program = $("delegate-program").value;
   if (!task) return toast("Say what you want done.");
@@ -961,13 +966,45 @@ async function loadSessions() {
       s.running ? "🌸 " : "", s.label, s.label !== s.id && !["Terminal", "Dashboard", "Check-ins", "One-off questions"].includes(s.label) ? ` · ${s.id.split("-").slice(1).join("-")}` : "",
       el("div", { class: "small muted" }, `${s.turns} message${s.turns === 1 ? "" : "s"} from you · ${when(s.updated)}`),
       s.preview ? el("div", { class: "small muted", style: "overflow:hidden;text-overflow:ellipsis" }, s.preview) : null)) : [el("div", { class: "muted small" }, "No conversations yet. They appear here as soon as you talk to your mishmish anywhere.")]));
+    loadHistory();
     if (openSessionId && list.some((s) => s.id === openSessionId)) openSession(openSessionId, true);
     else if (openSessionId) { openSessionId = null; $("session-title").textContent = "Pick a conversation"; $("session-clear").hidden = true; $("session-msgs").replaceChildren(); }
     else if (list.length) openSession(list[0].id);
   } catch (e) { fail(e); }
 }
+let openHistoryId = null;
+async function loadHistory() {
+  try {
+    const list = await api("/api/history");
+    $("history-list").replaceChildren(...(list.length ? list.map((h) => el("button", { class: h.id === openHistoryId ? "on" : "", "data-hid": h.id, onclick: () => openHistory(h.id) },
+      h.title,
+      el("div", { class: "small muted" }, `${h.turns} message${h.turns === 1 ? "" : "s"} from you · ${when(h.archived_at)}`),
+      el("div", { class: "small muted", style: "overflow:hidden;text-overflow:ellipsis" }, (h.summary || h.preview || "").slice(0, 140)))) : [el("div", { class: "muted small" }, "Nothing saved yet. When you start a new chat, the old one is kept here.")]));
+  } catch (e) { fail(e); }
+}
+async function openHistory(id) {
+  try {
+    const s = await api(`/api/history/view?id=${encodeURIComponent(id)}`);
+    openHistoryId = id; openSessionId = null;
+    document.querySelectorAll("#session-list button").forEach((b) => b.classList.remove("on"));
+    document.querySelectorAll("#history-list button").forEach((b) => b.classList.toggle("on", b.dataset.hid === id));
+    $("session-title").textContent = `📚 ${s.label}`; $("session-clear").hidden = true; $("history-resume").hidden = false; $("history-delete").hidden = false;
+    const sum = $("history-summary"), a = s.archived || {};
+    sum.hidden = !a.summary; sum.textContent = a.summary ? `What happened: ${a.summary}` : "";
+    $("session-hint").textContent = `A saved chat from ${when(a.archived_at)}. Reading it changes nothing; pick it up to carry on. The chat you are in now is saved first.`;
+    const msgs = s.messages.map((m) => bubble(dropTag(m)));
+    $("session-msgs").replaceChildren(...(msgs.length ? msgs : [el("div", { class: "empty" }, s.note || "Empty conversation.")]));
+    $("session-msgs").scrollTop = $("session-msgs").scrollHeight;
+  } catch (e) { fail(e); }
+}
+$("history-resume").addEventListener("click", async () => {
+  if (!openHistoryId) return;
+  if (!confirm("Pick this chat up? The chat you are in now is saved to History first.")) return;
+  try { await api("/api/history/resume", { id: openHistoryId }); openHistoryId = null; chatLoaded = false; toast("Picked up. Carry on in the chat."); show("chat"); } catch (e) { fail(e); }
+});
 async function openSession(id, quiet) {
   try {
+    openHistoryId = null; $("history-resume").hidden = true; $("history-summary").hidden = true; $("history-delete").hidden = true;
     const s = await api(`/api/session?id=${encodeURIComponent(id)}`);
     const sig = id + JSON.stringify(s.messages);
     if (quiet && sig === sessionSig) return;
@@ -985,6 +1022,11 @@ $("session-clear").addEventListener("click", async () => {
   if (!confirm("Clear this conversation? Your mishmish's memory files stay.")) return;
   try { await api("/api/session/clear", { id: openSessionId }); chatLoaded = false; toast("Cleared"); loadSessions(); } catch (e) { fail(e); }
 });
+const historyDelete = el("button", { class: "btn small danger", id: "history-delete", hidden: true, onclick: async () => {
+  if (!openHistoryId || !confirm("Delete this saved chat for good? Your mishmish's memory files stay.")) return;
+  try { await api("/api/history/delete", { id: openHistoryId }); openHistoryId = null; toast("Deleted"); loadSessions(); } catch (e) { fail(e); }
+} }, "Delete it");
+$("history-resume").after(historyDelete); historyDelete.hidden = true;
 loaders.sessions = loadSessions;
 
 // ---------------------------------------------------------------- settings
@@ -1060,7 +1102,7 @@ async function loadSettings() {
   const rebirth = el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
   parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),
     el("label", { class: "switch small" }, "Also start its birth ritual again", rebirth),
-    el("button", { class: "btn danger", style: "margin-top:8px", onclick: () => confirm("Clear ALL conversations? This can't be undone.") && act(async () => { await api("/api/reset", { rebirth: rebirth.checked }); chatLoaded = false; return { message: "Conversations cleared" }; })() }, "Clear all conversations")));
+    el("button", { class: "btn danger", style: "margin-top:8px", onclick: () => confirm("Clear ALL conversations, including saved History? This can't be undone.") && act(async () => { await api("/api/reset", { rebirth: rebirth.checked }); chatLoaded = false; return { message: "Conversations cleared" }; })() }, "Clear all conversations")));
   $("settings-body").replaceChildren(...parts);
 }
 loaders.settings = loadSettings;

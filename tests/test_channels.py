@@ -26,6 +26,9 @@ class FakeAgent:
     def reset(self, session_id):
         self.resets.append(session_id)
 
+    def new_chat(self, session_id, title=""):
+        self.resets.append(session_id)
+
     def steer(self, session_id, text):
         self.steered = getattr(self, "steered", [])
         if getattr(self, "busy", False):

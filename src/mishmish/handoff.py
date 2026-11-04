@@ -32,8 +32,8 @@ def _safe(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
 
 
-def log_path(ws: Workspace, session_id: str) -> Path:
-    return ws.sessions_dir / f"{_safe(session_id)}.log.jsonl"
+def log_path(ws: Workspace, session_id: str, folder: Path | None = None) -> Path:
+    return (folder or ws.sessions_dir) / f"{_safe(session_id)}.log.jsonl"
 
 
 def append(ws: Workspace, session_id: str, role: str, text: str, brain: str = "", tools: list[str] | None = None,
@@ -44,8 +44,8 @@ def append(ws: Workspace, session_id: str, role: str, text: str, brain: str = ""
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def entries(ws: Workspace, session_id: str) -> list[dict]:
-    path = log_path(ws, session_id)
+def entries(ws: Workspace, session_id: str, folder: Path | None = None) -> list[dict]:
+    path = log_path(ws, session_id, folder)
     out: list[dict] = []
     if not path.is_file():
         return out

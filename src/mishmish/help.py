@@ -45,7 +45,9 @@ Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."
     "chat": ("Chat commands", """\
 Terminal:
   /help [topic]   this help
-  /new            fresh conversation (memory files are kept)
+  /new            fresh conversation (memory files are kept; the old one goes to /history)
+  /history        saved chats, newest first
+  /resume N       pick saved chat number N up again
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
   /brain          which brain is in use, and how switching works (see: /help brains)
@@ -134,6 +136,7 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain block NAME          never use it in this project (unblock to undo)
   mishmish brain add codex --account work   sign in another account (each keeps its own login folder)
   mishmish brain use codex --account work [--project]   choose an account, here or on this whole computer
+  /brain account claude_code personal   the same switch, from a chat (add "project" for this project only)
   mishmish brain accounts            your accounts and what's known of their usage
   mishmish brain model NAME --everyday M --strong M [--chat strong]   models per brain and per kind of work
   mishmish brain checkins on|off     run check-ins on legume mode (a check it can't do is reported as skipped)

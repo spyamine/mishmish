@@ -506,8 +506,36 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 live.bar.refresh()  # show the change now, not at the next tick
             continue
         if text == "/new":
-            agent.reset(SESSION)
-            print(f"  {garden.paint('⸙', 'leaf')} {garden.dim('Fresh soil: new conversation (memories kept).')}")
+            saved = agent.new_chat(SESSION)
+            print(f"  {garden.paint('⸙', 'leaf')} {garden.dim('Fresh soil: new conversation (memories kept).' + (' The old one is in /history.' if saved else ''))}")
+            continue
+        if text == "/history":
+            from .. import chats
+
+            saved = chats.history(ws)[:15]
+            if not saved:
+                print(f"  {garden.dim('No saved chats yet. /new saves the current one here.')}")
+            for number, meta in enumerate(saved, 1):
+                print(f"  {number:>2}. {meta.get('title')}  {garden.dim('· ' + time.strftime('%b %d %H:%M', time.localtime(float(meta.get('archived_at') or 0))) + ' · ' + str(meta.get('turns', 0)) + ' msgs')}")
+                if meta.get("summary"):
+                    print(f"      {garden.dim(meta['summary'].splitlines()[0][:100])}")
+            if saved:
+                print(f"  {garden.dim('Pick one up with /resume NUMBER. The chat you are in is saved first.')}")
+            continue
+        if text == "/resume" or text.startswith("/resume "):
+            from .. import chats
+
+            saved = chats.history(ws)[:15]
+            choice = text[len("/resume"):].strip()
+            if not choice.isdigit() or not 1 <= int(choice) <= len(saved):
+                print(f"  {garden.dim('Say which one: /resume NUMBER, numbers as listed by /history.')}")
+                continue
+            try:
+                meta = agent.resume_chat(saved[int(choice) - 1]["id"], SESSION)
+            except (chats.ChatError, ValueError) as error:
+                print(f"  {error}")
+                continue
+            print(f"  {garden.paint('⸙', 'leaf')} {garden.dim('Back in: ' + str(meta.get('title')) + '. Carry on where you left off.')}")
             continue
         if text == "/status":
             from .manager import MANAGER, channel_status

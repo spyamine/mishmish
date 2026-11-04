@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import delegate, handoff, legume
+from . import chats, delegate, handoff, legume
 from .brains import BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -180,6 +180,30 @@ class Agent:
         with self._lock(session_id):
             self.sessions.reset(session_id)
 
+    def new_chat(self, session_id: str, title: str = "") -> str | None:
+        """`/new`: the old chat moves to History (its id is returned, or None if it was empty) and the next one starts clean."""
+        with self._lock(session_id):
+            archived = chats.archive(self.ws, session_id, title)
+            self.sessions.reset(session_id)
+            return archived
+
+    def resume_chat(self, archive_id: str, session_id: str) -> dict:
+        """Pick a saved chat up again as this session's live conversation; the one being left is saved first."""
+        if self.is_running(session_id):
+            raise ValueError("It's working right now. Stop it first.")
+        with self._lock(session_id):
+            return chats.resume(self.ws, archive_id, session_id)
+
+    def _start_requested_chat(self, session_id: str, emit: EventHandler) -> None:
+        """The brain asked (new_chat tool) for a fresh chat: it takes effect now, after its reply."""
+        request = chats.take_request(self.ws, session_id)
+        if request is None:
+            return
+        archived = chats.archive(self.ws, session_id, str(request.get("title") or ""), str(request.get("summary") or ""))
+        self.sessions.reset(session_id)
+        emit(Event("brain", {"text": "🌱 Fresh chat started. The old one is saved in History" if archived
+                             else "🌱 Fresh chat started."}))
+
     def _with_experience(self, text: str) -> str:
         """Add lessons from past work that match this message (see experience.auto_recall)."""
         from .experience import auto_recall
@@ -231,8 +255,11 @@ class Agent:
                 if self.router is None:
                     brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
                                   self.ws.system_prompt)
-                    return self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
-                return self._run_routed(user_text, session_id, channel, emit, approver)
+                    reply = self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
+                else:
+                    reply = self._run_routed(user_text, session_id, channel, emit, approver)
+                self._start_requested_chat(session_id, emit)
+                return reply
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)

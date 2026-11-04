@@ -244,10 +244,10 @@ def _user_turns(bubbles: list[dict]) -> int:
     return sum(1 for b in bubbles if b["role"] == "user")
 
 
-def _read_native(ws: Workspace, session_id: str) -> dict:
+def _read_native(ws: Workspace, session_id: str, folder=None) -> dict:
     from .agent import upgrade_session
 
-    path = ws.sessions_dir / f"{session_id}.json"
+    path = (folder or ws.sessions_dir) / f"{session_id}.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except (OSError, ValueError):
@@ -255,19 +255,19 @@ def _read_native(ws: Workspace, session_id: str) -> dict:
     return upgrade_session(data if isinstance(data, dict) else {})
 
 
-def transcript(ws: Workspace, session_id: str) -> dict:
+def transcript(ws: Workspace, session_id: str, folder=None) -> dict:
     """A conversation from the fullest record. The native history has each step, so it's used when it covers every turn.
 
     Otherwise the log wins: only it spans several brains, and Codex and Claude Code leave nothing else here.
     """
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", session_id or ""):
         raise PermissionError("bad session id")
-    data = _read_native(ws, session_id)
+    data = _read_native(ws, session_id, folder)
     active = data.get("active")
     entries = data["brains"]
     native = max((render_session(e.get("messages") or []) for e in entries.values() if isinstance(e, dict)),
                  key=_user_turns, default=[])
-    logged = render_log(handoff.entries(ws, session_id))
+    logged = render_log(handoff.entries(ws, session_id, folder))
     shown: dict = {"id": session_id, "provider": active, "label": session_label(session_id)}
     if native and _user_turns(native) >= _user_turns(logged):
         return {**shown, "source": "history", "messages": native}
