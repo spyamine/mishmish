@@ -68,13 +68,13 @@ def test_programs_are_never_taken_from_the_current_folder(tmp_path, monkeypatch)
     project, tools = tmp_path / "project", tmp_path / "tools"
     for folder in (project, tools):
         folder.mkdir()
-        program = folder / "git"
+        program = folder / ("git.exe" if os.name == "nt" else "git")
         program.write_text("#!/bin/sh\n")
         program.chmod(0o755)
     monkeypatch.chdir(project)
-    monkeypatch.setenv("PATHEXT", "")
+    monkeypatch.setenv("PATHEXT", ".exe" if os.name == "nt" else "")
     monkeypatch.setenv("PATH", os.pathsep.join([".", str(project), str(tools)]))
-    assert updater.find_program("git") == str(tools / "git")
+    assert updater.find_program("git") == str(tools / ("git.exe" if os.name == "nt" else "git"))
     monkeypatch.setenv("PATH", os.pathsep.join([".", str(project)]))
     assert updater.find_program("git") is None
 
@@ -161,7 +161,7 @@ def run_update(monkeypatch, capsys, install, status=None, **flags):
     monkeypatch.setattr(updater, "check", lambda i: status)
     monkeypatch.setattr(updater, "changes", lambda old, new: ["Add sunflower mode"])
     ran = []
-    monkeypatch.setattr(updater, "upgrade_command", lambda i: ["uv", "tool", "install", "x"])
+    monkeypatch.setattr(updater, "upgrade_command", lambda i: ["pip", "install", "x"])  # not a uv tool: no new window
     monkeypatch.setattr(updater, "run_upgrade", lambda cmd: ran.append(cmd) or 0)
     args = SimpleNamespace(**{"check": False, "force": False, **flags})
     code = cli.cmd_update(args)
