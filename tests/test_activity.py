@@ -244,6 +244,19 @@ def test_a_delegated_job_is_named_without_its_task(ws, log, monkeypatch):
     assert "handing a job to codex" in log.text() and "private" not in log.text()
 
 
+def test_a_word_typed_after_delegate_never_reaches_the_screen(ws, log, monkeypatch):
+    agent = Agent(ws, provider=Scripted(tool_rounds=0))
+    agent.watcher = log.activity
+    monkeypatch.setattr(agent, "_run_helper_then_report", lambda *a: "finished")
+    agent.delegate("\x1b[2Jmy-private-word", "a task", "s", "telegram")
+    assert "\x1b" not in log.text() and "private" not in log.text() and "handing a job" in log.text()
+
+
+def test_whatever_a_turn_says_it_is_doing_is_made_safe(log):
+    log.activity("s", Event("turn_start", {"channel": "telegram", "doing": "work\x1b[2J\nmore"}))
+    assert "\x1b" not in log.text() and "\n" not in log.text()
+
+
 # ----------------------------------------------------------------------------- the status line
 def _bar(ws, activity=None):
     if not ws.config["telegram"].get("enabled") and not ws.config["discord"].get("enabled"):
@@ -390,13 +403,22 @@ def test_a_turned_off_status_line_prints_nothing_to_a_file_either(ws, monkeypatc
 @pytest.mark.parametrize("text", [
     "curl -H 'Authorization: Bearer abc123def' x", "export API_KEY=abc123def", "deploy --token abc123def",
     '{"password": "abc123def"}', "use sk-ant-abc123defabc123defabc", "ghp_abc123defabc123defabc123", "12345678:abc123defabc123defabc123defabc123",
+    'mysql --password "abc123def"', "mysql --password 'abc123def'", 'tool --token "abc123def and more"', 'tool --token "abc123def',
+    "tool -token abc123def", 'API_KEY="abc123def and more"', "git clone https://sam:abc123def@github.com/x/y",
+    "curl -u sam:abc123def x", 'curl -u "sam:abc123def" x', "curl --user sam:abc123def x", "curl -H 'Authorization: Basic abc123def' x",
+    "github_pat_abc123defabc123defabc123", "glpat-abc123defabc123def",
 ])
 def test_things_that_look_like_secrets_are_hidden(text):
     shown = preview(text)
     assert "abc123def" not in shown and "[hidden]" in shown
 
 
-@pytest.mark.parametrize("text", ["the token check is broken", "my password was wrong", "git commit -m 'fix secret handling'"])
+def test_an_aws_key_is_hidden():
+    assert preview("AKIAABCDEFGHIJKLMNOP") == "[hidden]"
+
+
+@pytest.mark.parametrize("text", ["the token check is broken", "my password was wrong", "git commit -m 'fix secret handling'",
+                                  "rotate the auth-token today", "see https://github.com/x/y", "a basic setup", "ls -u sam"])
 def test_talking_about_secrets_stays_readable(text):
     assert preview(text) == text
 

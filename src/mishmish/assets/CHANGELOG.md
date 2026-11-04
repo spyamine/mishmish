@@ -5,7 +5,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 ## 2026-11-04 · See what `mishmish serve` is doing
 
 - **See the model.** `mishmish serve` shows the brain and model when it starts, and again for each message it works on, including the real model name when Codex or Claude Code picks its own.
-- **See the work as it happens.** One line each for who messaged, every tool it uses, a question waiting for your answer, a brain failing or switching, and how long it took. What you wrote is never shown. Its replies and commands are, cut short and with anything that looks like a password or key hidden, so keep that in mind if you save this output to a file.
+- **See the work as it happens.** One line each for who messaged, every tool it uses, a question waiting for your answer, a brain failing or switching, and how long it took. Your messages aren't printed, only who sent them. Its replies, commands, searches and errors are, and those can repeat your words. They're cut short and anything that looks like a password or key is hidden, but that can miss things, so keep it in mind if you save this output to a file.
 - **A status line while it serves.** The model, context, usage, the next brain, channels, heartbeat, safety, project and git branch stay at the bottom of your terminal. If the output goes to a file, you get one status line after each turn. Turn it off with `/statusline off`; any custom elements you've added appear here too.
 
 ## 2026-11-04 · Safer accounts

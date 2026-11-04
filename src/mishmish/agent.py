@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
 from . import chats, delegate, handoff, legume
-from .brains import BrainSpec
+from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
 from .providers import Provider
@@ -405,7 +405,9 @@ class Agent:
                     return str(error)
 
             try:
-                return self._watched_turn(session_id, channel, work, doing=f"handing a job to {program}")
+                # In a chat, this word is whatever came after /delegate, so only a real program's name is repeated.
+                who = program if program in PROGRAMS else "a helper"
+                return self._watched_turn(session_id, channel, work, doing=f"handing a job to {who}")
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)

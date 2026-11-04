@@ -2,7 +2,8 @@
 
 `Agent.watcher` calls an ActivityLog for everything a turn does. A server's output often ends up in a log file, so each
 line is short, shows no hidden characters, hides what looks like a secret, and only ever shows a tool's main argument.
-What you wrote is never shown, only who sent it.
+Your messages aren't printed, only who sent them. The brain's replies, commands, searches and tool errors are, because
+they say what it is working on, and they can repeat your words. Hiding secrets here is best effort, not a guarantee.
 
 While it runs, a status line shows the model, context, usage and the rest: kept at the bottom of a terminal, or printed
 after each turn when the output goes to a file.
@@ -38,10 +39,20 @@ _SECRETS = (
     re.compile(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"\bxox[a-z]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{30,}"),  # a Telegram bot token
 )
-_BEARER = re.compile(r"(?i)\b(bearer\s+)\S+")
-_NAMED_SECRET = re.compile(rf"(?i)(--{_SECRET_WORD}[= ]+|\b{_SECRET_WORD}[\"']?\s*[=:]\s*[\"']?)[^\s\"']+")
+_VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"']+)"""  # a quote with no end hides the rest: better too much than half a password
+_KEEP_FIRST = (  # the part before the group's end stays, so the line still says what ran
+    re.compile(r"(?i)\b(bearer\s+)\S+"),
+    re.compile(r"(?i)\b(authorization:\s*\w+\s+)[^\s\"']+"),
+    re.compile(r"(://[^/\s:@]+:)[^@\s/]+(?=@)"),  # https://user:password@host
+    re.compile(r"""(?<![\w-])((?:-u\s+|--user[= ]+)["']?[^\s:"']+:)[^\s"']+"""),  # curl -u user:password
+    re.compile(rf"(?i)((?<![\w-])--?{_SECRET_WORD}[= ]+|\b{_SECRET_WORD}[\"']?\s*[=:]\s*){_VALUE}"),
+)
 
 
 def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
@@ -50,7 +61,8 @@ def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
     text = " ".join(text.split())
     for pattern in _SECRETS:
         text = pattern.sub("[hidden]", text)
-    text = _NAMED_SECRET.sub(r"\1[hidden]", _BEARER.sub(r"\1[hidden]", text))
+    for pattern in _KEEP_FIRST:
+        text = pattern.sub(r"\1[hidden]", text)
     text = printable(text)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -120,7 +132,7 @@ class ActivityLog:
         if turn["channel"] == "heartbeat":
             text = "scheduled check-in"
         else:
-            text = data.get("doing") or " ".join(f"message {_sender(data.get('text', ''))}".split())
+            text = preview(data.get("doing") or " ".join(f"message {_sender(data.get('text', ''))}".split()))
         self.say(who, f"{garden.paint('›', 'marigold')} {text}")
 
     def _on_model(self, who: str, session_id: str, turn: dict, data: dict) -> None:
