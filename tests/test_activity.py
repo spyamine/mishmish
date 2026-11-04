@@ -12,7 +12,7 @@ from test_more_brains import claude  # noqa: F401 (a fixture: a fake Claude Code
 from test_steering import Scripted
 
 from mishmish import brain_cli, cli, statusline, tools
-from mishmish.activity import LONG_PREVIEW_CHARS, ActivityLog, StatusScreen, preview, serving_bar, session_label, short_command, showing_status
+from mishmish.activity import LONG_PREVIEW_CHARS, MAX_SCAN_CHARS, ActivityLog, StatusScreen, preview, serving_bar, session_label, short_command, showing_status
 from mishmish.agent import Agent, Event
 from mishmish.brains import BrainSpec
 from mishmish.channels import manager as mgr
@@ -450,7 +450,8 @@ def test_serve_shortens_commands_only_when_the_output_may_be_kept(ws, monkeypatc
     "redis://:abc123def@host", "https://u:abc@123def@host", "https://abc123def@github.com/x", 'curl -u "sam:x abc123def" y',
     'tool --token "x\\"abc123def"', 'tool --token x"abc123def"', "tool --user sam:x'abc123def'", "curl -usam:abc123def y",
     "curl -H 'Authorization: abc123def' x", "Authorization: Digest user=a, response=abc123def", '{"Authorization": "abc123def"}',
-    "curl -H 'Cookie: session=abc123def' x",
+    "curl -H 'Cookie: session=abc123def' x", "https://u:x?abc123def@host", "https://u:x#abc123def@host", "https://u:x'abc123def@host",
+    'https://x"abc123def@host', "'https://u:x?abc123def@host/path'",
 ])
 def test_things_that_look_like_secrets_are_hidden(text):
     shown = preview(text)
@@ -487,6 +488,12 @@ def test_a_secret_straddling_the_search_limit_is_never_shown():
     assert "abc123def" not in preview("x " * 480 + "--token abc123def" * 5, limit=LONG_PREVIEW_CHARS)
     shown = preview("--token " + "abc123def" * 200, limit=LONG_PREVIEW_CHARS)
     assert "abc123def" not in shown
+
+
+def test_half_a_key_at_the_search_limit_is_never_shown():
+    head = "--token " + "x" * 800 + " "  # shrinks when hidden, which brings what comes after it into view
+    pad = "y" * (MAX_SCAN_CHARS - len(head) - 9) + " "
+    assert "sk-hunt" not in preview(head + pad + "sk-hunter2hunter2hunter2hunter2", LONG_PREVIEW_CHARS)
 
 
 def test_long_text_is_cut_after_hiding_secrets():

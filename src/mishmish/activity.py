@@ -60,7 +60,9 @@ _VALUE = r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"']+)+"""
 _KEEP_FIRST = (  # the first group stays, so the line still says what ran
     re.compile(r"(?i)\b(bearer\s+)\S+"),
     re.compile(r"""(?i)\b((?:authorization|cookie)["']?\s*[:=]\s*["']?)[^"']+"""),  # the whole value, whatever its scheme
-    re.compile(r"""(://)[^/\s?#"']*(?=@)"""),  # https://user:password@host, redis://:password@host, https://token@host
+    # https://user:password@host, redis://:password@host, https://token@host. To the last @ before the path, whatever the
+    # password holds. An address like https://host?by=a@b loses its host too, and that's the safe way round.
+    re.compile(r"(://)[^/\s]*(?=@)"),
     re.compile(rf"""(?<![\w-])(-u\s*|--user[= ]+)(?=["']?[^\s:"']*:){_VALUE}"""),  # curl -u user:password
     re.compile(rf"(?i)((?<![\w-])--?{_SECRET_WORD}[= ]+|\b{_SECRET_WORD}[\"']?\s*[=:]\s*){_VALUE}"),
 )
@@ -69,7 +71,9 @@ _KEEP_FIRST = (  # the first group stays, so the line still says what ran
 def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
     """One short line that is safe to print: secrets are hidden first, so cutting the text can't leave half of one."""
     text = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
-    text = " ".join(text.split())[:MAX_SCAN_CHARS]
+    text = " ".join(text.split())
+    if len(text) > MAX_SCAN_CHARS:  # the cut word goes too: half a key no longer looks like a key, but it still is one
+        text = text[:MAX_SCAN_CHARS].rpartition(" ")[0] or text[:MAX_SCAN_CHARS]
     for pattern in _SECRETS:
         text = pattern.sub("[hidden]", text)
     for pattern in _KEEP_FIRST:
