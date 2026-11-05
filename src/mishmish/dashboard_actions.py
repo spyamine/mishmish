@@ -561,13 +561,13 @@ def forget_preference(ws: Workspace, trait: str) -> dict:
 
 
 def learn_task(ws: Workspace, say, factory=None) -> bool:
-    """Read back over past chats with the real brain: for a project that worked for a while before it could learn."""
+    """Read the project's docs and past chats with the real brain: for a project that worked for a while before it could learn."""
     spec = learning.main_spec(ws)
     if spec is None:
         say("Learning from chats needs Codex or Claude Code as a brain, and neither is set up here.")
         return False
-    if not learning.history(ws):
-        say("There are no past chats to read back over yet.")
+    if not learning.history(ws) and not learning.unread_docs(ws):
+        say("There are no past chats or new project docs to read yet.")
         return True
     found = learning.learn_from_history(ws, spec, say, factory)
     say(learning.summary(found))

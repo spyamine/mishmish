@@ -764,7 +764,7 @@ def cmd_experience(args) -> int:
             if spec is None:
                 print("✗ Learning from chats needs Codex or Claude Code as a brain, and neither is set up here.")
                 return 1
-            print(garden.dim("  Reading your past chats with " + spec.label + ". This can take a minute."))
+            print(garden.dim("  Reading your project's docs and past chats with " + spec.label + ". This can take a minute."))
             print(learning.summary(learning.learn_from_history(ws, spec, lambda text: print(garden.dim("  " + text)))))
         elif args.action == "about":
             known = learning.preferences(ws)

@@ -928,7 +928,7 @@ async function loadAbout() {
           el("button", { class: "btn small danger", onclick: act(async () => { await api("/api/preferences/forget", { trait: p.trait }); loadAbout(); return { message: "Forgotten" }; }) }, "Forget")),
         el("p", {}, p.detail)))
         : [el("div", { class: "empty" }, "🌰 Nothing yet. It learns about you as you talk.")]),
-      el("button", { class: "btn small", style: "margin-top:8px", onclick: () => runTask(() => api("/api/lessons/learn", {})) }, "Learn from my past chats"),
+      el("button", { class: "btn small", style: "margin-top:8px", onclick: () => runTask(() => api("/api/lessons/learn", {})) }, "Learn from my project docs and past chats"),
       hint("It thinks back over your chat every few messages, with the same brain you chat with, and writes down what it learns about you and about the work."));
   } catch (e) { fail(e); }
 }
@@ -947,7 +947,7 @@ async function searchLessons() {
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),
       el("div", {}, l.tags.map((t) => el("span", { class: "tag" }, "#" + t)))))
-      : [el("div", { class: "empty" }, q ? "No lessons match." : "🌰 No lessons yet. Your mishmish learns from your chats as you go. To catch up on old chats, press Learn from my past chats.")]));
+      : [el("div", { class: "empty" }, q ? "No lessons match." : "🌰 No lessons yet. Your mishmish learns from your chats as you go. To catch up on old chats and your project's docs, press Learn from my project docs and past chats.")]));
   } catch (e) { fail(e); }
 }
 async function forget(id) { if (!confirm("Forget this lesson?")) return; try { await api("/api/lessons/forget", { id }); searchLessons(); refreshPill(); } catch (e) { fail(e); } }

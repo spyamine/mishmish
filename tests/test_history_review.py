@@ -155,3 +155,30 @@ def test_new_projects_do_not_get_the_migration_offer(tmp_path):
     (fresh.root / 'BOOTSTRAP.md').unlink(missing_ok=True)
     talk(fresh)
     assert not review.should_offer(fresh)
+
+
+def test_the_review_suggests_from_project_docs_and_says_where_from(ws):
+    (ws.project_root / ".git").mkdir()
+    (ws.project_root / "CLAUDE.md").write_text("Always run make check before committing.")
+    (ws.project_root / "README.md").write_text("A tool.")
+    replies = iter([
+        '[{"type":"preference","title":"Checks first","body":"Run make check before committing"}]',
+        '[{"type":"preference","title":"Loves pip","body":"from a README"},'
+        '{"type":"lesson","title":"It is a tool","body":"Read the README first","from":"made up"}]',
+    ])
+
+    class Backend:
+        prompts = []
+
+        def run_turn(self, prompt, *a):
+            self.prompts.append(prompt)
+            return next(replies, "[]")
+
+    backend = Backend()
+    items = review.propose(ws, BrainSpec("codex", "codex"), lambda *_: None, lambda *a: backend)
+    assert [(i["type"], i["title"], i.get("from")) for i in items] == [
+        ("preference", "Checks first", "CLAUDE.md"), ("lesson", "It is a tool", "README.md")]
+    assert 'for-agents="yes"' in backend.prompts[0] and 'for-agents="no"' in backend.prompts[1]
+    assert not learning.unread_docs(ws)  # reviewed: live learning won't read them again
+    review.save_selected(ws, items, [1])
+    assert experience.own_lessons(ws)[0].tags == ["learned-from-docs"]

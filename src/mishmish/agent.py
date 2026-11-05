@@ -127,6 +127,7 @@ class Agent:
         self.helper_factory = None  # how helpers are built (tests replace this)
         self.learning_factory = None  # how the brain that thinks back is built (tests replace this)
         self._thinking: list[threading.Thread] = []
+        self._reading_docs = threading.Lock()
         self.watcher: Callable[[str, Event], None] | None = None  # sees what each turn does (`mishmish serve` prints it)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -404,6 +405,19 @@ class Agent:
                 emit(Event("brain", {"text": text}))
         except Exception:
             pass  # learning is a bonus: a brain that can't be reached right now just means nothing is learned this time
+        # Then the project's own files (CLAUDE.md, AGENTS.md, README, docs/…), when one is new or has changed since it was
+        # read: a couple of batches at a time, and never by two look-backs at once.
+        if not self._reading_docs.acquire(blocking=False):
+            return
+        try:
+            learned = learning.learn_from_docs(self.ws, spec, factory=self.learning_factory, limit=learning.LIVE_DOC_BATCHES)
+            text = learning.announcement(self.ws, learned)
+            if text:
+                emit(Event("brain", {"text": text}))
+        except Exception:
+            pass
+        finally:
+            self._reading_docs.release()
 
     def wait_for_learning(self, timeout: float = 60) -> None:
         for thread in list(self._thinking):

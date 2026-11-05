@@ -46,7 +46,7 @@ Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."
 Terminal:
   /help [topic]   this help
   /new            fresh conversation (memory files are kept; the old one goes to /history)
-  /learn history  review old chats and choose preferences, lessons and skills to save
+  /learn history  review old chats and project docs; choose preferences, lessons and skills to save
   /history        saved chats, newest first
   /resume N       pick saved chat number N up again
   /status         provider, model, channels and heartbeat
@@ -275,14 +275,18 @@ It also thinks back over your chat every few messages (sooner when you say somet
 what it learned about you (PREFERENCES.md) and about the work. By default it tells you when it learns something and
 when it uses it. /learning quiet keeps that to itself, and /learning off stops it learning from chats.
 
-  /learn history (terminal chat)        review active and archived chats; choose what to save
+It reads the project it lives in, too: CLAUDE.md, AGENTS.md and other rules written for coding agents (Cursor,
+Copilot, Gemini…), plus the README, CONTRIBUTING and docs/ folder. Each file is read again only when it changes.
+Rules written for agents can become preferences; the rest of the docs only become lessons about the project.
+
+  /learn history (terminal chat)        review active and archived chats and project docs; choose what to save
 
 Existing users are offered this review once in terminal chat. Later and Skip dismiss the offer;
 /learn history remains available. Suggestions are drafts until you choose which ones to save.
 
   mishmish experience                   level, XP and recent lessons
   mishmish experience about             what it has learned about you (unlearn TRAIT drops one)
-  mishmish experience learn             read your past chats and learn from them now
+  mishmish experience learn             read your project docs and past chats and learn from them now
   mishmish experience search WORDS      find lessons
   mishmish experience share [IDS]       share lessons with the hive (private ones never leave)
   mishmish experience export [FILE]     a .zip of lessons and skills another mishmish can import

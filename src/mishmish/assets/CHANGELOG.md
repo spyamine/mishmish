@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-05 · It reads your project's docs too
+
+- **It learns from the files your project already has.** Your mishmish now reads the instructions you wrote for coding agents (CLAUDE.md, AGENTS.md, GEMINI.md, Cursor, Copilot, Windsurf and Cline rules, including ones in subfolders) and the project's documentation (README, CONTRIBUTING, DEVELOPING, ARCHITECTURE and the docs/ folder), and keeps what matters for the work: how to build and test, conventions, pitfalls.
+- **Only rules written for agents can say what you like.** Something like "use uv, never pip" in CLAUDE.md can become a preference. A README only ever teaches lessons about the project, so a file you cloned can't change who your mishmish thinks you are.
+- **Each file is read once, then again only when it changes.** It happens in the background a little at a time, as part of looking back over your chat. `mishmish experience learn`, the dashboard's Learn button and `/learn history` read them too; the review shows which file each suggestion came from.
+
 ## 2026-11-05 · Choose what to keep from old conversations
 
 - **A one-time invitation in terminal chat.** Existing users with saved conversations can choose Review history, Later or Skip. `/learn history` brings the review back any time.

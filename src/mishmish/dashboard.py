@@ -549,7 +549,7 @@ class DashboardApp:
             ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
             ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),
             ("POST", "/api/lessons/forget"): lambda q, b: forget(b),
-            ("POST", "/api/lessons/learn"): lambda q, b: self.task("Reading back over your chats", lambda say: actions.learn_task(ws, say)),
+            ("POST", "/api/lessons/learn"): lambda q, b: self.task("Reading your project docs and past chats", lambda say: actions.learn_task(ws, say)),
             ("GET", "/api/preferences"): lambda q, b: actions.preferences_view(ws),
             ("POST", "/api/preferences/forget"): lambda q, b: actions.forget_preference(ws, str(b.get("trait", ""))),
             ("POST", "/api/lessons/share"): lambda q, b: share_lessons(b),
