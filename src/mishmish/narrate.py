@@ -127,6 +127,7 @@ COMMAND_WORDS = {
     "ps": "Looking at what's running",
 }
 # Steps a brain's words may stand in for. Anything not listed, an unknown program included, could be changing something.
+MAX_STEPS_CHARS = 280
 LOOKS_ONLY = {"Checking what changed in the project", "Looking at the changes", "Looking through the project's history",
               "Looking at an earlier change", "Checking how the project is set up", READ, "Searching through the files",
               "Looking for files", "Comparing files", "Looking at the files in this folder", "Checking what's installed",
@@ -246,11 +247,25 @@ def _only_looks(script: str) -> bool:
     return len(script) <= MAX_SCAN_CHARS and all(phrase in LOOKS_ONLY for phrase in _script_phrases(script))
 
 
+def _in_a_line(phrases: list[str], more: bool) -> str:
+    text = ", then ".join(phrase[0].lower() + phrase[1:] if position else phrase for position, phrase in enumerate(phrases))
+    return preview(f"{text}, and more" if more else text, MAX_STEPS_CHARS)
+
+
 def _say_script(script: str) -> str:
-    """The steps that matter, so `ls; rm -rf build` can't look like just `ls`."""
+    """The steps that matter, so `ls; rm -rf build` can't look like just `ls`. Only a step that just looks can go unnamed."""
     said = _script_phrases(script)
-    text = ", then ".join([*said[:1], *(phrase[0].lower() + phrase[1:] for phrase in said[1:2])]) or "Running a command"
-    return f"{text}, and more" if len(said) > 2 or len(script) > MAX_SCAN_CHARS else text
+    changing = [phrase for phrase in said if phrase not in LOOKS_ONLY]
+    room = [phrase for phrase in said if phrase in LOOKS_ONLY][:max(0, 2 - len(changing))]
+    shown = [phrase for phrase in said if phrase in changing or phrase in room]
+    return _in_a_line(shown or ["Running a command"], len(shown) < len(said) or len(script) > MAX_SCAN_CHARS)
+
+
+def _say_changes(script: str) -> str:
+    """What to say next to a brain's own words: what the step changes. It has said the rest."""
+    said = _script_phrases(script)
+    changing = [phrase for phrase in said if phrase not in LOOKS_ONLY]
+    return _in_a_line(changing or said[:2] or ["Running a command"], len(script) > MAX_SCAN_CHARS)
 
 
 # ----------------------------------------------------------------------------- saying a tool in plain words
@@ -312,14 +327,26 @@ def _searching(where: str, words: Any) -> str:
     return f"Searching {where} for “{preview(words, 60)}”" if isinstance(words, str) and words.strip() else f"Searching {where}"
 
 
+def _without_shell_wrapper(command: Any) -> str:
+    """Codex runs everything as `/bin/zsh -lc '...'`. What you want to read is the part in the quotes."""
+    words = list(command) if isinstance(command, (list, tuple)) else None
+    if words is None:
+        command = str(command)
+        try:
+            words = shlex.split(command) if len(command) <= MAX_SCAN_CHARS else []
+        except ValueError:  # a quote with no end
+            words = []
+    if len(words) == 3 and str(words[0]).rsplit("/", 1)[-1] in SHELLS and words[1] in ("-c", "-lc"):
+        return str(words[2])
+    return " ".join(map(str, command)) if isinstance(command, (list, tuple)) else command
+
+
 def exact_command(name: Any, args: Any = None) -> str:
     """The command itself, for someone who asked to see commands. "" for anything else. Secrets are hidden, as best we can."""
     if not isinstance(args, dict) or str(name or "").rsplit("__", 1)[-1].lower() not in COMMAND_TOOLS:
         return ""
     command = args.get("command")
-    if isinstance(command, (list, tuple)):
-        command = " ".join(map(str, command))
-    return preview(command, LONG_COMMAND_CHARS) if command else ""
+    return preview(_without_shell_wrapper(command), LONG_COMMAND_CHARS) if command else ""
 
 
 def describe(name: Any, args: Any = None) -> str:
@@ -333,8 +360,10 @@ def describe(name: Any, args: Any = None) -> str:
         script = shlex.join(map(str, command)) if isinstance(command, (list, tuple)) else str(command or "")
         if own_words and _only_looks(script):
             return own_words
-        ours = _say_script(script)
-        return f"{own_words} ({ours[0].lower()}{ours[1:]})" if own_words else ours
+        if not own_words:
+            return _say_script(script)
+        ours = _say_changes(script)
+        return f"{own_words} ({ours[0].lower()}{ours[1:]})"
     if own_words:
         return own_words
     if tool in FILE_TOOLS:
