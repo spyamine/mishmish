@@ -51,6 +51,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 ## 2026-11-04 · Safer accounts
 
 - **See who you signed in as.** After signing in, mishmish shows the account's email, and warns you if another account already uses it or it isn't the one you asked for. Your browser's current session decides who gets signed in, so this is easy to get wrong. On Claude Code, `--email` or the new box on the dashboard fills in the sign-in page.
+- **See every account at once.** `mishmish brain list` (or `/brain list` in a chat) shows every brain and the email each account is signed in as. The dashboard's Accounts card shows the email and plan too. Sign-in tokens are never shown or kept.
 - **Deleting an account really signs it out.** Its login used to stay in the macOS Keychain. If it can't be signed out, nothing is deleted and mishmish tells you.
 - **Sign-in hints name the right account.** They used to leave out the account, so following one could replace your normal login.
 - **You can't delete the account this computer is using** from a project that chose another one.
