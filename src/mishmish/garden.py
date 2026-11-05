@@ -108,6 +108,10 @@ SPINNER_COLORS = ["ink", "leaf", "sky", "sunflower", "marigold", "poppy", "sunfl
 SPROUT_FRAMES = [".", "‚", "⸙", "✽", "✿", "❀"]  # waking: seed -> sprout -> flower
 
 
+def is_live_terminal(stream) -> bool:
+    return bool(getattr(stream, "isatty", lambda: False)()) and os.environ.get("TERM") != "dumb"
+
+
 def pun(mood: str, rng: random.Random | None = None) -> str:
     return (rng or random).choice(PUNS[mood])
 

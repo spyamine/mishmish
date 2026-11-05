@@ -5,7 +5,8 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 ## 2026-11-05 · It tells you what it's doing
 
 - **Your mishmish announces its work, in its own voice.** Before it starts, it says what it's about to do, in the personality you gave it. Then you see each step as it goes: "✾ digging in the soil  Running the tests". This works in the chat, the dashboard, `mishmish serve` and helper runs, and in the status message on Telegram and Discord.
-- **Commands are hidden unless you want them.** Type `/commands on` in the chat to see the exact command next to each step, and `/commands off` to hide it again. It's also on the dashboard's Settings page as `chat.show_commands`. Output going to a file never shows a command's arguments, so a password in a command can't end up in a saved `serve` log.
+- **Commands are hidden unless you want them.** Type `/commands on` in the chat to see the exact command next to each step, and `/commands off` to hide it again. It's also on the dashboard's Settings page as `chat.show_commands`. Output going to a file never shows a command's arguments, so a password in a command can't end up in a saved log. The choice stays on your computer: a project can't turn it on for you.
+- **Its words can't hide what a step does.** If a step may change something, mishmish's own description appears next to the brain's words: "Just tidying up (deleting files)". Only steps that just look stand alone.
 - **You still see every command you approve.** When mishmish asks before acting, it always shows the exact command.
 
 ## 2026-11-04 · Accounts that tell the truth

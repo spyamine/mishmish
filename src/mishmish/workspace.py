@@ -27,7 +27,8 @@ CREDENTIALS_FILE = "credentials.json"
 # mishmish can travel with the project without carrying one machine's paths or one person's chat pairing.
 LOCAL_SECTIONS = ("telegram", "discord")
 # Everything in these sections is honoured from config.local.json only, and is never imported from a project.
-LOCAL_ONLY_SECTIONS = ("brains", "statusline")  # statusline: it can name commands to run, so a project can't set it
+# statusline: it can name commands to run, so a project can't set it. chat: seeing commands on your screen is your choice.
+LOCAL_ONLY_SECTIONS = ("brains", "statusline", "chat")
 CHANNEL_ID_KEYS = {"telegram": ("allowed_user_ids", "notify_chat_ids", "chat_ids"), "discord": ("allowed_user_ids", "channel_ids")}
 CHANNEL_FLAG_KEYS = ("status_messages", "show_tool_calls")
 LOCAL_KEYS = (
@@ -581,6 +582,12 @@ class Workspace:
     def daily_note_path(self, day: dt.date | None = None) -> Path:
         day = day or dt.date.today()
         return self.root / "memory" / f"{day.isoformat()}.md"
+
+    @property
+    def shows_commands(self) -> bool:
+        """Only a real yes counts, so a broken setting hides commands and can't stop a turn."""
+        section = self.config.get("chat")
+        return isinstance(section, dict) and section.get("show_commands") is True
 
     def system_prompt(self, channel: str = "terminal") -> str:
         parts = [

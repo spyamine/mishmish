@@ -222,7 +222,7 @@ class DashboardApp:
         return {
             "name": self.ws.name, "emoji": self.ws.emoji, "bootstrapping": self.ws.is_bootstrapping,
             "workspace": str(self.ws.root), "project": str(self.ws.project_root),
-            "show_commands": bool(cfg["chat"]["show_commands"]),
+            "show_commands": self.ws.shows_commands,
             "provider": active.kind if active else None, "brain": active.label if active else "None (all blocked)",
             "model": model_text(self.ws, active) if active else "-",
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
@@ -314,7 +314,7 @@ class DashboardApp:
             if event.kind == "tool_call":
                 args = data_.pop("args", None)  # the page gets words, and the command only for someone who asked
                 data_.update(verb=garden.tool_verb(data_.get("name"))[0], doing=describe(data_.get("name"), args))
-                if self.ws and self.ws.config["chat"]["show_commands"]:
+                if self.ws and self.ws.shows_commands:
                     data_["command"] = exact_command(data_.get("name"), args)
             job["events"].append({"kind": event.kind, "data": data_})
 

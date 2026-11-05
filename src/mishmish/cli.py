@@ -397,7 +397,7 @@ def cmd_serve(args) -> int:
     ws = _load(args)
     agent = _agent(ws)
     live = is_live_terminal(sys.stdout)  # output going to a file may be kept, so a command's arguments never go there
-    activity = ActivityLog(show_commands=lambda: live and bool(ws.config["chat"]["show_commands"]))
+    activity = ActivityLog(show_commands=lambda: live and ws.shows_commands)
     agent.watcher = activity
     _start_login_checks(agent)
     MANAGER.attach(agent)

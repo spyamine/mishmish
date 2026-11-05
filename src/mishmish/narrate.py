@@ -4,7 +4,9 @@ The brain speaks first. It announces its work in its own voice (see `Workspace.s
 a command gets its words shown (`description` on the tool call: Claude Code always has it, our own shell tool invites it).
 `describe` falls back to our words when a brain gave none, as Codex never does: `git status --short` becomes "Checking what
 changed in the project". Only the program and known subcommand of a command reach those words, so a password in a command
-can't end up there. `exact_command` is for someone who asked to see commands (`/commands on`). Someone asked to approve a
+can't end up there. A brain can be tricked by what it reads, so its words can't be the only thing shown for a step that may
+change something: ours go next to them unless we recognise the step as only looking. That's a help to the reader and not a
+safety check, which is what asking before acting is for. `exact_command` is for someone who asked to see commands (`/commands on`). Someone asked to approve a
 command always sees all of it: that's in `safety`, not here.
 """
 
@@ -95,6 +97,7 @@ SCRIPT, READ = "Running a script", "Reading a file"
 COMMAND_WORDS = {
     "git status": "Checking what changed in the project", "git diff": "Looking at the changes",
     "git log": "Looking through the project's history", "git show": "Looking at an earlier change",
+    "git rev-parse": "Checking how the project is set up",
     "git add": "Getting changes ready to save", "git commit": "Saving the changes to the project's history",
     "git push": "Uploading the changes", "git pull": "Downloading the latest changes",
     "git fetch": "Downloading the latest changes", "git clone": "Downloading a copy of a project",
@@ -113,7 +116,7 @@ COMMAND_WORDS = {
     "poetry install": INSTALL, "brew install": INSTALL, "apt install": INSTALL, "apt-get install": INSTALL, "cargo add": INSTALL,
     "python": SCRIPT, "node": SCRIPT, "ruby": SCRIPT, "perl": SCRIPT, "bash": SCRIPT, "sh": SCRIPT, "zsh": SCRIPT,
     "ls": "Looking at the files in this folder", "tree": "Looking at the files in this folder",
-    "cat": READ, "head": READ, "tail": READ, "less": READ, "more": READ, "bat": READ, "wc": READ, "sed": READ, "awk": READ,
+    "cat": READ, "head": READ, "tail": READ, "less": READ, "more": READ, "bat": READ, "wc": READ, "sed": READ,
     "grep": "Searching through the files", "rg": "Searching through the files", "ag": "Searching through the files",
     "find": "Looking for files", "fd": "Looking for files", "diff": "Comparing files",
     "mkdir": "Creating a folder", "touch": "Creating a file", "tee": "Writing a file", "rm": "Deleting files",
@@ -123,6 +126,12 @@ COMMAND_WORDS = {
     "tar": "Packing or unpacking files", "unzip": "Unpacking files", "zip": "Packing files", "which": "Checking what's installed",
     "ps": "Looking at what's running",
 }
+# Steps a brain's words may stand in for. Anything not listed, an unknown program included, could be changing something.
+LOOKS_ONLY = {"Checking what changed in the project", "Looking at the changes", "Looking through the project's history",
+              "Looking at an earlier change", "Checking how the project is set up", READ, "Searching through the files",
+              "Looking for files", "Comparing files", "Looking at the files in this folder", "Checking what's installed",
+              "Looking at what's running"}
+FIND_CHANGES = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"}
 SAME_PROGRAM = {"pip3": "pip", "pnpm": "npm", "yarn": "npm", "bun": "npm", "gradlew": "gradle"}
 # Words that only say how the next word runs.
 WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "command", "exec", "xargs", "caffeinate",
@@ -213,22 +222,33 @@ def _say_step(words: list[str], piped: bool) -> str | None:
         program = "python"
     if program == "sed" and any(word.startswith("-i") for word in rest):
         return "Editing a file"
+    if program == "find" and FIND_CHANGES.intersection(rest):
+        return "Changing files with find"
     name = SAME_PROGRAM.get(program, program)
     while name == "git" and rest[:1] and rest[0] in ("-C", "-c"):
         rest = rest[2:]
     if name == "npm" and rest[:1] == ["run"]:
         rest = rest[1:]
-    return COMMAND_WORDS.get(f"{name} {rest[0]}" if rest else name) or COMMAND_WORDS.get(name) or f"Running {short_command(words)}"
+    phrase = COMMAND_WORDS.get(f"{name} {rest[0]}" if rest else name) or COMMAND_WORDS.get(name) or f"Running {short_command(words)}"
+    return "Writing a file" if phrase in LOOKS_ONLY and _writes_a_file(rest) else phrase
+
+
+def _script_phrases(script: str) -> list[str]:
+    said: list[str] = []
+    for words, piped in _shell_steps(_HEREDOC.sub(r"\2", script[:MAX_SCAN_CHARS])):
+        phrase = _say_step(words, piped)
+        if phrase and phrase not in said:
+            said.append(phrase)
+    return said
+
+
+def _only_looks(script: str) -> bool:
+    return len(script) <= MAX_SCAN_CHARS and all(phrase in LOOKS_ONLY for phrase in _script_phrases(script))
 
 
 def _say_script(script: str) -> str:
     """The steps that matter, so `ls; rm -rf build` can't look like just `ls`."""
-    steps = _shell_steps(_HEREDOC.sub(r"\2", script[:MAX_SCAN_CHARS]))
-    said: list[str] = []
-    for words, piped in steps:
-        phrase = _say_step(words, piped)
-        if phrase and phrase not in said:
-            said.append(phrase)
+    said = _script_phrases(script)
     text = ", then ".join([*said[:1], *(phrase[0].lower() + phrase[1:] for phrase in said[1:2])]) or "Running a command"
     return f"{text}, and more" if len(said) > 2 or len(script) > MAX_SCAN_CHARS else text
 
@@ -307,11 +327,16 @@ def describe(name: Any, args: Any = None) -> str:
     args = args if isinstance(args, dict) else {}
     tool = str(name or "").rsplit("__", 1)[-1].lower()  # Claude Code says mcp__mishmish__notify, and `Bash`
     own_words = args.get("description")  # on other tools this field is about something else, and can hold private text
-    if tool in BRAIN_SAYS and isinstance(own_words, str) and own_words.strip():
-        return preview(own_words)
+    own_words = preview(own_words) if tool in BRAIN_SAYS and isinstance(own_words, str) and own_words.strip() else ""
     if tool in COMMAND_TOOLS:
         command = args.get("command")
-        return _say_script(shlex.join(map(str, command)) if isinstance(command, (list, tuple)) else str(command or ""))
+        script = shlex.join(map(str, command)) if isinstance(command, (list, tuple)) else str(command or "")
+        if own_words and _only_looks(script):
+            return own_words
+        ours = _say_script(script)
+        return f"{own_words} ({ours[0].lower()}{ours[1:]})" if own_words else ours
+    if own_words:
+        return own_words
     if tool in FILE_TOOLS:
         return f"{FILE_TOOLS[tool]} {_files(args)}"
     if tool in ("list_dir", "ls"):

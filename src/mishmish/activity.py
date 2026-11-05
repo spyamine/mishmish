@@ -13,7 +13,6 @@ after each turn when the output goes to a file.
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import shutil
 import sys
@@ -22,6 +21,7 @@ import time
 from typing import Callable, Iterator
 
 from . import garden, statusline
+from .garden import is_live_terminal
 from .brain_cli import model_text
 from .channels.manager import CHANNELS
 from .narrate import LONG_BLOB, MAX_SCAN_CHARS, describe, exact_command, preview, short_command  # noqa: F401 (kept importable from here)
@@ -238,10 +238,6 @@ class StatusScreen:
 
     def __getattr__(self, name: str):
         return getattr(self.stream, name)  # isatty, encoding and so on
-
-
-def is_live_terminal(stream) -> bool:
-    return bool(getattr(stream, "isatty", lambda: False)()) and os.environ.get("TERM") != "dumb"
 
 
 @contextlib.contextmanager

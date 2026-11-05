@@ -229,7 +229,7 @@ def commands_setting(ws, text: str) -> str:
         return "  Say /commands on or /commands off."
     if word:
         ws.save_config({"chat": {"show_commands": word == "on"}})
-    if ws.config["chat"]["show_commands"]:
+    if ws.shows_commands:
         return "  Commands are showing next to each step. /commands off hides them."
     return "  Commands are hidden. /commands on shows them next to each step."
 
@@ -274,7 +274,8 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
         if event.kind == "tool_call":
             name, args = event.data["name"], event.data.get("args")
             verb, glyph, color = garden.tool_verb(name)
-            command = exact_command(name, args) if agent.ws.config["chat"]["show_commands"] else ""
+            # Output going to a file may be kept, so a command's arguments never go there, whatever the setting says.
+            command = exact_command(name, args) if agent.ws.shows_commands and garden.is_live_terminal(sys.stdout) else ""
             spinner.set_mood("working")
             spinner.print_above(f"  {garden.paint(glyph, color)} {garden.dim(f'{verb:<26}')} {describe(name, args)}"
                                 + (f"  {garden.dim('$ ' + command)}" if command else ""))
