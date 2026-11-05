@@ -387,6 +387,7 @@ def run_terminal(agent: Agent) -> None:
         f"heartbeat: {ws.config['heartbeat'].get('every_minutes', 30)} min" if ws.config["heartbeat"].get("enabled") else "",
         "/help",
     ]))
+    offer_history = not ws.is_bootstrapping
     if ws.is_bootstrapping and not agent.sessions.exists(SESSION):
         print(garden.banner("A new mishmish", details))
         print()
@@ -394,6 +395,11 @@ def run_terminal(agent: Agent) -> None:
     else:
         print(garden.banner(ws.name, details))
         print(garden.dim(f"  {garden.pun('idle')}\n"))
+
+    if offer_history and sys.stdin.isatty() and sys.stdout.isatty():
+        from .. import history_review
+
+        history_review.offer(ws)
 
     # In a real terminal the run happens in a worker thread while this thread keeps reading what you type: a message
     # typed while it works is handed to the run (it reads it at its next step); /stop stops it. Piped input and
@@ -539,6 +545,17 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/learning" or text.startswith("/learning "):
             print(learning_setting(ws, text))
+            continue
+        if text == "/learn history":
+            from .. import history_review
+
+            def ask_review(prompt):
+                if live:
+                    live.out(prompt)
+                    return live.read()
+                return input(prompt)
+
+            history_review.review(ws, ask_review, live.out if live else print)
             continue
         if text == "/new":
             saved = agent.new_chat(SESSION)

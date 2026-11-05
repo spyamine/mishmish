@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-05 · Choose what to keep from old conversations
+
+- **A one-time invitation in terminal chat.** Existing users with saved conversations can choose Review history, Later or Skip. `/learn history` brings the review back any time.
+- **You choose what becomes knowledge.** It reviews up to six batches from active and archived chats and suggests preferences, lessons and reusable skills with concrete steps and checks. Choose individual suggestions, all or none. Later keeps the draft for your next review. It uses your configured Codex or Claude Code account.
+
 ## 2026-11-05 · It learns who you are
 
 - **Lessons now fill themselves in.** Codex and Claude Code almost never saved a lesson on their own, so Lessons and Skills stayed empty. Now, every few messages (and right away when you say something like "from now on…" or "I prefer…"), your mishmish thinks back over the chat with its own brain and writes down what the work taught it, and what it learned about you: your taste, your rules, how you like answers. It happens in the background, so replies are never slower.

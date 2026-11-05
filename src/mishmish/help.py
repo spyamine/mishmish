@@ -46,6 +46,7 @@ Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."
 Terminal:
   /help [topic]   this help
   /new            fresh conversation (memory files are kept; the old one goes to /history)
+  /learn history  review old chats and choose preferences, lessons and skills to save
   /history        saved chats, newest first
   /resume N       pick saved chat number N up again
   /status         provider, model, channels and heartbeat
@@ -273,6 +274,11 @@ Matching lessons are added to your next messages automatically, so it doesn't re
 It also thinks back over your chat every few messages (sooner when you say something about yourself) and writes down
 what it learned about you (PREFERENCES.md) and about the work. By default it tells you when it learns something and
 when it uses it. /learning quiet keeps that to itself, and /learning off stops it learning from chats.
+
+  /learn history (terminal chat)        review active and archived chats; choose what to save
+
+Existing users are offered this review once in terminal chat. Later and Skip dismiss the offer;
+/learn history remains available. Suggestions are drafts until you choose which ones to save.
 
   mishmish experience                   level, XP and recent lessons
   mishmish experience about             what it has learned about you (unlearn TRAIT drops one)

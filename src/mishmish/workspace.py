@@ -312,7 +312,8 @@ class Workspace:
         for sub in ("memory", "sessions"):
             (root / sub).mkdir(exist_ok=True)
         write_private_gitignore(root)
-        config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider)}
+        config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider),
+                  "learning": {"history_offer": "not-needed"}}  # new projects have no pre-feature history
         (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         return cls(root)
 
