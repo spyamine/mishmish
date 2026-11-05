@@ -770,6 +770,9 @@ async function loadBrains() {
       el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/doctor", {})) }, "Check every brain (free)"),
       el("button", { class: "btn small", onclick: () => confirm("This sends each backup one very small real message, which uses a little allowance.") && runTask(() => api("/api/brains/drill", {})) }, "Test the backups"),
       d.known.some((k) => k.name === "claude_code" && k.installed) ? el("button", { class: "btn small", onclick: () => confirm("This runs the real Claude Code against a malicious test project, and uses a small amount of allowance.") && runTask(() => api("/api/brains/doctor", { prove: true })) }, "Prove Claude Code is locked down") : null)));
+  const legumeHolder = el("div", {}, card("Legume mode", hint("Looking at this computer…")));
+  parts.push(legumeHolder);
+  loadLegume(legumeHolder);
   // Choosing the main brain, which is what `mishmish auth` does
   const provider = el("select", { "aria-label": "Main brain" }, d.providers.map((v) => { const o = el("option", { value: v }, brainLabel(v)); o.selected = v === d.provider; return o; }));
   const key = el("input", { class: "text", type: "password", autocomplete: "off", placeholder: "API key (blank keeps the one you have)", "aria-label": "API key" });
@@ -791,7 +794,9 @@ async function loadBrains() {
   parts.push(card("Accounts", hint("Several accounts can stay signed in. Only you ever change which one is used."), ...d.programs.map(accountRows)));
   parts.push(card("Models", ...d.kinds.filter((k) => k !== "ollama").map(modelForm)));
   parts.push(card("Saved for a real brain", ...(d.queue.length ? [el("ol", {}, d.queue.map((q) => el("li", {}, q))),
-    el("button", { class: "btn small danger", onclick: () => confirm("Remove every queued request?") && act(() => api("/api/brains/queue-clear", {}))() }, "Clear the queue")] : [hint("Nothing is queued. Legume mode saves requests here when no real brain can do them.")])));
+    el("div", { class: "row" },
+      el("button", { class: "btn small primary", onclick: act(async () => { const r = await api("/api/brains/queue-run", {}); show("chat"); if (r && r.job) follow(r.job); }) }, "Finish them now"),
+      el("button", { class: "btn small danger", onclick: () => confirm("Remove every queued request?") && act(() => api("/api/brains/queue-clear", {}))() }, "Clear the queue"))] : [hint("Nothing is queued. Legume mode saves requests here when no real brain can do them.")])));
   $("brains-body").replaceChildren(...parts);
 }
 function addRow(k) {
@@ -808,7 +813,35 @@ function addRow(k) {
   return el("div", { class: "brain" }, el("div", {}), el("div", {}, el("b", {}, k.label), el("div", { class: "small muted" }, k.name === "legume" ? "A small caretaker on this computer. It stays last, for when every other brain is out." : "A bigger model on this computer, with normal tools but never less than careful.")),
     el("button", { class: "btn small", onclick: () => addLocal(k.name) }, "Set up"));
 }
+async function loadLegume(holder) {
+  let v;
+  try { v = await api("/api/brains/legume"); } catch (e) { return holder.replaceChildren(card("Legume mode", hint("Couldn't look at this computer: " + e.message))); }
+  const choose = (o) => {
+    const needInstall = !v.ollama_installed;
+    if (needInstall && !v.installer) return toast(`This needs Ollama, a free app for local models: ${v.download_page}`);
+    const steps = [needInstall ? `install Ollama ${v.installer}` : null, o && !o.installed ? `download ${o.name} (about ${o.size} GB)` : null].filter(Boolean);
+    if (steps.length && !confirm(`This will ${steps.join(", then ")}. Go ahead?`)) return;
+    runTask(() => api("/api/brains/legume", { model: o ? o.name : "best", install: needInstall }));
+  };
+  const rows = v.options.map((o) => el("div", { class: "brain" }, el("div", {}),
+    el("div", {}, el("b", {}, o.name), ` · ${o.size} GB `, o.recommended ? el("span", { class: "chip ok" }, "recommended") : null, o.current ? el("span", { class: "chip" }, "in use") : null,
+      el("div", { class: "small muted" }, o.blurb + (o.why ? ` (${o.why})` : "") + (o.installed && !o.current ? " · downloaded" : ""))),
+    o.current ? el("span", {}) : el("button", { class: "btn small" + (o.recommended ? " primary" : ""), disabled: !o.fits && !o.installed, onclick: () => choose(o) }, o.installed ? "Use" : "Set up")));
+  const custom = el("input", { class: "text", placeholder: "Or another Ollama model, e.g. llama3.2:3b", "aria-label": "Another legume model", style: "flex:1;width:auto" });
+  holder.replaceChildren(card("Legume mode",
+    hint("A small model on this computer that keeps your mishmish answering when every brain is out of allowance. It can read, take notes and answer questions about mishmish, and it saves real work for later."),
+    v.offer ? el("div", { class: "row" }, el("p", {}, `This computer can run ${v.offer.name} (${v.offer.size} GB): ${v.offer.blurb}.`),
+      el("button", { class: "btn small", onclick: act(() => api("/api/brains/legume-later", {})) }, "Not now")) : null,
+    el("p", { class: "small" }, el("b", {}, "This computer: "), v.machine.summary, ". ", el("b", {}, "In use: "), v.enabled ? (v.current || "nothing yet") : "turned off",
+      v.ollama_running ? "" : v.ollama_installed ? " · Ollama isn't running (it's started for you)" : " · Ollama isn't installed" + (v.installer ? `: it can be installed ${v.installer}` : "")),
+    ...rows,
+    el("div", { class: "row", style: "margin-top:8px" }, custom, el("button", { class: "btn small", onclick: () => custom.value.trim() && choose({ name: custom.value.trim(), installed: false, size: "?" }) }, "Use this one")),
+    el("h4", {}, "When a real brain is back"),
+    seg(v.resume, [["ask", "Ask me, then finish the queue"], ["auto", "Finish it by itself"], ["off", "Leave it for me"]], (m) => act(() => api("/api/brains/resume", { mode: m }))()),
+    hint("Mishmish " + v.resume_words[v.resume] + "." + (v.queued ? ` · ${v.queued} request(s) waiting.` : ""))));
+}
 async function addLocal(role) {
+  if (role === "legume") { const v = await api("/api/brains/legume").catch(fail); if (!v) return; const best = v.options.find((o) => o.recommended); if (!v.ollama_installed && !v.installer) return toast(`This needs Ollama, a free app for local models: ${v.download_page}`); if (!confirm(`Set up legume mode${best ? ` with ${best.name} (about ${best.size} GB)` : ""}${v.ollama_installed ? "" : `, installing Ollama ${v.installer}`}?`)) return; return runTask(() => api("/api/brains/legume", { model: best ? best.name : "best", install: !v.ollama_installed })); }
   try {
     const plan = await api(`/api/brains/local-plan?role=${role}`);
     if (!plan.ollama_running) {

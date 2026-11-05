@@ -401,6 +401,18 @@ def run_terminal(agent: Agent) -> None:
 
         history_review.offer(ws)
 
+        from ..brain_cli import offer_better_legume
+
+        def install(command: list[str]) -> int:
+            import subprocess
+
+            try:
+                return subprocess.run(command).returncode
+            except OSError:
+                return 1
+
+        offer_better_legume(ws, input, print, install)
+
     # In a real terminal the run happens in a worker thread while this thread keeps reading what you type: a message
     # typed while it works is handed to the run (it reads it at its next step); /stop stops it. Piped input and
     # tests keep the simple one-turn-at-a-time behaviour.
@@ -523,6 +535,35 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 notice("  Usage: /delegate codex|claude_code what you want done")
                 continue
             start_turn(parts[2], program=parts[1])
+            continue
+        if text == "/legume" or text.startswith("/legume "):
+            text = "/brain legume" + text[len("/legume"):]
+        if text == "/brain queue run":
+            from .. import legume
+
+            if not legume.queued(ws):
+                print("  Nothing is queued.")
+                continue
+            ws.update_brain_state({"queue_asked": 0})  # this turn asks you before anything runs
+            start_turn(legume.FINISH_PROMPT)
+            continue
+        if text.startswith("/brain legume ") and text.split()[2:] and text.split()[2].lower() != "off":
+            from ..brain_cli import choose_legume
+
+            def ask_yes(question: str) -> bool:
+                prompt = f"  {question} [Y/n] "
+                answer = (live.out(prompt), live.read())[1] if live else input(prompt)
+                return answer.strip().lower() in ("", "y", "yes")
+
+            def install(command: list[str]) -> int:
+                import subprocess
+
+                try:
+                    return subprocess.run(command).returncode
+                except OSError:
+                    return 1
+
+            choose_legume(ws, text.split(None, 2)[2], live.out if live else print, ask_yes, install=install)
             continue
         if text == "/brain" or text.startswith("/brain "):
             from ..brain_cli import chat_command

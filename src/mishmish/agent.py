@@ -374,9 +374,25 @@ class Agent:
                     handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
                 continue
             reply = self._finish(brain, reply, session_id, channel, used, turn)
+            self._keep_for_later(brain, raw_text, session_id, channel, used, turn, emit)
             self._offer_accounts(turn)
             self._look_back(brain, session_id, channel, emit)
             return self._after_proposal(brain, reply, session_id, channel, emit, approver, turn)
+
+    def _keep_for_later(self, brain: Brain, raw_text: str, session_id: str, channel: str, used: list[str], turn: Turn,
+                        emit: EventHandler) -> None:
+        """Legume mode answered work it can't do: a real brain ran out on it, or it reached for a tool it doesn't have.
+        Unless it queued the job itself, save it, so it is finished when a real brain gets its allowance back."""
+        if not brain.is_legume or channel == "heartbeat" or "queue_request" in used:
+            return
+        if turn.failure is None and not getattr(brain.toolbox, "blocked", None):
+            return  # just a chat while the brains are out
+        note = "(A real brain started this and ran out partway: check what is already done first.) " if turn.partial else ""
+        try:
+            legume.add_to_queue(self.ws, note + raw_text, session_id, channel)
+        except OSError:
+            return
+        emit(Event("brain", {"text": "📋 Saved to finish when a real brain is back."}))
 
     # ---------------------------------------------------------------- learning from the conversation
     def _look_back(self, brain: Brain, session_id: str, channel: str, emit: EventHandler) -> None:

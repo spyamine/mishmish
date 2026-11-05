@@ -95,6 +95,13 @@ def brains_view(ws: Workspace) -> dict:
 def brain_action(ws: Workspace, action: str, body: dict) -> dict:
     """The quick ones: each returns the sentence the CLI would have printed, for the page to show."""
     name = str(body.get("name") or "")
+    if action == "resume":
+        return {"message": legume.set_resume_mode(ws, str(body.get("mode") or "")), **brains_view(ws)}
+    if action == "legume-later":
+        offer = legume.upgrade_offer(ws)
+        if offer:
+            legume.mark_offered(ws, offer.name)
+        return {"message": "Fine. You can choose a legume model here any time.", **brains_view(ws)}
     if action == "mode":
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
     elif action == "use":
@@ -162,6 +169,31 @@ def local_plan(ws: Workspace, role: str) -> dict:
     return {"role": role, "ollama_running": models is not None, "ollama_installed": bool(shutil.which("ollama")),
             "ram": ram, "model": pick[0] if pick else None, "size": pick[1] if pick else None,
             "downloaded": bool(pick and models and pick[0] in models)}
+
+
+def legume_view(ws: Workspace) -> dict:
+    """This computer, the legume models it can carry, and what happens to queued work when a real brain is back."""
+    computer = legume.machine()
+    models = legume.installed_models(ws)
+    plan = legume.installer()
+    best = legume.upgrade_offer(ws, computer, models)
+    return {"machine": {"summary": computer.summary(), "ram": computer.ram, "free_disk": computer.free_disk,
+                        "gpu": computer.gpu, "vram": computer.vram},
+            "options": legume.options(ws, computer, models), "current": legume.current_model(ws, models),
+            "enabled": any(s.role == "legume" for s in resolve_chain(ws)),
+            "ollama_running": models is not None, "ollama_installed": bool(shutil.which("ollama")),
+            "installer": plan.how if plan else None, "download_page": legume.DOWNLOAD_PAGE,
+            "resume": legume.resume_mode(ws), "resume_modes": list(legume.RESUME_MODES),
+            "resume_words": dict(legume.RESUME_WORDS), "queued": len(legume.queued(ws)),
+            "offer": {"name": best.name, "size": best.size, "blurb": best.blurb} if best else None}
+
+
+def choose_legume_task(ws: Workspace, choice: str, install: bool, say: Say) -> bool:
+    """You chose on the page, after seeing the size, and said whether Ollama may be installed."""
+    run = relay(say)
+    installer = (lambda command: run(command).returncode) if install else None
+    return brain_cli.choose_legume(ws, choice or "best", say, lambda question: True,
+                                   pull=lambda command: run(command).returncode, install=installer) == 0
 
 
 def add_local_task(ws: Workspace, role: str, model: str | None, say: Say) -> bool:
@@ -613,6 +645,12 @@ def attention(ws: Workspace) -> list[dict]:
     queued = legume.queued(ws)
     if queued:
         add(f"{len(queued)} request(s) are waiting for a real brain.", "brains")
+    try:
+        better = legume.upgrade_offer(ws)
+        if better:
+            add(f"This computer can run a better legume model: {better.name} ({better.size:g} GB).", "brains")
+    except Exception:
+        pass
     waiting = [l for l in experience.own_lessons(ws) if experience.unreviewed(l)]
     if waiting:
         add(f"{len(waiting)} lesson(s) from helpers need checking before they're trusted.", "experience")

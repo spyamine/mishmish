@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import sys
+from typing import Callable
 from pathlib import Path
 
 from . import garden
@@ -358,6 +359,23 @@ def _start_login_checks(agent) -> None:
         threading.Thread(target=loop, daemon=True, name="mishmish-logins").start()
 
 
+def _start_comeback(agent, show: Callable[[str], None] | None = None):
+    """While mishmish runs: when a real brain gets its allowance back and work is queued, finish it or say so."""
+    from .legume import Comeback
+    from .tools import send_notification
+
+    def notify(text: str) -> None:
+        (show or (lambda t: print(f"\n  {garden.dim(t)}")))(text)
+        try:
+            send_notification(agent.ws, f"{agent.ws.name}: {text}")
+        except Exception:
+            pass
+
+    if getattr(agent, "router", None) is None:
+        return None
+    return Comeback(agent, notify).start()
+
+
 def cmd_chat(args) -> int:
     from .channels.manager import MANAGER
     from .channels.terminal import run_terminal
@@ -366,6 +384,7 @@ def cmd_chat(args) -> int:
     _consent_flow(ws)
     agent = _agent(ws)
     _start_login_checks(agent)
+    _start_comeback(agent)
     _update_notice()
     _whatsnew_notice(ws)
     MANAGER.attach(agent)  # lets the mishmish start channels it sets up during the conversation
@@ -400,6 +419,7 @@ def cmd_serve(args) -> int:
     activity = ActivityLog(show_commands=lambda: live and ws.shows_commands)
     agent.watcher = activity
     _start_login_checks(agent)
+    _start_comeback(agent, lambda text: activity.say("legume", text))
     MANAGER.attach(agent)
     started = MANAGER.start_enabled()
     beating = bool(ws.config["heartbeat"].get("enabled"))
@@ -927,17 +947,20 @@ def cmd_update(args) -> int:
     return 0
 
 
+def _run_installer(command: list[str]) -> int:
+    import subprocess
+
+    try:
+        return subprocess.run(command).returncode
+    except OSError:
+        return 1
+
+
 def _add_local(ws: Workspace, role: str, model: str | None) -> int:
     from . import brain_cli
 
-    def offer_brew() -> None:
-        import shutil
-        import subprocess
-
-        if sys.platform == "darwin" and shutil.which("brew") and _yes("Install it now with Homebrew?", default=False):
-            subprocess.run(["brew", "install", "ollama"])
-
-    return brain_cli.add_local(ws, role, model, print, lambda question: _yes(question, default=False), offer_brew)
+    install = _run_installer if sys.stdin.isatty() else None  # an installer may ask for your password
+    return brain_cli.add_local(ws, role, model, print, lambda question: _yes(question, default=False), install=install)
 
 
 def _add_brain(ws: Workspace, args) -> int:
@@ -1096,6 +1119,24 @@ def cmd_brain(args) -> int:
             return 0 if brain_cli.drill(ws) else 1
         elif action == "queue":
             print(brain_cli.queue_text(ws, args.clear))
+        elif action == "legume":
+            if not names:
+                print(brain_cli.legume_text(ws).replace("/legume", "mishmish brain legume").replace("/brain resume", "mishmish brain resume"))
+                if not sys.stdin.isatty():
+                    return 0
+                choice = _ask("Which one? (a number or a model's name, Enter to leave it)", "")
+                if not choice:
+                    return 0
+                names = [choice]
+            install = _run_installer if sys.stdin.isatty() else None
+            return brain_cli.choose_legume(ws, " ".join(names), print, lambda question: _yes(question, default=True),
+                                           install=install)
+        elif action == "resume":
+            from . import legume
+
+            print(legume.set_resume_mode(ws, names[0]) if names else
+                  f"When a real brain is back, mishmish {legume.RESUME_WORDS[legume.resume_mode(ws)]}. "
+                  "Change it with: mishmish brain resume ask|auto|off")
     except ValueError as e:
         print(f"✗ {e}")
         return 1
@@ -1188,10 +1229,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
 
-    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue")
+    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill",
-                            "queue", "accounts", "model", "checkins", "list"))
+                            "queue", "accounts", "model", "checkins", "list", "legume", "resume"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")

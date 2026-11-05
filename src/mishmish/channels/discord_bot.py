@@ -99,7 +99,7 @@ class MishmishBot(discord.Client):
             await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
             return
 
-        if text.strip().lower().split()[0] in ("/brain", "!brain"):
+        if text.strip().lower().split()[0] in ("/brain", "!brain", "/legume", "!legume"):
             from ..brain_cli import chat_command
 
             brain_loop = asyncio.get_running_loop()

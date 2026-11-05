@@ -149,7 +149,7 @@ class TelegramBot:
             self.agent.new_chat(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="🌱 Fresh soil: new conversation started (I still remember you).")
             return
-        if command == "/brain":
+        if command in ("/brain", "/legume"):
             from ..brain_cli import chat_command
 
             reply = chat_command(self.ws, text, private=msg["chat"]["type"] == "private",

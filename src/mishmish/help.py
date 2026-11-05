@@ -47,6 +47,7 @@ Terminal:
   /help [topic]   this help
   /new            fresh conversation (memory files are kept; the old one goes to /history)
   /learn history  review old chats and project docs; choose preferences, lessons and skills to save
+  /legume [N]     the local model legume mode uses, and the ones this computer can carry
   /history        saved chats, newest first
   /resume N       pick saved chat number N up again
   /status         provider, model, channels and heartbeat
@@ -133,6 +134,8 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain use NAME            prefer a brain (failover still works)
   mishmish brain order A B C         change the order
   mishmish brain add legume          set up a small local model as the last resort (asks before any download)
+  mishmish brain legume [N|MODEL|off]   this computer and the legume models it can carry; choose one (/legume in a chat)
+  mishmish brain resume ask|auto|off what happens to queued work when a real brain is back (ask is the default)
   mishmish brain add worker          a bigger local model, if this computer can run it
   mishmish brain add anthropic --cap 20   an API-key brain with a monthly spending cap
   mishmish brain remove NAME         take one out of the chain
@@ -148,10 +151,17 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain checkins on|off     run check-ins on legume mode (a check it can't do is reported as skipped)
   mishmish brain doctor [--prove]    check every brain, for free (--prove tests Claude Code against a malicious project)
   mishmish brain drill               test each backup with one tiny real message
-  mishmish brain queue [--clear]     requests legume mode saved for a real brain
+  mishmish brain queue [--clear]     requests legume mode saved for a real brain (/brain queue run finishes them now)
 
-Legume mode is a caretaker: it can reply, read project files, notify you and queue requests. It can't run commands,
-change project files or browse. If it can't run either, you still get a plain reply saying what's out and what to do.
+Legume mode is a caretaker: it can reply, read project files, notify you, look up lessons and mishmish's own help, say
+which brains are out and when they're back, and queue requests. It can't run commands, change project files or browse.
+If it can't run either, you still get a plain reply saying what's out and what to do.
+
+Setting it up offers to install Ollama (Homebrew on a Mac, the official script on Linux, winget on Windows), looks at
+this computer's memory, graphics and free disk, and proposes the biggest model it carries comfortably. Existing users
+are offered a better model once when one fits. Work a brain ran out on is saved, and when a brain has its allowance
+back mishmish asks you before finishing it (ask), finishes it by itself with risky steps still needing you (auto), or
+leaves it for /brain queue run (off).
 
 mishmish never hops between accounts by itself. When one runs out, it continues on the next brain and offers you the
 others with a button each. Your choice stays until you change it.

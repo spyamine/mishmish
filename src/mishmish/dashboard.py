@@ -60,6 +60,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "add": "/api/brains/add", "remove": "/api/brains/remove", "block": "/api/brains/block",
               "unblock": "/api/brains/unblock", "order": "/api/brains/order", "login": "/api/brains/login",
               "doctor": "/api/brains/doctor", "drill": "/api/brains/drill", "queue": "/api/brains/queue-clear",
+              "legume": "/api/brains/legume", "resume": "/api/brains/resume",
               "accounts": "/api/brains", "list": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
@@ -85,6 +86,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
+                 "/legume": "/api/brains/legume",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
                  "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/learning": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
 
@@ -361,6 +363,15 @@ class DashboardApp:
         return {"job": self._start_job(lambda on_event: agent.delegate(
             program, task.strip(), SESSION_ID, CHANNEL, on_event, self.approvals.approver))}
 
+    def finish_queue(self) -> dict:
+        """Finish what legume mode saved, as a chat message: you approve the list on the page before anything runs."""
+        from . import legume
+
+        if not legume.queued(self.ws):
+            raise ValueError("Nothing is queued.")
+        self.ws.update_brain_state({"queue_asked": 0})
+        return self.chat(legume.FINISH_PROMPT)
+
     def stop_chat(self) -> dict:
         return {"stopped": bool(self._agent is not None and self._agent.cancel(SESSION_ID))}
 
@@ -524,6 +535,9 @@ class DashboardApp:
             ("GET", "/api/approvals"): lambda q, b: self.approvals.pending(),
             ("GET", "/api/brains"): lambda q, b: actions.brains_view(ws),
             ("GET", "/api/brains/local-plan"): lambda q, b: actions.local_plan(ws, q("role", "legume")),
+            ("GET", "/api/brains/legume"): lambda q, b: actions.legume_view(ws),
+            ("POST", "/api/brains/legume"): lambda q, b: self.task("Setting up legume mode", lambda say: actions.choose_legume_task(ws, str(b.get("model") or ""), bool(b.get("install")), say)),
+            ("POST", "/api/brains/queue-run"): lambda q, b: self.finish_queue(),
             ("GET", "/api/channels"): lambda q, b: actions.channels_view(ws),
             ("GET", "/api/safety"): lambda q, b: actions.safety_view(ws),
             ("GET", "/api/config"): lambda q, b: actions.config_view(ws),
@@ -574,7 +588,7 @@ class DashboardApp:
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
         for action in ("mode", "use", "order", "block", "unblock", "remove", "consent", "add", "model", "checkins",
-                       "queue-clear", "account-use", "account-remove"):
+                       "queue-clear", "account-use", "account-remove", "resume", "legume-later"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table
 

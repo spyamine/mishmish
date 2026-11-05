@@ -2,6 +2,14 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-05 · Legume mode fits your computer, and finishes the job
+
+- **Set up in one yes.** If Ollama isn't installed, mishmish offers to install it (Homebrew on a Mac, Ollama's script on Linux, winget on Windows) and starts it for you.
+- **The right model for this computer.** It looks at your memory, graphics chip and free disk, and proposes the biggest legume model that runs comfortably, from a tiny one for 4 GB computers to a large one for 32 GB with a graphics chip. Choose with `/legume` in any chat, `mishmish brain legume`, or the new Legume mode card on the dashboard's Brains tab.
+- **Already using mishmish?** You're offered a better model once, when this computer can carry one. Say later and it won't ask again until a better one fits.
+- **It finishes the job.** When your brains run out partway through something, the job is saved. As soon as one has its allowance back, mishmish tells you and asks before finishing it. Prefer it to just get on with it? `/brain resume auto` (risky steps still wait for you). `/brain queue run` or the dashboard's "Finish them now" does it straight away.
+- **It knows more while it stands in.** Ask legume mode which brains are out and when they'll be back, what's waiting, or how to do something in mishmish, and it can answer.
+
 ## 2026-11-05 · It reads your project's docs too
 
 - **It learns from the files your project already has.** Your mishmish now reads the instructions you wrote for coding agents (CLAUDE.md, AGENTS.md, GEMINI.md, Cursor, Copilot, Windsurf and Cline rules, including ones in subfolders) and the project's documentation (README, CONTRIBUTING, DEVELOPING, ARCHITECTURE and the docs/ folder), and keeps what matters for the work: how to build and test, conventions, pitfalls.

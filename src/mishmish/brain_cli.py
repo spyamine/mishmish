@@ -259,26 +259,52 @@ def remove(ws: Workspace, name: str) -> str:
 
 
 def add_local(ws: Workspace, role: str, model: str | None, say: Callable[[str], None], confirm: Callable[[str], bool],
-              no_ollama: Callable[[], None] = lambda: None, pull: Callable[[list[str]], int] | None = None) -> int:
-    """Set up legume mode or the local worker. Asks before downloading a model, and says the size."""
+              no_ollama: Callable[[], None] = lambda: None, pull: Callable[[list[str]], int] | None = None,
+              install: Callable[[list[str]], int] | None = None) -> int:
+    """Set up legume mode or the local worker. Asks before installing Ollama or downloading a model, and says the size.
+    `install` runs the installer; without it (a chat, say) mishmish only says how to install Ollama."""
     say("  Legume mode is a small caretaker that runs on this computer." if role == "legume"
         else "  The local worker is a bigger model on this computer, with normal tools but never less than careful.")
     if legume.installed_models(ws) is None:
         if not shutil.which("ollama"):
-            say("Ollama runs local models and isn't installed. Get it from https://ollama.com/download, then run this again.")
-            no_ollama()
+            plan = legume.installer()
+            if plan is None or install is None:
+                say(f"Ollama runs local models and isn't installed. Get it from {legume.DOWNLOAD_PAGE}, then run this again.")
+                no_ollama()
+                return 1
+            if not confirm(f"Ollama runs local models and isn't installed. Install it now {plan.how}?"):
+                say(f"Nothing was changed. You can also get Ollama from {legume.DOWNLOAD_PAGE}.")
+                return 1
+            say("Installing Ollama. This needs the internet and can take a few minutes.")
+            if install(plan.command) != 0 or not shutil.which("ollama"):
+                say(f"✗ Ollama didn't install. If it needed your password, run `mishmish brain legume` in a terminal; or "
+                    f"get it from {legume.DOWNLOAD_PAGE}, then try again.")
+                return 1
+            say("✓ Ollama is installed.")
+        say("Starting Ollama…")
+        if not legume.start_server(ws):
+            say("Ollama is installed but didn't start. Start it with `ollama serve` (or open the app), then run this again.")
             return 1
-        say("Ollama is installed but isn't running. Start it with `ollama serve` (or open the app), then run this again.")
-        return 1
     ram = legume.ram_gb()
     size = None
     if not model:
-        pick = legume.recommend(ram, legume.LEGUME_MODELS if role == "legume" else legume.WORKER_MODELS)
-        if pick is None:
-            say(f"This computer has about {ram or 0:.0f} GB of memory, which is too little for a model I'd recommend.")
-            return 1
-        model, size = pick
-        say(f"This computer has about {ram:.0f} GB of memory. I recommend {model}.")
+        if role == "legume":
+            computer = legume.machine()
+            best = legume.recommended(computer)
+            if best is None:
+                say(f"This computer has {computer.summary()}, which is too little for a model I'd recommend.")
+                return 1
+            model, size = best.name, best.size
+            say(f"This computer has {computer.summary()}. I recommend {model}: {best.blurb}.")
+        else:
+            pick = legume.recommend(ram, legume.WORKER_MODELS)
+            if pick is None:
+                say(f"This computer has about {ram or 0:.0f} GB of memory, which is too little for a model I'd recommend.")
+                return 1
+            model, size = pick
+            say(f"This computer has about {ram:.0f} GB of memory. I recommend {model}.")
+    elif role == "legume":
+        size = next((m.size for m in legume.LEGUME_CATALOG if m.name == model), None)
     models = legume.installed_models(ws) or {}
     if model not in models:
         about = f" (about {size:g} GB)" if size else ""
@@ -287,6 +313,7 @@ def add_local(ws: Workspace, role: str, model: str | None, say: Callable[[str], 
             return 1
         exe = shutil.which("ollama")
         run = pull or (lambda command: subprocess.run(command).returncode)
+        say(f"Downloading {model}{about}. This can take a few minutes.")
         if not exe or run([exe, "pull", model]) != 0:
             say(f"✗ Couldn't download {model}.")
             return 1
@@ -295,9 +322,70 @@ def add_local(ws: Workspace, role: str, model: str | None, say: Callable[[str], 
     if not ok:
         say("It must be able to call tools, so it wasn't added. Nothing was changed.")
         return 1
-    ws.save_config({"brains": {role: {"model": model, **({"enabled": True} if role == "legume" else {})}}})
+    ws.save_config({"brains": {role: {"model": model, **({"enabled": True, "offered": model} if role == "legume" else {})}}})
     say(f"Added {model} as {'legume mode' if role == 'legume' else 'the local worker'}.")
     return 0
+
+
+def legume_text(ws: Workspace) -> str:
+    return "\n".join(legume.choice_lines(ws) + [
+        f"When a real brain is back, mishmish {legume.RESUME_WORDS[legume.resume_mode(ws)]}.",
+        "Choose with /legume N (or a model's name), /legume off to turn it off, /brain resume ask|auto|off."])
+
+
+def choose_legume(ws: Workspace, choice: str, say: Callable[[str], None], confirm: Callable[[str], bool] = lambda q: True,
+                  pull: Callable[[list[str]], int] | None = None, install: Callable[[list[str]], int] | None = None) -> int:
+    """`/legume N`: choosing a model from the list counts as agreeing to its download."""
+    if choice.strip().lower() == "off":
+        say(remove(ws, "legume"))
+        return 0
+    if choice.strip().lower() in ("on", "best", "recommended"):
+        model = None
+    else:
+        try:
+            model = legume.pick(choice, ws)
+        except ValueError as e:
+            say(str(e))
+            return 1
+    ws.save_config({"brains": {"legume": {"enabled": True}}})
+    return add_local(ws, "legume", model, say, confirm, pull=pull, install=install)
+
+
+def offer_better_legume(ws: Workspace, ask: Callable[[str], str], say: Callable[[str], None],
+                        install: Callable[[list[str]], int] | None = None, pull: Callable[[list[str]], int] | None = None) -> None:
+    """Once per recommendation (so once after an update): this computer can carry a better legume model than it has."""
+    try:
+        best = legume.upgrade_offer(ws)
+    except Exception:
+        return  # an offer must never stop mishmish from starting
+    if best is None:
+        return
+    current = legume.current_model(ws)
+    legume.mark_offered(ws, best.name)
+    if current:
+        say(f"🌱 Legume mode keeps me answering when every brain is out. It uses {current}, but this computer can run "
+            f"{best.name} ({best.size:g} GB): {best.blurb}.")
+    else:
+        say(f"🌱 Legume mode keeps me answering when every brain is out, and finishes your work once one is back. It isn't "
+            f"set up yet. This computer can run {best.name} ({best.size:g} GB): {best.blurb}.")
+    try:
+        answer = ask("Set it up now, choose another model, or later? [yes/choose/later] ").strip().lower()
+        if answer in ("c", "choose"):
+            say(legume_text(ws))
+            answer = ask("Which one? (a number, or Enter for later) ").strip()
+            if not answer:
+                answer = "later"
+            else:
+                choose_legume(ws, answer, say, lambda question: ask(question + " [y/N] ").strip().lower() in ("y", "yes"),
+                              pull, install)
+                return
+        if answer in ("y", "yes"):
+            add_local(ws, "legume", best.name, say, lambda question: ask(question + " [y/N] ").strip().lower() in ("y", "yes"),
+                      pull=pull, install=install)
+            return
+    except (EOFError, KeyboardInterrupt):
+        pass
+    say("You can choose any time: /legume in the chat, or mishmish brain legume.")
 
 
 # ----------------------------------------------------------------------------- chat: /brain
@@ -307,7 +395,9 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain order A B C        change the order\n"
               "/brain block NAME         never use it in this project\n"
               "/brain unblock NAME       allow it again\n"
-              "/brain queue [clear]      requests saved for a real brain\n"
+              "/brain queue [clear|run]  requests saved for a real brain; run finishes them now\n"
+              "/brain legume [N|off]     this computer, and which local model legume mode uses (/legume)\n"
+              "/brain resume ask|auto|off  what happens to the queue when a real brain is back\n"
               "/brain list               every brain and the email each account is signed in as\n"
               "/brain account            list accounts (* = in use)\n"
               "/brain account KIND NAME [project]  switch account, e.g. claude_code personal\n"
@@ -318,6 +408,8 @@ CHAT_USAGE = ("/brain                    show the chain\n"
 
 def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print) -> str:
     """Handles `/brain ...` in the terminal, Telegram and Discord. Those channels only reach here for their paired owner."""
+    if text.split()[0].lower() in ("/legume", "!legume"):  # a shortcut for /brain legume
+        text = "/brain legume " + " ".join(text.split()[1:])
     words = text.split()[1:]
     action = words[0].lower() if words else ""
     args = words[1:]
@@ -344,8 +436,30 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return block(ws, args[0], False)
         if action == "doctor":
             return "\n".join(doctor_lines(ws)) or "No brains."
+        if action == "queue" and args[:1] == ["run"]:
+            if not legume.queued(ws):
+                return "Nothing is queued."
+            ws.update_brain_state({"queue_asked": 0})  # so the next message asks again
+            return "Send me any message (for example “go on”) and I'll ask before finishing what's queued."
         if action == "queue":
             return queue_text(ws, args[:1] == ["clear"])
+        if action == "legume" and args:
+            lines: list[str] = []
+
+            def say(line: str) -> None:
+                if line.startswith("Downloading"):  # minutes may pass: say so now, not at the end
+                    send(line)
+                else:
+                    lines.append(line)
+
+            choose_legume(ws, " ".join(args), say)
+            return "\n".join(lines)
+        if action == "legume":
+            return legume_text(ws)
+        if action == "resume" and args:
+            return legume.set_resume_mode(ws, args[0])
+        if action == "resume":
+            return f"When a real brain is back, mishmish {legume.RESUME_WORDS[legume.resume_mode(ws)]}. Change it: /brain resume ask|auto|off"
         if action == "drill":
             lines: list[str] = ["This sends each backup one very small real message."]
             drill(ws, lines.append)
