@@ -24,6 +24,7 @@ src/mishmish/
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
 ├── channels/          terminal, Telegram, Discord, and the channel manager (setup + pairing)
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
+├── narrate.py         what it says while working: one plain sentence per tool call, and what's safe to show
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
 ├── gitsetup.py        travel with the project: .gitignore checks and fixes via `git check-ignore`
 ├── safety.py          ask before acting: modes, risk rules, "always allow" rules, approval requests

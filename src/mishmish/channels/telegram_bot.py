@@ -21,6 +21,7 @@ from .. import garden
 from ..compat import getenv
 from ..agent import Agent, Event
 from ..help import chat_help
+from ..narrate import describe
 from ..net import HTTPError, http_download, http_json
 
 API = getenv("TELEGRAM_API", "https://api.telegram.org")
@@ -205,7 +206,7 @@ class TelegramBot:
             if event.kind != "tool_call":
                 return
             if status:
-                status.tool(event.data["name"])
+                status.tool(describe(event.data["name"], event.data.get("args")))
             if self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)[:180]
                 self.api.call("sendMessage", chat_id=chat_id, text=f"⚙ {event.data['name']} {args}")

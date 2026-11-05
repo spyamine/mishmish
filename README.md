@@ -152,7 +152,7 @@ flowchart LR
 2. **The mishmish remembers.** Its workspace files (identity, personality, what it knows about you, long-term
    memory, today's and yesterday's notes) go into the prompt on *every* turn. That's how it stays itself.
 3. **The brain decides** what to say or which tool to use: read a file, run a command, fetch a page.
-4. **The mishmish acts**, shows you what it's doing ("✾ digging in the soil · pytest"), and loops until the job is done.
+4. **The mishmish acts**, shows you what it's doing in plain words ("✾ Running the tests"), and loops until the job is done.
 5. **It writes things down.** Say "remember that…" and it updates its own Markdown memory. Next time, it knows.
 
 The details (prompt assembly, providers, the Codex bridge, pairing) are in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
@@ -269,7 +269,7 @@ The mishmish is a little bouquet, and it grows while it works.
 
 ```text
   ✿ smelling the roses     read_file README.md
-  ✾ digging in the soil    bash pytest -q
+  ✾ Running the tests
   ✗ Oops, a weed.          exit code 1
   ✂ pruning                edit_file cart.py
   ❀ Photosynthesizing… 12s · ctrl-c to interrupt
@@ -650,7 +650,7 @@ mishmish config openai.base_url http://localhost:11434/v1
 mishmish config shell.cwd project                 # run commands from the project root
 mishmish config shell.timeout 600
 mishmish config max_steps 100                     # tool steps per message
-mishmish config telegram.show_tool_calls true     # post "⚙ tool" lines in chat
+mishmish config telegram.show_tool_calls true     # also post each exact command ("⚙ tool" lines) in chat
 ```
 
 </details>

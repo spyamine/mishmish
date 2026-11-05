@@ -104,12 +104,6 @@ def tool_verb(name: str) -> tuple[str, str, str]:
     return TOOL_VERBS.get(name, DEFAULT_VERB)
 
 
-def tool_status(name: str) -> str:
-    """Plain one-liner for chat status messages, e.g. 'Digging in the soil · bash'."""
-    verb = tool_verb(name)[0]
-    return f"{verb[0].upper()}{verb[1:]} · {name}"
-
-
 # ----------------------------------------------------------------------------- terminal pieces
 def banner(name: str, details: str, color: bool | None = None) -> str:
     """The mishmish logo next to its name: full pixel-art bouquet when the terminal has the room, a small one if not."""
@@ -287,8 +281,8 @@ class ChatStatus:
         while not self._stop.wait(self.refresh):
             self.update(force=True)
 
-    def tool(self, name: str) -> None:
-        self._tool = tool_status(name)
+    def tool(self, doing: str) -> None:
+        self._tool = doing
         self.update()
 
     def update(self, force: bool = False) -> None:

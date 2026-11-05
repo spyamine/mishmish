@@ -391,12 +391,12 @@ def cmd_serve(args) -> int:
 
     from .channels.manager import MANAGER
 
-    from .activity import ActivityLog, LONG_PREVIEW_CHARS, is_live_terminal, preview, serving_bar, showing_status
+    from .activity import ActivityLog, LONG_PREVIEW_CHARS, preview, serving_bar, showing_status
     from .heartbeat import Heartbeat, describe
 
     ws = _load(args)
     agent = _agent(ws)
-    activity = ActivityLog(short_commands=not is_live_terminal(sys.stdout))
+    activity = ActivityLog()
     agent.watcher = activity
     _start_login_checks(agent)
     MANAGER.attach(agent)
@@ -1085,6 +1085,7 @@ def cmd_brain(args) -> int:
 def cmd_delegate(args) -> int:
     """Asking for it here counts as the approval."""
     from .channels.terminal import terminal_approver
+    from .narrate import describe as describe_tool
 
     ws = _load(args)
     agent = _agent(ws)
@@ -1093,7 +1094,7 @@ def cmd_delegate(args) -> int:
         if event.kind == "brain":
             print(event.data["text"], file=sys.stderr)
         elif event.kind == "tool_call":
-            print(garden.dim(f"  ⚙ {event.data['name']}"), file=sys.stderr)
+            print(garden.dim(f"  ⚙ {describe_tool(event.data['name'], event.data.get('args'))}"), file=sys.stderr)
 
     approver = terminal_approver(agent, garden.Spinner("working")) if sys.stdin.isatty() else None
     print(agent.delegate(args.program, " ".join(args.task), "cli", "cli", on_event, approver))

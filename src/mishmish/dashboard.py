@@ -28,6 +28,7 @@ from . import dashboard_actions as actions
 from . import dashboard_data as data
 from . import chats, launcher, projects
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
+from .narrate import describe
 from .workspace import Workspace
 
 SESSION_ID = "dashboard"
@@ -309,8 +310,8 @@ class DashboardApp:
             data_ = dict(event.data)
             if "content" in data_:
                 data_["content"] = str(data_["content"])[:400]
-            if "args" in data_:
-                data_["args"] = json.dumps(data_["args"], ensure_ascii=False)[:200]
+            if event.kind == "tool_call":
+                data_["doing"] = describe(data_.get("name"), data_.pop("args", None))  # the page says it in plain words
             job["events"].append({"kind": event.kind, "data": data_})
 
         def run() -> None:

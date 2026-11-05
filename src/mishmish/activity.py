@@ -1,10 +1,10 @@
 """What `mishmish serve` prints while it runs: which model is answering and what it is working on.
 
 `Agent.watcher` calls an ActivityLog for everything a turn does. A server's output often ends up in a log file, so each
-line is short, shows no hidden characters, hides what looks like a secret, and only ever shows a tool's main argument.
-Your messages aren't printed, only who sent them. The brain's replies, commands, searches and tool errors are, because
-they say what it is working on, and they can repeat your words. Hiding secrets here is best effort, not a guarantee, so
-when the output isn't going to a live terminal, a command shows only its program and never its arguments.
+line is short, shows no hidden characters and hides what looks like a secret. Each tool is said in plain words (see
+`narrate`), so a command's arguments are never printed. Your messages aren't printed either, only who sent them. The brain's
+replies, searches and tool errors are, because they say what it is working on, and they can repeat your words. Hiding
+secrets in those is best effort, not a guarantee.
 
 While it runs, a status line shows the model, context, usage and the rest: kept at the bottom of a terminal, or printed
 after each turn when the output goes to a file.
@@ -15,74 +15,24 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-import shlex
 import shutil
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Callable, Iterator
 
 from . import garden, statusline
 from .brain_cli import model_text
 from .channels.manager import CHANNELS
-from .safety import mode_for, printable
+from .narrate import LONG_BLOB, MAX_SCAN_CHARS, describe, preview, short_command  # noqa: F401 (kept importable from here)
+from .safety import mode_for
 
-PREVIEW_CHARS = 100
 LONG_PREVIEW_CHARS = 300  # for mishmish's own notes, which are worth reading whole
-# Only this much is searched for secrets: more than is ever shown, and on a long text those searches could hold up the turn.
-MAX_SCAN_CHARS = 1000
-LONG_BLOB = "[long text with no spaces, not shown]"
-TOOL_DETAIL_KEYS = ("command", "path", "file_path", "url", "query", "pattern", "channel", "files")
 WHO_WIDTH = 13  # "telegram-1234"
 DEFAULT_MODEL = "default model"
 # Everything worth knowing about a mishmish nobody is chatting with. Your own /statusline choices shape the chat box.
 SERVE_ITEMS = ["brain", "context", "usage", "spend", "next", "channels", "heartbeat", "safety", "project", "git"]
 REDRAW_SECONDS = 1.0
-# Programs whose second word says what they're doing, and is never a value. A list of known names, because no pattern can
-# tell `git push` from `sshpass hunter2`.
-SUBCOMMAND_PROGRAMS = {"apt", "brew", "bun", "cargo", "docker", "dotnet", "gh", "git", "go", "gradle", "helm", "kubectl", "make",
-                       "mishmish", "mvn", "npm", "pip", "pip3", "pnpm", "poetry", "swift", "terraform", "uv", "xcodebuild", "yarn"}
-SHELLS = {"bash", "sh", "zsh"}
-
-_SECRET_WORD = r"[\w-]*(?:token|secret|password|passwd|api[_-]?key)[\w-]*"
-_SECRETS = (
-    re.compile(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bxox[a-z]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),
-    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{30,}"),  # a Telegram bot token
-)
-# A whole value: quoted parts, unquoted parts and escapes, however they are joined. A quote with no end hides the rest:
-# better too much than half a password.
-_VALUE = r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"']+)+"""
-_KEEP_FIRST = (  # the first group stays, so the line still says what ran
-    re.compile(r"(?i)\b(bearer\s+)\S+"),
-    re.compile(r"""(?i)\b((?:authorization|cookie)["']?\s*[:=]\s*["']?)[^"']+"""),  # the whole value, whatever its scheme
-    # https://user:password@host, redis://:password@host, https://token@host. To the last @ before the path, whatever the
-    # password holds. An address like https://host?by=a@b loses its host too, and that's the safe way round.
-    re.compile(r"(://)[^/\s]*(?=@)"),
-    re.compile(rf"""(?<![\w-])(-u\s*|--user[= ]+)(?=["']?[^\s:"']*:){_VALUE}"""),  # curl -u user:password
-    re.compile(rf"(?i)((?<![\w-])--?{_SECRET_WORD}[= ]+|\b{_SECRET_WORD}[\"']?\s*[=:]\s*){_VALUE}"),
-)
-
-
-def preview(value: Any, limit: int = PREVIEW_CHARS) -> str:
-    """One short line that is safe to print: secrets are hidden first, so cutting the text can't leave half of one."""
-    text = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
-    text = " ".join(text.split())
-    if len(text) > MAX_SCAN_CHARS:
-        # The cut word goes too: half a secret no longer looks like one, but it still is. With no space to cut back to,
-        # nothing here can tell which part of it is safe to keep, so none of it is shown.
-        text = text[:MAX_SCAN_CHARS].rpartition(" ")[0] or LONG_BLOB
-    for pattern in _SECRETS:
-        text = pattern.sub("[hidden]", text)
-    for pattern in _KEEP_FIRST:
-        text = pattern.sub(r"\1[hidden]", text)
-    text = printable(text)
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def session_label(session_id: str) -> str:
@@ -98,32 +48,6 @@ def _sender(text: str) -> str:
     return f"from {name}" if name else ""
 
 
-def short_command(command: Any) -> str:
-    """What a command runs, without its arguments: `mysql -phunter2 db` is `mysql`, `git push origin main` is `git push`."""
-    try:
-        words = list(command) if isinstance(command, (list, tuple)) else shlex.split(str(command)[:MAX_SCAN_CHARS])
-    except ValueError:  # e.g. a quote with no end
-        return "a command"
-    while words and re.match(r"\w+=", str(words[0])):  # TOKEN=abc mysql
-        words.pop(0)
-    program = str(words[0]).rsplit("/", 1)[-1] if words else ""
-    if not re.fullmatch(r"[\w.+-]{1,40}", program):
-        return "a command"
-    if program in SHELLS and len(words) > 2 and words[1] in ("-c", "-lc"):  # how Codex runs everything
-        return short_command(words[2])
-    second = str(words[1]) if len(words) > 1 else ""
-    return f"{program} {second}" if program in SUBCOMMAND_PROGRAMS and re.fullmatch(r"[a-z][a-z-]{0,30}", second) else program
-
-
-def _tool_detail(args: Any, short_commands: bool = False) -> str:
-    """Only the argument that says what the tool is doing. Anything else could hold a value you pasted."""
-    if isinstance(args, dict):
-        for key in TOOL_DETAIL_KEYS:
-            if args.get(key):
-                return short_command(args[key]) if short_commands and key == "command" else preview(args[key])
-    return ""
-
-
 def _duration(seconds: float) -> str:
     seconds = round(seconds)
     return f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
@@ -132,11 +56,9 @@ def _duration(seconds: float) -> str:
 class ActivityLog:
     """Use as `agent.watcher`. Turns run at the same time in different threads, so each line is written in one piece."""
 
-    def __init__(self, write: Callable[[str], None] | None = None, clock: Callable[[], float] = time.monotonic,
-                 short_commands: bool = False):
+    def __init__(self, write: Callable[[str], None] | None = None, clock: Callable[[], float] = time.monotonic):
         self._write = write or self._write_stdout
         self._clock = clock
-        self.short_commands = short_commands  # on for output that may be kept: see the top of this file
         self.after_turn: Callable[[], None] | None = None
         self.models: dict[str, str] = {}  # brain -> the model it last said it uses
         self._lock = threading.Lock()
@@ -183,9 +105,8 @@ class ActivityLog:
     def _on_tool_call(self, who: str, session_id: str, turn: dict, data: dict) -> None:
         turn["tools"] += 1
         name = str(data.get("name") or "tool")
-        verb, glyph, color = garden.tool_verb(name.lower())  # Claude Code calls it `Bash`
-        detail = _tool_detail(data.get("args"), self.short_commands)
-        self.say(who, f"{garden.paint(glyph, color)} {verb} · {preview(name, 40)}" + (f"  {garden.dim(detail)}" if detail else ""))
+        _, glyph, color = garden.tool_verb(name.lower())  # Claude Code calls it `Bash`
+        self.say(who, f"{garden.paint(glyph, color)} {describe(name, data.get('args'))}")
 
     def _on_tool_result(self, who: str, session_id: str, turn: dict, data: dict) -> None:
         if data.get("is_error"):

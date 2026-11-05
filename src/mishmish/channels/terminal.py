@@ -23,6 +23,7 @@ from prompt_toolkit.styles import Style
 from .. import garden, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
+from ..narrate import describe
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
@@ -36,13 +37,6 @@ def _short(value, limit: int = 120) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     text = text.replace("\n", " ⏎ ")
     return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def _args_preview(args: dict) -> str:
-    for key in ("command", "path", "url", "query", "channel", "files"):
-        if args.get(key):
-            return _short(args[key])
-    return _short(args) if args else ""
 
 
 _NEW_LINE_KEYS = KeyBindings()
@@ -266,12 +260,9 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
 
     def on_event(event: Event) -> None:
         if event.kind == "tool_call":
-            verb, glyph, color = garden.tool_verb(event.data["name"])
+            _, glyph, color = garden.tool_verb(str(event.data["name"]).lower())  # Claude Code calls it `Bash`
             spinner.set_mood("working")
-            spinner.print_above(
-                f"  {garden.paint(glyph, color)} {garden.dim(f'{verb:<26}')} "
-                f"{event.data['name']} {garden.dim(_args_preview(event.data.get('args') or {}))}"
-            )
+            spinner.print_above(f"  {garden.paint(glyph, color)} {describe(event.data['name'], event.data.get('args'))}")
         elif event.kind == "tool_result" and event.data.get("is_error") and not _is_refusal(event.data["content"]):
             label = garden.paint(f"{garden.pun('oops'):<26}", "poppy")
             spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")

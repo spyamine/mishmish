@@ -18,6 +18,7 @@ import discord
 from .. import garden
 from ..agent import Agent, Event
 from ..help import chat_help
+from ..narrate import describe
 
 log = logging.getLogger("mishmish.discord")
 MAX_LEN = 2000
@@ -160,7 +161,7 @@ class MishmishBot(discord.Client):
             if event.kind != "tool_call":
                 return
             if status:
-                status.tool(event.data["name"])
+                status.tool(describe(event.data["name"], event.data.get("args")))
             if self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)
                 line = f"-# ⚙ {event.data['name']} {args[:180]}"

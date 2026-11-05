@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-05 · Plain words while it works
+
+- **See what it's doing, not the commands.** Instead of `bash git status --short`, you now read "Checking what changed in the project". This works in the chat, the dashboard, `mishmish serve` and when a helper works for you, and in the status message on Telegram and Discord.
+- **Commands stay out of your logs.** The lines above never include a command's arguments, so a password in a command can't end up on your screen or in a saved `serve` log. Before, a terminal showed them in full.
+- **You still see every command you approve.** When mishmish asks before acting, it shows the exact command. To also see each exact command on Telegram or Discord, use `show_tool_calls`.
+
 ## 2026-11-04 · Accounts that tell the truth
 
 - **Only useful accounts are offered.** When an account runs out, mishmish no longer offers one that isn't signed in, or one with the same email, which shares the same limits. It tells you why it left them out, and how to sign in.

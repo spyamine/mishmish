@@ -220,7 +220,7 @@ Say "remember ..." and it writes it down. Conversations are per channel; memory 
   mishmish config shell.cwd project              run commands from the project root
   mishmish config shell.timeout 600
   mishmish config max_steps 100                  tool steps per message
-  mishmish config telegram.show_tool_calls true  show "⚙ tool" lines in chat
+  mishmish config telegram.show_tool_calls true  also show each exact command in chat
 
 Env vars override stored keys: ANTHROPIC_API_KEY, OPENAI_API_KEY, TELEGRAM_BOT_TOKEN,
 DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),

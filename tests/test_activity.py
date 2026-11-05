@@ -41,11 +41,11 @@ def test_a_turn_shows_message_model_tools_and_how_it_ended(ws, log):
     reply = agent.run("[Telegram, private chat] Sam (id 42): fix the login", "telegram-123456789", "telegram")
     assert reply == "done"
     message, model, *steps, end = log.lines
-    used = [line for line in steps if "digging in the soil" in line]
+    used = [line for line in steps if "Running a command" in line]
     assert "telegram-6789" in message and "message from Sam" in message and "id 42" not in message
     assert "fix the login" not in log.text()
     assert "Claude API · default model" in model
-    assert len(used) == 2 and all("bash" in line and "true" in line for line in used)
+    assert len(used) == 2 and not any("bash" in line for line in used)
     assert "done in 0s · 2 tools" in end
 
 
@@ -200,15 +200,15 @@ def test_unknown_kinds_are_ignored(log):
     assert log.lines == []
 
 
-def test_claude_codes_tool_names_get_their_verbs_too(log):
+def test_claude_codes_tool_names_are_said_in_plain_words_too(log):
     _feed(log, ("tool_call", {"name": "Bash", "args": {"command": "ls"}}))
-    assert "digging in the soil · Bash" in log.text()
+    assert "Looking at the files in this folder" in log.text() and "Bash" not in log.text()
 
 
-def test_only_a_tools_main_argument_is_shown(log):
+def test_a_tools_other_arguments_stay_out_of_the_log(log):
     _feed(log, ("tool_call", {"name": "mcp_thing", "args": {"note": "my private value"}}),
           ("tool_call", {"name": "edit", "args": {"files": ["a.py", "b.py"]}}))
-    assert "private" not in log.text() and "a.py, b.py" in log.text()
+    assert "private" not in log.text() and "Editing a.py and b.py" in log.text()
 
 
 @pytest.mark.parametrize("session, expected", [
@@ -413,30 +413,9 @@ def test_a_short_command_shows_what_ran_and_no_arguments(command, shown):
     assert short_command(command) == shown
 
 
-def test_a_short_commands_log_shows_no_arguments_but_a_terminal_log_does():
-    args = {"name": "bash", "args": {"command": "mysql -phunter2 mydb"}}
-    kept, live = Log(), Log()
-    kept.activity = ActivityLog(kept.lines.append, short_commands=True)
-    kept.activity("s", Event("tool_call", args))
-    live.activity("s", Event("tool_call", args))
-    assert "mysql" in kept.text() and "hunter2" not in kept.text() and "mydb" not in kept.text()
-    assert "mysql -phunter2 mydb" in live.text()
-
-
-def test_serve_shortens_commands_only_when_the_output_may_be_kept(ws, monkeypatch):
-    made = []
-    monkeypatch.setattr(mgr.MANAGER, "attach", made.append)
-    monkeypatch.setattr(cli, "_load", lambda args: ws)
-    monkeypatch.setattr(cli, "_start_login_checks", lambda agent: None)
-    monkeypatch.setattr(cli, "_whatsnew_message", lambda ws: None)
-    monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
-    monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)
-    monkeypatch.setattr(sys, "stdout", io.StringIO())
-    cli.cmd_serve(SimpleNamespace())
-    monkeypatch.setattr(sys, "stdout", FakeTerminal())
-    monkeypatch.delenv("TERM", raising=False)
-    cli.cmd_serve(SimpleNamespace())
-    assert [agent.watcher.short_commands for agent in made] == [True, False]
+def test_the_log_says_what_a_command_does_and_never_its_arguments(log):
+    log.activity("s", Event("tool_call", {"name": "bash", "args": {"command": "mysql -phunter2 mydb"}}))
+    assert "Running mysql" in log.text() and "hunter2" not in log.text() and "mydb" not in log.text()
 
 
 # ----------------------------------------------------------------------------- what's safe to print

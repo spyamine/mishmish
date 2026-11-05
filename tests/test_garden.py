@@ -14,7 +14,6 @@ class Clock:
 def test_tool_verbs_and_puns():
     assert garden.tool_verb("bash")[0] == "digging in the soil"
     assert garden.tool_verb("mystery")[0] == "tending the garden"
-    assert garden.tool_status("edit_file") == "Pruning · edit_file"
     for mood in ("waking", "working", "done", "oops", "idle"):
         assert garden.pun(mood) in garden.PUNS[mood]
 
@@ -49,11 +48,11 @@ def test_chat_status_lifecycle_and_throttle():
         min_interval=2.5, refresh=0, clock=clock,
     ).start()
     assert sent[0].startswith("🌱") and sent[0][2:] in garden.PUNS["waking"]
-    status.tool("bash")  # too soon after start: throttled
+    status.tool("Running the tests")  # too soon after start: throttled
     assert edits == []
     clock.t = 3
-    status.tool("read_file")
-    assert len(edits) == 1 and edits[0][1].endswith("Smelling the roses · read_file")
+    status.tool("Reading cli.py")
+    assert len(edits) == 1 and edits[0][1].endswith("Reading cli.py")
     status.finish()
     assert deleted == ["msg-1"]
     status.update(force=True)  # nothing after finish
