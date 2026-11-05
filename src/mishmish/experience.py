@@ -330,8 +330,10 @@ def auto_recall(ws: Workspace, text: str) -> str:
     if not hits:
         return text
     _count_uses(ws, [l.id for l in hits])
+    from .learning import recall_note
+
     return (f"{text}\n\n<experience>\nLessons from past work that may apply (recalled automatically; ignore them if "
-            f"they don't fit):\n{_format(hits)}\n</experience>")
+            f"they don't fit).{recall_note(ws)}\n{_format(hits)}\n</experience>")
 
 
 # ----------------------------------------------------------------------------- sharing

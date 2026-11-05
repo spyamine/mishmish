@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import chats, delegate, handoff, legume
+from . import chats, delegate, handoff, learning, legume
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -125,6 +125,8 @@ class Agent:
         self.sessions = SessionStore(workspace)
         self.last_turns: dict[str, dict] = {}  # how each session's latest turn went, e.g. for the heartbeat
         self.helper_factory = None  # how helpers are built (tests replace this)
+        self.learning_factory = None  # how the brain that thinks back is built (tests replace this)
+        self._thinking: list[threading.Thread] = []
         self.watcher: Callable[[str, Event], None] | None = None  # sees what each turn does (`mishmish serve` prints it)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -372,7 +374,40 @@ class Agent:
                 continue
             reply = self._finish(brain, reply, session_id, channel, used, turn)
             self._offer_accounts(turn)
+            self._look_back(brain, session_id, channel, emit)
             return self._after_proposal(brain, reply, session_id, channel, emit, approver, turn)
+
+    # ---------------------------------------------------------------- learning from the conversation
+    def _look_back(self, brain: Brain, session_id: str, channel: str, emit: EventHandler) -> None:
+        """Every few messages, or when you say something about yourself, think back over the chat in the background.
+        The reply has already been written, and nothing here can hold it up or break it."""
+        try:
+            spec = brain.spec
+            if (channel == "heartbeat" or not spec.is_real or spec.kind not in PROGRAMS or delegate.is_helper()
+                    or self.ws.is_bootstrapping or learning.mode(self.ws) == "off"):
+                return
+            fresh, total = learning.pending(self.ws, session_id, int(self.sessions.meta(session_id).get("learned_upto", 0)))
+            if not learning.due(self.ws, fresh):
+                return
+            self.sessions.update_meta(session_id, learned_upto=total)
+            thread = threading.Thread(target=self._think_back, args=(spec, fresh, channel, emit), daemon=True)
+            self._thinking = [t for t in self._thinking if t.is_alive()] + [thread]
+            thread.start()
+        except Exception:
+            pass
+
+    def _think_back(self, spec: BrainSpec, fresh: list[dict], channel: str, emit: EventHandler) -> None:
+        try:
+            learned = learning.reflect(self.ws, spec, fresh, self.learning_factory)
+            text = learning.announcement(self.ws, learned)
+            if text:
+                emit(Event("brain", {"text": text}))
+        except Exception:
+            pass  # learning is a bonus: a brain that can't be reached right now just means nothing is learned this time
+
+    def wait_for_learning(self, timeout: float = 60) -> None:
+        for thread in list(self._thinking):
+            thread.join(timeout)
 
     def _choose(self, turn: Turn) -> Brain | None:
         try:

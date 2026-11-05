@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, experience, gitsetup, heartbeat, homestore, legume, safety, updater, whatsnew
+from . import accounts, auth, brain_cli, brains, experience, gitsetup, heartbeat, homestore, learning, legume, safety, updater, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -547,6 +547,31 @@ def whatsnew_view() -> dict:
 
 def help_view() -> list[dict]:
     return [{"key": key, "title": title, "body": body} for key, (title, body) in TOPICS.items()]
+
+
+# ----------------------------------------------------------------------------- learning from chats
+def preferences_view(ws: Workspace) -> list[dict]:
+    return [{"trait": p.trait, "detail": p.detail, "learned": p.learned} for p in learning.preferences(ws)]
+
+
+def forget_preference(ws: Workspace, trait: str) -> dict:
+    if not learning.forget_preference(ws, trait):
+        raise ValueError("I don't know that about you.")
+    return {"preferences": preferences_view(ws)}
+
+
+def learn_task(ws: Workspace, say, factory=None) -> bool:
+    """Read back over past chats with the real brain: for a project that worked for a while before it could learn."""
+    spec = learning.main_spec(ws)
+    if spec is None:
+        say("Learning from chats needs Codex or Claude Code as a brain, and neither is set up here.")
+        return False
+    if not learning.history(ws):
+        say("There are no past chats to read back over yet.")
+        return True
+    found = learning.learn_from_history(ws, spec, say, factory)
+    say(learning.summary(found))
+    return True
 
 
 # ----------------------------------------------------------------------------- lessons as files

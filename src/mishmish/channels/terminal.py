@@ -234,6 +234,22 @@ def commands_setting(ws, text: str) -> str:
     return "  Commands are hidden. /commands on shows them next to each step."
 
 
+def learning_setting(ws, text: str) -> str:
+    """`/learning [verbose|quiet|off]`: how much you hear about what it learns about you and the work."""
+    from .. import learning
+
+    word = text.partition(" ")[2].strip().lower()
+    if word:
+        try:
+            learning.set_mode(ws, word)
+        except ValueError:
+            return "  Say /learning verbose, /learning quiet or /learning off."
+    now = learning.mode(ws)
+    meaning = {"verbose": "I tell you what I learn, and when I use it.", "quiet": "I learn and use it without a word.",
+               "off": "I don't learn from our chats."}[now]
+    return f"  Learning is {now}: {meaning} Change it with /learning verbose, quiet or off."
+
+
 def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
     """Ask before acting, in the terminal: y / n / a(lways). The terminal waits for you (no timeout)."""
     from .. import safety
@@ -459,6 +475,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             if text == "/commands" or text.startswith("/commands "):
                 notice(commands_setting(ws, text))  # takes effect at the next step, so it's worth doing mid-work
                 continue
+            if text == "/learning" or text.startswith("/learning "):
+                notice(learning_setting(ws, text))
+                continue
             if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
@@ -517,6 +536,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/commands" or text.startswith("/commands "):
             print(commands_setting(ws, text))
+            continue
+        if text == "/learning" or text.startswith("/learning "):
+            print(learning_setting(ws, text))
             continue
         if text == "/new":
             saved = agent.new_chat(SESSION)

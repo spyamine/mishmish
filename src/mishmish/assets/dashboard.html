@@ -257,6 +257,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
   <div class="split wide">
     <div class="stack">
       <div class="card" id="xp-card"></div>
+      <div class="card" id="about-card"></div>
       <div class="card">
         <h3>Teach a lesson</h3>
         <div class="form">
@@ -366,6 +367,13 @@ function md(text) {
 const card = (title, ...kids) => el("div", { class: "card" }, title ? el("h3", {}, title) : null, ...kids);
 const seg = (value, options, onpick) => el("div", { class: "seg" }, options.map(([v, label]) =>
   el("button", { class: v === value ? "on" : "", onclick: () => onpick(v) }, label)));
+const learningSelect = (current, after) => {
+  const pick = el("select", { "aria-label": "How much to hear about what it learns" },
+    [["verbose", "Tell me what it learns and when it uses it"], ["quiet", "Learn quietly"], ["off", "Don't learn from my chats"]]
+      .map(([v, t]) => { const o = el("option", { value: v }, t); o.selected = v === current; return o; }));
+  pick.addEventListener("change", async () => { try { await api("/api/config", { key: "learning.mode", value: pick.value }); toast("🌱 Saved"); if (after) after(); } catch (e) { fail(e); } });
+  return pick;
+};
 const sw = (label, checked, onchange) => { const i = el("input", { type: "checkbox", "aria-label": label }); i.checked = !!checked; i.addEventListener("change", () => onchange(i.checked)); return el("label", { class: "switch" }, el("span", {}, label), i); };
 const hint = (text) => el("p", { class: "small muted" }, text);
 const when = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString() : "";
@@ -505,6 +513,8 @@ async function loadGarden() {
     card("Channels", ...(channelRows.length ? channelRows : [el("div", { class: "muted" }, "Terminal only.")]),
       el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("channels") }, "Connect and run channels")),
     card("Experience & the hive", sw("Recall lessons automatically", o.auto_recall, (v) => set({ auto_recall: v }, v ? "Auto-recall on" : "Auto-recall off")),
+      learningSelect(o.learning_mode),
+      hint(`It has learned ${o.preferences} thing(s) about you. See them under Lessons.`),
       hint(`Hive: ${o.hive} · ${o.hive_lessons} shared lesson(s). Every mishmish on this computer learns from it.`)),
   ].filter(Boolean));
 }
@@ -905,7 +915,22 @@ async function loadExperience() {
     el("div", { class: "row" }, el("span", { style: "font-size:34px" }, g.flower), el("div", {}, el("div", { class: "big" }, g.level), el("div", { class: "small muted" }, `${g.xp} XP`))),
     el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
     hint("XP: lesson learned +10 · skill +25 · lesson shared +5 · lesson recalled +2 · lesson imported +3."));
+  loadAbout();
   searchLessons();
+}
+async function loadAbout() {
+  try {
+    const list = await api("/api/preferences");
+    $("about-card").replaceChildren(el("h3", {}, "What it has learned about you"),
+      learningSelect(overview.learning_mode, refreshPill),
+      ...(list.length ? list.map((p) => el("div", { class: "lesson" },
+        el("div", { class: "row" }, el("b", {}, p.trait), el("span", { class: "small muted" }, p.learned), el("span", { class: "spacer" }),
+          el("button", { class: "btn small danger", onclick: act(async () => { await api("/api/preferences/forget", { trait: p.trait }); loadAbout(); return { message: "Forgotten" }; }) }, "Forget")),
+        el("p", {}, p.detail)))
+        : [el("div", { class: "empty" }, "🌰 Nothing yet. It learns about you as you talk.")]),
+      el("button", { class: "btn small", style: "margin-top:8px", onclick: () => runTask(() => api("/api/lessons/learn", {})) }, "Learn from my past chats"),
+      hint("It thinks back over your chat every few messages, with the same brain you chat with, and writes down what it learns about you and about the work."));
+  } catch (e) { fail(e); }
 }
 async function searchLessons() {
   try {
@@ -922,7 +947,7 @@ async function searchLessons() {
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),
       el("div", {}, l.tags.map((t) => el("span", { class: "tag" }, "#" + t)))))
-      : [el("div", { class: "empty" }, q ? "No lessons match." : "🌰 No lessons yet. Your mishmish records them as it works, or teach one on the left.")]));
+      : [el("div", { class: "empty" }, q ? "No lessons match." : "🌰 No lessons yet. Your mishmish learns from your chats as you go. To catch up on old chats, press Learn from my past chats.")]));
   } catch (e) { fail(e); }
 }
 async function forget(id) { if (!confirm("Forget this lesson?")) return; try { await api("/api/lessons/forget", { id }); searchLessons(); refreshPill(); } catch (e) { fail(e); } }

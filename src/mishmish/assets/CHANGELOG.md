@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-11-05 · It learns who you are
+
+- **Lessons now fill themselves in.** Codex and Claude Code almost never saved a lesson on their own, so Lessons and Skills stayed empty. Now, every few messages (and right away when you say something like "from now on…" or "I prefer…"), your mishmish thinks back over the chat with its own brain and writes down what the work taught it, and what it learned about you: your taste, your rules, how you like answers. It happens in the background, so replies are never slower.
+- **It tells you.** By default it announces what it learned, in its own voice, with the exact list underneath, and says so when it uses a lesson or something it knows about you. `/learning quiet` keeps all of that to itself while it still learns, and `/learning off` stops it learning from chats. The same choice is on the dashboard, on the Lessons page and in Settings.
+- **See and change what it knows about you.** The Lessons page has a new "What it has learned about you" list where you can forget any line. It's also in `PREFERENCES.md` in the mishmish folder, and `mishmish experience about` lists it.
+- **Catch up on old chats.** For projects that worked for a while before this, press "Learn from my past chats" on the Lessons page, or run `mishmish experience learn`. It reads back over your recent chats once.
+
 ## 2026-11-05 · It tells you what it's doing
 
 - **Your mishmish announces its work, in its own voice.** Before it starts, it says what it's about to do, in the personality you gave it. Then you see each step as it goes: "✾ digging in the soil  Running the tests". This works in the chat, the dashboard, `mishmish serve` and helper runs, and in the status message on Telegram and Discord.

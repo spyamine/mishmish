@@ -36,7 +36,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish config [key] [value]  show or change settings
   mishmish reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
-  mishmish experience [search|share|export|import|forget|review]   lessons and level (see: mishmish help experience)
+  mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
   mishmish help [topic]          this help
 
@@ -54,6 +54,7 @@ Terminal:
   /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
+  /learning [verbose|quiet|off]   hear about what it learns about you and the work (or learn silently, or not at all)
   /whatsnew [all] what changed in mishmish
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
@@ -269,7 +270,13 @@ Memory is what's true; experience is what works. After a task teaches it somethi
 a trick, what finally fixed it), the mishmish records a short lesson in .mishmish/experience/.
 Matching lessons are added to your next messages automatically, so it doesn't repeat mistakes.
 
+It also thinks back over your chat every few messages (sooner when you say something about yourself) and writes down
+what it learned about you (PREFERENCES.md) and about the work. By default it tells you when it learns something and
+when it uses it. /learning quiet keeps that to itself, and /learning off stops it learning from chats.
+
   mishmish experience                   level, XP and recent lessons
+  mishmish experience about             what it has learned about you (unlearn TRAIT drops one)
+  mishmish experience learn             read your past chats and learn from them now
   mishmish experience search WORDS      find lessons
   mishmish experience share [IDS]       share lessons with the hive (private ones never leave)
   mishmish experience export [FILE]     a .zip of lessons and skills another mishmish can import

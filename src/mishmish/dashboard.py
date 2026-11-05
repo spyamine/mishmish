@@ -74,7 +74,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                "--description": "/api/skills", "--force": "/api/skills/install"},
     "experience": {"route": "/api/lessons", "list": "/api/lessons", "search": "/api/lessons", "share": "/api/lessons/share",
                    "export": "/api/lessons/export", "import": "/api/lessons/import", "forget": "/api/lessons/forget",
-                   "review": "/api/lessons/review"},
+                   "review": "/api/lessons/review", "learn": "/api/lessons/learn", "about": "/api/preferences",
+                   "unlearn": "/api/preferences/forget"},
     "dashboard": {"outside": "starts this page"},
     "whatsnew": {"route": "/api/whatsnew", "--all": "/api/whatsnew"},
     "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run"},
@@ -84,7 +85,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
-                 "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
+                 "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/learning": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
 
 
 # ----------------------------------------------------------------------------- approvals
@@ -206,7 +207,7 @@ class DashboardApp:
 
     # ---------------------------------------------------------------- views
     def overview(self) -> dict:
-        from . import experience, skills
+        from . import experience, learning, skills
         from .brain_cli import active_brain, model_text
         from .channels.manager import MANAGER, channel_status
         from .heartbeat import checklist, describe
@@ -222,7 +223,8 @@ class DashboardApp:
         return {
             "name": self.ws.name, "emoji": self.ws.emoji, "bootstrapping": self.ws.is_bootstrapping,
             "workspace": str(self.ws.root), "project": str(self.ws.project_root),
-            "show_commands": self.ws.shows_commands,
+            "show_commands": self.ws.shows_commands, "learning_mode": learning.mode(self.ws),
+            "preferences": len(learning.preferences(self.ws)),
             "provider": active.kind if active else None, "brain": active.label if active else "None (all blocked)",
             "model": model_text(self.ws, active) if active else "-",
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
@@ -546,6 +548,9 @@ class DashboardApp:
             ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
             ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),
             ("POST", "/api/lessons/forget"): lambda q, b: forget(b),
+            ("POST", "/api/lessons/learn"): lambda q, b: self.task("Reading back over your chats", lambda say: actions.learn_task(ws, say)),
+            ("GET", "/api/preferences"): lambda q, b: actions.preferences_view(ws),
+            ("POST", "/api/preferences/forget"): lambda q, b: actions.forget_preference(ws, str(b.get("trait", ""))),
             ("POST", "/api/lessons/share"): lambda q, b: share_lessons(b),
             ("POST", "/api/lessons/review"): lambda q, b: experience.review(ws, str(b.get("id", ""))).as_dict(),
             ("POST", "/api/lessons/import"): lambda q, b: actions.import_lessons(ws, b),

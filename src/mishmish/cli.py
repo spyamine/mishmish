@@ -714,6 +714,7 @@ def cmd_skills(args) -> int:
 
 def cmd_experience(args) -> int:
     from . import experience as xp
+    from . import learning
     from .safety import printable
 
     ws = _load(args)
@@ -758,6 +759,24 @@ def cmd_experience(args) -> int:
             for lesson_id in args.ids:
                 xp.forget(ws, lesson_id)
                 print(f"Forgot {lesson_id}")
+        elif args.action == "learn":
+            spec = learning.main_spec(ws)
+            if spec is None:
+                print("✗ Learning from chats needs Codex or Claude Code as a brain, and neither is set up here.")
+                return 1
+            print(garden.dim("  Reading your past chats with " + spec.label + ". This can take a minute."))
+            print(learning.summary(learning.learn_from_history(ws, spec, lambda text: print(garden.dim("  " + text)))))
+        elif args.action == "about":
+            known = learning.preferences(ws)
+            print(f"{ws.emoji} {ws.name} has learned {len(known)} thing(s) about you · learning is {learning.mode(ws)}"
+                  + garden.dim("  (/learning verbose|quiet|off in the chat)"))
+            for item in known:
+                print(f"  • {garden.bold(printable(item.trait))}: {printable(item.detail)}  {garden.dim(item.learned)}")
+            if not known:
+                print(garden.dim("  Nothing yet. It learns as you talk, or run: mishmish experience learn"))
+        elif args.action == "unlearn":
+            for trait in args.ids:
+                print(f"Forgot: {trait}" if learning.forget_preference(ws, trait) else f"I don't know '{trait}' about you.")
         else:
             print(f"{ws.emoji} {ws.name}: {xp.describe(ws)}")
             lessons = xp.own_lessons(ws)
@@ -1219,7 +1238,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_skills)
 
     s = sub.add_parser("experience", help="lessons learned and level: search, share, export, import, forget")
-    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review"),
+    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review", "learn", "about", "unlearn"),
                    default="list")
     s.add_argument("ids", nargs="*", help="lesson ids, search words, or a file/folder")
     s.set_defaults(func=cmd_experience)

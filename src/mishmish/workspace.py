@@ -136,6 +136,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_score": 3,
         "hive": None,  # shared folder for every mishmish on this computer; None = ~/.mishmish-hive ($MISHMISH_HIVE wins)
     },
+    # What it learns from your conversations (see learning.py). mode: "verbose" tells you what it learned and when it uses it,
+    # "quiet" learns and uses it without a word, "off" does neither. every_turns: how many of your messages between looks back.
+    "learning": {"mode": "verbose", "every_turns": 3},
     # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
     "statusline": {"enabled": True, "items": ["brain", "context", "usage", "project"], "custom": {}},
     "chat": {"show_commands": False},  # the exact command next to each step, for those who want to see it (/commands on)
@@ -626,6 +629,12 @@ class Workspace:
         skills_block = skills.prompt_block(self)
         if skills_block:
             parts.append(skills_block)
+
+        from . import learning
+
+        about_block = learning.prompt_block(self)
+        if about_block:
+            parts.append(about_block)
 
         today = dt.date.today()
         for day in (today - dt.timedelta(days=1), today):
