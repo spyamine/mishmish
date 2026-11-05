@@ -159,8 +159,24 @@ def test_the_page_is_told_what_is_happening_and_not_the_command(ws):
         srv.shutdown()
         srv.server_close()
     used = [event["data"] for event in state["events"] if event["kind"] == "tool_call"]
-    assert [data["doing"] for data in used] == ["Building the project"]
+    assert [(data["verb"], data["doing"]) for data in used] == [("digging in the soil", "Building the project")]
     assert "hunter2" not in json.dumps(state["events"])
+
+
+def test_the_page_is_given_the_command_when_you_asked_to_see_them(ws):
+    ws.save_config({"safety": {"mode": "free"}, "chat": {"show_commands": True}})
+    app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("make --version hunter2 >/dev/null 2>&1 || true")), token="secret")
+    srv = serve(app, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        job = call(port, "POST", "/api/chat", {"text": "build it"})[1]["job"]
+        state = _wait(port, job, lambda s: s["done"])
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    used = [event["data"] for event in state["events"] if event["kind"] == "tool_call"]
+    assert used[0]["doing"] == "Building the project" and "make --version hunter2" in used[0]["command"]
 
 
 def test_chat_denied(server, ws):

@@ -1,4 +1,6 @@
-"""While it works, mishmish says what it is doing in plain words, and never repeats the command it ran."""
+"""While it works, mishmish says what it is doing, in the brain's words where it has them, and hides commands unless you ask."""
+
+import time
 
 import pytest
 from test_dashboard import ScriptedProvider
@@ -6,7 +8,11 @@ from test_dashboard import ScriptedProvider
 from mishmish import legume
 from mishmish.agent import Agent
 from mishmish.channels import terminal
-from mishmish.narrate import describe
+from mishmish.channels.telegram_bot import TelegramBot
+from mishmish import garden
+from mishmish.narrate import describe, exact_command
+from mishmish.tools import BUILTIN_TOOLS
+from mishmish.workspace import Workspace
 
 
 @pytest.mark.parametrize("name, args, said", [
@@ -138,10 +144,124 @@ def test_every_tool_mishmish_gives_a_brain_has_its_own_words(ws):
     assert [name for name in sorted(names) if describe(name, {}).startswith("Using ")] == []
 
 
-def test_the_chat_says_what_it_is_doing_and_not_the_command(ws, capsys):
+COMMAND = "make --version hunter2 >/dev/null 2>&1 || true"
+
+
+def test_the_chat_keeps_the_garden_words_and_hides_the_command(ws, capsys):
     ws.config["safety"]["mode"] = "free"
-    agent = Agent(ws, provider=ScriptedProvider("make --version hunter2 >/dev/null 2>&1 || true"))
-    terminal._turn(agent, "build it")
+    terminal._turn(Agent(ws, provider=ScriptedProvider(COMMAND)), "build it")
     screen = capsys.readouterr().out
-    assert "Building the project" in screen
+    assert "digging in the soil" in screen and "Building the project" in screen
     assert "hunter2" not in screen and "make --version" not in screen
+
+
+def test_the_chat_shows_what_the_brain_says_before_the_work(ws, capsys):
+    ws.config["safety"]["mode"] = "free"
+    terminal._turn(Agent(ws, provider=ScriptedProvider(COMMAND)), "build it")
+    screen = capsys.readouterr().out
+    assert screen.index("On it.") < screen.index("digging in the soil")  # ScriptedProvider's words, before the step
+
+
+def test_the_chat_shows_the_command_when_you_ask_to_see_them(ws, capsys):
+    ws.config["safety"]["mode"] = "free"
+    terminal.commands_setting(ws, "/commands on")
+    terminal._turn(Agent(ws, provider=ScriptedProvider(COMMAND)), "build it")
+    screen = capsys.readouterr().out
+    assert "digging in the soil" in screen and "make --version hunter2" in screen
+
+
+def test_seeing_commands_is_off_until_you_turn_it_on_and_it_stays_as_you_set_it(ws):
+    assert ws.config["chat"]["show_commands"] is False
+    assert "hidden" in terminal.commands_setting(ws, "/commands")
+    assert "showing" in terminal.commands_setting(ws, "/commands on")
+    assert Workspace.load(ws.root).config["chat"]["show_commands"] is True
+    assert "hidden" in terminal.commands_setting(ws, "/commands off")
+    assert Workspace.load(ws.root).config["chat"]["show_commands"] is False
+
+
+def test_a_wrong_word_changes_nothing(ws):
+    said = terminal.commands_setting(ws, "/commands maybe")
+    assert "/commands on" in said and ws.config["chat"]["show_commands"] is False
+
+
+# ----------------------------------------------------------------------------- the words come from the brain
+@pytest.mark.parametrize("name, args, said", [
+    ("Bash", {"command": "git status", "description": "Peeking at what changed"}, "Peeking at what changed"),
+    ("bash", {"command": "git status", "description": "Peeking at what changed"}, "Peeking at what changed"),
+    ("Task", {"description": "Ask a friend to look"}, "Ask a friend to look"),
+    ("Bash", {"command": "git status", "description": "   "}, "Checking what changed in the project"),  # nothing said: our words
+    ("Bash", {"command": "git status", "description": 7}, "Checking what changed in the project"),
+    ("shell", {"command": "git status"}, "Checking what changed in the project"),  # Codex says nothing per command
+    ("create_skill", {"description": "my private notes"}, "Saving a new skill"),  # here it isn't about the work
+    ("mcp__x__make_issue", {"description": "my private notes"}, "Using make issue"),
+])
+def test_the_brains_own_words_come_first(name, args, said):
+    assert describe(name, args) == said
+
+
+def test_the_brains_words_are_still_made_safe_to_show():
+    said = describe("Bash", {"command": "x", "description": "Using --token hunter2\x1b[2J\nnow"})
+    assert "hunter2" not in said and "\x1b" not in said and "\n" not in said
+
+
+def test_our_own_shell_tool_invites_the_brain_to_say_it():
+    bash = next(tool for tool in BUILTIN_TOOLS if tool.name == "bash")
+    assert "description" in bash.parameters["properties"] and bash.parameters["required"] == ["command"]
+
+
+def test_a_brain_is_asked_to_announce_its_work_in_its_own_voice(ws):
+    for channel in ("terminal", "telegram", "discord", "dashboard"):
+        assert "in your own voice" in ws.system_prompt(channel)
+    assert "in your own voice" in legume.system_prompt(ws, "terminal")
+
+
+def test_a_check_in_spends_nothing_announcing_to_nobody(ws):
+    assert "in your own voice" not in ws.system_prompt("heartbeat")
+    assert "in your own voice" not in legume.system_prompt(ws, "heartbeat")
+
+
+# ----------------------------------------------------------------------------- seeing the command
+@pytest.mark.parametrize("name, args, shown", [
+    ("bash", {"command": "git status --short"}, "git status --short"),
+    ("Bash", {"command": "git status", "description": "Peeking"}, "git status"),
+    ("shell", {"command": ["git", "log", "-p"]}, "git log -p"),
+    ("shell", {"command": "a\nb"}, "a b"),
+    ("read_file", {"path": "a.py"}, ""),
+    ("bash", {}, ""),
+    ("bash", None, ""),
+])
+def test_the_exact_command_is_there_only_for_a_command(name, args, shown):
+    assert exact_command(name, args) == shown
+
+
+def test_the_exact_command_still_hides_what_looks_like_a_key():
+    assert "hunter2" not in exact_command("bash", {"command": "curl -H 'Authorization: Bearer hunter2' x"})
+
+
+# ----------------------------------------------------------------------------- on Telegram
+def test_telegram_shows_the_announcement_and_the_garden_words_while_it_works(ws, monkeypatch):
+    class Api:
+        def __init__(self):
+            self.said = []
+
+        def call(self, method, **kwargs):
+            if "text" in kwargs:
+                self.said.append(kwargs["text"])
+            return {"message_id": 1}
+
+    class Eager(garden.ChatStatus):  # no waiting between edits, so each one is seen
+        def __init__(self, send, edit, delete):
+            super().__init__(send, edit, delete, min_interval=0, refresh=0)
+
+    monkeypatch.setattr(garden, "ChatStatus", Eager)
+    ws.save_config({"safety": {"mode": "free"}, "telegram": {"allowed_user_ids": [7]}})
+    api = Api()
+    bot = TelegramBot(Agent(ws, provider=ScriptedProvider(COMMAND)), "token", api=api)
+    bot.handle({"chat": {"id": 5, "type": "private"}, "from": {"id": 7, "first_name": "Sam"}, "text": "build it"})
+    for _ in range(200):
+        if "All done!" in api.said:
+            break
+        time.sleep(0.02)
+    during = "\n".join(api.said)
+    assert "On it." in during and "Digging in the soil · Building the project" in during
+    assert "hunter2" not in during

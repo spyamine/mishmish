@@ -391,12 +391,13 @@ def cmd_serve(args) -> int:
 
     from .channels.manager import MANAGER
 
-    from .activity import ActivityLog, LONG_PREVIEW_CHARS, preview, serving_bar, showing_status
+    from .activity import ActivityLog, LONG_PREVIEW_CHARS, is_live_terminal, preview, serving_bar, showing_status
     from .heartbeat import Heartbeat, describe
 
     ws = _load(args)
     agent = _agent(ws)
-    activity = ActivityLog()
+    live = is_live_terminal(sys.stdout)  # output going to a file may be kept, so a command's arguments never go there
+    activity = ActivityLog(show_commands=lambda: live and bool(ws.config["chat"]["show_commands"]))
     agent.watcher = activity
     _start_login_checks(agent)
     MANAGER.attach(agent)
@@ -1094,7 +1095,7 @@ def cmd_delegate(args) -> int:
         if event.kind == "brain":
             print(event.data["text"], file=sys.stderr)
         elif event.kind == "tool_call":
-            print(garden.dim(f"  ⚙ {describe_tool(event.data['name'], event.data.get('args'))}"), file=sys.stderr)
+            print(garden.dim(f"  ⚙ {garden.tool_verb(event.data['name'])[0]} · {describe_tool(event.data['name'], event.data.get('args'))}"), file=sys.stderr)
 
     approver = terminal_approver(agent, garden.Spinner("working")) if sys.stdin.isatty() else None
     print(agent.delegate(args.program, " ".join(args.task), "cli", "cli", on_event, approver))

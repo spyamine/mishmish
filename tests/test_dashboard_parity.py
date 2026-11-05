@@ -122,6 +122,10 @@ def test_settings_of_every_kind(app, ws):
     assert ws.config["anthropic"]["effort"] == "xhigh"
     post(app, "/api/config", key="telegram.show_tool_calls", value=True)
     assert ws.config["telegram"]["show_tool_calls"] is True
+    assert app.overview()["show_commands"] is False
+    post(app, "/api/config", key="chat.show_commands", value=True)
+    assert ws.config["chat"]["show_commands"] is True
+    assert app.overview()["show_commands"] is True  # what the switch on the Garden page reads
     post(app, "/api/config", key="safety.channels", value={"telegram": "strict"})
     post(app, "/api/config", key="safety.channels", value={"discord": "strict"})
     assert ws.config["safety"]["channels"] == {"discord": "strict"}  # replaced, not merged

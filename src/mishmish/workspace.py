@@ -137,6 +137,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
     "statusline": {"enabled": True, "items": ["brain", "context", "usage", "project"], "custom": {}},
+    "chat": {"show_commands": False},  # the exact command next to each step, for those who want to see it (/commands on)
     "dashboard": {"port": 7766},
     "shell": {
         "timeout": 300,
@@ -593,6 +594,15 @@ class Workspace:
             "whole procedure); before unfamiliar or error-prone work, check recall_lessons.",
             "If your human asks what's new in mishmish or what an update changed, call whats_new instead of guessing.",
         ]
+        if channel != "heartbeat":  # nobody is watching a check-in
+            parts.append(
+                "Keep your human company while you work. Before you use tools, say in one short sentence, in your own voice, "
+                "what you're about to do, then get on with it. Say another short line when the work moves on to something new. "
+                "Give each shell command a `description`: a few words, in that same voice, on what it's for. These lines must "
+                "sound like you, with the personality in SOUL.md and IDENTITY.md and the mood of the moment, and never like a "
+                "status report. Talk about the work, not the commands: don't quote a command, and never repeat a password or "
+                "key. Skip all this when you can answer without tools."
+            )
         if self.is_bootstrapping:
             parts.append(
                 "IMPORTANT: BOOTSTRAP.md exists, which means you are still being born. Follow BOOTSTRAP.md. "

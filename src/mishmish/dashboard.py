@@ -26,9 +26,9 @@ from urllib.parse import parse_qs, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
-from . import chats, launcher, projects
+from . import chats, garden, launcher, projects
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
-from .narrate import describe
+from .narrate import describe, exact_command
 from .workspace import Workspace
 
 SESSION_ID = "dashboard"
@@ -84,7 +84,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
-                 "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/exit": "closing the page", "/quit": "closing the page"}
+                 "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
 
 
 # ----------------------------------------------------------------------------- approvals
@@ -222,6 +222,7 @@ class DashboardApp:
         return {
             "name": self.ws.name, "emoji": self.ws.emoji, "bootstrapping": self.ws.is_bootstrapping,
             "workspace": str(self.ws.root), "project": str(self.ws.project_root),
+            "show_commands": bool(cfg["chat"]["show_commands"]),
             "provider": active.kind if active else None, "brain": active.label if active else "None (all blocked)",
             "model": model_text(self.ws, active) if active else "-",
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
@@ -311,7 +312,10 @@ class DashboardApp:
             if "content" in data_:
                 data_["content"] = str(data_["content"])[:400]
             if event.kind == "tool_call":
-                data_["doing"] = describe(data_.get("name"), data_.pop("args", None))  # the page says it in plain words
+                args = data_.pop("args", None)  # the page gets words, and the command only for someone who asked
+                data_.update(verb=garden.tool_verb(data_.get("name"))[0], doing=describe(data_.get("name"), args))
+                if self.ws and self.ws.config["chat"]["show_commands"]:
+                    data_["command"] = exact_command(data_.get("name"), args)
             job["events"].append({"kind": event.kind, "data": data_})
 
         def run() -> None:
@@ -694,7 +698,6 @@ def serve(app: DashboardApp, host: str = "127.0.0.1", port: int = 7766) -> Threa
 
 def run_dashboard(ws: Workspace | None, host: str = "127.0.0.1", port: int = 7766, open_browser: bool = True,
                   with_channels: bool = False, pick: bool = False) -> int:
-    from . import garden
 
     wandering = pick or ws is None  # nobody chose a port or a folder, so find what's there rather than complain
     if wandering and any(reopen_running(p) for p in range(port, port + PORTS_TO_TRY)):

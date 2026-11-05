@@ -1,9 +1,11 @@
-"""What mishmish says while it works: one plain sentence for each thing it does, and what is safe to show of it.
+"""What mishmish says while it works: one line for each thing it does, and what is safe to show of it.
 
-`describe` turns a tool call into words a person can read: `git status --short` becomes "Checking what changed in the
-project". It runs on every tool call, so it costs no brain time. Only the program and known subcommand of a command ever
-reach the sentence, never its other arguments, so a password in a command can't end up on your screen or in a saved log.
-Someone asked to approve a command still sees all of it: that's in `safety`, not here.
+The brain speaks first. It announces its work in its own voice (see `Workspace.system_prompt`), and a brain that describes
+a command gets its words shown (`description` on the tool call: Claude Code always has it, our own shell tool invites it).
+`describe` falls back to our words when a brain gave none, as Codex never does: `git status --short` becomes "Checking what
+changed in the project". Only the program and known subcommand of a command reach those words, so a password in a command
+can't end up there. `exact_command` is for someone who asked to see commands (`/commands on`). Someone asked to approve a
+command always sees all of it: that's in `safety`, not here.
 """
 
 from __future__ import annotations
@@ -233,6 +235,8 @@ def _say_script(script: str) -> str:
 
 # ----------------------------------------------------------------------------- saying a tool in plain words
 COMMAND_TOOLS = {"bash", "shell"}
+BRAIN_SAYS = {*COMMAND_TOOLS, "agent", "task"}  # tools whose `description` says what the brain is doing
+LONG_COMMAND_CHARS = 160
 FILE_TOOLS = {"read_file": "Reading", "read": "Reading", "write_file": "Writing", "write": "Writing", "edit_file": "Editing",
               "edit": "Editing", "multiedit": "Editing", "notebookedit": "Editing", "delete_file": "Deleting"}
 TOOL_WORDS = {
@@ -288,10 +292,23 @@ def _searching(where: str, words: Any) -> str:
     return f"Searching {where} for “{preview(words, 60)}”" if isinstance(words, str) and words.strip() else f"Searching {where}"
 
 
+def exact_command(name: Any, args: Any = None) -> str:
+    """The command itself, for someone who asked to see commands. "" for anything else. Secrets are hidden, as best we can."""
+    if not isinstance(args, dict) or str(name or "").rsplit("__", 1)[-1].lower() not in COMMAND_TOOLS:
+        return ""
+    command = args.get("command")
+    if isinstance(command, (list, tuple)):
+        command = " ".join(map(str, command))
+    return preview(command, LONG_COMMAND_CHARS) if command else ""
+
+
 def describe(name: Any, args: Any = None) -> str:
     """One plain sentence for what a tool call is doing. This runs inside a turn, so whatever it's given, it never fails."""
     args = args if isinstance(args, dict) else {}
     tool = str(name or "").rsplit("__", 1)[-1].lower()  # Claude Code says mcp__mishmish__notify, and `Bash`
+    own_words = args.get("description")  # on other tools this field is about something else, and can hold private text
+    if tool in BRAIN_SAYS and isinstance(own_words, str) and own_words.strip():
+        return preview(own_words)
     if tool in COMMAND_TOOLS:
         command = args.get("command")
         return _say_script(shlex.join(map(str, command)) if isinstance(command, (list, tuple)) else str(command or ""))

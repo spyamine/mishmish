@@ -73,9 +73,20 @@ TOOL_VERBS: dict[str, tuple[str, str, str]] = {
     "bash": ("digging in the soil", "✾", "marigold"),
     "shell": ("digging in the soil", "✾", "marigold"),
     "read_file": ("smelling the roses", "✿", "leaf"),
+    "read": ("smelling the roses", "✿", "leaf"),
     "write_file": ("planting a seed", "❀", "sunflower"),
+    "write": ("planting a seed", "❀", "sunflower"),
     "edit_file": ("pruning", "✂", "sky"),
     "edit": ("pruning", "✂", "sky"),
+    "multiedit": ("pruning", "✂", "sky"),
+    "notebookedit": ("pruning", "✂", "sky"),
+    "grep": ("looking under the leaves", "✿", "leaf"),
+    "glob": ("looking under the leaves", "✿", "leaf"),
+    "ls": ("surveying the garden", "✿", "leaf"),
+    "webfetch": ("pollinating from the web", "❁", "sky"),
+    "websearch": ("pollinating from the web", "❁", "sky"),
+    "agent": ("calling a fellow gardener", "❁", "marigold"),
+    "task": ("calling a fellow gardener", "❁", "marigold"),
     "delete_file": ("weeding", "✗", "poppy"),
     "list_dir": ("surveying the garden", "✿", "leaf"),
     "web_fetch": ("pollinating from the web", "❁", "sky"),
@@ -91,6 +102,7 @@ TOOL_VERBS: dict[str, tuple[str, str, str]] = {
 }
 DEFAULT_VERB = ("tending the garden", "✿", "leaf")
 
+ANNOUNCE_CHARS = 280  # a chat status message stays short; the reply is where the long text goes
 SPINNER_FRAMES = ["·", "✽", "✿", "❀", "❁", "✾", "❀", "✿"]
 SPINNER_COLORS = ["ink", "leaf", "sky", "sunflower", "marigold", "poppy", "sunflower", "sky"]
 SPROUT_FRAMES = [".", "‚", "⸙", "✽", "✿", "❀"]  # waking: seed -> sprout -> flower
@@ -101,7 +113,7 @@ def pun(mood: str, rng: random.Random | None = None) -> str:
 
 
 def tool_verb(name: str) -> tuple[str, str, str]:
-    return TOOL_VERBS.get(name, DEFAULT_VERB)
+    return TOOL_VERBS.get(str(name).rsplit("__", 1)[-1].lower(), DEFAULT_VERB)  # Claude Code says `Bash`, mcp__mishmish__notify
 
 
 # ----------------------------------------------------------------------------- terminal pieces
@@ -255,6 +267,7 @@ class ChatStatus:
         self.clock = clock
         self.handle = None
         self._tool = ""
+        self._said = ""
         self._step = 0
         self._last_edit = 0.0
         self._lock = threading.Lock()
@@ -263,8 +276,7 @@ class ChatStatus:
 
     def text(self) -> str:
         flower = CHAT_FLOWERS[self._step % len(CHAT_FLOWERS)]
-        line = f"{flower} {pun('working')}"
-        return f"{line}\n{self._tool}" if self._tool else line
+        return "\n".join(line for line in (f"{flower} {pun('working')}", self._said, self._tool) if line)
 
     def start(self) -> "ChatStatus":
         try:
@@ -281,8 +293,15 @@ class ChatStatus:
         while not self._stop.wait(self.refresh):
             self.update(force=True)
 
-    def tool(self, doing: str) -> None:
-        self._tool = doing
+    def announce(self, text: str) -> None:
+        """What the brain said it's about to do. Your chat's reply comes later, so this is how you know it's on it."""
+        said = " ".join(str(text).split())
+        self._said = said if len(said) <= ANNOUNCE_CHARS else said[:ANNOUNCE_CHARS - 1] + "…"
+        self.update()
+
+    def tool(self, name: str, doing: str) -> None:
+        verb = tool_verb(name)[0]
+        self._tool = f"{verb[0].upper()}{verb[1:]} · {doing}"
         self.update()
 
     def update(self, force: bool = False) -> None:

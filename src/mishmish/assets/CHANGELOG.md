@@ -2,11 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
-## 2026-11-05 · Plain words while it works
+## 2026-11-05 · It tells you what it's doing
 
-- **See what it's doing, not the commands.** Instead of `bash git status --short`, you now read "Checking what changed in the project". This works in the chat, the dashboard, `mishmish serve` and when a helper works for you, and in the status message on Telegram and Discord.
-- **Commands stay out of your logs.** The lines above never include a command's arguments, so a password in a command can't end up on your screen or in a saved `serve` log. Before, a terminal showed them in full.
-- **You still see every command you approve.** When mishmish asks before acting, it shows the exact command. To also see each exact command on Telegram or Discord, use `show_tool_calls`.
+- **Your mishmish announces its work, in its own voice.** Before it starts, it says what it's about to do, in the personality you gave it. Then you see each step as it goes: "✾ digging in the soil  Running the tests". This works in the chat, the dashboard, `mishmish serve` and helper runs, and in the status message on Telegram and Discord.
+- **Commands are hidden unless you want them.** Type `/commands on` in the chat to see the exact command next to each step, and `/commands off` to hide it again. It's also on the dashboard's Settings page as `chat.show_commands`. Output going to a file never shows a command's arguments, so a password in a command can't end up in a saved `serve` log.
+- **You still see every command you approve.** When mishmish asks before acting, it always shows the exact command.
 
 ## 2026-11-04 · Accounts that tell the truth
 

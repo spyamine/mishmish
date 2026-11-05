@@ -23,7 +23,7 @@ from prompt_toolkit.styles import Style
 from .. import garden, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
-from ..narrate import describe
+from ..narrate import describe, exact_command
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
@@ -222,6 +222,18 @@ def _pick(request, ask) -> str:
     return safety.DENY
 
 
+def commands_setting(ws, text: str) -> str:
+    """`/commands [on|off]`: whether each step in the chat also shows the exact command."""
+    word = text.partition(" ")[2].strip().lower()
+    if word and word not in ("on", "off"):
+        return "  Say /commands on or /commands off."
+    if word:
+        ws.save_config({"chat": {"show_commands": word == "on"}})
+    if ws.config["chat"]["show_commands"]:
+        return "  Commands are showing next to each step. /commands off hides them."
+    return "  Commands are hidden. /commands on shows them next to each step."
+
+
 def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
     """Ask before acting, in the terminal: y / n / a(lways). The terminal waits for you (no timeout)."""
     from .. import safety
@@ -260,9 +272,12 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
 
     def on_event(event: Event) -> None:
         if event.kind == "tool_call":
-            _, glyph, color = garden.tool_verb(str(event.data["name"]).lower())  # Claude Code calls it `Bash`
+            name, args = event.data["name"], event.data.get("args")
+            verb, glyph, color = garden.tool_verb(name)
+            command = exact_command(name, args) if agent.ws.config["chat"]["show_commands"] else ""
             spinner.set_mood("working")
-            spinner.print_above(f"  {garden.paint(glyph, color)} {describe(event.data['name'], event.data.get('args'))}")
+            spinner.print_above(f"  {garden.paint(glyph, color)} {garden.dim(f'{verb:<26}')} {describe(name, args)}"
+                                + (f"  {garden.dim('$ ' + command)}" if command else ""))
         elif event.kind == "tool_result" and event.data.get("is_error") and not _is_refusal(event.data["content"]):
             label = garden.paint(f"{garden.pun('oops'):<26}", "poppy")
             spinner.print_above(f"  {garden.paint('✗', 'poppy')} {label} {garden.dim(_short(event.data['content']))}")
@@ -440,6 +455,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 shown, ask = statusline.command(ws, text)  # a plain change works now; one needing a brain waits
                 print(shown if not ask else "  That one needs your mishmish to think: try /statusline again when it's done.")
                 continue
+            if text == "/commands" or text.startswith("/commands "):
+                notice(commands_setting(ws, text))  # takes effect at the next step, so it's worth doing mid-work
+                continue
             if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
@@ -495,6 +513,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 start_turn(ask)
             elif live and live.bar:
                 live.bar.refresh()  # show the change now, not at the next tick
+            continue
+        if text == "/commands" or text.startswith("/commands "):
+            print(commands_setting(ws, text))
             continue
         if text == "/new":
             saved = agent.new_chat(SESSION)

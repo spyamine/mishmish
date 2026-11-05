@@ -500,6 +500,8 @@ async function loadGarden() {
         o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
         o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/stop", {}), "Heartbeat stopped") }, "Stop") : null)),
     statuslineCard(sl),
+    card("While it works", sw("Show the exact command next to each step", o.show_commands, (v) => act(() => api("/api/config", { key: "chat.show_commands", value: v }), v ? "Commands showing" : "Commands hidden")()),
+      hint("Your mishmish always says what it's doing in its own words. Questions before acting always show the exact command.")),
     card("Channels", ...(channelRows.length ? channelRows : [el("div", { class: "muted" }, "Terminal only.")]),
       el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("channels") }, "Connect and run channels")),
     card("Experience & the hive", sw("Recall lessons automatically", o.auto_recall, (v) => set({ auto_recall: v }, v ? "Auto-recall on" : "Auto-recall off")),
@@ -581,7 +583,7 @@ async function follow(job, resuming) {
       since = r.next;
       for (const ev of r.events) {
         if (ev.kind === "brain") $("msgs").insertBefore(el("div", { class: "small" }, ev.data.text), status);
-        if (ev.kind === "tool_call") status.replaceChildren(el("span", { class: "working" }, "🌼"), ` ${ev.data.doing}`);
+        if (ev.kind === "tool_call") status.replaceChildren(el("span", { class: "working" }, "🌼"), ` ${ev.data.verb} · ${ev.data.doing}`, el("span", { class: "small" }, ev.data.command ? `  $ ${ev.data.command}` : ""));
         if (ev.kind === "tool_result" && ev.data.is_error) status.append(el("div", { class: "err small" }, `🥀 ${ev.data.content.slice(0, 160)}`));
         if (ev.kind === "text" && !ev.data.final) { $("msgs").insertBefore(bubble({ role: "assistant", text: ev.data.text }), status); scrollChat(); }
       }

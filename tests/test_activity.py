@@ -41,7 +41,7 @@ def test_a_turn_shows_message_model_tools_and_how_it_ended(ws, log):
     reply = agent.run("[Telegram, private chat] Sam (id 42): fix the login", "telegram-123456789", "telegram")
     assert reply == "done"
     message, model, *steps, end = log.lines
-    used = [line for line in steps if "Running a command" in line]
+    used = [line for line in steps if "digging in the soil · Running a command" in line]
     assert "telegram-6789" in message and "message from Sam" in message and "id 42" not in message
     assert "fix the login" not in log.text()
     assert "Claude API · default model" in model
@@ -202,7 +202,7 @@ def test_unknown_kinds_are_ignored(log):
 
 def test_claude_codes_tool_names_are_said_in_plain_words_too(log):
     _feed(log, ("tool_call", {"name": "Bash", "args": {"command": "ls"}}))
-    assert "Looking at the files in this folder" in log.text() and "Bash" not in log.text()
+    assert "digging in the soil · Looking at the files in this folder" in log.text() and "Bash" not in log.text()
 
 
 def test_a_tools_other_arguments_stay_out_of_the_log(log):
@@ -415,7 +415,34 @@ def test_a_short_command_shows_what_ran_and_no_arguments(command, shown):
 
 def test_the_log_says_what_a_command_does_and_never_its_arguments(log):
     log.activity("s", Event("tool_call", {"name": "bash", "args": {"command": "mysql -phunter2 mydb"}}))
-    assert "Running mysql" in log.text() and "hunter2" not in log.text() and "mydb" not in log.text()
+    assert "digging in the soil · Running mysql" in log.text() and "hunter2" not in log.text() and "mydb" not in log.text()
+
+
+def test_the_log_shows_the_command_when_it_was_asked_to():
+    shown = Log()
+    shown.activity = ActivityLog(shown.lines.append, show_commands=lambda: True)
+    shown.activity("s", Event("tool_call", {"name": "bash", "args": {"command": "git push origin main"}}))
+    assert "Uploading the changes" in shown.text() and "git push origin main" in shown.text()
+
+
+def test_serve_shows_commands_only_if_you_asked_and_only_on_a_live_terminal(ws, monkeypatch):
+    made = []
+    monkeypatch.setattr(mgr.MANAGER, "attach", made.append)
+    monkeypatch.setattr(cli, "_load", lambda args: ws)
+    monkeypatch.setattr(cli, "_start_login_checks", lambda agent: None)
+    monkeypatch.setattr(cli, "_whatsnew_message", lambda ws: None)
+    monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
+    monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)
+    monkeypatch.delenv("TERM", raising=False)
+    ws.save_config({"chat": {"show_commands": True}})
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    cli.cmd_serve(SimpleNamespace())
+    assert made[-1].watcher.show_commands() is False  # it may be kept in a file: never there
+    monkeypatch.setattr(sys, "stdout", FakeTerminal())
+    cli.cmd_serve(SimpleNamespace())
+    assert made[-1].watcher.show_commands() is True
+    ws.save_config({"chat": {"show_commands": False}})
+    assert made[-1].watcher.show_commands() is False
 
 
 # ----------------------------------------------------------------------------- what's safe to print

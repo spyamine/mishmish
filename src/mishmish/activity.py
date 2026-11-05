@@ -1,10 +1,10 @@
 """What `mishmish serve` prints while it runs: which model is answering and what it is working on.
 
 `Agent.watcher` calls an ActivityLog for everything a turn does. A server's output often ends up in a log file, so each
-line is short, shows no hidden characters and hides what looks like a secret. Each tool is said in plain words (see
-`narrate`), so a command's arguments are never printed. Your messages aren't printed either, only who sent them. The brain's
-replies, searches and tool errors are, because they say what it is working on, and they can repeat your words. Hiding
-secrets in those is best effort, not a guarantee.
+line is short, shows no hidden characters and hides what looks like a secret. Each tool is said in words (see `narrate`),
+so a command's arguments are printed only on a live terminal for someone who asked (`/commands on`). Your messages aren't
+printed, only who sent them. The brain's replies, searches and tool errors are, because they say what it is working on, and
+they can repeat your words. Hiding secrets in those is best effort, not a guarantee.
 
 While it runs, a status line shows the model, context, usage and the rest: kept at the bottom of a terminal, or printed
 after each turn when the output goes to a file.
@@ -24,7 +24,7 @@ from typing import Callable, Iterator
 from . import garden, statusline
 from .brain_cli import model_text
 from .channels.manager import CHANNELS
-from .narrate import LONG_BLOB, MAX_SCAN_CHARS, describe, preview, short_command  # noqa: F401 (kept importable from here)
+from .narrate import LONG_BLOB, MAX_SCAN_CHARS, describe, exact_command, preview, short_command  # noqa: F401 (kept importable from here)
 from .safety import mode_for
 
 LONG_PREVIEW_CHARS = 300  # for mishmish's own notes, which are worth reading whole
@@ -56,9 +56,11 @@ def _duration(seconds: float) -> str:
 class ActivityLog:
     """Use as `agent.watcher`. Turns run at the same time in different threads, so each line is written in one piece."""
 
-    def __init__(self, write: Callable[[str], None] | None = None, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, write: Callable[[str], None] | None = None, clock: Callable[[], float] = time.monotonic,
+                 show_commands: Callable[[], bool] = lambda: False):
         self._write = write or self._write_stdout
         self._clock = clock
+        self.show_commands = show_commands
         self.after_turn: Callable[[], None] | None = None
         self.models: dict[str, str] = {}  # brain -> the model it last said it uses
         self._lock = threading.Lock()
@@ -105,8 +107,9 @@ class ActivityLog:
     def _on_tool_call(self, who: str, session_id: str, turn: dict, data: dict) -> None:
         turn["tools"] += 1
         name = str(data.get("name") or "tool")
-        _, glyph, color = garden.tool_verb(name.lower())  # Claude Code calls it `Bash`
-        self.say(who, f"{garden.paint(glyph, color)} {describe(name, data.get('args'))}")
+        verb, glyph, color = garden.tool_verb(name)
+        command = exact_command(name, data.get("args")) if self.show_commands() else ""
+        self.say(who, f"{garden.paint(glyph, color)} {verb} · {describe(name, data.get('args'))}" + (f"  {garden.dim('$ ' + command)}" if command else ""))
 
     def _on_tool_result(self, who: str, session_id: str, turn: dict, data: dict) -> None:
         if data.get("is_error"):

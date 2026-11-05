@@ -272,3 +272,27 @@ def test_ctrl_c_at_an_idle_prompt_quits(chat):
     chat.send("\x03")
     chat.wait_until(lambda: b"Bye!" in chat.screen, "the goodbye")
     chat.process.wait(5)
+
+
+def test_typing_commands_on_shows_the_command_at_the_next_step(chat):
+    chat.send("use a tool\r")  # the chat is in careful mode, so this one stops to ask
+    chat.wait_until(lambda: b"Allow?" in chat.screen, "the question")
+    chat.send("n\r")
+    chat.wait_until(lambda: b"REPLY-OK" in chat.screen or b"digging in the soil" in chat.screen, "the step")
+    chat.wait_until(lambda: b"digging in the soil" in chat.screen, "the step")
+    before = chat.screen.split(b"Allow?")[-1]
+    assert b"$ touch made-by-tool" not in before  # hidden until you ask
+    chat.send("/commands on\r")
+    chat.wait_until(lambda: b"Commands are showing" in chat.screen, "the answer")
+    assert "/commands on" not in [line for line in chat.said() if isinstance(line, str)]  # it never reached the brain
+    chat.screen = b""
+    chat.send("use a tool\r")
+    chat.wait_until(lambda: b"$ touch made-by-tool" in chat.screen, "the command next to the step")
+
+
+def test_commands_on_works_while_it_is_working(chat):
+    chat.send("be slow\r")
+    chat.expect_said("be slow")
+    chat.send("/commands on\r")
+    chat.wait_until(lambda: b"Commands are showing" in chat.screen, "the answer")
+    assert "/commands on" not in [line for line in chat.said() if isinstance(line, str)]  # not taken as a note for the brain

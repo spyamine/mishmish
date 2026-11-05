@@ -158,10 +158,13 @@ class MishmishBot(discord.Client):
             if event.kind == "brain":
                 asyncio.run_coroutine_threadsafe(channel.send(event.data["text"]), loop)
                 return
+            if event.kind == "text" and status and not event.data.get("final"):
+                status.announce(event.data["text"])  # what it's about to do; only the reply gets a message of its own
+                return
             if event.kind != "tool_call":
                 return
             if status:
-                status.tool(describe(event.data["name"], event.data.get("args")))
+                status.tool(event.data["name"], describe(event.data["name"], event.data.get("args")))
             if self.cfg.get("show_tool_calls"):
                 args = json.dumps(event.data["args"], ensure_ascii=False)
                 line = f"-# ⚙ {event.data['name']} {args[:180]}"

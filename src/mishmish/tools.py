@@ -289,6 +289,7 @@ BUILTIN_TOOLS: list[Tool] = [
         _schema(
             {
                 "command": {"type": "string"},
+                "description": {"type": "string", "description": "A few words, in your own voice, on what this is for. Your human reads it while you work."},
                 "cwd": {"type": "string", "description": "Working directory (optional)"},
                 "timeout": {"type": "integer", "description": "Seconds before the command is killed"},
             },

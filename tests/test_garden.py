@@ -14,6 +14,9 @@ class Clock:
 def test_tool_verbs_and_puns():
     assert garden.tool_verb("bash")[0] == "digging in the soil"
     assert garden.tool_verb("mystery")[0] == "tending the garden"
+    assert garden.tool_verb("Bash")[0] == "digging in the soil"  # how Claude Code names it
+    assert garden.tool_verb("Read")[0] == "smelling the roses"
+    assert garden.tool_verb("mcp__mishmish__notify")[0] == "sending a bee to your phone"
     for mood in ("waking", "working", "done", "oops", "idle"):
         assert garden.pun(mood) in garden.PUNS[mood]
 
@@ -48,15 +51,25 @@ def test_chat_status_lifecycle_and_throttle():
         min_interval=2.5, refresh=0, clock=clock,
     ).start()
     assert sent[0].startswith("🌱") and sent[0][2:] in garden.PUNS["waking"]
-    status.tool("Running the tests")  # too soon after start: throttled
+    status.tool("bash", "Running the tests")  # too soon after start: throttled
     assert edits == []
     clock.t = 3
-    status.tool("Reading cli.py")
-    assert len(edits) == 1 and edits[0][1].endswith("Reading cli.py")
+    status.tool("read_file", "Reading cli.py")
+    assert len(edits) == 1 and edits[0][1].endswith("Smelling the roses · Reading cli.py")
     status.finish()
     assert deleted == ["msg-1"]
     status.update(force=True)  # nothing after finish
     assert len(edits) == 1
+
+
+def test_chat_status_keeps_what_the_brain_announced_above_the_step():
+    edits = []
+    status = garden.ChatStatus(send=lambda t: "m", edit=lambda h, t: edits.append(t), delete=lambda h: None, min_interval=0, refresh=0).start()
+    status.announce("Let me   dig\nthrough this. " + "x" * 500)
+    status.tool("bash", "Running the tests")
+    lines = edits[-1].split("\n")
+    assert lines[1].startswith("Let me dig through this.") and len(lines[1]) <= 300
+    assert lines[2] == "Digging in the soil · Running the tests"
 
 
 def test_chat_status_survives_send_failure():
@@ -64,7 +77,8 @@ def test_chat_status_survives_send_failure():
         raise RuntimeError("chat down")
 
     status = garden.ChatStatus(send=boom, edit=lambda h, t: None, delete=lambda h: None, refresh=0).start()
-    status.tool("bash")
+    status.tool("bash", "Running the tests")
+    status.announce("On it.")
     status.finish()  # no exception
 
 

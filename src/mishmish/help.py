@@ -53,6 +53,7 @@ Terminal:
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
+  /commands [on|off]    also show the exact command next to each step while it works
   /whatsnew [all] what changed in mishmish
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
@@ -220,7 +221,8 @@ Say "remember ..." and it writes it down. Conversations are per channel; memory 
   mishmish config shell.cwd project              run commands from the project root
   mishmish config shell.timeout 600
   mishmish config max_steps 100                  tool steps per message
-  mishmish config telegram.show_tool_calls true  also show each exact command in chat
+  mishmish config chat.show_commands true        show the exact command next to each step (or /commands on in the chat)
+  mishmish config telegram.show_tool_calls true  also post each exact command in chat
 
 Env vars override stored keys: ANTHROPIC_API_KEY, OPENAI_API_KEY, TELEGRAM_BOT_TOKEN,
 DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
