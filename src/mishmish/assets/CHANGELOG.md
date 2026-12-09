@@ -18,6 +18,12 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **From the chat too.** `/alias` lists your names, `/alias add mm`, `/alias add naima project` and `/alias remove NAME` work in the terminal chat, even while it's busy.
 - **Help speaks your language.** Started as `naima`, help and hints say `naima …`. `mishmish alias` lists your names and `mishmish alias remove NAME` removes one. A name that would hide a program already on your computer is refused.
 
+## 2026-12-09 · Your own list of brains
+
+- **Say which brains to use, accounts included.** `/brain chain g-account bberry codex` in any chat (or `mishmish brain chain …`, or "Your list" on the dashboard's Brains page). mishmish then switches by itself, even with nobody watching: when one runs out it carries on with the next in the same message, tells you in one line, and goes back to the first when it's alive again. Accounts that can't help are left out and named. Legume mode is only used if you put it in the list. Moving between accounts of one vendor is your call: their terms are written for one person's ordinary use, so an account could be suspended.
+- **The same level after a switch.** `/brain level strong` runs chat on Opus and the newest astra, `everyday` on Sonnet and the newest sol, so the work doesn't change when the brain does. The status line shows the account and model: `Claude Code (bberry) · opus`.
+- **Set it up by talking.** On Telegram or in the terminal, just say what you want ("use bberry first, strong level"). mishmish changes its own settings at once and tells you how to undo it; the dashboard lists every change with an Undo button. It can never change which program runs, where your data goes, who can talk to it, or safety. A switch on the dashboard turns this off.
+
 ## 2026-12-09 · Rename an account
 
 - **Give an account a better name.** `mishmish brain rename claude_code personal home`, `/brain rename …` in a chat, or Rename on the dashboard's Accounts card. Every project that chose it, and what's known of its usage, follow the new name. On a Mac, Claude Code keeps its login under the old name, so it is signed out and signs in again with the same email filled in. On Windows and Linux, and for Codex, the login simply moves with it.

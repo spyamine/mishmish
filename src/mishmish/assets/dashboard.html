@@ -744,6 +744,38 @@ function modelForm(kind) {
     el("label", { class: "small" }, "Everyday (chat and check-ins)", every), el("label", { class: "small" }, "Strong (delegated coding)", strong), chat,
     el("button", { class: "btn small", onclick: act(() => api("/api/brains/model", { name: kind, everyday: every.value, strong: strong.value, chat: chat.value })) }, "Save models")));
 }
+const shownValue = (v) => v === null || v === undefined || (Array.isArray(v) && !v.length) ? "not set" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
+function chainCard(d) {
+  const list = [...(d.chain_list || [])];
+  const label = (e) => (d.entries.find((x) => x.entry === e) || { label: e }).label;
+  const save = (entries) => act(() => api("/api/brains/chain", { entries }), "List saved");
+  const moved = (i, by) => { const n = [...list]; n.splice(i + by, 0, n.splice(i, 1)[0]); return n; };
+  const rows = list.map((e, i) => el("div", { class: "brain" },
+    el("div", { class: "rank" }, i + 1), el("div", {}, el("b", {}, label(e))),
+    el("div", { class: "acts" },
+      i > 0 ? el("button", { class: "btn small", "aria-label": `Move ${label(e)} up`, onclick: save(moved(i, -1)) }, "↑") : null,
+      i < list.length - 1 ? el("button", { class: "btn small", "aria-label": `Move ${label(e)} down`, onclick: save(moved(i, 1)) }, "↓") : null,
+      list.length > 1 ? el("button", { class: "btn small", onclick: save(list.filter((x) => x !== e)) }, "Remove") : null)));
+  const pick = el("select", { "aria-label": "Brain to add to the list" },
+    d.entries.filter((x) => !list.includes(x.entry)).map((x) => el("option", { value: x.entry }, x.label)));
+  return card("Your list",
+    hint("Only these brains are used, in this order. When one runs out, mishmish moves to the next by itself and tells you, and comes back to the first when it's alive again. Accounts that can't help are left out, with the reason."),
+    ...(rows.length ? rows : [el("p", {}, "No list: mishmish uses the automatic chain below.")]),
+    el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Model level on every brain"),
+      seg(d.level || "off", [["everyday", "Everyday (Sonnet, sol)"], ["strong", "Strong (Opus, astra)"], ["off", "Each brain's own"]],
+        (v) => act(() => api("/api/brains/level", { level: v }))())),
+    el("div", { style: "margin-top:10px" },
+      sw("Let the chat change my settings (terminal, Telegram, Discord)", d.change_settings,
+        (v) => act(() => api("/api/config", { key: "chat.change_settings", value: v }), v ? "The chat can change settings" : "The chat can't change settings")()),
+      hint("Asked in a chat, mishmish changes its own settings at once and says how to undo it. It can never change which program runs, where your data goes, who can talk to it, or safety.")),
+    d.changes.length ? el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Changed from the chat"),
+      ...d.changes.map((c) => el("div", { class: "row small" },
+        el("span", {}, `${new Date(c.time * 1000).toLocaleString()} · ${c.setting}: ${shownValue(c.before)} → ${shownValue(c.after)}`),
+        c.undone ? el("span", { class: "muted" }, "undone") : el("button", { class: "btn small", onclick: act(() => api("/api/brains/settings-undo", { id: c.id })) }, "Undo")))) : null,
+    el("div", { class: "row", style: "margin-top:10px" }, pick,
+      el("button", { class: "btn small", onclick: () => pick.value && save([...list, pick.value])() }, list.length ? "Add to the list" : "Start a list with this"),
+      list.length ? el("button", { class: "btn small", onclick: act(() => api("/api/brains/chain", { off: true })) }, "Back to automatic") : null));
+}
 const LABELS = { codex: "Codex", claude_code: "Claude Code", anthropic: "Claude API", openai: "OpenAI API", ollama: "Local models" };
 const brainLabel = (k) => LABELS[k] || k;
 let brainData = null;
@@ -758,10 +790,11 @@ async function loadBrains() {
       el("button", { class: "btn primary", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: true })) }, "Yes, as a backup"),
       el("button", { class: "btn", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: false })) }, "No"))))));
   if (d.account_offer) parts.push(accountOffer(d.account_offer));
+  parts.push(chainCard(d));
   parts.push(card("The chain", hint("Your mishmish uses the first brain that can answer, and tells you when that changes."),
     ...(d.chain.length ? d.chain.map((b, i) => el("div", { class: "brain" },
       el("div", { class: "rank" }, i + 1),
-      el("div", {}, el("b", {}, b.label), b.account !== "default" ? ` [${b.account}]` : "", " ", el("span", { class: "muted small" }, b.model), el("div", { class: "small muted" }, b.usage)),
+      el("div", {}, el("b", {}, b.label), b.account !== "default" ? ` (${b.account})` : "", " ", el("span", { class: "muted small" }, b.model), el("div", { class: "small muted" }, b.usage)),
       el("span", { class: "chip " + (b.active ? "ok" : b.ok ? "" : "bad") }, b.word),
       el("div", { class: "acts" }, brainActs(b, i, d.chain)))) : [el("p", {}, "No brain can answer: all of them are blocked. Allow one below.")]),
     d.blocked.length ? el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Blocked in this project: "), d.blocked.map((n) => el("button", { class: "btn small", style: "margin:2px 4px", onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Allow ${brainLabel(n)} again`))) : null));

@@ -48,7 +48,8 @@ LOCAL_KEYS = (
     ("safety", "mode"),
     ("safety", "channels"),
 )
-PROTECTED_LOCAL_SECTIONS = ("safety", "brains", "codex", "openai", "experience")  # see restore_protected_settings
+# see restore_protected_settings. chat: its change_settings switch says whether a chat may change settings at all.
+PROTECTED_LOCAL_SECTIONS = ("safety", "brains", "codex", "openai", "experience", "chat")
 SAFETY_RANK = {"free": 0, "careful": 1, "strict": 2}  # unknown values count as "careful", like safety.mode_for
 # Shared values for these are honoured only when they make things stricter (see _tighten), so they aren't "ignored".
 TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sandbox"), ("codex", "sandbox")}
@@ -56,7 +57,7 @@ TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sa
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
 BRAIN_STATE_FILE = "brain-state.json"
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
-                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/"]
+                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/", "settings-changes.jsonl"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -81,6 +82,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "switch_percent": 95,
         "last_words_percent": 90,
         "order": None,  # e.g. ["codex", "claude_code", "legume"]; None = your main brain, then the default order
+        "chain": None,  # the owner's own list, accounts included, e.g. ["claude_code@work", "codex"]; replaces the above
+        "level": None,  # "everyday" or "strong" on every brain (Sonnet with sol, Opus with astra); None = each brain's own
         "prefer": None,  # `mishmish brain use NAME`: a preference, not a lock
         "blocked": [],  # brains this project must never use
         "items": {},  # API-key brains you added, each with a monthly cap
@@ -142,7 +145,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "learning": {"mode": "verbose", "every_turns": 3},
     # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
     "statusline": {"enabled": True, "items": ["brain", "context", "usage", "project"], "custom": {}},
-    "chat": {"show_commands": False},  # the exact command next to each step, for those who want to see it (/commands on)
+    # show_commands: the exact command next to each step (/commands on). change_settings: the brain may change these
+    # settings when you ask in a chat, at once and with an undo (see chat_settings.py); false takes that away.
+    "chat": {"show_commands": False, "change_settings": True},
     "dashboard": {"port": 7766},
     "shell": {
         "timeout": 300,

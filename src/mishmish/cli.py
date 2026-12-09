@@ -1230,7 +1230,7 @@ def _brain_login(ws: Workspace, name: str, account: str | None, email: str | Non
 
 
 def cmd_brain(args) -> int:
-    from . import brain_cli, homestore
+    from . import brain_cli, brains, homestore
 
     ws = _load(args)
     action = args.action
@@ -1305,6 +1305,14 @@ def cmd_brain(args) -> int:
             print(brain_cli.block(ws, names[0], action == "block") if names else f"Usage: mishmish brain {action} NAME")
         elif action == "order":
             print(brain_cli.set_order(ws, names) if names else "Usage: mishmish brain order NAME NAME ...")
+        elif action == "level":
+            print(brain_cli.set_level(ws, names[0]) if names else f"Level: {brains.level(ws) or 'not set'}. "
+                  "Choose: mishmish brain level everyday|strong|off")
+        elif action == "chain":
+            if not names:
+                print(brain_cli.chain_text(ws))
+            else:
+                print(brain_cli.clear_chain(ws) if [n.lower() for n in names] == ["off"] else brain_cli.set_chain(ws, names))
         elif action == "login":
             return _brain_login(ws, names[0], args.account, args.email) if names else 1
         elif action == "doctor":
@@ -1442,10 +1450,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
 
-    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue, legume, resume")
+    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, chain, login, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
-                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill",
-                            "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename"))
+                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "chain", "level", "login", "doctor",
+                            "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")

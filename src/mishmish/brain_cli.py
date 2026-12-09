@@ -63,6 +63,13 @@ def _codex_config_model(spec: BrainSpec) -> str | None:
     return None
 
 
+def shown_name(ws: Workspace, spec: BrainSpec) -> str:
+    """"Claude Code (bberry)" when that kind has more than one account set up, else just "Claude Code"."""
+    if spec.kind in accounts.ENV_VAR and len(accounts.all_accounts(spec.kind)) > 1:
+        return brains.key_label(spec.session_key, show_default=True)
+    return spec.label
+
+
 def active_brain(ws: Workspace) -> BrainSpec | None:
     """The brain to show as in use. The `provider` setting can't tell you: it's only where the main brain starts out."""
     from .router import Router
@@ -83,13 +90,15 @@ def status_lines(ws: Workspace) -> list[str]:
     now = time.time()
     state = brains.health(ws, active, now)
     following = [s for s in chain if s != active]
-    next_text = ", then ".join(f"{s.label} ({model_text(ws, s)})" if s.is_local else s.label for s in following)
+    next_text = ", then ".join(f"{s.label} ({model_text(ws, s)})" if s.is_local else shown_name(ws, s) for s in following)
+    switch = "auto (your list)" if brains.chain_setting(ws) else brains.mode(ws)
     return [
-        f"{'Brain':<9}{active.label} · {model_text(ws, active)}",
+        f"{'Brain':<9}{shown_name(ws, active)} · {model_text(ws, active)}",
         f"{'Usage':<9}{usage_text(active, now, ws)}",
         f"{'Next':<9}{next_text or '-'}",
         f"{'Health':<9}{'OK' if state.ok else brains.describe_health(active, state, now)}",
-        f"{'Switch':<9}{brains.mode(ws)}",
+        f"{'Switch':<9}{switch}",
+        *([f"{'Level':<9}{brains.level(ws)}"] if brains.level(ws) else []),
         f"{'Settings':<9}{SCOPE_WORDS[scope(ws)]}",
     ]
 
@@ -130,9 +139,8 @@ def chain_lines(ws: Workspace) -> list[str]:
     for i, spec in enumerate(resolve_chain(ws), 1):
         state = brains.health(ws, spec, now)
         word = "active" if spec == active and state.ok else brains.describe_health(spec, state, now)
-        account = f" [{spec.account}]" if spec.account != accounts.DEFAULT else ""
         detail = legume.legume_model(ws, spec) if spec.role == "legume" else usage_text(spec, now, ws)
-        lines.append(f"  {i}  {spec.label + account:<20}{word:<26}{detail or 'not set up'}")
+        lines.append(f"  {i}  {shown_name(ws, spec):<26}{word:<26}{detail or 'not set up'}")
     pending = brains.pending_consent(ws)
     if pending:
         names = ", ".join(brains.LABELS[p] for p in pending)
@@ -227,8 +235,18 @@ def set_mode(ws: Workspace, value: str) -> str:
     return f"Switch mode: {value}. {explain[value]}"
 
 
+def _to_front(ws: Workspace, entry: str) -> None:
+    wanted = brains.chain_setting(ws) or []
+    ws.save_config({"brains": {"chain": None}})
+    ws.save_config({"brains": {"chain": [entry] + [e for e in wanted if e != entry]}})
+
+
 def use(ws: Workspace, name: str) -> str:
-    """A preference, not a lock."""
+    """A preference, not a lock. With the owner's list, it moves that entry to the front instead."""
+    if brains.chain_setting(ws):
+        entry = _resolve_entry(name)
+        _to_front(ws, entry)
+        return f"{brains.key_label(entry)} is now first in your list."
     known = {s.name for s in resolve_chain(ws)} | set(brains.PROGRAMS) | set(brains.API_KINDS)
     if name not in known:
         raise ValueError(f"I don't know a brain called {name}. See `mishmish brain`.")
@@ -262,6 +280,129 @@ def set_order(ws: Workspace, names: list[str]) -> str:
     ws.save_config({"brains": {"order": None}})
     ws.save_config({"brains": {"order": names}})
     return "Chain order saved:\n" + "\n".join(chain_lines(ws))
+
+
+# ----------------------------------------------------------------------------- the owner's own list
+VENDOR_NOTE = ("Moving between accounts of one vendor is your call: their terms are written for one person's ordinary use, "
+               "so an account could be suspended. mishmish won't mention this again.")
+
+
+def _resolve_entry(entry: str) -> str:
+    """What the owner typed, as stored: "bberry" -> "claude_code@bberry". A bare "codex" means its account in use."""
+    entry = entry.strip()
+    name, _, account = entry.partition("@")
+    kind = name.lower()
+    if kind in ("legume", "worker") or (kind in brains.KINDS and kind != "ollama"):
+        if not account:
+            return kind
+        if kind not in accounts.ENV_VAR:
+            raise ValueError(f"Only Codex and Claude Code have accounts, so {entry} can't go in the list.")
+        if account not in accounts.all_accounts(kind):
+            raise ValueError(f"No {kind} account called {account}. Add it: mishmish brain add {kind} --account {account}")
+        return f"{kind}@{account}"  # explicit, even for default: a bare kind means "its account in use"
+    if account:
+        raise ValueError(f"I don't know a brain called {name}. Use claude_code, codex, anthropic, openai, worker or legume.")
+    kinds = sorted(k for k in accounts.ENV_VAR if entry in accounts.all_accounts(k))
+    if len(kinds) > 1:
+        raise ValueError(f"Several brains have an account called {entry}. Say {' or '.join(f'{k}@{entry}' for k in kinds)}.")
+    if not kinds:
+        raise ValueError(f"I don't know a brain or an account called {entry}. See: mishmish brain list")
+    return f"{kinds[0]}@{entry}"
+
+
+def why_unusable(ws: Workspace, kind: str, account: str | None, earlier_emails: dict[str, str]) -> str | None:
+    """Why this entry can't help, or None. `earlier_emails` maps the emails of accounts already in the list to their name."""
+    if kind in brains.PROGRAMS:
+        if not brains.program_path(ws, kind):
+            return "isn't installed"
+        account = account or accounts.DEFAULT
+        if login_ok(ws, BrainSpec(kind, kind, "backup", account)) is False:
+            return f"isn't signed in ({accounts.login_command(kind, account)})"
+        who = identity(ws, kind, account)
+        email = (who.get("email") or "").lower()
+        if email and email in earlier_emails:
+            return f"has the same email as {earlier_emails[email]}, so it shares its limits"
+        if kind == "claude_code" and who.get("auth") == "claude.ai" and not who.get("plan"):
+            return "has no plan"
+        return None
+    cfg = brains.settings(ws)
+    if kind in brains.API_KINDS and brains._cap((cfg.get("items") or {}).get(kind)) is None:
+        return f"has no monthly cap (mishmish brain add {kind} --cap 20)"
+    if kind == "worker" and not ((cfg.get("worker") or {}).get("model") if isinstance(cfg.get("worker"), dict) else None):
+        return "isn't set up (mishmish brain add worker)"
+    return None
+
+
+def set_chain(ws: Workspace, entries: list[str]) -> str:
+    """Use only these brains, in this order. Accounts that can't help are left out, each named once."""
+    resolved: list[str] = []
+    for entry in entries:
+        found = _resolve_entry(entry)
+        if found not in resolved:
+            resolved.append(found)
+    kept, notes, earlier = [], [], {}
+    for entry in resolved:
+        kind, account = brains.parse_entry(entry)
+        if kind in accounts.ENV_VAR:
+            account = account or accounts.current(ws, kind)
+        why = why_unusable(ws, kind, account, earlier)
+        if why:
+            notes.append(f"Left out: {account if kind in accounts.ENV_VAR else brains.LABELS.get(kind, kind)} {why}.")
+            continue
+        if kind in accounts.ENV_VAR:
+            email = (identity(ws, kind, account).get("email") or "").lower()
+            if email:
+                earlier.setdefault(email, account)
+        kept.append(entry)
+    if not kept:
+        raise ValueError("Nothing in that list can answer. " + " ".join(notes))
+    ws.save_config({"brains": {"chain": None}})  # replace, not merge
+    ws.save_config({"brains": {"chain": kept}})
+    for entry in kept:
+        kind = brains.parse_entry(entry)[0]
+        if kind in brains.PROGRAMS:
+            homestore.set_consent(kind, True)  # naming it yourself is the consent
+    lines = notes + ["Your list is saved. I use these in order, switch by myself when one runs out, and tell you:"]
+    lines += chain_lines(ws)
+    kinds = [brains.parse_entry(e)[0] for e in kept if brains.parse_entry(e)[0] in accounts.ENV_VAR]
+    if len(kinds) != len(set(kinds)) and homestore.once("notice", "account_hopping"):
+        lines.append(VENDOR_NOTE)
+    return "\n".join(lines)
+
+
+def clear_chain(ws: Workspace) -> str:
+    ws.save_config({"brains": {"chain": None}})
+    return "\n".join(["No list any more: back to the automatic chain."] + chain_lines(ws))
+
+
+def chain_text(ws: Workspace) -> str:
+    wanted = brains.chain_setting(ws)
+    if not wanted:
+        head = "No list: I use the automatic chain. Choose one with /brain chain A B C (e.g. g-account bberry codex)."
+    else:
+        head = "Your list: " + ", ".join(brains.key_label(e) for e in wanted) + "."
+    return "\n".join([head] + chain_lines(ws))
+
+
+def set_level(ws: Workspace, value: str) -> str:
+    """The level chat runs at on every brain. "off" goes back to each brain's own chat setting."""
+    from . import levels
+
+    value = value.strip().lower()
+    if value == "off":
+        ws.save_config({"brains": {"level": None}})
+        return "No level: each brain uses its own chat model again."
+    if value not in levels.LEVELS:
+        raise ValueError("Choose everyday, strong or off.")
+    ws.save_config({"brains": {"level": value}})
+    shown, parts = set(), []
+    for spec in resolve_chain(ws):
+        if spec.is_local or spec.kind in shown:
+            continue
+        shown.add(spec.kind)
+        parts.append(f"{brains.LABELS.get(spec.kind, spec.kind)} {spec.model or 'default model'}")
+    extra = " Delegated coding still uses the strong models." if value == "everyday" else ""
+    return f"Chat now uses the {value} level: {', '.join(parts) or 'no brain yet'}.{extra}"
 
 
 def add_api(ws: Workspace, kind: str, cap: float, model: str | None = None) -> str:
@@ -423,6 +564,8 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain mode auto|ask|off  how switching behaves\n"
               "/brain use NAME           prefer a brain\n"
               "/brain order A B C        change the order\n"
+              "/brain chain A B C        use only these brains, in this order (off = automatic)\n"
+              "/brain level everyday|strong|off  the same model level on every brain (Sonnet/sol, Opus/astra)\n"
               "/brain block NAME         never use it in this project\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear|run]  requests saved for a real brain; run finishes them now\n"
@@ -468,6 +611,12 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return use(ws, args[0])
         if action == "order" and args:
             return set_order(ws, args)
+        if action == "level":
+            return set_level(ws, args[0]) if args else f"Level: {brains.level(ws) or 'not set'}. Choose: /brain level everyday|strong|off"
+        if action == "chain":
+            if not args:
+                return chain_text(ws)
+            return clear_chain(ws) if [a.lower() for a in args] == ["off"] else set_chain(ws, args)
         if action == "block" and args:
             return block(ws, args[0])
         if action == "unblock" and args:
@@ -543,6 +692,13 @@ def set_checkins(ws: Workspace, on: bool) -> str:
 def use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> str:
     if account not in accounts.all_accounts(kind):
         raise ValueError(f"No {kind} account called {account}. Add it: mishmish brain add {kind} --account {account}")
+    if brains.chain_setting(ws):
+        _to_front(ws, f"{kind}@{account}")
+        return _use_account(ws, kind, account, project_only) + " It's now first in your list."
+    return _use_account(ws, kind, account, project_only)
+
+
+def _use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> str:
     if project_only:
         current = dict(brains.settings(ws).get("accounts") or {})
         current[kind] = account
@@ -586,7 +742,9 @@ def _claude_identity(ws: Workspace, env: dict) -> dict:
         data = json.loads(out)
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
-    return {"email": data.get("email"), "plan": data.get("subscriptionType")} if data.get("loggedIn") else {}
+    if not data.get("loggedIn"):
+        return {}
+    return {"email": data.get("email"), "plan": data.get("subscriptionType"), "auth": data.get("authMethod")}
 
 
 def identity(ws: Workspace, kind: str, account: str, now: float | None = None) -> dict:

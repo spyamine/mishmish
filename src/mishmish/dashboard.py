@@ -58,7 +58,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "help": {"route": "/api/help"},
     "brain": {"route": "/api/brains", "show": "/api/brains", "mode": "/api/brains/mode", "use": "/api/brains/use",
               "add": "/api/brains/add", "remove": "/api/brains/remove", "block": "/api/brains/block",
-              "unblock": "/api/brains/unblock", "order": "/api/brains/order", "login": "/api/brains/login",
+              "unblock": "/api/brains/unblock", "order": "/api/brains/order", "chain": "/api/brains/chain", "level": "/api/brains/level", "login": "/api/brains/login",
               "doctor": "/api/brains/doctor", "drill": "/api/brains/drill", "queue": "/api/brains/queue-clear",
               "legume": "/api/brains/legume", "resume": "/api/brains/resume", "everywhere": "/api/brains/everywhere", "rename": "/api/brains/account-rename",
               "accounts": "/api/brains", "list": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
@@ -600,8 +600,9 @@ class DashboardApp:
             ("POST", "/api/update/run"): lambda q, b: self.task("Updating mishmish", lambda say: actions.update_task(bool(b.get("force")), say)),
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
-        for action in ("mode", "use", "order", "block", "unblock", "remove", "consent", "add", "model", "checkins",
-                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename"):
+        for action in ("mode", "use", "order", "chain", "level", "block", "unblock", "remove", "consent", "add", "model", "checkins",
+                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename",
+                       "settings-undo"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table
 

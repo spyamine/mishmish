@@ -4,7 +4,7 @@
     ask    warns and proposes. Without an answer it never leaves for another vendor
     off    warns only. When the brain is out, only the floor replies
 
-It never moves to another account of the same kind, and a switch is never silent.
+It never moves to another account of the same kind unless the owner's own list names it, and a switch is never silent.
 """
 
 from __future__ import annotations
@@ -156,10 +156,10 @@ class Router:
     def choose(self, turn: Turn) -> Brain | None:
         """The brain for this turn, or None for the floor."""
         self.ws.reload()
-        chain = [s for s in brains.resolve_chain(self.ws) if s.name not in turn.tried]
+        chain = [s for s in brains.resolve_chain(self.ws) if s.session_key not in turn.tried]
         if turn.local_only:  # no network: skip straight to local brains
             chain = [s for s in chain if s.is_local]
-        mode = brains.mode(self.ws)
+        mode = brains.effective_mode(self.ws)
         spec = {"auto": self._pick_auto, "ask": self._pick_ask, "off": self._pick_off}[mode](chain, turn)
         if spec is None:
             return None
@@ -174,6 +174,8 @@ class Router:
             return spec
         if turn.channel == "heartbeat":
             return replace(spec, model=everyday)
+        if brains.chain_setting(self.ws) and brains.level(self.ws):
+            return spec  # the owner chose the level for their list: it changes only when they change it
         top = self._highest(spec)
         if not top or top["used_percent"] < brains.percent(self.ws, "warn_percent", WARN_PERCENT):
             return spec
@@ -211,7 +213,7 @@ class Router:
         if not chain:
             return None
         main = chain[0]
-        mode = brains.mode(self.ws)
+        mode = brains.effective_mode(self.ws)
         if mode == "off":
             return main
 
@@ -332,22 +334,30 @@ class Router:
             turn.emit(f"🌱 Using legume mode. {self._why_legume()}")
             return
         last = handoff.last_brain(self.ws, turn.session)
+        chain = {s.session_key: s for s in brains.resolve_chain(self.ws)}
         if turn.failure is not None:
-            turn.emit(f"🌿 Using {spec.label} instead.")
+            turn.emit(f"🌿 Using {self._named(spec, chain)} instead.")
             return
         if not last or last == spec.session_key:
             return
-        chain = {s.session_key: s for s in brains.resolve_chain(self.ws)}
         before, order = chain.get(last), list(chain.values())
         if last in ("floor", "legume") or (before and spec in order and order.index(spec) < order.index(before)):
-            name = {"floor": "", "legume": " Leaving legume mode."}.get(last, f" Moving back from {before.label if before else last}.")
-            turn.emit(f"🌿 {spec.label} is available again.{name}")
+            name = {"floor": "", "legume": " Leaving legume mode."}.get(
+                last, f" Moving back from {self._named(before, chain) if before else last}.")
+            turn.emit(f"🌿 {self._named(spec, chain)} is available again.{name}")
         elif before is not None and not brains.health(self.ws, before, self.clock()).ok:
             state = brains.health(self.ws, before, self.clock())
             turn.emit(f"🌿 {before.label}: {brains.describe_health(before, state, self.clock())}. Using {spec.label}.")
         else:
             same_kind = last.partition("@")[0] == spec.name  # only the account changed, so name both, the normal login too
             turn.emit(f"🌿 Moving from {brains.key_label(last, same_kind)} to {brains.key_label(spec.session_key, same_kind)}.")
+
+    @staticmethod
+    def _named(spec: BrainSpec, chain: dict) -> str:
+        """"Claude Code (bberry)" when the chain holds another account of the same kind, else just "Claude Code"."""
+        if any(other.kind == spec.kind and other.session_key != spec.session_key for other in chain.values()):
+            return brains.key_label(spec.session_key, show_default=True)
+        return spec.label
 
     def _why_legume(self) -> str:
         reasons = []
@@ -363,14 +373,14 @@ class Router:
         turn.failure = failure
         if failure.partial:
             turn.partial = True
-        attempt = turn.attempts.get(spec.name, 0)
+        attempt = turn.attempts.get(spec.session_key, 0)
         delays = RETRY_DELAYS.get(failure.kind, ())
         if attempt < len(delays) and not turn.partial:
-            turn.attempts[spec.name] = attempt + 1
+            turn.attempts[spec.session_key] = attempt + 1
             self.sleep(delays[attempt])
             return "retry"
         self._cool_down(spec, failure)
-        turn.tried.add(spec.name)
+        turn.tried.add(spec.session_key)
         if failure.kind == "limit":
             turn.out_account = spec
         if failure.kind == "network":

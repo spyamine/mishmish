@@ -431,16 +431,32 @@ only used if you add them, each with a monthly cap (`mishmish brain add anthropi
 `config.json` can't choose any of this.
 
 **Several accounts stay signed in at once**, each in its own folder (`mishmish brain add codex --account work`), and each
-project can have its own default. mishmish never hops between accounts of one kind when one runs out, since limits assume
-ordinary individual use and a ban would be worse than waiting. It moves on to another kind of brain and offers you the
-others, with a button each. Your choice stays until you change it.
+project can have its own default. On its own, mishmish never hops between accounts of one kind when one runs out: it moves
+on to another kind of brain and offers you the others, with a button each. Your choice stays until you change it.
+
+**Your own list, accounts included.** `mishmish brain chain g-account bberry codex` (or `/brain chain …` in any chat, or
+"Your list" on the dashboard) says exactly which brains to use, in order. From then on mishmish switches by itself, with
+nobody watching: when one runs out it moves to the next in the same message, says so in one line, and comes back to the
+first when it's alive again. Accounts that can't help are left out and named: not signed in, the same email as one
+already in the list, or no plan. Legume mode is only used if you name it. Hopping between accounts of one vendor is your
+call: their terms are written for one person's ordinary use, so an account could be suspended. `mishmish brain chain off`
+goes back to the automatic chain.
+
+**The same level after a switch.** `mishmish brain level strong` runs chat on the strong model of every brain (Opus on
+Claude, the newest astra on OpenAI), `everyday` on Sonnet and the newest sol. A switch keeps the level, and the status
+line shows where you are: `Claude Code (bberry) · opus`.
+
+**Set it up by talking.** Ask in the terminal, on Telegram or on Discord: "use g-account, then bberry, then Codex, at the
+strong level". mishmish changes its own settings at once, in one line each, and says how to undo it (the dashboard lists
+these changes with an Undo button). It can never change which program runs, where your data goes, who can talk to it, or
+safety. `mishmish config chat.change_settings false` (or the dashboard switch) takes this away.
 
 Your browser's current session decides who gets signed in, so mishmish shows the email afterwards and warns you if
 another account already uses it. For Claude Code, `--email` fills in the sign-in page. `mishmish brain remove codex
 --account work` signs an account out and then deletes it.
 
 Each brain has an everyday and a strong model (`mishmish brain model`). When usage runs low on the strong one, it steps
-down to the everyday one first, before changing vendor.
+down to the everyday one first, before changing vendor, unless you chose a list and a level: then the level stays.
 
 **It can hand a job to another program.** `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`) sends one
 coding job to Codex or Claude Code, on its strong model, and its report goes to your main brain. A brain can also propose

@@ -277,3 +277,26 @@ def test_a_real_agent_is_retried_after_a_failure(ws, monkeypatch):
     assert app.agent is None and "no key yet" in app._agent_error
     monkeypatch.setattr(agent_module, "Agent", real)
     assert isinstance(app.agent, Agent) and app._agent_error is None
+
+
+# ----------------------------------------------------------------------------- the owner's list, level and chat changes
+def test_the_page_shows_the_list_level_and_changes_that_are_on_disk(app, ws, monkeypatch):
+    from mishmish import brain_cli, brains, chat_settings
+
+    monkeypatch.setattr(brains, "program_path", lambda w, p: f"/fake/{p}")
+    monkeypatch.setattr(brain_cli, "login_ok", lambda w, spec: True)
+    monkeypatch.setattr(brain_cli, "identity", lambda w, kind, account, now=None: {})
+    brain_cli.set_chain(ws, ["codex"])
+    brain_cli.set_level(ws, "strong")
+    chat_settings.change(ws, "brains.mode", "off")
+    view = app.route("GET", "/api/brains", {}, {})
+    assert view["chain_list"] == ["codex"] and view["level"] == "strong" and view["levels"] == ["everyday", "strong"]
+    assert view["changes"][0]["setting"] == "brains.mode" and view["change_settings"] is True
+
+
+def test_undo_on_the_page_is_the_same_undo(app, ws):
+    from mishmish import brains, chat_settings
+
+    chat_settings.change(ws, "brains.mode", "off")
+    app.route("POST", "/api/brains/settings-undo", {}, {"id": chat_settings.recent(ws)[0]["id"]})
+    assert brains.mode(ws) == "ask"

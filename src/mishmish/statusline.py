@@ -365,9 +365,9 @@ def _brain(ws: Workspace):
 
 
 def piece_brain(ws: Workspace, spec) -> Piece:
-    from .brain_cli import model_text
+    from .brain_cli import model_text, shown_name
 
-    return (f"{spec.label} · {model_text(ws, spec)}", "sky") if spec else ("no brain", "poppy")
+    return (f"{shown_name(ws, spec)} · {model_text(ws, spec)}", "sky") if spec else ("no brain", "poppy")
 
 
 def piece_context(ws: Workspace, spec) -> Piece:
@@ -456,8 +456,10 @@ def piece_channels(ws: Workspace, spec) -> Piece | None:
 def piece_next(ws: Workspace, spec) -> Piece | None:
     from .brains import resolve_chain
 
+    from .brain_cli import shown_name
+
     following = [s for s in resolve_chain(ws) if s != spec]
-    return (f"next: {following[0].label}", "ink") if following else None
+    return (f"next: {shown_name(ws, following[0])}", "ink") if following else None
 
 
 def piece_safety(ws: Workspace, spec) -> Piece:

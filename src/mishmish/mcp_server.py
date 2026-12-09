@@ -12,12 +12,15 @@ import sys
 from typing import Any
 
 from . import tools
+from . import chat_settings
 from .compat import getenv
 from .tools import ToolBox
 from .workspace import Workspace
 
 EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
-                 "recall_lessons", "share_experience", "propose_delegation", "whats_new", "set_statusline", "new_chat", "recall_chats", "transcribe_audio", "manage_voice")
+                 "recall_lessons", "share_experience", "propose_delegation", "whats_new", "set_statusline", "new_chat", "recall_chats",
+                 "transcribe_audio", "manage_voice",
+                 "change_settings", "show_settings", "undo_settings_change")
 # A helper reads what it's given and reports back. It can't delegate, change channels, or write lessons or skills that would
 # skip review: what it learned arrives through its report instead (see delegate.py).
 HELPER_TOOLS = ("use_skill", "recall_lessons")
@@ -53,6 +56,8 @@ class MCPServer:
     def __init__(self, ws: Workspace, channel: str | None = None):
         self.ws = ws
         exposed = HELPER_TOOLS if getenv("HELPER") else EXPOSED_TOOLS
+        if not chat_settings.enabled(ws):
+            exposed = tuple(name for name in exposed if name not in chat_settings.TOOL_NAMES)
         self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in exposed])
         self.channel = channel
         self.approver = None  # set by run_mcp when a terminal is attached

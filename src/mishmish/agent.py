@@ -10,12 +10,13 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import chats, delegate, handoff, learning, legume
+from . import brains, chats, delegate, handoff, learning, legume
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -273,12 +274,18 @@ class Agent:
         state["session"] = session_id  # lets the brain's own tools leave a proposal for this conversation
         guarded = channel != "terminal" and mode_for(self.ws, channel) != "free"
         protected = self.ws.protected_settings() if guarded else None
+        started = time.time()
         try:
             reply = brain.provider.run_turn(user_text, state, channel, lambda kind, data: emit(Event(kind, data)))
         finally:
             self.sessions.save_state(session_id, key, state)
             if protected is not None:
-                undone = self.ws.restore_protected_settings(protected)
+                from . import chat_settings
+
+                try:  # what the owner asked for in this chat stays
+                    chat_settings.bless_recorded(self.ws, session_id, started, protected)
+                finally:  # and nothing, not even a broken record, keeps the guard from putting the rest back
+                    undone = self.ws.restore_protected_settings(protected)
                 if undone:
                     emit(Event("brain", {"text": f"⚠ This turn tried to change protected settings ({', '.join(undone)}). "
                                                  "I changed them back. Use `mishmish config` if you meant it."}))
@@ -327,7 +334,7 @@ class Agent:
     def _offer_accounts(self, turn: Turn) -> None:
         """Doesn't hold up the reply: on chat channels the question arrives beside it. The terminal asks in place."""
         spec = turn.out_account
-        if spec is None:
+        if spec is None or brains.chain_setting(self.ws):  # the owner's list already says which account comes next
             return
         if turn.channel == "terminal" or turn.approver is None:
             self.router.offer_accounts(spec, turn)
@@ -364,7 +371,7 @@ class Agent:
                 return reply
             spec = brain.spec
             prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn)
-            resume = turn.attempts.get(spec.name, 0) > 0
+            resume = turn.attempts.get(spec.session_key, 0) > 0
             try:
                 reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
             except Exception as error:

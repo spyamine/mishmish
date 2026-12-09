@@ -168,18 +168,33 @@ def rename(ws: Workspace, kind: str, old: str, new: str) -> tuple[str, bool]:
                 part[new_key] = part.pop(old_key)
 
     homestore.update(move)
+    shared = homestore.computer_brains()
+    if _renamed(shared.get("chain"), kind, old, new) is not None:
+        homestore.set_computer_brains({**shared, "chain": _renamed(shared.get("chain"), kind, old, new)})
     for root in {str(ws.root), *(p["path"] for p in projects.recent())}:  # projects that chose it for themselves
         try:
             project = ws if root == str(ws.root) else _Workspace(Path(root))
         except Exception:
             continue
-        chosen = project.own_local_section("brains").get("accounts") or {}
+        own = project.own_local_section("brains")
+        chosen = own.get("accounts") or {}
         if chosen.get(kind) == old:
             project.save_config({"brains": {"accounts": {**chosen, kind: new}}})
+        chain = _renamed(own.get("chain"), kind, old, new)
+        if chain is not None:  # the owner's list names accounts too
+            project.save_config({"brains": {"chain": None}})
+            project.save_config({"brains": {"chain": chain}})
     message = f"Renamed {kind} account {old} to {new}."
     if relogin:
         message += " On macOS its login is kept under the old name, so it was signed out: sign it in again."
     return message, relogin
+
+
+def _renamed(chain, kind: str, old: str, new: str) -> list[str] | None:
+    """The list with kind@old renamed, or None when it doesn't name that account."""
+    if not isinstance(chain, list) or f"{kind}@{old}" not in chain:
+        return None
+    return [f"{kind}@{new}" if entry == f"{kind}@{old}" else entry for entry in chain]
 
 
 def summary(kind: str, account: str, now: float | None = None) -> str:

@@ -1,7 +1,8 @@
 """Brains: the chain of ways a mishmish can think, and whether each one can think right now.
 
-A brain combines a kind, an account or key, and models. The chain is the ordered list of brains to try. Each kind appears
-once, using its current account, which is what makes "never hop between accounts" structural (spec §5.1).
+A brain combines a kind, an account or key, and models. The chain is the ordered list of brains to try. Without the owner's
+own list, each kind appears once, using its current account, which is what makes "never hop between accounts" structural
+(spec §5.1). With a list (`brains.chain`, 2026-12-09 spec), it holds exactly the brains and accounts the owner named.
 
 All of this is read from this computer's settings only (`brains` in config.local.json): a project's committed
 config.json can't choose what gets executed, which account is used or where data goes.
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import homestore
 from .compat import getenv
@@ -94,6 +95,20 @@ def mode(ws: Workspace) -> str:
     return value if value in MODES else DEFAULT_MODE
 
 
+def level(ws: Workspace) -> str | None:
+    """"everyday" or "strong" for every brain (`mishmish brain level`), or None: each brain's own chat setting."""
+    from .levels import LEVELS
+
+    value = settings(ws).get("level")
+    return value if value in LEVELS else None
+
+
+def effective_mode(ws: Workspace) -> str:
+    """With the owner's own list, switching is always automatic: choosing the list is the consent, and a check-in or a
+    server being watched has nobody to answer a question."""
+    return "auto" if chain_setting(ws) else mode(ws)
+
+
 def percent(ws: Workspace, name: str, default: float) -> float:
     try:
         return float(settings(ws).get(name, default))
@@ -128,8 +143,32 @@ def _order(ws: Workspace) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
+def chain_setting(ws: Workspace) -> list[str] | None:
+    """The owner's own list (`mishmish brain chain`), or None when the automatic chain applies."""
+    value = settings(ws).get("chain")
+    entries = [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
+    return entries or None
+
+
+def parse_entry(entry: str) -> tuple[str, str | None]:
+    """"claude_code@bberry" -> ("claude_code", "bberry"); "codex" -> ("codex", None), meaning its account in use."""
+    name, _, account = entry.partition("@")
+    return name, account or None
+
+
+def _cap(item) -> float | None:
+    try:
+        return float(item["cap_usd"]) if isinstance(item, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def main_kind(ws: Workspace) -> str:
     """The brain the user chose. Once a local chain exists, a committed `provider` no longer has a say (spec §12)."""
+    for entry in chain_setting(ws) or []:
+        name = parse_entry(entry)[0]
+        if name in KINDS and name != "ollama":
+            return name
     for name in _order(ws):
         if name in KINDS and name != "ollama":
             return name
@@ -148,19 +187,32 @@ def account_for(ws: Workspace, kind: str) -> str:
     return accounts.current(ws, kind)
 
 
-def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = None) -> BrainSpec:
+def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = None, account: str | None = None) -> BrainSpec:
     models = _models(ws, kind)
     # The project's own `model` only ever applied to its own provider, and only while there's no local chain.
     legacy = ws.config.get("model") if kind == ws.config.get("provider") and not _order(ws) else None
     everyday, strong = models.get("everyday") or legacy, models.get("strong")
-    chat = strong if models.get("chat") == "strong" and strong else everyday
-    return BrainSpec(name, kind, role, account_for(ws, kind), chat, strong, cap, everyday)
+    account = account_for(ws, kind) if account is None else account
+    chosen = level(ws)
+    if chosen:  # the same level on every brain, so a switch doesn't change the work (2026-12-09 spec, section 5.3)
+        from . import accounts, levels
+
+        env = accounts.env_for(kind, account) if kind in accounts.ENV_VAR else None
+        everyday = everyday or levels.default_model(kind, "everyday", env)
+        strong = strong or levels.default_model(kind, "strong", env)
+        chat = strong if chosen == "strong" else everyday
+    else:
+        chat = strong if models.get("chat") == "strong" and strong else everyday
+    return BrainSpec(name, kind, role, account, chat, strong, cap, everyday)
 
 
 def resolve_chain(ws: Workspace) -> list[BrainSpec]:
     """The brains to try, best first, excluding anything blocked here. Every kind appears at most once."""
     cfg = settings(ws)
     blocked = {str(b) for b in cfg.get("blocked") or []}
+    wanted = chain_setting(ws)
+    if wanted:
+        return _owners_chain(ws, wanted, cfg, blocked)
     main = main_kind(ws)
     chain = [_spec(ws, main, main, "main")]
     items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
@@ -169,14 +221,9 @@ def resolve_chain(ws: Workspace) -> list[BrainSpec]:
         if program != main and program_path(ws, program) and homestore.consent(program) is True:
             chain.append(_spec(ws, program, program, "backup"))
     for kind in API_KINDS:  # 3. API-key brains, only if added
-        item = items.get(kind)
-        if kind != main and isinstance(item, dict):
-            try:
-                cap = float(item["cap_usd"])
-            except (KeyError, TypeError, ValueError):
-                cap = None
-            if cap is not None:  # a paid backup with no cap is never used
-                chain.append(_spec(ws, kind, kind, "api", cap))
+        cap = _cap(items.get(kind))
+        if kind != main and cap is not None:  # a paid backup with no cap is never used
+            chain.append(_spec(ws, kind, kind, "api", cap))
     worker = (cfg.get("worker") or {}).get("model") if isinstance(cfg.get("worker"), dict) else None
     if worker:  # 4. an optional bigger local model
         chain.append(BrainSpec("worker", "ollama", "worker", "default", worker))
@@ -194,6 +241,37 @@ def resolve_chain(ws: Workspace) -> list[BrainSpec]:
     # The caretaker stays last even when a reorder forgets it: it must never answer while a real brain can.
     chain.sort(key=lambda s: 1 if s.role == "legume" else 0)
     return [s for s in chain if s.name not in blocked]
+
+
+def _owners_chain(ws: Workspace, entries: list[str], cfg: dict, blocked: set[str]) -> list[BrainSpec]:
+    """The owner's list, in order. Naming a brain is the consent; what can't run here is skipped, never fatal."""
+    from . import accounts
+
+    items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+    worker = cfg.get("worker") if isinstance(cfg.get("worker"), dict) else {}
+    legume_cfg = cfg.get("legume") if isinstance(cfg.get("legume"), dict) else {}
+    chain: list[BrainSpec] = []
+    for entry in entries:
+        name, account = parse_entry(entry)
+        spec = None
+        if name in blocked:
+            continue
+        if name in PROGRAMS and program_path(ws, name):
+            account = account_for(ws, name) if account is None else account
+            if account in accounts.all_accounts(name):
+                spec = _spec(ws, name, name, "backup", account=account)
+        elif name in API_KINDS and _cap(items.get(name)) is not None:
+            spec = _spec(ws, name, name, "api", _cap(items.get(name)))
+        elif name == "worker" and worker.get("model"):
+            spec = BrainSpec("worker", "ollama", "worker", "default", worker["model"])
+        elif name == "legume":
+            spec = BrainSpec("legume", "ollama", "legume", "default", legume_cfg.get("model"))
+        if spec is not None and all(s.session_key != spec.session_key for s in chain):
+            chain.append(spec)
+    chain.sort(key=lambda s: 1 if s.role == "legume" else 0)  # the caretaker never answers while a real brain can
+    if chain and chain[0].role != "legume":
+        chain[0] = replace(chain[0], role="main")
+    return chain
 
 
 def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, experience, gitsetup, heartbeat, homestore, learning, legume, safety, updater, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, safety, updater, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -87,10 +87,28 @@ def brains_view(ws: Workspace) -> dict:
                              "email": brain_cli.identity(ws, kind, name).get("email"), "plan": brain_cli.identity(ws, kind, name).get("plan")}
                             for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
         "account_offer": brain_cli.second_account_offer(ws), "scope": brain_cli.scope(ws),
+        "chain_list": brains.chain_setting(ws), "entries": _chain_entries(ws), "level": brains.level(ws),
+        "levels": list(levels.LEVELS), "change_settings": chat_settings.enabled(ws), "changes": chat_settings.recent(ws),
         "models": {kind: brains._models(ws, kind) for kind in brains.KINDS},
         "main_auth": ws.config["anthropic"].get("auth"), "kinds": list(brains.KINDS), "programs": list(brains.PROGRAMS),
         "providers": list(PROVIDER_CHOICES), "provider": ws.config.get("provider"),
     }
+
+
+def _chain_entries(ws: Workspace) -> list[dict]:
+    """Everything that could go in the owner's list, as the list stores it."""
+    out = []
+    for kind in brains.PROGRAMS:
+        if not brains.program_path(ws, kind):
+            continue
+        out.append({"entry": kind, "label": f"{brains.LABELS[kind]} (the account in use)"})
+        out += [{"entry": f"{kind}@{name}", "label": brains.key_label(f"{kind}@{name}", True)} for name in accounts.all_accounts(kind)]
+    cfg = brains.settings(ws)
+    out += [{"entry": kind, "label": brains.LABELS[kind]} for kind in brains.API_KINDS
+            if brains._cap((cfg.get("items") or {}).get(kind)) is not None]
+    if isinstance(cfg.get("worker"), dict) and cfg["worker"].get("model"):
+        out.append({"entry": "worker", "label": brains.LABELS["worker"]})
+    return out + [{"entry": "legume", "label": brains.LABELS["legume"]}]
 
 
 def brain_action(ws: Workspace, action: str, body: dict) -> dict:
@@ -112,6 +130,13 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.use(ws, name)
     elif action == "order":
         message = brain_cli.set_order(ws, [str(n) for n in body.get("names") or []]).split("\n")[0]
+    elif action == "settings-undo":
+        message = chat_settings.undo(ws, str(body.get("id") or "") or None)
+    elif action == "level":
+        message = brain_cli.set_level(ws, str(body.get("level") or "off"))
+    elif action == "chain":
+        text = brain_cli.clear_chain(ws) if body.get("off") else brain_cli.set_chain(ws, [str(e) for e in body.get("entries") or []])
+        message = "\n".join(line for line in text.splitlines() if not line.startswith("  "))  # the card shows the chain itself
     elif action == "block":
         message = brain_cli.block(ws, name, True)
     elif action == "unblock":

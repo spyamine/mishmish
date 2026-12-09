@@ -161,6 +161,9 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
       off    warns only. When the brain is out, you get a plain status reply
   mishmish brain use NAME            prefer a brain (failover still works)
   mishmish brain order A B C         change the order
+  mishmish brain chain A B C         use only these brains, accounts included, and switch by itself (off = automatic)
+                                     e.g. mishmish brain chain g-account bberry codex   (/brain chain in a chat)
+  mishmish brain level everyday|strong|off   the same model level on every brain: Sonnet with sol, Opus with astra
   mishmish brain add legume          set up a small local model as the last resort (asks before any download)
   mishmish brain legume [N|MODEL|off]   this computer and the legume models it can carry; choose one (/legume in a chat)
   mishmish brain resume ask|auto|off what happens to queued work when a real brain is back (ask is the default)
@@ -182,6 +185,10 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain doctor [--prove]    check every brain, for free (--prove tests Claude Code against a malicious project)
   mishmish brain drill               test each backup with one tiny real message
   mishmish brain queue [--clear]     requests legume mode saved for a real brain (/brain queue run finishes them now)
+
+You can also just ask, in any chat: "use bberry first", "strong level", "switch by yourself". mishmish changes its own
+settings at once and says how to undo it, but never which program runs, where data goes, who can talk to it, or safety.
+mishmish config chat.change_settings false takes that away.
 
 Legume mode is a caretaker: it can reply, read project files, notify you, look up lessons and mishmish's own help, say
 which brains are out and when they're back, and queue requests. It can't run commands, change project files or browse.

@@ -342,10 +342,10 @@ BUILTIN_TOOLS: list[Tool] = [
 
 
 def _growth_tools() -> list[Tool]:
-    from . import chats, delegate, experience, skills, statusline, voice, whatsnew
+    from . import chat_settings, chats, delegate, experience, skills, statusline, voice, whatsnew
 
     return (skills.tools() + experience.tools() + delegate.tool_list() + whatsnew.tool_list() + statusline.tool_list()
-            + chats.tool_list() + voice.tool_list())
+            + chats.tool_list() + chat_settings.tool_list() + voice.tool_list())
 
 
 BUILTIN_TOOLS += _growth_tools()
@@ -356,6 +356,12 @@ class ToolBox:
         self.workspace = workspace
         self.min_mode = min_mode
         self.tools = {t.name: t for t in (tools if tools is not None else BUILTIN_TOOLS)}
+        if tools is None:
+            from . import chat_settings
+
+            if not chat_settings.enabled(workspace):  # switched off: the chat can't change settings, or switch it back on
+                for name in chat_settings.TOOL_NAMES:
+                    self.tools.pop(name, None)
 
     def add(self, tool: Tool) -> None:
         self.tools[tool.name] = tool
