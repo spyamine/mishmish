@@ -86,7 +86,7 @@ def brains_view(ws: Workspace) -> dict:
         "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name),
                              "email": brain_cli.identity(ws, kind, name).get("email"), "plan": brain_cli.identity(ws, kind, name).get("plan")}
                             for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
-        "account_offer": brain_cli.second_account_offer(ws),
+        "account_offer": brain_cli.second_account_offer(ws), "scope": brain_cli.scope(ws),
         "models": {kind: brains._models(ws, kind) for kind in brains.KINDS},
         "main_auth": ws.config["anthropic"].get("auth"), "kinds": list(brains.KINDS), "programs": list(brains.PROGRAMS),
         "providers": list(PROVIDER_CHOICES), "provider": ws.config.get("provider"),
@@ -131,6 +131,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.set_checkins(ws, bool(body.get("on")))
     elif action == "queue-clear":
         message = brain_cli.queue_text(ws, clear=True)
+    elif action == "everywhere":
+        message = brain_cli.everywhere(ws)
     elif action == "account-use":
         message = brain_cli.use_account(ws, name, str(body.get("account") or ""), bool(body.get("project")))
     elif action == "account-remove":

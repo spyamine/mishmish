@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-09 · Set up your brains once, for every project
+
+- **One setup for the whole computer.** Set up your brains in one project, then choose "Use these settings in every project" on the dashboard's Brains page (or `/brain everywhere` in a chat, `mishmish brain everywhere` in a terminal). Every project on this computer, new ones too, uses the same order, backups, models, legume mode and switching.
+- **A project can still have its own.** A change you make in one project afterwards stays in that project. `/brain` shows which settings a project uses. The brains you blocked in a project and the account you chose for it stay with that project.
+
 ## 2026-12-09 · A second account, offered when you sign in
 
 - **Asked once, right after you sign in.** When your main brain is Claude Code or Codex, `mishmish init` and `mishmish auth` ask whether you have another Claude or ChatGPT account, and sign it in on the spot. The dashboard's Brains page asks the same in an "Another account?" card. Say no, or Not now, and it won't ask again: the Accounts card is always there.

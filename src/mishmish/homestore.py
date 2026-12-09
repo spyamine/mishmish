@@ -29,11 +29,21 @@ def _state_path() -> Path:
     return home() / "state.json"
 
 
+def _windows_retry(action: Callable[[], Any]) -> Any:
+    """Windows refuses to open or replace a file for a moment while another process swaps it. macOS and Linux never do."""
+    for _ in range(20):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.05)
+    return action()
+
+
 def read() -> dict:
     try:
-        data = json.loads(_state_path().read_text())
+        data = json.loads(_windows_retry(lambda: _state_path().read_text(encoding="utf-8")))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return {}
 
 
@@ -61,8 +71,8 @@ def update(change: Callable[[dict], Any]) -> Any:
         result = change(data)
         path = _state_path()
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, indent=1) + "\n")
-        os.replace(tmp, path)
+        tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        _windows_retry(lambda: os.replace(tmp, path))
         return result
 
 
@@ -75,6 +85,16 @@ def consent(program: str) -> bool | None:
 
 def set_consent(program: str, allowed: bool) -> None:
     update(lambda d: d.setdefault("consent", {}).__setitem__(program, bool(allowed)))
+
+
+def computer_brains() -> dict:
+    """Brain settings for every project on this computer. A project's own settings win over them."""
+    value = read().get("brains")
+    return value if isinstance(value, dict) else {}
+
+
+def set_computer_brains(settings: dict) -> None:
+    update(lambda d: d.__setitem__("brains", settings))
 
 
 def answered(question: str) -> bool:

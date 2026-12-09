@@ -145,6 +145,7 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain remove codex --account work   sign an account out and delete it
   mishmish brain use codex --account work [--project]   choose an account, here or on this whole computer
   /brain account claude_code personal   the same switch, from a chat (add "project" for this project only)
+  mishmish brain everywhere          use this project's brain settings in every project on this computer (/brain everywhere)
   mishmish brain list                every brain, and the email each account is signed in as (/brain list in a chat)
   mishmish brain accounts            your accounts and what's known of their usage
   mishmish brain model NAME --everyday M --strong M [--chat strong]   models per brain and per kind of work

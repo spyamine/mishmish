@@ -789,3 +789,19 @@ def test_identity_is_empty_when_signed_out(ws, tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nothing"))
     brain_cli._identities.clear()
     assert brain_cli.identity(ws, "codex", "default") == {}
+
+
+# ----------------------------------------------------------------------------- brain settings for every project
+def test_brain_settings_can_be_shared_with_every_project(ws, tmp_path):
+    ws.save_config({"brains": {"order": ["claude_code", "codex"], "mode": "auto", "blocked": ["openai"],
+                               "models": {"claude_code": {"everyday": "sonnet"}}}})
+    assert "every project" in brain_cli.chat_command(ws, "/brain everywhere")
+    other = Workspace.create(tmp_path / "other" / ".mishmish")
+    assert brains.main_kind(other) == "claude_code" and brains.mode(other) == "auto"
+    assert brains.settings(other)["models"]["claude_code"]["everyday"] == "sonnet"
+    assert brains.settings(other)["blocked"] == []  # "never in this project" stays with its project
+    brain_cli.set_mode(other, "off")  # a change made in one project stays there
+    assert brains.mode(other) == "off" and brains.mode(Workspace.load(ws.root)) == "auto"
+    guard = other.protected_settings()  # after a turn, the computer's settings aren't copied into the project's file
+    other.restore_protected_settings(guard)
+    assert json.loads((other.root / "config.local.json").read_text())["brains"] == {"mode": "off"}

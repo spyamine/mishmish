@@ -765,6 +765,10 @@ async function loadBrains() {
       el("span", { class: "chip " + (b.active ? "ok" : b.ok ? "" : "bad") }, b.word),
       el("div", { class: "acts" }, brainActs(b, i, d.chain)))) : [el("p", {}, "No brain can answer: all of them are blocked. Allow one below.")]),
     d.blocked.length ? el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Blocked in this project: "), d.blocked.map((n) => el("button", { class: "btn small", style: "margin:2px 4px", onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Allow ${brainLabel(n)} again`))) : null));
+  parts.push(card("Every project", hint({ project: "These brain settings are for this project only. New projects start from scratch.",
+      computer: "These are this computer's brain settings: every project uses them. A change made here stays in this project.",
+      changed: "This project uses this computer's brain settings, with changes made here." }[d.scope]),
+    d.scope !== "computer" ? el("button", { class: "btn small", onclick: act(() => api("/api/brains/everywhere", {})) }, "Use these settings in every project") : null));
   parts.push(card("When a brain runs out", seg(d.mode, [["auto", "Switch and tell me"], ["ask", "Ask me first"], ["off", "Only warn me"]], (m) => act(() => api("/api/brains/mode", { mode: m }))()),
     sw("Run check-ins on the free local brain when it's ready", d.free_checkins, (v) => act(() => api("/api/brains/checkins", { on: v }))()),
     el("div", { class: "row", style: "margin-top:10px" },

@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import homestore
 from .compat import LEGACY_DIRNAME, getenv
 
 WORKSPACE_DIRNAME = ".mishmish"
@@ -356,6 +357,10 @@ class Workspace:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
         raw = self._read_json(CONFIG_FILE)
         local = self._trusted_local()
+        computer = homestore.computer_brains()  # under the project's own, and only here: the guards see the file alone
+        if computer:
+            own = local.get("brains") if isinstance(local.get("brains"), dict) else {}
+            local = {**local, "brains": _deep_merge(computer, own)}
         shared = {k: v for k, v in _without(raw, LOCAL_KEYS).items()
                   if k not in LOCAL_SECTIONS and k not in LOCAL_ONLY_SECTIONS}  # see below
         config = _deep_merge(_deep_merge(DEFAULT_CONFIG, shared), local)
@@ -484,6 +489,27 @@ class Workspace:
             (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
             self.config = self._read_config()
             return changed
+
+    def own_local_section(self, key: str) -> dict:
+        """This project's own part of a config.local.json section, without what comes from this computer."""
+        value = self._trusted_local().get(key)
+        return copy.deepcopy(value) if isinstance(value, dict) else {}
+
+    def replace_local_section(self, key: str, value: dict) -> None:
+        """Replace one section of config.local.json, by you. save_config can only add to a section, never take away."""
+        with self._lock:
+            local = self._read_json(LOCAL_CONFIG_FILE)
+            if value:
+                local[key] = value
+            else:
+                local.pop(key, None)
+            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+            for guard in self._protected_guards:  # you made this change, so it isn't undone as tampering
+                if value:
+                    guard[key] = copy.deepcopy(value)
+                else:
+                    guard.pop(key, None)
+            self.config = self._read_config()
 
     def reload(self) -> None:
         """Re-read the config files (another process, e.g. the MCP server, may have changed them)."""

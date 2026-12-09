@@ -90,7 +90,37 @@ def status_lines(ws: Workspace) -> list[str]:
         f"{'Next':<9}{next_text or '-'}",
         f"{'Health':<9}{'OK' if state.ok else brains.describe_health(active, state, now)}",
         f"{'Switch':<9}{brains.mode(ws)}",
+        f"{'Settings':<9}{SCOPE_WORDS[scope(ws)]}",
     ]
+
+
+# ----------------------------------------------------------------------------- every project, or just this one
+PROJECT_ONLY = ("accounts", "blocked")  # an account chosen for one project, and brains never used in it
+
+
+def everywhere(ws: Workspace) -> str:
+    """This project's brain settings become this computer's, for every project, and this project follows them."""
+    from .workspace import _deep_merge
+
+    own = ws.own_local_section("brains")
+    shared = {k: v for k, v in _deep_merge(homestore.computer_brains(), own).items() if k not in PROJECT_ONLY}
+    shared.setdefault("order", [brains.main_kind(ws)])  # so the main brain comes along, not only the backups
+    homestore.set_computer_brains(shared)
+    ws.replace_local_section("brains", {k: own[k] for k in PROJECT_ONLY if k in own})
+    return ("These brain settings now apply to every project on this computer. "
+            "A change you make in one project stays in that project.")
+
+
+def scope(ws: Workspace) -> str:
+    """"project": only this project's. "computer": this computer's. "changed": the computer's, with changes made here."""
+    if not homestore.computer_brains():
+        return "project"
+    return "changed" if any(k not in PROJECT_ONLY for k in ws.own_local_section("brains")) else "computer"
+
+
+SCOPE_WORDS = {"project": "this project only (/brain everywhere uses them in every project)",
+               "computer": "this computer's, in every project",
+               "changed": "this computer's, changed in this project (/brain everywhere makes these the computer's)"}
 
 
 def chain_lines(ws: Workspace) -> list[str]:
@@ -398,6 +428,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain queue [clear|run]  requests saved for a real brain; run finishes them now\n"
               "/brain legume [N|off]     this computer, and which local model legume mode uses (/legume)\n"
               "/brain resume ask|auto|off  what happens to the queue when a real brain is back\n"
+              "/brain everywhere         use these brain settings in every project on this computer\n"
               "/brain list               every brain and the email each account is signed in as\n"
               "/brain account            list accounts (* = in use)\n"
               "/brain account KIND NAME [project]  switch account, e.g. claude_code personal\n"
@@ -420,6 +451,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
         if action == "list":
             return "\n".join(list_lines(ws))
+        if action == "everywhere":
+            return everywhere(ws)
         if action == "account":
             return chat_account(ws, args)
         if action == "mode" and args:
