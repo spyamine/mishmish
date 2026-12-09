@@ -805,3 +805,17 @@ def test_brain_settings_can_be_shared_with_every_project(ws, tmp_path):
     guard = other.protected_settings()  # after a turn, the computer's settings aren't copied into the project's file
     other.restore_protected_settings(guard)
     assert json.loads((other.root / "config.local.json").read_text())["brains"] == {"mode": "off"}
+
+
+def test_renaming_an_account_keeps_where_it_is_chosen_and_its_usage(ws):
+    accounts.add("codex", "personal")
+    accounts.set_current("codex", "personal")
+    brain_cli.use_account(ws, "codex", "personal", project_only=True)
+    homestore.save_usage("codex:personal", reading(40))
+    assert "home" in brain_cli.chat_command(ws, "/brain rename codex personal home")
+    assert accounts.all_accounts("codex") == ["default", "home"]
+    assert accounts.computer_choice("codex") == "home" and accounts.current(ws, "codex") == "home"
+    assert homestore.usage("codex:home") and not homestore.usage("codex:personal")
+    for old, new in (("default", "x"), ("nope", "x"), ("home", "bad/name")):
+        with pytest.raises(ValueError):
+            accounts.rename(ws, "codex", old, new)

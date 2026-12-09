@@ -142,6 +142,7 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain block NAME          never use it in this project (unblock to undo)
   mishmish brain add codex --account work   sign in another account (each keeps its own login folder)
   mishmish brain login claude_code --account work --email you@example.com   sign in again; --email fills in the Claude Code page
+  mishmish brain rename claude_code personal home   rename an account (on macOS, Claude Code signs in again)
   mishmish brain remove codex --account work   sign an account out and delete it
   mishmish brain use codex --account work [--project]   choose an account, here or on this whole computer
   /brain account claude_code personal   the same switch, from a chat (add "project" for this project only)

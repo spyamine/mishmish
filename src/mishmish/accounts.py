@@ -122,6 +122,66 @@ def remove(ws: Workspace, kind: str, account: str) -> str:
     return f"Deleted account {account} and signed it out."
 
 
+def rename(ws: Workspace, kind: str, old: str, new: str) -> tuple[str, bool]:
+    """Renames an account everywhere it is chosen. Returns what to tell the owner, and whether to sign in again.
+
+    Codex, and Claude Code on Windows and Linux, keep the login in the folder, so it moves with it. On macOS Claude Code
+    keeps it in the Keychain under the folder's path: it is signed out first, so no login is left behind under the old name.
+    """
+    import os
+    import sys
+
+    from . import brains, projects
+    from .workspace import Workspace as _Workspace
+
+    if kind not in ENV_VAR:
+        raise ValueError("Only Codex and Claude Code have accounts.")
+    if old == DEFAULT:
+        raise ValueError("The default account is the vendor's normal login, so it keeps its name.")
+    if old not in all_accounts(kind):
+        raise ValueError(f"No {kind} account called {old}.")
+    if not valid_name(new):
+        raise ValueError("Account names use letters, numbers, - and _.")
+    # macOS and Windows don't tell "Work" from "work" in folder names, so neither does this check.
+    if any(a.lower() == new.lower() for a in all_accounts(kind) if a != old):
+        raise ValueError(f"There's already a {kind} account called {new}.")
+    relogin = kind == "claude_code" and sys.platform == "darwin"
+    if relogin:
+        exe = brains.program_path(ws, kind)
+        if exe and auth.sign_out(kind, exe, env_for(kind, old)) is False:
+            raise ValueError(f"{old} is still signed in, so its login would be left behind. Nothing was renamed.")
+    try:
+        os.rename(folder(kind, old), folder(kind, new))
+    except OSError as e:  # on Windows, a program that still has a file open in the folder blocks this
+        raise ValueError(f"Couldn't rename the folder ({e.strerror}). Close any {kind} program using {old}, then try again."
+                         + (f" It was signed out: {login_command(kind, old)}" if relogin else "")) from e
+
+    old_key, new_key = f"{kind}:{old}", f"{kind}:{new}"
+
+    def move(data: dict) -> None:
+        chosen = (data.get("accounts") or {}).get(kind)
+        if isinstance(chosen, dict) and chosen.get("current") == old:
+            chosen["current"] = new
+        for section in ("usage", "cooldowns", "logins"):
+            part = data.get(section)
+            if isinstance(part, dict) and old_key in part:
+                part[new_key] = part.pop(old_key)
+
+    homestore.update(move)
+    for root in {str(ws.root), *(p["path"] for p in projects.recent())}:  # projects that chose it for themselves
+        try:
+            project = ws if root == str(ws.root) else _Workspace(Path(root))
+        except Exception:
+            continue
+        chosen = project.own_local_section("brains").get("accounts") or {}
+        if chosen.get(kind) == old:
+            project.save_config({"brains": {"accounts": {**chosen, kind: new}}})
+    message = f"Renamed {kind} account {old} to {new}."
+    if relogin:
+        message += " On macOS its login is kept under the old name, so it was signed out: sign it in again."
+    return message, relogin
+
+
 def summary(kind: str, account: str, now: float | None = None) -> str:
     """"work: 5-hour 40%", or "usage unknown". What it knows, with no calls."""
     from . import usage

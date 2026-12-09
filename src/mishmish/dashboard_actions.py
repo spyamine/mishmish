@@ -131,6 +131,10 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.set_checkins(ws, bool(body.get("on")))
     elif action == "queue-clear":
         message = brain_cli.queue_text(ws, clear=True)
+    elif action == "account-rename":
+        message, relogin = accounts.rename(ws, name, str(body.get("account") or ""), str(body.get("to") or ""))
+        brain_cli.forget_identities()
+        return {"message": message, "relogin": relogin, **brains_view(ws)}
     elif action == "everywhere":
         message = brain_cli.everywhere(ws)
     elif action == "account-use":

@@ -432,6 +432,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain list               every brain and the email each account is signed in as\n"
               "/brain account            list accounts (* = in use)\n"
               "/brain account KIND NAME [project]  switch account, e.g. claude_code personal\n"
+              "/brain rename KIND OLD NEW  rename an account, e.g. claude_code personal home\n"
               "/brain login NAME [ACCOUNT]  sign in, in a private chat\n"
               "/brain doctor             check every brain (free)\n"
               "/brain drill              test the backups (uses a little allowance)")
@@ -453,6 +454,10 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return "\n".join(list_lines(ws))
         if action == "everywhere":
             return everywhere(ws)
+        if action == "rename" and len(args) == 3:
+            message, relogin = accounts.rename(ws, *args)
+            forget_identities()
+            return message + (f"\nSign in at the computer: {accounts.login_command(args[0], args[2])}" if relogin else "")
         if action == "account":
             return chat_account(ws, args)
         if action == "mode" and args:

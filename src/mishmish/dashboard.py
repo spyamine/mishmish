@@ -60,7 +60,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "add": "/api/brains/add", "remove": "/api/brains/remove", "block": "/api/brains/block",
               "unblock": "/api/brains/unblock", "order": "/api/brains/order", "login": "/api/brains/login",
               "doctor": "/api/brains/doctor", "drill": "/api/brains/drill", "queue": "/api/brains/queue-clear",
-              "legume": "/api/brains/legume", "resume": "/api/brains/resume", "everywhere": "/api/brains/everywhere",
+              "legume": "/api/brains/legume", "resume": "/api/brains/resume", "everywhere": "/api/brains/everywhere", "rename": "/api/brains/account-rename",
               "accounts": "/api/brains", "list": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
@@ -588,7 +588,7 @@ class DashboardApp:
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
         for action in ("mode", "use", "order", "block", "unblock", "remove", "consent", "add", "model", "checkins",
-                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere"):
+                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table
 

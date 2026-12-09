@@ -1106,6 +1106,21 @@ def cmd_brain(args) -> int:
                 print(brain_cli.use(ws, names[0]))
         elif action == "everywhere":
             print(brain_cli.everywhere(ws))
+        elif action == "rename":
+            from . import accounts
+
+            if len(names) != 3:
+                print("Usage: mishmish brain rename claude_code OLD NEW")
+                return 1
+            email = brain_cli.identity(ws, names[0], names[1]).get("email")  # before a sign-out forgets it
+            message, relogin = accounts.rename(ws, *names)
+            brain_cli.forget_identities()
+            print(message)
+            if relogin:
+                if not sys.stdin.isatty():
+                    print(f"Sign in: {accounts.login_command(names[0], names[2])}")
+                    return 1
+                return _brain_login(ws, names[0], names[2], email)
         elif action == "list":
             for line in brain_cli.list_lines(ws):
                 print(line)
@@ -1273,7 +1288,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, login, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "login", "doctor", "drill",
-                            "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere"))
+                            "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")

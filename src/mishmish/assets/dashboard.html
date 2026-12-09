@@ -879,6 +879,12 @@ function accountRows(kind) {
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name, project: true })) }, "Use in this project"),
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name })) }, "Use on this computer")],
       el("button", { class: "btn small", onclick: () => signIn(a.name) }, "Sign in"),
+      a.name !== "default" ? el("button", { class: "btn small", onclick: async () => {
+        const to = (prompt(`A new name for ${a.name}`, a.name) || "").trim();
+        if (!to || to === a.name) return;
+        const r = await act(() => api("/api/brains/account-rename", { name: kind, account: a.name, to }))();
+        if (r && r.relogin) runTask(() => api("/api/brains/login", { name: kind, account: to, email: a.email || "" }));
+      } }, "Rename") : null,
       a.name !== "default" ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the account ${a.name}, including its login?`) && act(() => api("/api/brains/account-remove", { name: kind, account: a.name }))() }, "Delete") : null)),
     el("div", { class: "row" }, name, el("button", { class: "btn small", onclick: () => name.value.trim() ? signIn(name.value.trim()) : toast("Name the account first.") }, "Add and sign in")));
 }

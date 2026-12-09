@@ -2,6 +2,10 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-09 · Rename an account
+
+- **Give an account a better name.** `mishmish brain rename claude_code personal home`, `/brain rename …` in a chat, or Rename on the dashboard's Accounts card. Every project that chose it, and what's known of its usage, follow the new name. On a Mac, Claude Code keeps its login under the old name, so it is signed out and signs in again with the same email filled in. On Windows and Linux, and for Codex, the login simply moves with it.
+
 ## 2026-12-09 · Set up your brains once, for every project
 
 - **One setup for the whole computer.** Set up your brains in one project, then choose "Use these settings in every project" on the dashboard's Brains page (or `/brain everywhere` in a chat, `mishmish brain everywhere` in a terminal). Every project on this computer, new ones too, uses the same order, backups, models, legume mode and switching.
