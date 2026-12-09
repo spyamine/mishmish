@@ -76,6 +76,14 @@ class Health:
         return self.status == "ready"
 
 
+def key_label(key: str, show_default: bool = False) -> str:
+    """"Claude Code (personal)" for the session key claude_code@personal. show_default names the normal login too."""
+    name, _, account = (key or "").partition("@")
+    account = account or ("default" if show_default else "")
+    label = LABELS.get(name, name)
+    return f"{label} ({account})" if account else label
+
+
 def settings(ws: Workspace) -> dict:
     cfg = ws.config.get("brains")
     return cfg if isinstance(cfg, dict) else {}

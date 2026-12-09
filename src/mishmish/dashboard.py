@@ -588,7 +588,7 @@ class DashboardApp:
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
         for action in ("mode", "use", "order", "block", "unblock", "remove", "consent", "add", "model", "checkins",
-                       "queue-clear", "account-use", "account-remove", "resume", "legume-later"):
+                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table
 

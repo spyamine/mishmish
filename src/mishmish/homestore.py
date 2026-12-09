@@ -77,6 +77,15 @@ def set_consent(program: str, allowed: bool) -> None:
     update(lambda d: d.setdefault("consent", {}).__setitem__(program, bool(allowed)))
 
 
+def answered(question: str) -> bool:
+    """A one-time question this computer has already answered, in the terminal or on the dashboard."""
+    return bool((read().get("answered") or {}).get(question))
+
+
+def set_answered(question: str) -> None:
+    update(lambda d: d.setdefault("answered", {}).__setitem__(question, True))
+
+
 # ----------------------------------------------------------------------------- cooldowns
 def cooldown(key: str, now: float | None = None) -> dict | None:
     entry = (read().get("cooldowns") or {}).get(key)

@@ -453,6 +453,27 @@ def test_changing_account_starts_a_new_thread_with_a_note(world, ws):
     assert "remember the plan" in made["codex@work"].prompts[-1] and "<handoff>" in made["codex@work"].prompts[-1]
 
 
+def _brain_lines(agent, text):
+    events = []
+    agent.run(text, on_event=events.append)
+    return [e.data["text"] for e in events if e.kind == "brain"]
+
+
+def test_changing_account_names_both_accounts(world, ws):
+    agent, made = world
+    accounts.add("codex", "work")
+    agent.run("hello")
+    brain_cli.use_account(ws, "codex", "work", project_only=True)
+    assert "🌿 Moving from Codex (default) to Codex (work)." in _brain_lines(agent, "again")
+
+
+def test_moving_off_a_brain_that_left_the_chain_names_it_plainly(world, ws):
+    agent, made = world
+    agent.run("hello")
+    brain_cli.block(ws, "codex")
+    assert "🌿 Moving from Codex to Claude Code." in _brain_lines(agent, "again")
+
+
 def test_a_project_can_have_its_own_account(world, ws):
     accounts.add("codex", "work")
     assert accounts.current(ws, "codex") == "default"

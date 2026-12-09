@@ -220,11 +220,7 @@ def render_session(messages: list[dict]) -> list[dict]:
 
 
 def brain_label(key: str) -> str:
-    name, _, account = (key or "").partition("@")
-    if name == "floor":
-        return "mishmish"
-    label = brains.LABELS.get(name, name)
-    return f"{label} ({account})" if account else label
+    return "mishmish" if (key or "").partition("@")[0] == "floor" else brains.key_label(key)
 
 
 def render_log(entries: list[dict]) -> list[dict]:

@@ -757,6 +757,7 @@ async function loadBrains() {
     el("div", { class: "row" },
       el("button", { class: "btn primary", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: true })) }, "Yes, as a backup"),
       el("button", { class: "btn", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: false })) }, "No"))))));
+  if (d.account_offer) parts.push(accountOffer(d.account_offer));
   parts.push(card("The chain", hint("Your mishmish uses the first brain that can answer, and tells you when that changes."),
     ...(d.chain.length ? d.chain.map((b, i) => el("div", { class: "brain" },
       el("div", { class: "rank" }, i + 1),
@@ -851,6 +852,17 @@ async function addLocal(role) {
     if (!plan.downloaded && !confirm(`Download ${plan.model}${plan.size ? ` (about ${plan.size} GB)` : ""}?`)) return;
     runTask(() => api("/api/brains/add-local", { role, model: plan.model }));
   } catch (e) { fail(e); }
+}
+function accountOffer(o) {  // asked once per computer, like the question `mishmish auth` asks after signing in
+  const name = el("input", { class: "text", placeholder: "A short name, like work or personal", "aria-label": `New ${o.label} account name`, style: "flex:1;width:auto" });
+  const email = o.kind === "claude_code" ? el("input", { class: "text", type: "email", placeholder: "Its email (optional, fills in the sign-in page)", "aria-label": "Email to fill in on the sign-in page", style: "flex:1;width:auto" }) : null;
+  const add = () => name.value.trim() ? runTask(() => api("/api/brains/login", { name: o.kind, account: name.value.trim(), email: email ? email.value.trim() : "" })) : toast("Name the account first.");
+  return card(`Another ${o.service} account?`,
+    el("p", {}, `You're signed in as ${o.email}. Add another ${o.service} account, and when this one runs out mishmish offers it with one tap. It never switches by itself.`),
+    hint(`If your browser is still signed in to ${o.service} as ${o.email}, sign out there first, or that same account signs in again.`),
+    el("div", { class: "row" }, name, email),
+    el("div", { class: "row" }, el("button", { class: "btn primary small", onclick: add }, "Add and sign in"),
+      el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-offer-later", {})) }, "Not now")));
 }
 function accountRows(kind) {
   const name = el("input", { class: "text", placeholder: "New account's name", "aria-label": `New ${brainLabel(kind)} account name`, style: "flex:1;width:auto" });

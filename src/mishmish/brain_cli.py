@@ -605,6 +605,27 @@ def accounts_to_offer(ws: Workspace, spec: BrainSpec) -> tuple[list[str], list[s
     return useful, left_out
 
 
+ACCOUNT_SERVICE = {"claude_code": "Claude", "codex": "ChatGPT"}  # what people call the account they sign in with
+
+
+def second_account_offer(ws: Workspace) -> dict | None:
+    """Asked once per computer: would the main brain like another account to fall back on?
+
+    Only for Codex and Claude Code, once the normal login is signed in, and while it is still the only account.
+    """
+    kind = brains.main_kind(ws)
+    if kind not in accounts.ENV_VAR or homestore.answered(f"second_account:{kind}"):
+        return None
+    if accounts.all_accounts(kind) != [accounts.DEFAULT]:
+        return None
+    email = identity(ws, kind, accounts.DEFAULT).get("email")
+    return {"kind": kind, "label": brains.LABELS[kind], "service": ACCOUNT_SERVICE[kind], "email": email} if email else None
+
+
+def second_account_answered(kind: str) -> None:
+    homestore.set_answered(f"second_account:{kind}")
+
+
 def list_lines(ws: Workspace) -> list[str]:
     """Every brain that is set up, and for the program ones each account with the email it is signed in as."""
     chain = resolve_chain(ws)

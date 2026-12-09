@@ -129,6 +129,7 @@ def _auth_flow(ws: Workspace, provider: str | None = None) -> bool:
     ws.save_config(updates)
     print("✓ Saved. Your mishmish can think now.")
     _warn_if_not_first(ws, provider)
+    _offer_second_account(ws)
     print(garden.dim("  So it never goes dead: `mishmish brain` shows its other brains, and `mishmish brain add legume` "
                      "sets up a small local one."))
     return True
@@ -1002,20 +1003,58 @@ def _add_brain(ws: Workspace, args) -> int:
         if not brains.program_path(ws, name):
             print(f"{brains.LABELS[name]} isn't installed on this computer.")
             return 1
-        if args.account:
-            from . import accounts
-
-            accounts.add(name, args.account)
-            print(f"Signing in to a new {brains.LABELS[name]} account, {args.account}. Its login stays in its own folder.")
-            if _brain_login(ws, name, args.account, args.email) != 0:
-                print(f"✗ Not signed in. The account is listed but won't work until you do: {accounts.login_command(name, args.account)}")
-                return 1
-            print(f"✓ Added. Choose it with: mishmish brain use {name} --account {args.account}")
+        if args.account and not _add_account(ws, name, args.account, args.email):
+            return 1
         homestore.set_consent(name, True)
         print(f"{brains.LABELS[name]} can now be used as a backup on this computer.")
         return 0
     print("Add one of: legume, worker, anthropic, openai, codex, claude_code.")
     return 1
+
+
+def _add_account(ws: Workspace, kind: str, account: str, email: str | None = None) -> bool:
+    """A new account in its own folder, signed in with the vendor's own command. Adding one never switches to it."""
+    from . import accounts, brains
+
+    accounts.add(kind, account)
+    print(f"Signing in to a new {brains.LABELS[kind]} account, {account}. Its login stays in its own folder.")
+    if _brain_login(ws, kind, account, email) != 0:
+        print(f"✗ Not signed in. The account is listed but won't work until you do: {accounts.login_command(kind, account)}")
+        return False
+    print(f"✓ Added. Switch to it any time: /brain account {kind} {account} in a chat, "
+          f"or mishmish brain use {kind} --account {account}")
+    return True
+
+
+def _offer_second_account(ws: Workspace) -> None:
+    """Asked once per computer, right after signing in, so that when this account runs out another is one tap away."""
+    from . import accounts, auth, brain_cli
+
+    offer = brain_cli.second_account_offer(ws) if sys.stdin.isatty() else None
+    if not offer:
+        return
+    kind, service, email = offer["kind"], offer["service"], offer["email"]
+    print(f"\nYou're signed in as {email}. Do you have another {service} account?")
+    print(garden.dim("  Add it now, and when this one runs out mishmish offers it with one tap. It never switches by itself."))
+    wanted = _yes(f"Add another {service} account?", default=False)
+    brain_cli.second_account_answered(kind)  # yes or no, it isn't asked again
+    later = f"Later: mishmish brain add {kind} --account NAME, or the Accounts card on the dashboard's Brains page."
+    if not wanted:
+        print(garden.dim(f"  {later}"))
+        return
+    name = _ask("A short name for it, like work or personal")
+    if not accounts.valid_name(name):
+        print(f"✗ A name uses letters, numbers, - and _. Nothing was added. {later}")
+        return
+    wanted_email = _ask("Its email, to fill in the sign-in page (blank to choose there)") if kind == "claude_code" else ""
+    print(garden.dim(f"  If your browser is still signed in to {service} as {email}, sign out there first, "
+                     "or that same account signs in again."))
+    try:
+        if wanted_email:
+            auth.check_email(wanted_email)
+        _add_account(ws, kind, name, wanted_email or None)
+    except ValueError as e:
+        print(f"✗ {e} {later}")
 
 
 def _brain_login(ws: Workspace, name: str, account: str | None, email: str | None = None) -> int:

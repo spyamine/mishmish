@@ -86,6 +86,7 @@ def brains_view(ws: Workspace) -> dict:
         "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name),
                              "email": brain_cli.identity(ws, kind, name).get("email"), "plan": brain_cli.identity(ws, kind, name).get("plan")}
                             for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
+        "account_offer": brain_cli.second_account_offer(ws),
         "models": {kind: brains._models(ws, kind) for kind in brains.KINDS},
         "main_auth": ws.config["anthropic"].get("auth"), "kinds": list(brains.KINDS), "programs": list(brains.PROGRAMS),
         "providers": list(PROVIDER_CHOICES), "provider": ws.config.get("provider"),
@@ -102,6 +103,9 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         if offer:
             legume.mark_offered(ws, offer.name)
         return {"message": "Fine. You can choose a legume model here any time.", **brains_view(ws)}
+    if action == "account-offer-later":
+        brain_cli.second_account_answered(brains.main_kind(ws))
+        return {"message": "Fine. You can add another account in the Accounts card any time.", **brains_view(ws)}
     if action == "mode":
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
     elif action == "use":

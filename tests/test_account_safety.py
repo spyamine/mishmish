@@ -469,3 +469,56 @@ def test_an_account_it_cannot_check_is_still_offered(ws, monkeypatch):
     accounts.add("claude_code", "work")
     monkeypatch.setattr(brains, "program_path", lambda w, k: None)
     assert _out_of(ws)[0] == ["work"]
+
+
+# ----------------------------------------------------------------------------- 6. setup offers another account, once
+def _setup(ws, monkeypatch, answers):
+    """`mishmish auth` for Claude Code, at a terminal, answering its questions in order."""
+    answers = iter(answers)
+    monkeypatch.setattr(cli, "_ask", lambda *a, **k: next(answers))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    assert cli._auth_flow(ws, "claude_code") is True
+    assert next(answers, None) is None, "a question was left unasked"
+
+
+def test_setup_offers_another_account_and_signs_it_in_without_switching(ws, fake_claude, monkeypatch):
+    fake_claude()
+    _setup(ws, monkeypatch, ["", "y", "work", "work@example.test"])  # default model, yes, its name, its email
+    assert brain_cli.identity(ws, "claude_code", "work")["email"] == "work@example.test"
+    assert accounts.current(ws, "claude_code") == accounts.DEFAULT
+
+
+def test_setup_does_not_ask_again_after_a_no(ws, fake_claude, monkeypatch):
+    fake_claude()
+    _setup(ws, monkeypatch, ["", "n"])
+    _setup(ws, monkeypatch, [""])  # only the model question this time
+    assert accounts.all_accounts("claude_code") == [accounts.DEFAULT]
+
+
+def test_no_offer_for_an_api_key_brain(ws):
+    ws.save_config({"provider": "anthropic"})
+    assert brain_cli.second_account_offer(ws) is None
+
+
+def test_no_offer_while_the_normal_login_is_signed_out(ws, fake_claude):
+    fake_claude()
+    ws.save_config({"provider": "claude_code"})
+    assert brain_cli.second_account_offer(ws) is None
+
+
+def test_no_offer_once_there_is_a_second_account(ws, fake_claude):
+    fake_claude()
+    ws.save_config({"provider": "claude_code"})
+    assert _login(ws, accounts.DEFAULT, "me@example.test") == 0
+    assert brain_cli.second_account_offer(ws)["email"] == "me@example.test"
+    accounts.add("claude_code", "work")
+    assert brain_cli.second_account_offer(ws) is None
+
+
+def test_the_dashboard_offers_another_account_until_not_now(ws, fake_claude):
+    fake_claude()
+    ws.save_config({"provider": "claude_code"})
+    assert _login(ws, accounts.DEFAULT, "me@example.test") == 0
+    assert dashboard_actions.brains_view(ws)["account_offer"]["kind"] == "claude_code"
+    assert dashboard_actions.brain_action(ws, "account-offer-later", {})["account_offer"] is None
+    assert brain_cli.second_account_offer(ws) is None  # the terminal won't ask either

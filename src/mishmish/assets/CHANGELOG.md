@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-09 · A second account, offered when you sign in
+
+- **Asked once, right after you sign in.** When your main brain is Claude Code or Codex, `mishmish init` and `mishmish auth` ask whether you have another Claude or ChatGPT account, and sign it in on the spot. The dashboard's Brains page asks the same in an "Another account?" card. Say no, or Not now, and it won't ask again: the Accounts card is always there.
+- **Switch in the middle of a chat.** `/brain account claude_code work` moves the chat to that account from your next message, and it's told what you were talking about. mishmish now names both accounts when it switches: "Moving from Claude Code (default) to Claude Code (work)".
+
 ## 2026-11-05 · See every account at once
 
 - **Who is signed in where.** `mishmish brain list` (or `/brain list` in a chat) shows every brain and the email each account is signed in as. The dashboard's Accounts card shows the email and plan too. Sign-in tokens are never shown or kept.

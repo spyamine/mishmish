@@ -346,7 +346,8 @@ class Router:
             state = brains.health(self.ws, before, self.clock())
             turn.emit(f"🌿 {before.label}: {brains.describe_health(before, state, self.clock())}. Using {spec.label}.")
         else:
-            turn.emit(f"🌿 Moving from {before.label if before else last} to {spec.label}.")
+            same_kind = last.partition("@")[0] == spec.name  # only the account changed, so name both, the normal login too
+            turn.emit(f"🌿 Moving from {brains.key_label(last, same_kind)} to {brains.key_label(spec.session_key, same_kind)}.")
 
     def _why_legume(self) -> str:
         reasons = []
