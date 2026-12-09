@@ -1,6 +1,8 @@
 # mishmish installer for Windows (PowerShell 5.1+ or PowerShell 7; no curl needed).
 #
-#   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex"
+#   irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
+#
+# The repository is private, so the download needs your GitHub CLI sign-in (gh auth login).
 #
 # What it does (in your user folder, no admin rights):
 #   1. installs uv (https://docs.astral.sh/uv) if you don't have it; uv fetches Python 3.10+ if needed
@@ -206,8 +208,19 @@
         Write-Host '  ◥◣╲│╱◢◤' -ForegroundColor Green
 
         # Something to double-click, so nobody needs this window again. A computer with no Desktop just goes without.
-        & (Join-Path $bin 'mishmish.exe') launcher *> $null
-        if ($LASTEXITCODE -eq 0) { Say '  No terminal needed from here: double-click Mishmish on your Desktop.'; Say }
+        # Optional, so it must never stop the install: in Windows PowerShell 5.1 a single stderr line from a
+        # redirected program becomes an exception under 'Stop'.
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $made = & (Join-Path $bin 'mishmish.exe') launcher 2>&1 | Out-String; $madeOk = ($LASTEXITCODE -eq 0) }
+        catch { $made = $_.Exception.Message; $madeOk = $false }
+        finally { $ErrorActionPreference = $previous }
+        if ($madeOk) { Say '  No terminal needed from here: double-click Mishmish on your Desktop.'; Say }
+        else {
+            $why = ($made -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+            Warn "no Desktop shortcut this time$(if ($why) { ": $($why.Trim())" }). Make one later with: mishmish launcher"
+            Say
+        }
 
         $planted = Plant-FirstMishmish $bin
 

@@ -51,7 +51,7 @@ check_platform() {
     Darwin|Linux) ;;
     MINGW*|MSYS*|CYGWIN*)
       die "This is the macOS/Linux installer. On Windows, run in PowerShell:
-  powershell -ExecutionPolicy ByPass -c \"irm https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex\"" ;;
+  irm -Headers @{ Authorization = \"token \$(gh auth token)\" } https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex" ;;
     *) die "Unsupported system: $(uname -s). mishmish runs on macOS, Linux, WSL and Windows." ;;
   esac
 }

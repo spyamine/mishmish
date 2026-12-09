@@ -187,10 +187,10 @@ puts `mishmish` on your PATH, asks where your mishmish should live and introduce
 curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
 ```
 
-**Windows** (PowerShell, no curl needed)
+**Windows** (PowerShell, signed in with the [GitHub CLI](https://cli.github.com): `winget install GitHub.cli`, then `gh auth login`)
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex"
+irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 ```
 
 After that, just chat:
@@ -201,14 +201,11 @@ mishmish init          # plant a mishmish in another project
 mishmish update        # get the newest mishmish (it also tells you when one is out)
 ```
 
-> 🔒 **While the repository is private**, the links above answer "404" unless you're signed in. With the
-> [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
+> 🔒 **While the repository is private**, the macOS/Linux link above answers "404" unless you're signed in.
+> With the [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
 >
 > ```bash
 > curl -fsSL -H "Authorization: token $(gh auth token)" https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
-> ```
-> ```powershell
-> irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 > ```
 
 <details>

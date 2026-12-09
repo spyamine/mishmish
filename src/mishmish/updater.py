@@ -233,6 +233,18 @@ def upgrade_command(install: Install, run: Runner = subprocess.run, prefix: str 
     return None
 
 
+def on_windows() -> bool:
+    return os.name == "nt"
+
+
+def reinstall_hint() -> str:
+    """The one-line installer for this system. The repository is private, so it signs in with the GitHub CLI."""
+    raw = f"https://raw.githubusercontent.com/{REPO}/{DEFAULT_REF}"
+    if on_windows():
+        return f'irm -Headers @{{ Authorization = "token $(gh auth token)" }} {raw}/install.ps1 | iex'
+    return f'curl -fsSL -H "Authorization: token $(gh auth token)" {raw}/install.sh | sh'
+
+
 def run_upgrade(cmd: list[str], run: Runner = subprocess.run) -> int:
     """Run the upgrade. On Windows the running mishmish.exe is locked, so a new window finishes the job."""
     if os.name == "nt" and "tool" in cmd:

@@ -187,6 +187,23 @@ def test_update_command(monkeypatch, capsys):
     assert code == 0 and "git -C" in out and ran == []
 
 
+def test_update_unknown_install_points_at_this_systems_installer(monkeypatch, capsys):
+    """When mishmish can't reinstall itself, it shows the installer for this system, signed in (the repo is private)."""
+    monkeypatch.setattr(updater, "installed", lambda: Install("archive", "https://x.zip"))
+    monkeypatch.setattr(updater, "upgrade_command", lambda i: None)
+    args = SimpleNamespace(check=False, force=True)
+
+    monkeypatch.setattr(updater, "on_windows", lambda: True)
+    assert cli.cmd_update(args) == 1
+    out = capsys.readouterr().out
+    assert "irm -Headers" in out and "install.ps1" in out and "gh auth token" in out and "install.sh" not in out
+
+    monkeypatch.setattr(updater, "on_windows", lambda: False)
+    assert cli.cmd_update(args) == 1
+    out = capsys.readouterr().out
+    assert "curl -fsSL -H" in out and "install.sh" in out and "gh auth token" in out and "install.ps1" not in out
+
+
 def test_update_is_listed():
     args = cli.build_parser().parse_args(["update", "--check"])
     assert args.func is cli.cmd_update and args.check
