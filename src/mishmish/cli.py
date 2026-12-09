@@ -1047,14 +1047,37 @@ def _offer_second_account(ws: Workspace) -> None:
         print(f"✗ A name uses letters, numbers, - and _. Nothing was added. {later}")
         return
     wanted_email = _ask("Its email, to fill in the sign-in page (blank to choose there)") if kind == "claude_code" else ""
-    print(garden.dim(f"  If your browser is still signed in to {service} as {email}, sign out there first, "
-                     "or that same account signs in again."))
     try:
         if wanted_email:
             auth.check_email(wanted_email)
         _add_account(ws, kind, name, wanted_email or None)
     except ValueError as e:
         print(f"✗ {e} {later}")
+
+
+SIGN_IN_SITE = {"claude_code": "claude.ai", "codex": "chatgpt.com"}
+
+
+def _browser_ready(ws: Workspace, kind: str, account: str, email: str | None) -> bool:
+    """The vendor's page signs in whoever the browser is already signed in as, whatever email was asked for.
+
+    So when another account could be picked up by mistake, say which one it must be, and wait for the owner's OK.
+    """
+    from . import accounts, brain_cli
+
+    others = sorted({brain_cli.identity(ws, kind, a).get("email") for a in accounts.all_accounts(kind) if a != account} - {None})
+    if not others or not sys.stdin.isatty():
+        return True
+    site, wanted = SIGN_IN_SITE[kind], email or f"the account you want for {account}"
+    print(f"\nBefore the browser opens: {site} must be signed in as {wanted}, or signed out.")
+    print(f"If it's signed in as {', '.join(others)}, that account is signed in instead. "
+          f"Sign out at {site}, or switch account there, first.")
+    try:
+        _ask("Press Enter when your browser is ready (Ctrl-C to stop)")
+    except (EOFError, KeyboardInterrupt):
+        print(f"\nNothing was signed in. When you're ready: {accounts.login_command(kind, account)}")
+        return False
+    return True
 
 
 def _brain_login(ws: Workspace, name: str, account: str | None, email: str | None = None) -> int:
@@ -1066,6 +1089,8 @@ def _brain_login(ws: Workspace, name: str, account: str | None, email: str | Non
     accounts.require(name, account)
     if name in accounts.ENV_VAR:
         env = accounts.env_for(name, account)
+        if not _browser_ready(ws, name, account, email):
+            return 1
         if name == "codex":
             ok = auth.codex_login(ws.config["codex"].get("command") or "codex", device_auth=auth.is_headless(), env=env)
         else:

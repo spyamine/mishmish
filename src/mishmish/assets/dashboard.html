@@ -857,10 +857,16 @@ async function addLocal(role) {
     runTask(() => api("/api/brains/add-local", { role, model: plan.model }));
   } catch (e) { fail(e); }
 }
+function browserReady(kind, account, email) {  // like the terminal: the sign-in page takes whoever the browser is signed in as
+  const site = kind === "codex" ? "chatgpt.com" : "claude.ai";
+  const others = brainData.accounts[kind].filter((a) => a.name !== account && a.email).map((a) => a.email);
+  if (!others.length) return true;
+  return confirm(`Before the browser opens: ${site} must be signed in as ${email || "the account you want for " + account}, or signed out.\n\nIf it's signed in as ${others.join(", ")}, that account is signed in instead. Sign out at ${site}, or switch account there, first.\n\nIs your browser ready?`);
+}
 function accountOffer(o) {  // asked once per computer, like the question `mishmish auth` asks after signing in
   const name = el("input", { class: "text", placeholder: "A short name, like work or personal", "aria-label": `New ${o.label} account name`, style: "flex:1;width:auto" });
   const email = o.kind === "claude_code" ? el("input", { class: "text", type: "email", placeholder: "Its email (optional, fills in the sign-in page)", "aria-label": "Email to fill in on the sign-in page", style: "flex:1;width:auto" }) : null;
-  const add = () => name.value.trim() ? runTask(() => api("/api/brains/login", { name: o.kind, account: name.value.trim(), email: email ? email.value.trim() : "" })) : toast("Name the account first.");
+  const add = () => !name.value.trim() ? toast("Name the account first.") : browserReady(o.kind, name.value.trim(), email ? email.value.trim() : "") && runTask(() => api("/api/brains/login", { name: o.kind, account: name.value.trim(), email: email ? email.value.trim() : "" }));
   return card(`Another ${o.service} account?`,
     el("p", {}, `You're signed in as ${o.email}. Add another ${o.service} account, and when this one runs out mishmish offers it with one tap. It never switches by itself.`),
     hint(`If your browser is still signed in to ${o.service} as ${o.email}, sign out there first, or that same account signs in again.`),
@@ -871,7 +877,7 @@ function accountOffer(o) {  // asked once per computer, like the question `mishm
 function accountRows(kind) {
   const name = el("input", { class: "text", placeholder: "New account's name", "aria-label": `New ${brainLabel(kind)} account name`, style: "flex:1;width:auto" });
   const email = kind === "claude_code" ? el("input", { class: "text", type: "email", placeholder: "Email to sign in with (optional)", "aria-label": "Email to fill in on the sign-in page", style: "flex:1;width:auto" }) : null;
-  const signIn = (account) => runTask(() => api("/api/brains/login", { name: kind, account, email: email ? email.value.trim() : "" }));
+  const signIn = (account) => browserReady(kind, account, email ? email.value.trim() : "") && runTask(() => api("/api/brains/login", { name: kind, account, email: email ? email.value.trim() : "" }));
   return el("details", {}, el("summary", {}, brainLabel(kind)),
     email ? el("div", { class: "row" }, email) : null,
     ...brainData.accounts[kind].map((a) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { class: "dot " + (a.current ? "ok" : "") }), a.summary, el("span", { class: "muted" }, ` · ${a.email ? a.email + (a.plan ? " (" + a.plan + ")" : "") : "not signed in"}`), el("span", { class: "spacer" }),
@@ -883,7 +889,7 @@ function accountRows(kind) {
         const to = (prompt(`A new name for ${a.name}`, a.name) || "").trim();
         if (!to || to === a.name) return;
         const r = await act(() => api("/api/brains/account-rename", { name: kind, account: a.name, to }))();
-        if (r && r.relogin) runTask(() => api("/api/brains/login", { name: kind, account: to, email: a.email || "" }));
+        if (r && r.relogin && browserReady(kind, to, a.email)) runTask(() => api("/api/brains/login", { name: kind, account: to, email: a.email || "" }));
       } }, "Rename") : null,
       a.name !== "default" ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the account ${a.name}, including its login?`) && act(() => api("/api/brains/account-remove", { name: kind, account: a.name }))() }, "Delete") : null)),
     el("div", { class: "row" }, name, el("button", { class: "btn small", onclick: () => name.value.trim() ? signIn(name.value.trim()) : toast("Name the account first.") }, "Add and sign in")));

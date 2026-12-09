@@ -483,7 +483,7 @@ def _setup(ws, monkeypatch, answers):
 
 def test_setup_offers_another_account_and_signs_it_in_without_switching(ws, fake_claude, monkeypatch):
     fake_claude()
-    _setup(ws, monkeypatch, ["", "y", "work", "work@example.test"])  # default model, yes, its name, its email
+    _setup(ws, monkeypatch, ["", "y", "work", "work@example.test", ""])  # default model, yes, name, email, browser ready
     assert brain_cli.identity(ws, "claude_code", "work")["email"] == "work@example.test"
     assert accounts.current(ws, "claude_code") == accounts.DEFAULT
 
@@ -522,3 +522,19 @@ def test_the_dashboard_offers_another_account_until_not_now(ws, fake_claude):
     assert dashboard_actions.brains_view(ws)["account_offer"]["kind"] == "claude_code"
     assert dashboard_actions.brain_action(ws, "account-offer-later", {})["account_offer"] is None
     assert brain_cli.second_account_offer(ws) is None  # the terminal won't ask either
+
+
+def test_signing_in_another_account_waits_until_the_browser_is_ready(ws, fake_claude, monkeypatch, capsys):
+    fake_claude()
+    assert _login(ws, "default", "me@example.test") == 0
+    accounts.add("claude_code", "work")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+    def stop(prompt=""):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", stop)
+    assert _login(ws, "work", "work@example.test") == 1
+    said = capsys.readouterr().out
+    assert "work@example.test" in said and "me@example.test" in said  # which one it must be, and which not
+    assert brain_cli.identity(ws, "claude_code", "work") == {}  # the browser never opened
