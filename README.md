@@ -193,6 +193,9 @@ curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh |
 irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 ```
 
+> ⚠️ **Windows:** before installing again or updating, close every running mishmish (chat, dashboard, `serve`).
+> Windows can't replace files that are in use, even as admin.
+
 After that, just chat:
 
 ```bash

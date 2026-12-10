@@ -941,7 +941,8 @@ def cmd_update(args) -> int:
         print("✗ The update didn't finish (see above). Your current mishmish still works.")
         return code
     if sys.platform == "win32" and "tool" in cmd:
-        print("✓ Updating in a new window. When it says Done, start mishmish again.")
+        print("✓ Updating in a new window. Close every other mishmish (chat, dashboard, serve) so it can finish.")
+        print("   When it says Done, start mishmish again.")
     else:
         print(f"{garden.paint('✓', 'leaf')} Updated. Your mishmishes keep their memories; restart any running "
               "`mishmish chat` or `mishmish serve` to use the new version.")

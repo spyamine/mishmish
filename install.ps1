@@ -122,7 +122,28 @@
              "  then run this installer again.")
     }
 
+    # Windows can't replace files that are in use (running as admin doesn't help), and trying leaves
+    # the install half done. So look first, and say what to close.
+    function Assert-NotRunning([string]$Uv) {
+        $toolDir = Join-Path (& $Uv tool dir).Trim() $Package
+        $exe = Join-Path (& $Uv tool dir --bin).Trim() 'mishmish.exe'
+        $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and ($_.ExecutablePath -eq $exe -or
+                $_.ExecutablePath.StartsWith("$toolDir\", [StringComparison]::OrdinalIgnoreCase))
+        })
+        if (-not $running) { return }
+
+        Warn 'mishmish is still running, so its files are locked:'
+        foreach ($process in $running) { Say "      PID $($process.ProcessId)  $($process.CommandLine)" }
+        Say
+        Say '  Close every mishmish window (chat, init, dashboard) and stop background ones (serve),'
+        Say '  then run this installer again. To stop them all at once:'
+        Say "      $(($running | ForEach-Object { "taskkill /T /F /PID $($_.ProcessId)" }) -join '; ')"
+        Die 'Close the running mishmish first. Nothing was changed.'
+    }
+
     function Install-Mishmish([string]$Uv, [string]$Spec) {
+        Assert-NotRunning $Uv
         Step 'Installing mishmish…'
         & $Uv tool install --reinstall --quiet --python $PythonRequest $Spec | Out-Host
         if ($LASTEXITCODE -ne 0) { Die 'Installation failed (see the messages above).' }
