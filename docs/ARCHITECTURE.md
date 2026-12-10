@@ -16,7 +16,8 @@ src/mishmish/
 ├── usage.py           how much of a brain is left, and the run-out forecast
 ├── handoff.py         the neutral log and the note that carries a conversation across brains
 ├── legume.py          the restricted local caretaker, its queue, Ollama checks and the floor reply
-├── homestore.py       what this computer knows: consent, cooldowns, usage, spend (~/.mishmish-brains)
+├── homestore.py       what this computer knows: consent, cooldowns, usage, spend, aliases (~/.mishmish-brains)
+├── aliases.py         other names to type (mm, or naima = one project from anywhere): launchers next to `mishmish`
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── delegate.py        handing a job to another program, and learning from what it did

@@ -1189,6 +1189,25 @@ async function loadSettings() {
     shortcut.exists ? el("span", { class: "small muted" }, "✓ On your Desktop") : el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/launcher", {}); return { message: `Added: ${r.path}` }; }) }, "Add a Desktop icon"),
     el("button", { class: "btn small danger", onclick: quitDashboard }, "Quit mishmish")),
     hint("Quitting stops this page, and any channels and check-ins it runs. Double-click the Desktop icon to come back.")));
+  // other names to type
+  let names = null;
+  try { names = await api("/api/aliases"); } catch (e) {}
+  if (names) {
+    const aliasName = el("input", { class: "text", value: names.suggestion || "", placeholder: "a short name, like mm", "aria-label": "New name", style: "width:180px" });
+    const addAlias = (project) => act(() => api("/api/aliases/add", { name: aliasName.value.trim(), project }))();
+    parts.push(card("Other names to type", hint(`Type one of these in any terminal instead of mishmish. Built in: ${names.built_in.join(", ")}.`),
+      ...names.aliases.map((a) => el("div", { class: "row small", style: "padding:4px 0" },
+        el("code", {}, a.name),
+        el("span", { style: "flex:1;overflow-wrap:anywhere" }, a.project ? (a.here ? " opens this project from any folder" : ` opens ${a.folder}`) : " another name for mishmish: it finds the project from the folder you're in"),
+        a.ok ? null : el("span", { style: "color:var(--poppy)" }, `⚠ ${a.problem} `),
+        el("button", { class: "btn small danger", onclick: act(() => api("/api/aliases/remove", { name: a.name })) }, "Remove"))),
+      names.can_add ? el("div", { class: "row", style: "margin-top:8px" }, aliasName,
+        el("button", { class: "btn small primary", onclick: () => addAlias(true) }, "Opens this project"),
+        el("button", { class: "btn small", onclick: () => addAlias(false) }, "Another name for mishmish"))
+        : hint("Adding names works when this page was started from the installed mishmish command."),
+      hint("A name for this project opens it from any folder, with no cd. A name that would hide a program already on this computer is refused. A terminal that was already open may need restarting first."),
+      names.aliases.length ? el("button", { class: "btn small danger", style: "margin-top:8px", onclick: () => confirm("Remove every name you added? mishmish itself stays.") && act(() => api("/api/aliases/remove", { all: true }))() }, "Remove them all") : null));
+  }
   // clearing
   const rebirth = el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
   parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),

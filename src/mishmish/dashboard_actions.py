@@ -360,6 +360,33 @@ def statusline_action(ws: Workspace, body: dict) -> dict:
     return statusline_view(ws)
 
 
+# ----------------------------------------------------------------------------- other names to type
+def aliases_view(ws: Workspace) -> dict:
+    """The names this computer answers to, which open this project, and a free name to suggest for it."""
+    from . import aliases
+
+    rows = [{**row, "here": row["project"] == str(ws.root)} for row in aliases.listing()]
+    return {"built_in": list(aliases.BUILT_IN), "aliases": rows, "can_add": aliases.bin_dir() is not None,
+            "suggestion": None if any(r["here"] for r in rows) else aliases.suggestion(ws.project_root)}
+
+
+def aliases_action(ws: Workspace, action: str, body: dict) -> dict:
+    """The buttons on the Aliases card: the same as `mishmish alias add|remove`."""
+    from . import aliases
+
+    try:
+        if action == "add":
+            made = aliases.add(str(body.get("name") or ""), ws.root if body.get("project") else None)
+            message = f"{made['name']} " + ("opens this project from any folder" if made["project"] else "is another name for mishmish")
+        elif body.get("all"):
+            message = f"Removed: {', '.join(aliases.remove_all()) or 'nothing'}"
+        else:
+            message = f"{aliases.remove(str(body.get('name') or ''))} is gone"
+    except aliases.AliasError as e:
+        raise ValueError(str(e)) from None
+    return {**aliases_view(ws), "message": message}
+
+
 # ----------------------------------------------------------------------------- safety and heartbeat
 def settings_updates(ws: Workspace, body: dict) -> dict:
     """The switches on the Garden page, which all take effect immediately."""

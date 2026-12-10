@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import builtins
 import getpass
 import json
 import sys
 from typing import Callable
 from pathlib import Path
 
-from . import garden
+from . import aliases, garden
 from .help import topic as help_topic
 from .workspace import DEFAULT_MODELS, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
@@ -23,6 +24,11 @@ AUTH_MENU = """How should your mishmish think?
   5) Claude:  your Claude subscription   (uses Anthropic's Claude Code CLI)"""
 AUTH_CHOICES = {"1": ("anthropic", "oauth"), "2": ("anthropic", "api_key"), "3": ("codex", "oauth"), "4": ("openai", "api_key"),
                 "5": ("claude_code", "oauth")}
+
+
+def print(*values, **kwargs) -> None:  # noqa: A001
+    """Every hint here names the command you typed: "run `naima update`" when you started mishmish as naima."""
+    builtins.print(*(aliases.as_typed(v) if isinstance(v, str) else v for v in values), **kwargs)
 
 
 def _ask(prompt: str, default: str | None = None, secret: bool = False) -> str:
@@ -196,6 +202,8 @@ def cmd_init(args) -> int:
     print(f"👾 A mishmish egg was laid in {ws.root}")
     hatch = "mishmish chat" + (f" --home {ws.root}" if args.dir else "")
     _git_flow(ws, mode=args.git_mode, interactive=sys.stdin.isatty() and not args.no_auth)
+    if sys.stdin.isatty() and not args.no_auth:
+        _offer_project_alias(ws)
     if args.no_auth or not sys.stdin.isatty():
         print(f"\nNext: `mishmish auth` to add an API key, then `{hatch}`.")
         return 0
@@ -211,6 +219,76 @@ def cmd_init(args) -> int:
         return cmd_chat(args)
     print(f"\nWake it up later with:  {hatch}")
     return 0
+
+
+def _offer_project_alias(ws: Workspace) -> None:
+    """Asked once, when the project is made: a name that opens it from any folder. Only ever made because you said yes."""
+    try:
+        name = aliases.suggestion(ws.project_root)
+        if name is None:
+            return
+        print(f"\nType `{name} chat` (or `{name} dashboard`…) from any folder to reach this project's mishmish.")
+        if _yes(f"Add the command `{name}`?", default=False):
+            aliases.add(name, ws.root)
+            print(f"  {garden.paint('✓', 'leaf')} `{name}` opens this project from anywhere. Open a new terminal to use it.")
+        else:
+            print(garden.dim("  Later, with any name you like: mishmish alias add NAME --project"))
+    except aliases.AliasError as e:
+        print(garden.dim(f"  (No project command: {e})"))
+
+
+def cmd_alias(args) -> int:
+    try:
+        if args.action == "list":
+            _print_aliases()
+            return 0
+        if args.action == "remove":
+            if args.all:
+                removed = aliases.remove_all()
+                print(f"{garden.paint('✓', 'leaf')} Removed: {', '.join(removed)}" if removed else "There are no aliases to remove.")
+                return 0
+            if not args.name:
+                print("Which one? `mishmish alias remove NAME` (or --all).")
+                return 1
+            print(f"{garden.paint('✓', 'leaf')} `{aliases.remove(args.name)}` is gone.")
+            return 0
+        if not args.name:
+            print("Choose a name: `mishmish alias add mm` (another name for mishmish), or "
+                  "`mishmish alias add NAME --project` (opens this project from anywhere).")
+            return 1
+        project = None
+        if args.project is not None:
+            if args.project:
+                from . import projects
+
+                project = projects.find_in(Path(args.project))
+                if project is None:
+                    print(f"✗ There's no mishmish in {args.project}.")
+                    return 1
+            else:
+                project = _load(args).root  # the project you're in (or the one --home, or a project alias, names)
+        made = aliases.add(args.name, project)
+    except aliases.AliasError as e:
+        print(f"✗ {e}")
+        return 1
+    where = f"opens the project in {Path(made['project']).parent} from any folder" if made["project"] else \
+        "is another name for mishmish: it finds the project from the folder you're in"
+    print(f"{garden.paint('✓', 'leaf')} `{made['name']}` {where}.")
+    print(garden.dim(f"   Try `{made['name']} status`. A terminal that was already open may need restarting first."))
+    return 0
+
+
+def _print_aliases() -> None:
+    rows = aliases.listing()
+    print(f"Built in: {', '.join(aliases.BUILT_IN)}  (the same program; it finds the project from the folder you're in)")
+    if not rows:
+        print(garden.dim("No other names yet. `mishmish alias add mm` makes one, `mishmish alias add NAME --project` "
+                         "opens one project from anywhere."))
+        return
+    for row in rows:
+        what = f"opens {row['folder']}" if row["project"] else "another name for mishmish"
+        mark = garden.paint("✓", "leaf") if row["ok"] else garden.paint("⚠", "poppy")
+        print(f"  {mark} {row['name']:<14} {what}" + (f"  ({row['problem']})" if row["problem"] else ""))
 
 
 TRAVEL_EXPLAINER = """Should your mishmish travel with the project?
@@ -1250,8 +1328,18 @@ def cmd_help(args) -> int:
     return 0
 
 
+class _Parser(argparse.ArgumentParser):
+    """`naima --help` says `usage: naima …`, and its examples name naima too."""
+
+    def format_help(self) -> str:
+        return aliases.as_typed(super().format_help())
+
+    def format_usage(self) -> str:
+        return aliases.as_typed(super().format_usage())
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="mishmish", description="A tiny agent that lives inside your project.")
+    p = _Parser(prog=aliases.command(), description="A tiny agent that lives inside your project.")
     p.add_argument("--home", help="workspace folder (default: nearest .mishmish/ or $MISHMISH_HOME)")
     sub = p.add_subparsers(dest="command")
 
@@ -1394,10 +1482,20 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("reset", help="clear conversation sessions")
     s.add_argument("--rebirth", action="store_true", help="also restore BOOTSTRAP.md")
     s.set_defaults(func=cmd_reset)
+
+    s = sub.add_parser("alias", help="other names to type: `mishmish alias add mm`, or `add NAME --project` to open this project from anywhere")
+    s.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")
+    s.add_argument("name", nargs="?", help="the name you'll type, like mm or naima")
+    s.add_argument("--project", nargs="?", const="", metavar="FOLDER",
+                   help="for `add`: the name opens this project (or the one in FOLDER) from any folder")
+    s.add_argument("--all", action="store_true", help="for `remove`: remove every alias (before uninstalling mishmish)")
+    s.set_defaults(func=cmd_alias)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
+    name = aliases.invoked() if argv is None else aliases.MAIN  # how you started it: mishmish, minion, or an alias
+    aliases.use(name)
     args = build_parser().parse_args(argv)
     if args.command is None:
         print(help_topic(None))
@@ -1406,12 +1504,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if is_helper() and args.command not in ("mcp", "help", "status"):
         # A helper's shell could otherwise reach delegation, sharing or settings by calling this program.
-        print("mishmish: a helper can't run this command.", file=sys.stderr)
+        print(f"{name}: a helper can't run this command.", file=sys.stderr)
         return 1
+    project = aliases.project_of(name)
+    if project and args.home is None:
+        problem = aliases.missing_project(name)
+        if problem and args.command not in ("help", "alias", "update", "whatsnew"):
+            print(f"{name}: {problem}", file=sys.stderr)
+            return 1
+        if not problem:
+            args.home = project  # a project alias always means its own project, wherever you are
     try:
         return args.func(args) or 0
     except WorkspaceError as e:
-        print(f"mishmish: {e}", file=sys.stderr)
+        print(f"{name}: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

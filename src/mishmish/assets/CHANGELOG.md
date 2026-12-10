@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-10 · Call mishmish by another name
+
+- **A shorter name.** `mishmish alias add mm` and `mm chat`, `mm dashboard` or `mm update` work just like `mishmish …`, in any terminal. `minion` is built in.
+- **A name for one project.** `mishmish alias add naima --project` and `naima chat` opens that project from any folder, no `cd` needed. Setting up a new project offers one, and the dashboard's Settings page has an "Other names to type" card.
+- **Help speaks your language.** Started as `naima`, help and hints say `naima …`. `mishmish alias` lists your names and `mishmish alias remove NAME` removes one. A name that would hide a program already on your computer is refused.
+
 ## 2026-12-09 · Rename an account
 
 - **Give an account a better name.** `mishmish brain rename claude_code personal home`, `/brain rename …` in a chat, or Rename on the dashboard's Accounts card. Every project that chose it, and what's known of its usage, follow the new name. On a Mac, Claude Code keeps its login under the old name, so it is signed out and signs in again with the same email filled in. On Windows and Linux, and for Codex, the login simply moves with it.

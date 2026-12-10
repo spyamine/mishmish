@@ -82,6 +82,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run"},
     "mcp": {"outside": "internal: the server Codex talks to, not something people run"},
     "reset": {"route": "/api/reset", "--rebirth": "/api/reset"},
+    "alias": {"route": "/api/aliases", "list": "/api/aliases", "add": "/api/aliases/add", "remove": "/api/aliases/remove",
+              "--project": "/api/aliases/add", "--all": "/api/aliases/remove"},
 }
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
@@ -518,6 +520,9 @@ class DashboardApp:
             ("POST", "/api/quit"): lambda q, b: self.quit(),
             ("GET", "/api/launcher"): lambda q, b: launcher.view(),
             ("POST", "/api/launcher"): lambda q, b: make_launcher(),
+            ("GET", "/api/aliases"): lambda q, b: actions.aliases_view(ws),
+            ("POST", "/api/aliases/add"): lambda q, b: actions.aliases_action(ws, "add", b),
+            ("POST", "/api/aliases/remove"): lambda q, b: actions.aliases_action(ws, "remove", b),
             ("GET", "/api/live"): lambda q, b: self.live(),
             ("GET", "/api/overview"): lambda q, b: self.overview(),
             ("GET", "/api/files"): lambda q, b: self.files(),

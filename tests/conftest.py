@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from mishmish import tools
@@ -13,6 +15,10 @@ def isolated_computer(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", "definitely-not-claude")
     monkeypatch.setenv("CODEX_HOME", str(home / "codex"))  # the real ~/.codex holds this computer's real usage
+    bin_dir = home / "bin"  # aliases are made here, never next to the real mishmish command
+    bin_dir.mkdir()
+    (bin_dir / ("mishmish.exe" if sys.platform == "win32" else "mishmish")).write_text("the mishmish launcher")
+    monkeypatch.setenv("MISHMISH_ALIAS_DIR", str(bin_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     tools.RUNTIME.channel = None  # thread-local: a channel test must not leak into the next test
     tools.RUNTIME.approver = None

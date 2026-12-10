@@ -1,7 +1,7 @@
 """What this computer knows about brains. Limits belong to accounts, not projects, so it lives outside any project.
 
     ~/.mishmish-brains/      (or $MISHMISH_BRAINS_HOME)
-    ├── state.json           consent, cooldowns, usage, spend, warnings (never login tokens)
+    ├── state.json           consent, cooldowns, usage, spend, warnings, aliases (never login tokens)
     └── accounts/<kind>/<n>/ vendor config folders, one per signed-in account (see accounts.py)
 """
 

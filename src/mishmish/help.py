@@ -38,9 +38,30 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
   mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
+  mishmish alias [add|remove] NAME   other names to type, for every project or one (see: mishmish help aliases)
   mishmish help [topic]          this help
 
 Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."""),
+
+    "aliases": ("Other names to type", """\
+mishmish answers to other names too. `minion` is built in. Make your own:
+
+  mishmish alias add mm              another name for mishmish: `mm chat` works like `mishmish chat`,
+                                     and finds the project from the folder you're in
+  mishmish alias add naima --project
+                                     a name for THIS project: `naima chat`, `naima dashboard`, `naima status`
+                                     open it from any folder, no cd needed
+  mishmish alias add naima --project D:\\code\\naima    the same, for the project in that folder
+  mishmish alias                     list them (⚠ marks one whose project moved or was deleted)
+  mishmish alias remove NAME         (--all removes every one: do that before uninstalling mishmish)
+
+Adding a name again changes what it opens. Help and hints use the name you typed.
+A name works in every terminal (PowerShell, cmd, bash, zsh), in scripts and in scheduled tasks;
+a terminal that was already open may need restarting first.
+`mishmish init` offers a name for the new project, and the dashboard's Settings page has an Aliases card.
+
+Safe by design: a name that would hide a program already on this computer (git, ls, claude…) is refused,
+and only you can make one: a project can never give itself a command."""),
 
     "chat": ("Chat commands", """\
 Terminal:
@@ -351,6 +372,7 @@ ALIASES = {
     "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
     "skill": "skills", "lessons": "experience", "lesson": "experience", "hive": "experience", "xp": "experience",
     "level": "experience", "growth": "experience", "web": "dashboard", "ui": "dashboard",
+    "alias": "aliases", "names": "aliases", "name": "aliases", "minion": "aliases",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your mishmish. Just talk to me normally: ask questions, give me tasks,
@@ -371,13 +393,16 @@ def overview() -> str:
 
 
 def topic(name: str | None) -> str:
+    """Examples name the command you typed: `naima chat` when you started mishmish as naima."""
+    from .aliases import as_typed
+
     if not name:
-        return overview()
+        return as_typed(overview())
     key = ALIASES.get(name.lower(), name.lower())
     if key not in TOPICS:
-        return f"Unknown help topic {name!r}.\n\n{overview()}"
+        return as_typed(f"Unknown help topic {name!r}.\n\n{overview()}")
     title, body = TOPICS[key]
-    return f"{title}\n{'─' * len(title)}\n{body}"
+    return as_typed(f"{title}\n{'─' * len(title)}\n{body}")
 
 
 def chat_help(name: str, emoji: str) -> str:
