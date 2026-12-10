@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 
 import discord
@@ -85,6 +86,34 @@ class MishmishBot(discord.Client):
             text += "\n" + "\n".join(f"[attachment: {a.filename} {a.url}]" for a in message.attachments)
         return text
 
+    async def _hear(self, message: discord.Message) -> str:
+        """Voice messages and audio files, written down before the brain sees them. The chat is shown what was heard."""
+        from .. import voice
+
+        audio = [a for a in message.attachments if (a.content_type or "").startswith("audio/")]
+        if not audio or not voice.enabled():
+            return ""
+        loop = asyncio.get_running_loop()
+        inbox = self.agent.ws.root / "inbox"
+        inbox.mkdir(exist_ok=True)
+
+        def send(line: str) -> None:  # from the transcribing thread, onto the bot's loop
+            asyncio.run_coroutine_threadsafe(message.channel.send(line[:MAX_LEN]), loop).result(timeout=15)
+
+        heard = []
+        for attachment in audio:
+            path = inbox / re.sub(r"[^A-Za-z0-9_.-]", "_", f"{attachment.id}_{attachment.filename}")
+            try:
+                await attachment.save(path)
+            except Exception as e:
+                await message.channel.send(f"🥀 I couldn't download that voice message: {e}"[:MAX_LEN])
+                continue
+            async with message.channel.typing():
+                text = await asyncio.to_thread(voice.for_chat, path, send, self.agent.ws)
+            if text:
+                heard.append(voice.as_message(text))
+        return "\n".join(heard)
+
     async def on_message(self, message: discord.Message) -> None:
         if not self._should_answer(message):
             return
@@ -121,6 +150,17 @@ class MishmishBot(discord.Client):
             stopped = self.agent.cancel(f"discord-{message.channel.id}")
             await message.channel.send("✋ Stopping." if stopped else "Nothing is running.")
             return
+        if lowered.split()[0] in ("/voice", "!voice"):
+            from .. import voice
+
+            reply = voice.chat_command(self.agent.ws, "/voice " + " ".join(text.strip().split()[1:]))
+            if len(lowered.split()) == 1:
+                reply = "🎙 Send me a voice message: I'll show you what I heard, then answer it.\n\n" + reply
+            await message.channel.send(reply[:MAX_LEN])
+            return
+        heard = await self._hear(message)
+        if heard:
+            text = f"{heard}\n{text}"
         program, task = None, ""
         if lowered.split()[0] in ("/delegate", "!delegate"):
             parts = text.strip().split(None, 2)

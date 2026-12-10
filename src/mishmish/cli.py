@@ -278,6 +278,48 @@ def cmd_alias(args) -> int:
     return 0
 
 
+def cmd_voice(args) -> int:
+    """Voice is set up once per computer, so this works in any folder. A project, if there is one, lends its OpenAI key."""
+    from . import voice
+
+    try:
+        ws = _load(args)
+    except WorkspaceError:
+        ws = None
+    say = lambda line: print(garden.dim(line), file=sys.stderr)  # noqa: E731  (stdout carries only the text, for scripts)
+    try:
+        if args.action in voice.SETTING_WORDS:
+            print(voice.change(args.action, " ".join(args.value), ws))
+        elif args.action == "setup":
+            p = voice.prepare(say, ws)
+            print(f"{garden.paint('✓', 'leaf')} Voice is ready: " + voice.status_lines(ws)[0])
+            if p.engine == "local":
+                print(garden.dim("   Send a voice message on Telegram or Discord, or type /voice in `mishmish chat`."))
+        elif args.action == "transcribe":
+            if not args.value:
+                print("Which file? `mishmish voice transcribe FILE…`")
+                return 1
+            for name in args.value:
+                heard = voice.transcribe(name, ws, say=say)
+                print(heard.text if len(args.value) == 1 else f"{name}: {heard.text}")
+        elif args.action == "listen":
+            from .channels.terminal import listen
+
+            heard = listen(ws, None, read=lambda: input(), say=lambda line: print(line, file=sys.stderr))
+            if not heard:
+                return 1
+            print(heard)
+        else:
+            for line in voice.status_lines(ws):
+                print(f"  {line}")
+            print(garden.dim("\n   mishmish voice setup · transcribe FILE · listen · model NAME · language CODE · engine local|openai · "
+                             "on · off · remove models|all"))
+    except voice.VoiceError as e:
+        print(f"✗ {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _print_aliases() -> None:
     rows = aliases.listing()
     print(f"Built in: {', '.join(aliases.BUILT_IN)}  (the same program; it finds the project from the folder you're in)")
@@ -802,7 +844,7 @@ def cmd_skills(args) -> int:
                 return 0
             width = max(len(s.name) for s in found)
             for s in found:
-                where = garden.dim(" (hive)") if s.source == "hive" else ""
+                where = garden.dim(f" ({s.source})") if s.source != "own" else ""
                 print(f"  {garden.paint('✿', 'leaf')} {s.name:<{width}}  {s.description}{where}")
             print(garden.dim("\n   mishmish skills show NAME · new · install · share · remove"))
     except skills.SkillError as e:
@@ -1490,6 +1532,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="for `add`: the name opens this project (or the one in FOLDER) from any folder")
     s.add_argument("--all", action="store_true", help="for `remove`: remove every alias (before uninstalling mishmish)")
     s.set_defaults(func=cmd_alias)
+
+    s = sub.add_parser("voice", help="voice messages: status, setup, transcribe FILE, listen, model, language, engine, on/off, remove")
+    s.add_argument("action", nargs="?", choices=("status", "setup", "transcribe", "listen", "model", "language", "device",
+                                                 "engine", "on", "off", "remove"), default="status")
+    s.add_argument("value", nargs="*", help="a file to transcribe, the setting's new value (e.g. `model base`), "
+                                            "or what to remove: models | all")
+    s.set_defaults(func=cmd_voice)
     return p
 
 

@@ -9,9 +9,10 @@ A skill is a folder with a `SKILL.md` file (plus any scripts or templates it nee
 Only the name and description of each skill go into the prompt. The mishmish opens the full instructions
 (`use_skill`) when a task matches, so a mishmish can know many skills without a bloated prompt.
 
-Skills are looked up in two places, the first one winning on a name clash:
+Skills are looked up in three places, the first one winning on a name clash:
 1. `.mishmish/skills/`   this mishmish's skills (they travel with the project, like the rest of the mishmish)
 2. the hive's `skills/` folder, shared by every mishmish on this computer (see experience.py)
+3. `builtin_skills/`     skills that come with mishmish, so every mishmish in every project has them (voice messages…)
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class Skill:
     name: str
     description: str
     path: Path  # the skill's folder
-    source: str  # "own" or "hive"
+    source: str  # "own", "hive" or "built-in"
 
     @property
     def file(self) -> Path:
@@ -102,6 +103,10 @@ def hive_dir(ws: Workspace) -> Path:
     return hive_root(ws) / "skills"
 
 
+def builtin_dir() -> Path:
+    return Path(__file__).with_name("builtin_skills")
+
+
 def _load_dir(folder: Path, source: str) -> list[Skill]:
     found = []
     if not folder.is_dir():
@@ -118,10 +123,12 @@ def _load_dir(folder: Path, source: str) -> list[Skill]:
 
 
 def all_skills(ws: Workspace) -> list[Skill]:
-    """This mishmish's skills first, then hive skills it doesn't already have."""
-    own = _load_dir(own_dir(ws), "own")
-    names = {s.name for s in own}
-    return own + [s for s in _load_dir(hive_dir(ws), "hive") if s.name not in names]
+    """This mishmish's skills first, then hive skills it doesn't already have, then the ones that come with mishmish."""
+    found = _load_dir(own_dir(ws), "own")
+    for extra in (_load_dir(hive_dir(ws), "hive"), _load_dir(builtin_dir(), "built-in")):
+        names = {s.name for s in found}
+        found += [s for s in extra if s.name not in names]
+    return found
 
 
 def get(ws: Workspace, name: str) -> Skill:
@@ -137,6 +144,7 @@ def prompt_block(ws: Workspace) -> str | None:
     if not skills:
         return None
     lines = [f"- {s.name}{' (hive)' if s.source == 'hive' else ''}: {s.description}" for s in skills[:MAX_INDEX]]
+    # Built-in skills are last, so a project with many skills of its own may push them past MAX_INDEX: still reachable by name.
     if len(skills) > MAX_INDEX:
         lines.append(f"- … and {len(skills) - MAX_INDEX} more (`mishmish skills` lists them all)")
     return ("<skills>\nSkills you know. When a task matches one, call use_skill with its name first and follow it.\n"
@@ -161,6 +169,8 @@ def create(ws: Workspace, name: str, description: str, body: str | None = None) 
 
 def remove(ws: Workspace, name: str) -> Path:
     skill = get(ws, name)
+    if skill.source == "built-in":
+        raise SkillError(f"'{name}' comes with mishmish, so it can't be removed. A skill of your own with the same name replaces it.")
     if skill.source != "own":
         raise SkillError(f"'{name}' lives in the hive, not in this mishmish. Remove it there: {skill.path}")
     shutil.rmtree(skill.path)
@@ -203,10 +213,10 @@ def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
             path = path / "skills"  # another mishmish's workspace
         return _install_from(path, dest_root, overwrite)
 
-    hive_skill = hive_dir(ws) / source
-    if (hive_skill / SKILL_FILE).is_file():
-        return [_copy_skill(hive_skill, dest_root, overwrite)]
-    raise SkillError(f"Couldn't find '{source}': not a folder, git URL or hive skill.")
+    for known in (hive_dir(ws) / source, builtin_dir() / source):
+        if NAME_RE.match(source) and (known / SKILL_FILE).is_file():
+            return [_copy_skill(known, dest_root, overwrite)]
+    raise SkillError(f"Couldn't find '{source}': not a folder, git URL, hive skill or built-in skill.")
 
 
 def _install_from(root: Path, dest_root: Path, overwrite: bool) -> list[str]:
@@ -220,7 +230,7 @@ def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
     """Publish one of this mishmish's skills to the hive so other mishmishes can use it."""
     skill = get(ws, name)
     if skill.source != "own":
-        raise SkillError(f"'{name}' is already in the hive.")
+        raise SkillError(f"'{name}' is already in the hive." if skill.source == "hive" else f"'{name}' already comes with every mishmish.")
     from .experience import scrub
 
     if scrub(skill.read()) != skill.read():

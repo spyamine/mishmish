@@ -2,6 +2,15 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-10 · Talk to your mishmish
+
+- **Voice messages on Telegram and Discord.** Send one and your mishmish shows you what it heard (`🎙 I heard: «…»`), then answers it. Audio files and Telegram's round videos work too.
+- **`/voice` in the terminal chat.** Speak, press Enter, and it shows what it heard before answering. Said while it's working, it becomes a note for the run, like a typed one.
+- **Picked for your computer.** Whisper runs on your own computer: a big model on an NVIDIA graphics card, a smaller one on the processor. The first time, it tells you what it's downloading, how big it is, and the other choices, such as OpenAI's transcription with your API key. It's installed once and every project shares it. `/voice` or `mishmish voice` shows and changes it, and so does the "Voice messages" card on the dashboard's Settings page.
+- **Take the space back.** `/voice remove` (or `mishmish voice remove`) shows how much voice takes. `/voice remove models` deletes the downloaded models, and `/voice remove all` also deletes its own Python. The dashboard's Voice card has buttons for both. Add `/voice off` first if you don't want them downloaded again.
+- **Or just ask.** "How much space does voice take?", "free it", "get voice ready", "use the base model": your mishmish does it from any chat, and asks you before installing, deleting or changing anything.
+- **For any recording, and any program.** Ask "what does this recording say?", or run `mishmish voice transcribe FILE` or `mishmish voice listen` from any folder: they print just the text. Every mishmish now knows a built-in `voice-messages` skill.
+
 ## 2026-12-10 · Call mishmish by another name
 
 - **A shorter name.** `mishmish alias add mm` and `mm chat`, `mm dashboard` or `mm update` work just like `mishmish …`, in any terminal. `minion` is built in.

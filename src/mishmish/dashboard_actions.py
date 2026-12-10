@@ -387,6 +387,41 @@ def aliases_action(ws: Workspace, action: str, body: dict) -> dict:
     return {**aliases_view(ws), "message": message}
 
 
+# ----------------------------------------------------------------------------- voice messages
+def voice_view(ws: Workspace) -> dict:
+    """The Voice card: what runs, on what, whether it's downloaded, and the choices. The same as `mishmish voice`."""
+    from . import voice
+
+    conf, p = voice.settings(), voice.plan()
+    return {"lines": voice.status_lines(ws), "engine": conf["engine"], "model": conf["model"], "device": conf["device"],
+            "language": conf["language"], "ready": voice.is_ready(p), "plan_model": p.model, "where": p.where,
+            "models": [{"name": m, "mb": mb} for m, mb in voice.MODELS.items()], "has_openai_key": bool(voice.openai_key(ws)),
+            "disk": {key: voice.size_text(size) if size else "" for key, size in voice.disk_usage().items()}}
+
+
+def voice_set(ws: Workspace, body: dict) -> dict:
+    """One setting from the Voice card: `mishmish voice WORD VALUE`."""
+    from . import voice
+
+    word = str(body.get("word") or "")
+    if word not in voice.SETTING_WORDS:
+        raise ValueError(f"Choose one of: {', '.join(voice.SETTING_WORDS)}.")
+    return {**voice_view(ws), "message": voice.change(word, str(body.get("value") or ""), ws)}
+
+
+def voice_setup_task(ws: Workspace, say: Say) -> bool:
+    """`mishmish voice setup`: install and download now, rather than at the first voice message."""
+    from . import voice
+
+    try:
+        voice.prepare(say, ws)
+    except voice.VoiceError as e:
+        say(f"✗ {e}")
+        return False
+    say("✓ Voice is ready. " + voice.status_lines(ws)[0])
+    return True
+
+
 # ----------------------------------------------------------------------------- safety and heartbeat
 def settings_updates(ws: Workspace, body: dict) -> dict:
     """The switches on the Garden page, which all take effect immediately."""

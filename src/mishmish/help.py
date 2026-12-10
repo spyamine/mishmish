@@ -39,6 +39,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
   mishmish alias [add|remove] NAME   other names to type, for every project or one (see: mishmish help aliases)
+  mishmish voice [setup|transcribe FILE|listen|model|language|engine|on|off|remove]   voice messages (see: mishmish help voice)
   mishmish help [topic]          this help
 
 Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."""),
@@ -82,6 +83,7 @@ Terminal:
   /learning [verbose|quiet|off]   hear about what it learns about you and the work (or learn silently, or not at all)
   /whatsnew [all] what changed in mishmish
   /alias [add|remove] NAME [project]   other names to type instead of mishmish (see: /help aliases)
+  /voice          speak instead of typing: it listens until Enter, shows what it heard, then answers (see: /help voice)
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
@@ -95,6 +97,8 @@ Telegram and Discord:
   /delegate NAME TASK   hand a coding job to codex or claude_code
   /stop           stop what it's doing, including a helper
   /whatsnew [all] what changed in mishmish
+  /voice [status|model|language|engine|on|off|remove]   voice message settings, and freeing its disk space
+Send a voice message and it shows you what it heard, then answers it.
 Send another message while it works and it reads it at its next step.
 Telegram groups: mention @your_bot or reply to it. Discord servers: @mention it.
 
@@ -354,6 +358,37 @@ on the Channels page, or use --channels.
 It only listens on this computer, and the link carries a secret token: anyone with the link
 can talk to your mishmish, so don't share it. --host 0.0.0.0 opens it to your network."""),
 
+    "voice": ("Voice messages", """\
+Talk instead of typing. Your mishmish writes down what you said with Whisper, shows you what it heard,
+then answers it.
+  Telegram, Discord   send a voice message (or an audio file): it's transcribed by itself
+  Terminal chat       /voice, speak, then Enter (Ctrl-C cancels). Typed while it works, it's a note for the run.
+  Any file            ask "what does this recording say?", or: mishmish voice transcribe FILE
+  Other programs      mishmish voice listen   records until Enter and prints only the text (any folder)
+
+The first time on a computer, it says what it downloads and the other choices. It's installed once in
+~/.mishmish-voice and every project shares it. The model is picked for the computer:
+  NVIDIA card, 5 GB+   large-v3-turbo on the card     NVIDIA card, 2-5 GB   small on the card
+  8+ cores             small on the processor         otherwise             base on the processor
+A graphics card that fails falls back to the processor by itself.
+
+  mishmish voice                     what it uses, and whether it's downloaded
+  mishmish voice setup               download it all now, not at the first message
+  mishmish voice model base          or auto, tiny, small, medium, large-v3-turbo, large-v3 (bigger: better, slower)
+  mishmish voice language fr         or auto (fixing it helps short messages)
+  mishmish voice device cpu          or auto, cuda
+  mishmish voice engine openai       nothing to download: OpenAI transcribes, with your API key (paid per minute)
+  mishmish voice engine local        back to Whisper on this computer
+  mishmish voice off | on
+  mishmish voice remove              how much space it takes, and what you can delete:
+  mishmish voice remove models       delete the downloaded models  ·  remove all: also its own Python
+                                     (the next voice message downloads them again; `voice off` first stops that)
+In any chat, the same with /voice: /voice model base, /voice off, /voice remove…
+Or just ask: "how much space does voice take?", "free it", "get voice ready", "use the base model".
+It asks before installing, deleting or changing anything (see: /help safety).
+No microphone? Check it's plugged in and the system lets programs use it (Windows: Settings › Privacy ›
+Microphone; macOS: System Settings › Privacy › Microphone, for your terminal)."""),
+
     "troubleshooting": ("Troubleshooting", """\
   "No mishmish found here"         run `mishmish init`, or cd into the project, or use --home
   "No Anthropic/OpenAI API key"  run `mishmish auth` or export the env var
@@ -376,12 +411,16 @@ ALIASES = {
     "skill": "skills", "lessons": "experience", "lesson": "experience", "hive": "experience", "xp": "experience",
     "level": "experience", "growth": "experience", "web": "dashboard", "ui": "dashboard",
     "alias": "aliases", "names": "aliases", "name": "aliases", "minion": "aliases",
+    "whisper": "voice", "audio": "voice", "speech": "voice", "microphone": "voice", "mic": "voice", "transcribe": "voice",
 }
 
 CHAT_HELP = """I'm {name} {emoji}, your mishmish. Just talk to me normally: ask questions, give me tasks,
 or tell me things to remember.
 
+Voice messages work too: I'll show you what I heard, then answer.
+
 /new   start a fresh conversation in this chat
+/voice voice message settings
 /help  this message
 
 From the terminal, `mishmish help` has the full guide."""

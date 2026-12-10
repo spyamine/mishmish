@@ -33,6 +33,9 @@ src/mishmish/
 ├── installer.py       detects the OS and installs the Codex CLI (with consent)
 ├── mcp_server.py      exposes mishmish-only tools to Codex over MCP
 ├── skills.py          skills: SKILL.md folders, prompt index, install / share
+├── builtin_skills/    skills every mishmish has, in every project (voice-messages)
+├── voice.py           voice messages: Whisper picked for the device, one-time setup, /voice, transcribe_audio
+├── voice_worker.py    records and transcribes, inside voice's own Python (~/.mishmish-voice/env)
 ├── experience.py      lessons, auto-recall, the hive, XP and levels
 ├── dashboard.py       `mishmish dashboard`: local web UI + JSON API (assets/dashboard.html)
 ├── help.py            the built-in guide
@@ -225,6 +228,35 @@ It also shows a status line with everything on (`SERVE_ITEMS`), using the chat's
 stands in for stdout, so whatever any thread prints lands above the line. When output goes to a file, one status line is
 printed after each turn instead.
 
+### Voice messages
+
+Speech becomes text before the brain sees it, so every brain gets it the same way: `(voice message, transcribed) …`, with
+the saved file's path after it. Telegram (`voice`, `audio`, `video_note`) and Discord (`audio/*` attachments) transcribe
+by themselves and post `🎙 I heard: «…»` first; the terminal's `/voice` records until Enter. Brains can transcribe any
+other file with the `transcribe_audio` tool (it asks first in careful mode only while voice isn't set up yet), and look
+after voice with `manage_voice` (status, setup, remove_models, remove_all, set). `voice.approval_reason` says what each
+action would do: status needs no OK, and the rest ask in careful and strict, because they reach every project.
+
+```
+voice.py (in mishmish) ──▶ ~/.mishmish-voice/env/python -I voice_worker.py transcribe FILE --model small --device cpu …
+                      ◀── JSON lines: loading · fallback · text | error
+```
+
+- **Its own Python.** faster-whisper, CTranslate2, PyAV and sounddevice are big and native, so they live in
+  `~/.mishmish-voice/env` (made with `uv`, or `venv` + `pip`), not in mishmish's own install: `mishmish update` can't
+  remove them, and mishmish stays light without them. Models are cached in `~/.mishmish-voice/models`, shared by every project.
+- **Picked for the device** (`voice.choose`, a pure function): an NVIDIA card (seen by `nvidia-smi`) with 5 GB gets
+  `large-v3-turbo` in float16, 2–5 GB gets `small`, a processor with 8+ cores `small` in int8, anything else `base`. A card
+  adds the cuBLAS/cuDNN wheels, whose folders go on `PATH` / `LD_LIBRARY_PATH` for the worker. If they won't install,
+  or the card fails while loading or transcribing, it falls back to the processor and remembers (`gpu_failed`).
+- **The first time** it says what it downloads, how big, and the alternatives (a smaller model, OpenAI's
+  `gpt-4o-mini-transcribe` with the API key, or off). `ready.json` lists the models that have worked, so later messages say nothing.
+- **Freeing the space:** `voice.remove("models"|"all")` deletes only what voice made: `models--*` folders, `.locks`,
+  `CACHEDIR.TAG` and `ready.json` in `models/`, and `env/` only if it holds a `pyvenv.cfg`, so a `$MISHMISH_VOICE_HOME` pointing at a shared
+  folder can't lose anything else. The marker goes first, so a half-deleted environment never counts as ready. Settings stay.
+- Settings (`settings.json`) are per computer, like the downloads: `/voice …` in any chat, `mishmish voice …` in any
+  folder (no project needed; stdout carries only the text, for other programs), or the dashboard's Voice card.
+
 ### Setup and pairing
 
 1. `setup_channel` (a tool the mishmish calls during onboarding) or `mishmish setup …` validates the token with the
@@ -307,7 +339,8 @@ Simple, and in the end **the user's responsibility**:
 - **Skills** (`skills.py`): `.mishmish/skills/<name>/SKILL.md` with `name:`/`description:` frontmatter. Only the index
   (name + description) goes into the system prompt, as a `<skills>` block after the workspace files (it changes
   rarely, so caching holds). `use_skill` returns the full text and the folder's file list. Lookup order: the mishmish's
-  own skills, then the hive's `skills/`.
+  own skills, then the hive's `skills/`, then `builtin_skills/` (shipped with mishmish: read-only, and a skill of your own
+  with the same name replaces it).
 - **Experience** (`experience.py`): one Markdown file per lesson in `.mishmish/experience/`. `Agent.run` passes each
   user message through `auto_recall`, which keyword-scores lessons (title ×3, tags ×2, body ×1) and appends the best
   matches inside `<experience>` to the message, not the system prompt, so the cached prefix is untouched.

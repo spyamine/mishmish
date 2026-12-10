@@ -168,6 +168,7 @@ The details (prompt assembly, providers, the Codex bridge, pairing) are in **[do
 | ✋ **Ask first, if you like** | Three safety modes (`free`, `careful`, `strict`) with Allow / Deny / Always buttons on your phone. |
 | 💓 **Check in on its own** | A heartbeat: every few minutes it runs your checklist (`HEARTBEAT.md`) and only speaks up when something needs you. |
 | 📎 **Take files** | Send it a photo, PDF or voice note on Telegram; it lands in `.mishmish/inbox/`. |
+| 🎙 **Listen** | Send a voice message on Telegram or Discord, or type `/voice` in the terminal and speak: it shows what it heard, then answers. Whisper runs on your computer, picked for its graphics card or processor. |
 | 🪄 **Set itself up** | It walks you through connecting Telegram/Discord and installs Codex for you (asking first). |
 | ❓ **Explain itself** | `mishmish help`, `/help` in any chat, or just ask it: "how do I change your model?" |
 | 🧰 **Learn skills** | Save a procedure once ("deploy a preview"), repeat it reliably. Install skills from other projects or git. |
@@ -331,6 +332,9 @@ mishmish skills                          # list
 mishmish skills install ../shop/.mishmish  # copy skills from another project's mishmish (or a folder, or a git URL)
 mishmish skills share deploy-preview     # give it to every mishmish on this computer (the hive)
 ```
+
+Some skills come with mishmish, so every mishmish in every project has them: `voice-messages` knows how to transcribe
+recordings and set up Whisper for the computer (see `mishmish help voice`).
 
 ## 🌻 Experience and the hive
 
@@ -707,7 +711,7 @@ Ideas, not promises:
 
 - [x] Heartbeats: the mishmish checks in on a schedule ("anything to water today?")
 - [ ] More channels: Slack, WhatsApp, email
-- [ ] Voice notes → text on Telegram
+- [x] Voice notes → text on Telegram (and Discord, and `/voice` in the terminal)
 - [x] An optional "ask before acting" mode (`free` / `careful` / `strict`)
 - [ ] A container sandbox for shell commands
 - [ ] A TypeScript runtime that reads the same `.mishmish/` folders

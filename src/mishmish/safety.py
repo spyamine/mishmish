@@ -192,6 +192,10 @@ def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str
     """Why this call needs a human OK under `mode`, or None if it can run right away."""
     if mode == "free" or tool in READ_ONLY_TOOLS:
         return None
+    if tool == "transcribe_audio":  # reading, once voice is set up; the first use downloads to this computer
+        from . import voice
+
+        return None if voice.is_ready() else "sets up speech-to-text on this computer (a one-time download)"
     if tool in (*FILE_WRITE_TOOLS, "delete_file"):  # checked before "always allow" rules: a rule can't pre-approve these
         if _own_file(ws, args, CONTROL_FILES):
             return "changes the mishmish's own settings or keys"
@@ -199,6 +203,10 @@ def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str
             return "changes instructions that later turns will follow"
     if any(rule_matches(ws, r, tool, args) for r in rules(ws)):
         return None
+    if tool == "manage_voice":  # looking is reading; installing, deleting and settings reach every project
+        from . import voice
+
+        return voice.approval_reason(args)
     if mode == "strict":
         return "strict mode: every action except reading needs your OK"
 

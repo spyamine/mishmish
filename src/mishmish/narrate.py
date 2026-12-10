@@ -288,6 +288,8 @@ TOOL_WORDS = {
     "recall_chats": "Looking through earlier chats",
     "new_chat": "Starting a fresh chat",
     "whats_new": "Checking what's new in mishmish",
+    "transcribe_audio": "Listening to a recording",
+    "manage_voice": "Looking after voice messages",
     "write_note": "Adding to today's notes",
     "queue_request": "Saving this request for later",
     "brain_status": "Checking which brains are back",

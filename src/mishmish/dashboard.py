@@ -84,11 +84,16 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "reset": {"route": "/api/reset", "--rebirth": "/api/reset"},
     "alias": {"route": "/api/aliases", "list": "/api/aliases", "add": "/api/aliases/add", "remove": "/api/aliases/remove",
               "--project": "/api/aliases/add", "--all": "/api/aliases/remove"},
+    "voice": {"route": "/api/voice", "status": "/api/voice", "setup": "/api/voice/setup", "model": "/api/voice",
+              "language": "/api/voice", "device": "/api/voice", "engine": "/api/voice", "on": "/api/voice", "off": "/api/voice",
+              "remove": "/api/voice",
+              "transcribe": "voice messages on Telegram and Discord are transcribed by themselves; the brain has a tool for files",
+              "listen": "the page doesn't use the microphone: /voice in the terminal chat does"},
 }
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
-                 "/legume": "/api/brains/legume", "/alias": "/api/aliases",
+                 "/legume": "/api/brains/legume", "/alias": "/api/aliases", "/voice": "/api/voice",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
                  "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/learning": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
 
@@ -523,6 +528,9 @@ class DashboardApp:
             ("GET", "/api/aliases"): lambda q, b: actions.aliases_view(ws),
             ("POST", "/api/aliases/add"): lambda q, b: actions.aliases_action(ws, "add", b),
             ("POST", "/api/aliases/remove"): lambda q, b: actions.aliases_action(ws, "remove", b),
+            ("GET", "/api/voice"): lambda q, b: actions.voice_view(ws),
+            ("POST", "/api/voice"): lambda q, b: actions.voice_set(ws, b),
+            ("POST", "/api/voice/setup"): lambda q, b: self.task("Setting up voice", lambda say: actions.voice_setup_task(ws, say)),
             ("GET", "/api/live"): lambda q, b: self.live(),
             ("GET", "/api/overview"): lambda q, b: self.overview(),
             ("GET", "/api/files"): lambda q, b: self.files(),

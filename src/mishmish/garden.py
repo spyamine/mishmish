@@ -94,6 +94,8 @@ TOOL_VERBS: dict[str, tuple[str, str, str]] = {
     "notify": ("sending a bee to your phone", "❀", "sunflower"),
     "setup_channel": ("planting a new path", "❀", "leaf"),
     "use_skill": ("reading the seed packet", "✿", "sky"),
+    "transcribe_audio": ("listening to the birdsong", "♪", "sky"),
+    "manage_voice": ("tuning the songbirds", "♪", "sky"),
     "create_skill": ("saving seeds for next season", "❀", "leaf"),
     "record_lesson": ("pressing a flower", "❁", "sunflower"),
     "recall_lessons": ("remembering past seasons", "✿", "leaf"),

@@ -930,7 +930,7 @@ async function loadSkills() {
   try {
     const list = await api("/api/skills");
     $("skill-list").replaceChildren(...(list.length ? list.map((s) => el("button", { class: s.name === openSkill ? "on" : "", title: s.description, "data-name": s.name, onclick: () => showSkill(s.name) },
-      (s.source === "hive" ? "🐝 " : "✿ ") + s.name)) : [el("div", { class: "muted small" }, "No skills yet. Ask your mishmish to “save that as a skill”, or create one below.")]));
+      (s.source === "hive" ? "🐝 " : s.source === "built-in" ? "🌱 " : "✿ ") + s.name)) : [el("div", { class: "muted small" }, "No skills yet. Ask your mishmish to “save that as a skill”, or create one below.")]));
   } catch (e) { fail(e); }
 }
 async function showSkill(name) {
@@ -938,7 +938,7 @@ async function showSkill(name) {
     const s = await api(`/api/skill?name=${encodeURIComponent(name)}`);
     openSkill = s.name; openSkillSource = s.source; $("skill-name").textContent = s.name;
     const own = s.source === "own";
-    $("skill-meta").textContent = (own ? "This mishmish's skill" : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Files)` : "");
+    $("skill-meta").textContent = (own ? "This mishmish's skill" : s.source === "built-in" ? "Comes with mishmish, for every project: read-only here. Install a copy to change it." : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Files)` : "");
     $("skill-text").value = s.content; $("skill-text").disabled = !own;
     $("skill-save").disabled = !own; $("skill-remove").disabled = !own; $("skill-share").disabled = !own; $("skill-copy").hidden = own;
     document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
@@ -1208,8 +1208,34 @@ async function loadSettings() {
       hint("A name for this project opens it from any folder, with no cd. A name that would hide a program already on this computer is refused. A terminal that was already open may need restarting first."),
       names.aliases.length ? el("button", { class: "btn small danger", style: "margin-top:8px", onclick: () => confirm("Remove every name you added? mishmish itself stays.") && act(() => api("/api/aliases/remove", { all: true }))() }, "Remove them all") : null));
   }
+  // voice messages
+  let voiceInfo = null;
+  try { voiceInfo = await api("/api/voice"); } catch (e) {}
+  if (voiceInfo) {
+    const v = voiceInfo;
+    const setVoice = (word, value) => act(() => api("/api/voice", { word, value }))();
+    const choose = (label, word, options, current) => {
+      const s = el("select", { "aria-label": label }, options.map(([value, text]) => { const o = el("option", { value }, text); o.selected = value === current; return o; }));
+      s.addEventListener("change", () => setVoice(word, s.value));
+      return el("label", { class: "small" }, label, s);
+    };
+    const language = el("input", { class: "text", value: v.language, placeholder: "auto, or en, fr, ar…", "aria-label": "Language", style: "width:140px" });
+    parts.push(card("Voice messages", hint("Voice messages on Telegram and Discord are written down before your mishmish answers, and it shows you what it heard. In the terminal chat, /voice listens on the microphone. Set up once for this computer, shared by every project."),
+      ...v.lines.map((line) => el("div", { class: "small" }, line)),
+      sw("Understand voice messages", v.engine !== "off", (on) => setVoice(on ? "on" : "off")),
+      v.engine === "off" ? null : el("div", { class: "form" },
+        choose("Who transcribes", "engine", [["local", "Whisper, on this computer (free, private)"], ["openai", "OpenAI, with your API key (paid per minute)"]], v.engine),
+        v.engine === "local" ? choose("Model", "model", [["auto", `Picked for this computer (${v.plan_model})`], ...v.models.map((m) => [m.name, `${m.name} (${m.mb} MB)`])], v.model) : null,
+        v.engine === "local" ? choose("Runs on", "device", [["auto", "Picked for this computer"], ["cpu", "The processor"], ["cuda", "An NVIDIA graphics card"]], v.device) : null,
+        el("div", { class: "row" }, language, el("button", { class: "btn small", onclick: () => setVoice("language", language.value.trim() || "auto") }, "Set the language")),
+        v.ready ? null : el("button", { class: "btn small primary", onclick: () => runTask(() => api("/api/voice/setup", {})) }, "Download it now")),
+      v.engine === "openai" && !v.has_openai_key ? el("div", { class: "notice warn small" }, "OpenAI needs an API key: add one on the Brains page, or choose Whisper.") : null,
+      v.disk.total ? el("div", { class: "row", style: "margin-top:8px" },
+        v.disk.models ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the downloaded Whisper models (${v.disk.models})? Every project on this computer shares them, and the next voice message downloads them again.`) && setVoice("remove", "models") }, `Delete the models (${v.disk.models})`) : null,
+        el("button", { class: "btn small danger", onclick: () => confirm(`Delete everything voice keeps on this computer (${v.disk.total})? The next voice message sets it up again; turn voice off first to stop that.`) && setVoice("remove", "all") }, `Delete everything (${v.disk.total})`)) : null));
+  }
   // clearing
-  const rebirth = el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
+  const rebirth =el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
   parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),
     el("label", { class: "switch small" }, "Also start its birth ritual again", rebirth),
     el("button", { class: "btn danger", style: "margin-top:8px", onclick: () => confirm("Clear ALL conversations, including saved History? This can't be undone.") && act(async () => { await api("/api/reset", { rebirth: rebirth.checked }); chatLoaded = false; return { message: "Conversations cleared" }; })() }, "Clear all conversations")));

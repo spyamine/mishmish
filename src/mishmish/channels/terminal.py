@@ -60,6 +60,7 @@ class _Live:
         self._session = session
         self.status: _Status | None = None  # the run in progress, if any
         self.asking = False  # a question is waiting for your answer
+        self.listening = False  # /voice is recording: Enter stops it
         self.bar = None  # the status line (statusline.StatusBar), once the chat has one
 
     @property
@@ -75,7 +76,9 @@ class _Live:
         return ANSI(self._rule() + "\n" + _you_prompt())
 
     def _bottom(self):
-        if self.asking:
+        if self.listening:
+            hint = f"  {garden.paint('🎙', 'poppy')} {garden.bold('Listening…')} {garden.dim('Enter when you are done · Ctrl-C to cancel')}"
+        elif self.asking:
             hint = f"  {garden.paint('✋', 'marigold')} {garden.bold('Waiting for your answer above')}"
         elif self.status:
             hint = self.status.line()
@@ -248,6 +251,49 @@ def learning_setting(ws, text: str) -> str:
     meaning = {"verbose": "I tell you what I learn, and when I use it.", "quiet": "I learn and use it without a word.",
                "off": "I don't learn from our chats."}[now]
     return f"  Learning is {now}: {meaning} Change it with /learning verbose, quiet or off."
+
+
+def listen(ws, live: "_Live | None", read=None, say=None) -> str | None:
+    """`/voice`: get voice ready (saying so the first time), record until Enter, show what was heard and return it."""
+    from .. import voice
+
+    say = say or (live.out if live else print)
+    read = read or (live.read if live else input)
+    recorder = None
+    try:
+        if not voice.is_ready():
+            voice.prepare(lambda line: say(garden.dim(line)), ws)  # before you speak, so you don't wait after
+        recorder = voice.Recorder().start()
+    except Exception as e:  # voice going wrong must never close the chat
+        say(f"  {garden.paint('🥀', 'poppy')} {e if isinstance(e, voice.VoiceError) else f'{type(e).__name__}: {e}'}")
+        return None
+    say(f"  {garden.paint('🎙', 'poppy')} {garden.bold('Listening')} {garden.dim(f'on {recorder.device}' if recorder.device else '')}"
+        f"{garden.dim(': speak, then press Enter (Ctrl-C cancels)')}")
+    if live:
+        live.listening = True
+    try:
+        read()
+    except (KeyboardInterrupt, EOFError):
+        recorder.cancel()
+        say(garden.dim("  (cancelled: nothing was sent)"))
+        return None
+    finally:
+        if live:
+            live.listening = False
+    try:
+        path = recorder.stop()
+        say(garden.dim("  ✍ writing down what you said…"))
+        heard = voice.transcribe(path, ws, say=lambda line: say(garden.dim(line)))
+    except Exception as e:
+        say(f"  {garden.paint('🥀', 'poppy')} {e if isinstance(e, voice.VoiceError) else f'{type(e).__name__}: {e}'}")
+        return None
+    finally:
+        recorder.discard()
+    if not heard.text:
+        say(f"  {garden.paint('🎙', 'poppy')} I couldn't make out any words. Try /voice again.")
+        return None
+    say(f"  {garden.paint('🎙', 'poppy')} {garden.bold('heard:')} {heard.text}")
+    return heard.text
 
 
 def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
@@ -501,6 +547,18 @@ def _chat(agent: Agent, live: _Live | None) -> None:
 
                 print(aliases.chat_command(ws, text))  # instant and needs no brain, so no need to wait
                 continue
+            if text == "/voice" or text.startswith("/voice "):
+                from .. import voice
+
+                if text != "/voice":
+                    print(voice.chat_command(ws, text))
+                    continue
+                heard = listen(ws, live)  # spoken while it works: a note it reads at its next step, like a typed one
+                if heard and agent.steer(SESSION, voice.as_message(heard)):
+                    notice("  ↪ noted: it will read this at its next step")
+                elif heard:
+                    start_turn(voice.as_message(heard))
+                continue
             if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
@@ -516,7 +574,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | aliases | security | troubleshooting"))
+            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | aliases | voice | security | troubleshooting"))
             continue
         if text == "/heartbeat":
             from ..heartbeat import beat
@@ -596,6 +654,16 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             from .. import aliases
 
             print(aliases.chat_command(ws, text))
+            continue
+        if text == "/voice" or text.startswith("/voice "):
+            from .. import voice
+
+            if text != "/voice":
+                print(voice.chat_command(ws, text))
+                continue
+            heard = listen(ws, live)
+            if heard:
+                start_turn(voice.as_message(heard))
             continue
         if text == "/learn history":
             from .. import history_review

@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from mishmish import tools
+from mishmish import skills, tools
 from mishmish.workspace import Workspace
 
 
@@ -12,6 +12,9 @@ def isolated_computer(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("brains-home")
     monkeypatch.setenv("MISHMISH_BRAINS_HOME", str(home))
     monkeypatch.setenv("MISHMISH_HIVE", str(home / "hive"))
+    monkeypatch.setenv("MISHMISH_VOICE_HOME", str(home / "voice"))  # never the real Whisper setup or its downloads
+    (home / "builtin-skills").mkdir()  # like the hive: a test sees only the skills it made (test_voice opts back in)
+    monkeypatch.setattr(skills, "builtin_dir", lambda: home / "builtin-skills")
     monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", "definitely-not-claude")
     monkeypatch.setenv("CODEX_HOME", str(home / "codex"))  # the real ~/.codex holds this computer's real usage

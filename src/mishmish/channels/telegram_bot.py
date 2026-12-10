@@ -103,27 +103,48 @@ class TelegramBot:
 
     # ---------------------------------------------------------------- message handling
     def _save_attachments(self, msg: dict) -> list[str]:
+        return [shown for shown, _, _ in self._download_attachments(msg)]
+
+    def _download_attachments(self, msg: dict) -> list[tuple[str, Any, bool]]:
+        """Each attachment as (what to show the brain, the saved path or None, whether it's speech)."""
         found = []
         if msg.get("document"):
             doc = msg["document"]
-            found.append((doc["file_id"], doc.get("file_name") or f"{doc['file_unique_id']}"))
+            found.append((doc["file_id"], doc.get("file_name") or f"{doc['file_unique_id']}", False))
         if msg.get("photo"):
             photo = msg["photo"][-1]  # largest size
-            found.append((photo["file_id"], f"photo_{photo['file_unique_id']}.jpg"))
+            found.append((photo["file_id"], f"photo_{photo['file_unique_id']}.jpg", False))
         if msg.get("voice"):
             voice = msg["voice"]
-            found.append((voice["file_id"], f"voice_{voice['file_unique_id']}.ogg"))
+            found.append((voice["file_id"], f"voice_{voice['file_unique_id']}.ogg", True))
+        if msg.get("audio"):
+            audio = msg["audio"]
+            found.append((audio["file_id"], audio.get("file_name") or f"audio_{audio['file_unique_id']}.mp3", True))
+        if msg.get("video_note"):  # the round video messages: their sound is speech too
+            note = msg["video_note"]
+            found.append((note["file_id"], f"videonote_{note['file_unique_id']}.mp4", True))
         saved = []
         inbox = self.ws.root / "inbox"
-        for file_id, name in found:
+        for file_id, name, speech in found:
             try:
                 inbox.mkdir(exist_ok=True)
                 path = inbox / re.sub(r"[^A-Za-z0-9_.-]", "_", name)
                 path.write_bytes(self.api.download(file_id))
-                saved.append(str(path.relative_to(self.ws.root)))
+                saved.append((str(path.relative_to(self.ws.root)), path, speech))
             except Exception as e:
-                saved.append(f"(failed to download {name}: {e})")
+                saved.append((f"(failed to download {name}: {e})", None, False))
         return saved
+
+    def _transcribe(self, chat_id: int, path) -> str | None:
+        """Speech becomes text before the brain sees it: the chat is shown what was heard (and any one-time setup)."""
+        from .. import voice
+
+        done = threading.Event()
+        threading.Thread(target=self._keep_typing, args=(chat_id, done), daemon=True).start()
+        try:
+            return voice.for_chat(path, lambda line: self.api.call("sendMessage", chat_id=chat_id, text=line), self.ws)
+        finally:
+            done.set()
 
     def _keep_typing(self, chat_id: int, done: threading.Event) -> None:
         while not done.is_set():
@@ -167,6 +188,14 @@ class TelegramBot:
             stopped = self.agent.cancel(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="✋ Stopping." if stopped else "Nothing is running.")
             return
+        if command == "/voice":
+            from .. import voice
+
+            reply = voice.chat_command(self.ws, text)
+            if len(text.split()) == 1:
+                reply = "🎙 Send me a voice message: I'll show you what I heard, then answer it.\n\n" + reply
+            self.api.call("sendMessage", chat_id=chat_id, text=reply)
+            return
         program, task = None, ""
         if command == "/delegate":
             parts = text.split(None, 2)
@@ -177,9 +206,16 @@ class TelegramBot:
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 
-        files = self._save_attachments(msg)
+        files = self._download_attachments(msg)
+        for shown, path, speech in files:
+            heard = self._transcribe(chat_id, path) if speech and path is not None else None
+            if heard:
+                from ..voice import as_message
+
+                text = (text + "\n" if text else "") + as_message(heard)
         if files:
-            text += "\n" + "\n".join(f"[attachment saved to {f}]" for f in files)
+            text += "\n" + "\n".join(f"[attachment saved to {shown}]" for shown, _, _ in files)
+            text = text.strip()
         if not text:
             return
 
@@ -321,6 +357,7 @@ class TelegramBot:
                 {"command": "brain", "description": "Which brain I'm using, and how switching works"},
                 {"command": "delegate", "description": "Hand a coding job to Codex or Claude Code"},
                 {"command": "stop", "description": "Stop what I'm doing"},
+                {"command": "voice", "description": "Voice messages: status, model, language, on/off"},
                 {"command": "whatsnew", "description": "What changed in mishmish"},
             ])
         except Exception:
