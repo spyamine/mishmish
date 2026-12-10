@@ -54,6 +54,9 @@ The `manage_voice` tool does all of this from the chat, so don't send people to 
   `set` `off` (ask which they want).
 - `set` with `setting` and `value`: `model`, `language`, `device`, `engine`, `on`, `off`.
 Everything except `status` asks your human for an OK (unless they chose free mode); if they say no, don't retry.
+Some brains (Codex) stop waiting for a tool after 10 minutes. On a slow line the first setup can take longer: your
+human is then told while it runs. If `setup` comes back as timed out or failed, don't start it again in a loop: say
+that what's downloaded is kept and that `mishmish voice setup` in a terminal, or the dashboard's “Download it now”, finishes it.
 People can also do it themselves: `/voice remove`, `/voice remove models|all`, or the dashboard's Voice card.
 
 ## When it doesn't work

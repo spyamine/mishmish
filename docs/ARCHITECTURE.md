@@ -251,6 +251,11 @@ voice.py (in mishmish) ──▶ ~/.mishmish-voice/env/python -I voice_worker.py
   or the card fails while loading or transcribing, it falls back to the processor and remembers (`gpu_failed`).
 - **The first time** it says what it downloads, how big, and the alternatives (a smaller model, OpenAI's
   `gpt-4o-mini-transcribe` with the API key, or off). `ready.json` lists the models that have worked, so later messages say nothing.
+- **Codex's time limit:** Codex waits `TOOL_TIMEOUT` (600 s) for a mishmish tool. When its event stream shows
+  `manage_voice setup` or a first `transcribe_audio` starting, `CodexBackend` runs a `voice.DownloadWatch` in the mishmish
+  process (the tool's own MCP process has no way to reach the chat): it compares how fast `~/.mishmish-voice` grows with
+  how big it should end up, and if that won't finish in time, says so once as a `brain` event, which every channel shows.
+  Downloads resume, so `mishmish voice setup` finishes what was started. In-process brains have no such limit.
 - **Freeing the space:** `voice.remove("models"|"all")` deletes only what voice made: `models--*` folders, `.locks`,
   `CACHEDIR.TAG` and `ready.json` in `models/`, and `env/` only if it holds a `pyvenv.cfg`, so a `$MISHMISH_VOICE_HOME` pointing at a shared
   folder can't lose anything else. The marker goes first, so a half-deleted environment never counts as ready. Settings stay.

@@ -386,6 +386,8 @@ A graphics card that fails falls back to the processor by itself.
 In any chat, the same with /voice: /voice model base, /voice off, /voice remove…
 Or just ask: "how much space does voice take?", "free it", "get voice ready", "use the base model".
 It asks before installing, deleting or changing anything (see: /help safety).
+With ChatGPT (Codex) as the brain, one step may take at most 10 minutes. If the first download is too slow
+for that, it tells you in the chat while it runs; `mishmish voice setup` (or the dashboard) then finishes it.
 No microphone? Check it's plugged in and the system lets programs use it (Windows: Settings › Privacy ›
 Microphone; macOS: System Settings › Privacy › Microphone, for your terminal)."""),
 

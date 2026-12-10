@@ -24,6 +24,7 @@ from ..workspace import Workspace
 _MCP_BOOT = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
              "from mishmish.cli import main; sys.exit(main())")
 MAX_INLINE_INSTRUCTIONS = 100_000  # stay below the per-argument limit on Linux (128 KiB)
+TOOL_TIMEOUT = 600  # seconds Codex waits for one of the mishmish's own tools (tool_timeout_sec)
 
 
 def toml_string(value: str) -> str:
@@ -77,7 +78,7 @@ class CodexBackend:
             "mcp_servers.mishmish.command": toml_string(sys.executable),
             "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
             "mcp_servers.mishmish.env": "{ %s }" % ", ".join(f"{k} = {toml_string(v)}" for k, v in self._mcp_env(channel).items()),
-            "mcp_servers.mishmish.tool_timeout_sec": "600",
+            "mcp_servers.mishmish.tool_timeout_sec": str(TOOL_TIMEOUT),
         }
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
             overrides["developer_instructions"] = toml_string(system_prompt)
@@ -121,22 +122,28 @@ class CodexBackend:
 
         replies: list[str] = []
         failure: str | None = None
-        for line in proc.stdout:
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            kind = event.get("type")
-            if kind == "thread.started" and event.get("thread_id"):
-                state["thread_id"] = event["thread_id"]
-            elif kind in ("item.started", "item.completed"):
-                self._handle_item(kind, event.get("item") or {}, replies, emit)
-            elif kind in ("turn.failed", "error"):
-                err = event.get("error")
-                failure = (err.get("message") if isinstance(err, dict) else err) or event.get("message") or json.dumps(event)
+        downloads: dict = {}  # tool call id -> voice.DownloadWatch, while voice's first setup runs under the time limit
+        try:
+            for line in proc.stdout:
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                kind = event.get("type")
+                if kind == "thread.started" and event.get("thread_id"):
+                    state["thread_id"] = event["thread_id"]
+                elif kind in ("item.started", "item.completed"):
+                    self._watch_download(kind, event.get("item") or {}, downloads, emit)
+                    self._handle_item(kind, event.get("item") or {}, replies, emit)
+                elif kind in ("turn.failed", "error"):
+                    err = event.get("error")
+                    failure = (err.get("message") if isinstance(err, dict) else err) or event.get("message") or json.dumps(event)
+        finally:
+            for watch in downloads.values():
+                watch.stop()
         stderr = proc.stderr.read() if proc.stderr else ""
         code = proc.wait()
         if watcher:
@@ -169,6 +176,27 @@ class CodexBackend:
 
         threading.Thread(target=watch, daemon=True).start()
         return done
+
+    @staticmethod
+    def _watch_download(kind: str, item: dict, downloads: dict, emit: Callable[[str, dict], None]) -> None:
+        """Codex stops waiting for a mishmish tool after TOOL_TIMEOUT. Voice's first download can take longer on a slow
+        line, so while it runs, its progress is watched here (this process shows messages in your channel; the tool's own
+        process can't) and you're told in time if it won't make it."""
+        if item.get("type") != "mcp_tool_call":
+            return
+        key = item.get("id") or item.get("tool")
+        if kind == "item.completed":
+            watch = downloads.pop(key, None)
+            if watch:
+                watch.stop()
+            return
+        from .. import voice
+
+        try:
+            if voice.needs_download(str(item.get("tool") or ""), item.get("arguments")):
+                downloads[key] = voice.DownloadWatch(TOOL_TIMEOUT, lambda text: emit("brain", {"text": text}), "Codex").start()
+        except Exception:
+            pass  # watching is a courtesy: it must never break the turn
 
     @staticmethod
     def _handle_item(kind: str, item: dict, replies: list[str], emit: Callable[[str, dict], None]) -> None:

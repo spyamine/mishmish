@@ -270,6 +270,101 @@ def test_setting_up_what_is_already_there_needs_no_ok(ws, monkeypatch):
     assert safety.needs_approval(ws, "manage_voice", {"action": "remove_all"}, "free") is None  # free mode never asks
 
 
+# ----------------------------------------------------------------------------- a slow download under Codex's time limit
+def _watch(target_mb, monkeypatch, start_mb=0):
+    monkeypatch.setattr(voice, "disk_usage", lambda: {"total": start_mb * 1024 ** 2, "models": 0, "env": 0})
+    monkeypatch.setattr(voice, "expected_bytes", lambda p=None: target_mb * 1024 ** 2)
+    said = []
+    watch = voice.DownloadWatch(600, said.append, "Codex")
+    watch._start_bytes, watch._target = start_mb * 1024 ** 2, target_mb * 1024 ** 2
+    return watch, said
+
+
+def test_a_download_that_will_make_it_says_nothing(monkeypatch):
+    watch, _ = _watch(725, monkeypatch)
+    assert watch.check(10, 50 * 1024 ** 2) is None  # too early to judge
+    assert watch.check(60, 200 * 1024 ** 2) is None  # 3.3 MB/s: done in under 4 minutes
+
+
+def test_a_slow_download_warns_with_what_to_do(monkeypatch):
+    watch, _ = _watch(725, monkeypatch)
+    message = watch.check(60, 30 * 1024 ** 2)  # 0.5 MB/s: about 23 more minutes
+    assert message.startswith("⏳ Voice is downloading slowly (0.5 MB/s")
+    assert "about 23 min left" in message and "Codex stops waiting for a step after 10 min" in message
+    assert "mishmish voice setup" in message and "Download it now" in message
+    stalled = voice.DownloadWatch(600, lambda t: None, "Codex")
+    stalled._target = 725 * 1024 ** 2
+    assert "stalled" in stalled.check(90, 0) and "no progress" in stalled.check(90, 0)
+
+
+def test_the_watch_warns_once_in_the_channel(monkeypatch):
+    watch, said = _watch(725, monkeypatch)  # nothing arrives: stalled
+    monkeypatch.setattr(voice.DownloadWatch, "GRACE", 0)
+    monkeypatch.setattr(voice.DownloadWatch, "EVERY", 0.01)
+    watch.start()
+    for _ in range(300):
+        if said:
+            break
+        import time
+
+        time.sleep(0.01)
+    time.sleep(0.05)
+    watch.stop()
+    assert len(said) == 1 and said[0].startswith("⏳")
+
+
+def test_only_the_first_setup_is_watched(monkeypatch):
+    monkeypatch.setattr(voice, "is_ready", lambda p=None: False)
+    assert voice.needs_download("transcribe_audio", {"path": "a.ogg"})
+    assert voice.needs_download("mcp__mishmish__manage_voice", '{"action": "setup"}')
+    assert not voice.needs_download("manage_voice", {"action": "status"})
+    assert not voice.needs_download("notify", {})
+    monkeypatch.setattr(voice, "is_ready", lambda p=None: True)
+    assert not voice.needs_download("transcribe_audio", {"path": "a.ogg"})
+
+
+def test_codex_tells_the_channel_when_voice_setup_is_slow(ws, monkeypatch):
+    from mishmish.providers import codex_backend
+
+    started, stopped = [], []
+
+    class FakeWatch:
+        def __init__(self, limit, say, brain):
+            started.append((limit, brain))
+            say("⏳ Voice is downloading slowly")
+
+        def start(self):
+            return self
+
+        def stop(self):
+            stopped.append(True)
+
+    monkeypatch.setattr(voice, "DownloadWatch", FakeWatch)
+    monkeypatch.setattr(voice, "is_ready", lambda p=None: False)
+    events = [
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "item.started", "item": {"id": "i1", "type": "mcp_tool_call", "tool": "manage_voice", "arguments": {"action": "setup"}}},
+        {"type": "item.completed", "item": {"id": "i1", "type": "mcp_tool_call", "tool": "manage_voice"}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "Voice is ready."}},
+    ]
+
+    class Proc:
+        def __init__(self, *a, **k):
+            self.stdin = types.SimpleNamespace(write=lambda s: None, close=lambda: None)
+            self.stdout = iter(json.dumps(e) + "\n" for e in events)
+            self.stderr = None
+
+        def wait(self):
+            return 0
+
+    emitted = []
+    backend = codex_backend.CodexBackend(ws, runner=Proc)
+    assert backend.run_turn("get voice ready", {}, "telegram", lambda kind, data: emitted.append((kind, data))) == "Voice is ready."
+    assert started == [(600, "Codex")] and stopped == [True]
+    assert ("brain", {"text": "⏳ Voice is downloading slowly"}) in emitted
+    assert "mcp_servers.mishmish.tool_timeout_sec=600" in backend.build_command("x", "telegram", None)
+
+
 # ----------------------------------------------------------------------------- Telegram
 @pytest.fixture
 def bot(ws):

@@ -647,6 +647,90 @@ def as_message(text: str) -> str:
     return f"(voice message, transcribed) {text}"
 
 
+# ----------------------------------------------------------------------------- a slow first download, under a time limit
+ENV_DISK_MB = 260  # voice's own Python, installed (measured on Windows, processor only)
+GPU_ENV_DISK_MB = 2600  # the NVIDIA libraries, unpacked
+
+
+def expected_bytes(p: Plan | None = None) -> int:
+    """Roughly how big voice will be on disk once this plan is set up: the yardstick for "how far along is it?"."""
+    p = p or plan()
+    mb = 0
+    if not env_ready(p):
+        mb += (ENV_DISK_MB + (GPU_ENV_DISK_MB if p.device == "cuda" else 0)) if p.engine == "local" else 30
+    if p.engine == "local" and not model_ready(p.model):
+        mb += p.download_mb
+    return disk_usage()["total"] + mb * 1024 ** 2
+
+
+def needs_download(tool: str, args: dict | None) -> bool:
+    """Is this tool call about to do voice's first-time setup? (Only that can take minutes.)"""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            args = {}
+    args = args if isinstance(args, dict) else {}
+    tool = tool.rsplit("__", 1)[-1]  # mcp__mishmish__manage_voice, as some brains name it
+    if tool == "transcribe_audio" or (tool == "manage_voice" and args.get("action") == "setup"):
+        return enabled() and not is_ready()
+    return False
+
+
+class DownloadWatch:
+    """Watches voice's setup grow on disk while a brain that stops waiting after `limit` seconds runs it (Codex). If it
+    won't be done in time, it says so once, with what to do, so a step that times out isn't a mystery."""
+
+    GRACE = 45  # seconds before judging: resolving packages and connecting say little about the speed
+    EVERY = 10
+
+    def __init__(self, limit: float, say: Say, brain: str = "your brain") -> None:
+        self.limit, self.say, self.brain = limit, say, brain
+        self.warned = False
+        self._done = threading.Event()
+        self._start_bytes = 0
+        self._target = 0
+
+    def start(self) -> "DownloadWatch":
+        self._start_bytes = disk_usage()["total"]
+        self._target = expected_bytes()
+        started = time.monotonic()
+
+        def watch() -> None:
+            while not self._done.wait(self.EVERY) and not self.warned:
+                message = self.check(time.monotonic() - started, disk_usage()["total"])
+                if message:
+                    self.warned = True
+                    try:
+                        self.say(message)
+                    except Exception:
+                        pass  # a message that can't be shown must never break the turn
+
+        threading.Thread(target=watch, daemon=True, name="mishmish-voice-watch").start()
+        return self
+
+    def stop(self) -> None:
+        self._done.set()
+
+    def check(self, elapsed: float, done_bytes: int) -> str | None:
+        """The warning, if at this speed the setup won't finish before the limit. None while it will (or too early)."""
+        if self.warned or elapsed < self.GRACE:
+            return None
+        rate = max(done_bytes - self._start_bytes, 0) / elapsed
+        remaining = max(self._target - done_bytes, 0)
+        if not remaining:
+            return None
+        left = remaining / rate if rate > 0 else float("inf")
+        if elapsed + left <= self.limit * 0.9:
+            return None
+        speed = f"{rate / 1024 ** 2:.1f} MB/s" if rate > 0 else "stalled"
+        when = f"about {max(1, round(left / 60))} min left" if left != float("inf") else "no progress for a while"
+        return (f"⏳ Voice is downloading slowly ({speed}, {size_text(done_bytes)} of about {size_text(self._target)}, {when}). "
+                f"{self.brain} stops waiting for a step after {round(self.limit / 60)} min, so it may say the setup failed. "
+                "What's downloaded so far is kept. To finish it, run `mishmish voice setup` in a terminal, or press "
+                "“Download it now” on the dashboard's Voice card.")
+
+
 # ----------------------------------------------------------------------------- the tool
 def _transcribe_tool(ws, args: dict) -> str:
     path = ws.resolve(str(args.get("path") or ""))
