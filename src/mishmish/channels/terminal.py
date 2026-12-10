@@ -496,6 +496,11 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             if text == "/learning" or text.startswith("/learning "):
                 notice(learning_setting(ws, text))
                 continue
+            if text == "/alias" or text.startswith("/alias "):
+                from .. import aliases
+
+                print(aliases.chat_command(ws, text))  # instant and needs no brain, so no need to wait
+                continue
             if text.startswith("/") and "\n" not in text:  # several lines are a paste (a path, say), not a command
                 notice("  That command waits until it's done: use /stop first, or just type to add a note.")
                 continue
@@ -511,7 +516,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/help" or text.startswith("/help "):
             print(help_topic(text[5:].strip() or "chat"))
-            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | security | troubleshooting"))
+            print(garden.dim("More: /help start | commands | channels | heartbeat | safety | git | memory | config | tools | aliases | security | troubleshooting"))
             continue
         if text == "/heartbeat":
             from ..heartbeat import beat
@@ -586,6 +591,11 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/learning" or text.startswith("/learning "):
             print(learning_setting(ws, text))
+            continue
+        if text == "/alias" or text.startswith("/alias "):
+            from .. import aliases
+
+            print(aliases.chat_command(ws, text))
             continue
         if text == "/learn history":
             from .. import history_review

@@ -6,6 +6,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 
 - **A shorter name.** `mishmish alias add mm` and `mm chat`, `mm dashboard` or `mm update` work just like `mishmish …`, in any terminal. `minion` is built in.
 - **A name for one project.** `mishmish alias add naima --project` and `naima chat` opens that project from any folder, no `cd` needed. Setting up a new project offers one, and the dashboard's Settings page has an "Other names to type" card.
+- **From the chat too.** `/alias` lists your names, `/alias add mm`, `/alias add naima project` and `/alias remove NAME` work in the terminal chat, even while it's busy.
 - **Help speaks your language.** Started as `naima`, help and hints say `naima …`. `mishmish alias` lists your names and `mishmish alias remove NAME` removes one. A name that would hide a program already on your computer is refused.
 
 ## 2026-12-09 · Rename an account

@@ -252,3 +252,46 @@ def remove(name: str) -> str:
 
 def remove_all() -> list[str]:
     return [remove(row["name"]) for row in listing()]
+
+
+# ----------------------------------------------------------------------------- /alias in the chat
+CHAT_USAGE = """  /alias                       the names you can type instead of mishmish
+  /alias add mm                another name for mishmish (it finds the project from the folder you're in)
+  /alias add naima project     a name that opens THIS project from any folder: `naima chat`
+  /alias remove NAME           (or /alias remove all)"""
+
+
+def chat_command(ws, text: str) -> str:
+    """`/alias …` in the chat at your keyboard: the same as `mishmish alias …` in a terminal."""
+    words = text.split()[1:]
+    action = words[0].lower() if words else "list"
+    try:
+        if action in ("list", "ls"):
+            return chat_listing(ws)
+        if action in ("add", "new") and len(words) >= 2:
+            for_project = any(w.lower() in ("project", "--project", "here", "this") for w in words[2:])
+            made = add(words[1], ws.root if for_project else None)
+            what = "opens this project from any folder" if made["project"] else "is another name for mishmish"
+            return (f"  ✓ `{made['name']}` {what}. Try `{made['name']} status` in a terminal "
+                    f"(one that was already open may need restarting).")
+        if action in ("remove", "rm", "delete") and len(words) >= 2:
+            if words[1].lower() in ("all", "--all"):
+                removed = remove_all()
+                return f"  ✓ Removed: {', '.join(removed)}" if removed else "  There are no names to remove."
+            return f"  ✓ `{remove(words[1])}` is gone."
+    except AliasError as e:
+        return f"  ✗ {e}"
+    return CHAT_USAGE
+
+
+def chat_listing(ws) -> str:
+    lines = [f"  Built in: {', '.join(BUILT_IN)}"]
+    for row in listing():
+        what = ("opens this project" if row["project"] == str(ws.root) else f"opens {row['folder']}") if row["project"] \
+            else "another name for mishmish"
+        lines.append(f"  {'✓' if row['ok'] else '⚠'} {row['name']:<14} {what}" + (f"  ({row['problem']})" if row["problem"] else ""))
+    if len(lines) == 1:
+        name = suggestion(ws.project_root)
+        lines.append("  No other names yet. " + (f"/alias add {name} project  makes `{name}` open this project from anywhere."
+                                                  if name else "/alias add mm  makes one."))
+    return "\n".join(lines)

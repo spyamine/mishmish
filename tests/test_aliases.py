@@ -172,6 +172,25 @@ def test_the_list_lives_on_this_computer_only(ws):
     assert "zqhere" not in (ws.root / "config.json").read_text()
 
 
+# ----------------------------------------------------------------------------- /alias in the chat
+def test_alias_in_the_chat(ws):
+    assert "No other names yet" in aliases.chat_command(ws, "/alias") and "project" in aliases.chat_command(ws, "/alias")
+    assert "another name for mishmish" in aliases.chat_command(ws, "/alias add zqchat")
+    assert "opens this project" in aliases.chat_command(ws, "/alias add zqhome project")
+    assert aliases.project_of("zqhome") == str(ws.root) and aliases.project_of("zqchat") is None
+    listed = aliases.chat_command(ws, "/alias list")
+    assert "zqchat" in listed and "zqhome" in listed and "opens this project" in listed
+    assert "✗" in aliases.chat_command(ws, "/alias add minion")
+    assert "is gone" in aliases.chat_command(ws, "/alias remove zqchat")
+    assert "zqhome" in aliases.chat_command(ws, "/alias remove all") and aliases.listing() == []
+    assert aliases.chat_command(ws, "/alias whatever") == aliases.CHAT_USAGE
+
+
+def test_the_terminal_chat_knows_alias():
+    terminal = (Path(cli.__file__).parent / "channels" / "terminal.py").read_text(encoding="utf-8")
+    assert terminal.count('text == "/alias"') == 2  # also while it's working: it needs no brain
+
+
 # ----------------------------------------------------------------------------- offered for you
 def test_init_offers_a_name_for_the_project(ws, monkeypatch, tmp_path):
     project = tmp_path / "Naima AI"

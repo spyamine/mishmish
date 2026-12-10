@@ -55,6 +55,8 @@ mishmish answers to other names too. `minion` is built in. Make your own:
   mishmish alias                     list them (⚠ marks one whose project moved or was deleted)
   mishmish alias remove NAME         (--all removes every one: do that before uninstalling mishmish)
 
+In the chat:  /alias  ·  /alias add mm  ·  /alias add naima project  ·  /alias remove NAME
+
 Adding a name again changes what it opens. Help and hints use the name you typed.
 A name works in every terminal (PowerShell, cmd, bash, zsh), in scripts and in scheduled tasks;
 a terminal that was already open may need restarting first.
@@ -79,6 +81,7 @@ Terminal:
   /commands [on|off]    also show the exact command next to each step while it works
   /learning [verbose|quiet|off]   hear about what it learns about you and the work (or learn silently, or not at all)
   /whatsnew [all] what changed in mishmish
+  /alias [add|remove] NAME [project]   other names to type instead of mishmish (see: /help aliases)
   /exit           quit (Ctrl-D works too)
 While it is working you can keep typing: your message is added to the run and it reads it at its next
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
