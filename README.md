@@ -188,10 +188,10 @@ puts `mishmish` on your PATH, asks where your mishmish should live and introduce
 curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
 ```
 
-**Windows** (PowerShell, signed in with the [GitHub CLI](https://cli.github.com): `winget install GitHub.cli`, then `gh auth login`)
+**Windows** (PowerShell)
 
 ```powershell
-irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 ```
 
 > ⚠️ **Windows:** before installing again or updating, close every running mishmish (chat, dashboard, `serve`).
@@ -204,13 +204,6 @@ mishmish chat          # in any project with a mishmish
 mishmish init          # plant a mishmish in another project
 mishmish update        # get the newest mishmish (it also tells you when one is out)
 ```
-
-> 🔒 **While the repository is private**, the macOS/Linux link above answers "404" unless you're signed in.
-> With the [GitHub CLI](https://cli.github.com) (`gh auth login`), use instead:
->
-> ```bash
-> curl -fsSL -H "Authorization: token $(gh auth token)" https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
-> ```
 
 <details>
 <summary>What the installer does, options and uninstalling</summary>

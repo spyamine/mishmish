@@ -60,7 +60,7 @@ def test_latest_commit_follows_branch_or_tag(monkeypatch):
 
     with pytest.raises(RuntimeError, match="doesn't exist"):
         updater.latest_commit("u", "nope", run=fake_git(""))
-    with pytest.raises(RuntimeError, match="gh auth login"):
+    with pytest.raises(RuntimeError, match="offline"):
         updater.latest_commit("u", "main", run=fake_git(code=128))
 
 
@@ -100,12 +100,23 @@ def test_project_git_config_cannot_run_commands(tmp_path, monkeypatch):
     assert not marker.exists()
 
 
-def test_git_borrows_the_github_cli_sign_in():
-    env = updater.git_env({"GIT_CONFIG_COUNT": "1"}, which=lambda name: "/opt/bin/gh")
-    assert env["GIT_CONFIG_COUNT"] == "2"  # appended after the user's own GIT_CONFIG_* entries
-    assert env["GIT_CONFIG_KEY_1"] == "credential.https://github.com.helper"
-    assert env["GIT_CONFIG_VALUE_1"] == '!"/opt/bin/gh" auth git-credential'
-    assert "GIT_CONFIG_COUNT" not in updater.git_env({}, which=lambda name: None)
+def test_git_needs_no_github_sign_in():
+    env = updater.git_env({"GIT_DIR": "/project/.git", "PATH": "/bin"})
+    assert env["GIT_TERMINAL_PROMPT"] == "0" and "GIT_DIR" not in env
+    assert not any(key.startswith("GIT_CONFIG") for key in env)  # no credential helper is lent, not even the GitHub CLI's
+
+
+def test_changes_come_from_githubs_public_api(monkeypatch):
+    seen = []
+    answer = {"commits": [{"commit": {"message": "Older one\n\nbody"}}, {"commit": {"message": "Newer one"}}]}
+    monkeypatch.setattr(updater, "http_json", lambda method, url, **k: seen.append(url) or answer)
+    assert updater.changes(OLD, NEW) == ["Newer one", "Older one"]
+    assert seen == [f"https://api.github.com/repos/{updater.REPO}/compare/{OLD}...{NEW}"]
+
+    def offline(*a, **k):
+        raise OSError("no network")
+    monkeypatch.setattr(updater, "http_json", offline)
+    assert updater.changes(OLD, NEW) == []
 
 
 def test_check_caches_and_the_notice_reads_the_cache(monkeypatch):
@@ -188,7 +199,7 @@ def test_update_command(monkeypatch, capsys):
 
 
 def test_update_unknown_install_points_at_this_systems_installer(monkeypatch, capsys):
-    """When mishmish can't reinstall itself, it shows the installer for this system, signed in (the repo is private)."""
+    """When mishmish can't reinstall itself, it shows the installer for this system."""
     monkeypatch.setattr(updater, "installed", lambda: Install("archive", "https://x.zip"))
     monkeypatch.setattr(updater, "upgrade_command", lambda i: None)
     args = SimpleNamespace(check=False, force=True)
@@ -196,12 +207,12 @@ def test_update_unknown_install_points_at_this_systems_installer(monkeypatch, ca
     monkeypatch.setattr(updater, "on_windows", lambda: True)
     assert cli.cmd_update(args) == 1
     out = capsys.readouterr().out
-    assert "irm -Headers" in out and "install.ps1" in out and "gh auth token" in out and "install.sh" not in out
+    assert "irm https://" in out and "install.ps1" in out and "gh auth" not in out and "install.sh" not in out
 
     monkeypatch.setattr(updater, "on_windows", lambda: False)
     assert cli.cmd_update(args) == 1
     out = capsys.readouterr().out
-    assert "curl -fsSL -H" in out and "install.sh" in out and "gh auth token" in out and "install.ps1" not in out
+    assert "curl -fsSL https://" in out and "install.sh" in out and "gh auth" not in out and "install.ps1" not in out
 
 
 def test_update_is_listed():

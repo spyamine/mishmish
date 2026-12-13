@@ -52,7 +52,7 @@ check_platform() {
     Darwin|Linux) ;;
     MINGW*|MSYS*|CYGWIN*)
       die "This is the macOS/Linux installer. On Windows, run in PowerShell:
-  irm -Headers @{ Authorization = \"token \$(gh auth token)\" } https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex" ;;
+  irm https://raw.githubusercontent.com/$REPO/main/install.ps1 | iex" ;;
     *) die "Unsupported system: $(uname -s). mishmish runs on macOS, Linux, WSL and Windows." ;;
   esac
 }
@@ -85,7 +85,6 @@ ensure_uv() {
 }
 
 # Decide where to install mishmish from; sets SPEC (what uv installs).
-# The repository may be private, so try every way this computer might already be signed in to GitHub.
 resolve_source() {
   ref="${MISHMISH_REF:-main}"
 
@@ -96,34 +95,12 @@ resolve_source() {
   fi
 
   if has git; then
-    if GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$REPO.git" >/dev/null 2>&1; then
-      SPEC="git+https://github.com/$REPO.git@$ref"
-      ok "GitHub reachable over HTTPS"
-      return
-    fi
-    if GIT_SSH_COMMAND="ssh -o BatchMode=yes" \
-         git ls-remote "git@github.com:$REPO.git" >/dev/null 2>&1; then
-      SPEC="git+ssh://git@github.com/$REPO.git@$ref"
-      ok "GitHub reachable over SSH"
-      return
-    fi
-    if has gh && gh auth status >/dev/null 2>&1; then
-      # Lend the GitHub CLI's sign-in to git for this install only (your git config is not changed).
-      # `mishmish update` does the same, so updates keep working.
-      GIT_CONFIG_COUNT=1
-      GIT_CONFIG_KEY_0="credential.https://github.com.helper"
-      GIT_CONFIG_VALUE_0="!\"$(command -v gh)\" auth git-credential"
-      export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
-      if GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$REPO.git" >/dev/null 2>&1; then
-        SPEC="git+https://github.com/$REPO.git@$ref"
-        ok "GitHub reachable with your GitHub CLI sign-in"
-        return
-      fi
-      unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
-    fi
+    SPEC="git+https://github.com/$REPO.git@$ref"
+    ok "installing $ref from GitHub"
+    return
   fi
 
-  # No git (or no access through it): a public repository can still be installed from its archive.
+  # No git: GitHub can still hand over the archive of a branch or tag.
   archive="https://github.com/$REPO/archive/$ref.tar.gz"
   if has curl && curl -fsIL "$archive" >/dev/null 2>&1; then
     SPEC="$archive"
@@ -131,10 +108,7 @@ resolve_source() {
     return
   fi
 
-  die "Can't reach https://github.com/$REPO.
-  The repository is private: you need access to it and a signed-in GitHub, for example:
-    gh auth login        (GitHub CLI: https://cli.github.com)
-  then run this installer again."
+  die "Can't reach https://github.com/$REPO (is '$ref' a real branch or tag, and are you online?)."
 }
 
 install_mishmish() {

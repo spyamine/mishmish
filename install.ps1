@@ -1,8 +1,6 @@
 # mishmish installer for Windows (PowerShell 5.1+ or PowerShell 7; no curl needed).
 #
-#   irm -Headers @{ Authorization = "token $(gh auth token)" } https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
-#
-# The repository is private, so the download needs your GitHub CLI sign-in (gh auth login).
+#   irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
 #
 # What it does (in your user folder, no admin rights):
 #   1. installs uv (https://docs.astral.sh/uv) if you don't have it; uv fetches Python 3.10+ if needed
@@ -76,40 +74,17 @@
         return $uv
     }
 
-    # Decide where to install mishmish from. The repository may be private, so try every way
-    # this computer might already be signed in to GitHub.
+    # Decide where to install mishmish from.
     function Resolve-Source {
         $ref = if ($env:MISHMISH_REF) { $env:MISHMISH_REF } else { 'main' }
         if ($env:MISHMISH_SOURCE) { Ok "installing from $env:MISHMISH_SOURCE"; return $env:MISHMISH_SOURCE }
 
-        $env:GIT_TERMINAL_PROMPT = '0'
         if (Has git) {
-            if (Test-Native { git ls-remote "https://github.com/$Repo.git" }) {
-                Ok 'GitHub reachable over HTTPS'
-                return "git+https://github.com/$Repo.git@$ref"
-            }
-            $env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes'
-            $viaSsh = Test-Native { git ls-remote "git@github.com:$Repo.git" }
-            Remove-Item Env:GIT_SSH_COMMAND
-            if ($viaSsh) {
-                Ok 'GitHub reachable over SSH'
-                return "git+ssh://git@github.com/$Repo.git@$ref"
-            }
-            if ((Has gh) -and (Test-Native { gh auth status })) {
-                # Lend the GitHub CLI's sign-in to git for this install only (your git config is not changed).
-                $gh = (Get-Command gh).Source -replace '\\', '/'
-                $env:GIT_CONFIG_COUNT = '1'
-                $env:GIT_CONFIG_KEY_0 = 'credential.https://github.com.helper'
-                $env:GIT_CONFIG_VALUE_0 = "!`"$gh`" auth git-credential"
-                if (Test-Native { git ls-remote "https://github.com/$Repo.git" }) {
-                    Ok 'GitHub reachable with your GitHub CLI sign-in'
-                    return "git+https://github.com/$Repo.git@$ref"
-                }
-                Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0
-            }
+            Ok "installing $ref from GitHub"
+            return "git+https://github.com/$Repo.git@$ref"
         }
 
-        # No git (or no access through it): a public repository can still be installed from its archive.
+        # No git: GitHub can still hand over the archive of a branch or tag.
         $archive = "https://github.com/$Repo/archive/$ref.zip"
         try {
             Invoke-WebRequest $archive -Method Head -UseBasicParsing | Out-Null
@@ -117,10 +92,7 @@
             return $archive
         } catch { }
 
-        Die ("Can't reach https://github.com/$Repo.`n" +
-             "  The repository is private: you need access to it and a signed-in GitHub, for example:`n" +
-             "    winget install GitHub.cli   then   gh auth login`n" +
-             "  then run this installer again.")
+        Die "Can't reach https://github.com/$Repo (is '$ref' a real branch or tag, and are you online?)."
     }
 
     # Windows can't replace files that are in use (running as admin doesn't help), and trying leaves

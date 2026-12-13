@@ -18,9 +18,6 @@ This guide gets you from zero to "I changed the code and my mishmish uses it" in
 
 ## 2. Get the code
 
-The repository is private, so sign in to GitHub first. The easiest way is the GitHub CLI (`gh auth login`), or
-an [SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh).
-
 ```bash
 git clone https://github.com/spyamine/mishmish.git
 cd mishmish

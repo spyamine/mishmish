@@ -1087,7 +1087,6 @@ def cmd_update(args) -> int:
     if cmd is None:
         print("✗ I don't know how this mishmish was installed, so I can't update it safely. Reinstall with:")
         print(f"   {updater.reinstall_hint()}")
-        print(garden.dim("   (signed in to GitHub first: gh auth login)"))
         return 1
     print(garden.dim(f"   {' '.join(cmd)}"), flush=True)  # flush: show this before the installer's own output
     code = updater.run_upgrade(cmd)

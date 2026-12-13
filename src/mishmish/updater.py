@@ -4,8 +4,7 @@ How it knows what's installed: pip and uv record where a package came from in `d
 (PEP 610). For a git install that includes the exact commit, so checking for an update is one
 `git ls-remote` away: no clone, no download.
 
-Access: the repository may be private, so git runs without prompts and borrows the GitHub CLI's
-sign-in when `gh` is installed (through GIT_CONFIG_* environment variables: your git config is never changed).
+Access: the repository is public, so git runs without prompts and needs no sign-in.
 
 Safety: mishmish runs inside projects you may not trust, and this check starts on its own with `mishmish chat`.
 So programs are looked up without the current folder (Windows would otherwise run a project's own git.exe),
@@ -30,6 +29,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from .compat import getenv
+from .net import http_json
 
 PACKAGE = "mishmish"
 LEGACY_PACKAGE = "minion-monster"  # what versions before 0.2.0 were installed as; `mishmish update` moves them over
@@ -123,19 +123,13 @@ def installed(read: Callable[[str], str | None] | None = None) -> Install:
 
 
 # ----------------------------------------------------------------------------- talking to GitHub
-def git_env(base: dict | None = None, which: Callable[[str], str | None] = find_program) -> dict:
-    """Environment for git: never prompt, and use the GitHub CLI's sign-in when there is one."""
+def git_env(base: dict | None = None) -> dict:
+    """Environment for git: never prompt, and never let a project's git settings in."""
     env = dict(os.environ if base is None else base)
     for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):  # these would point git back at a project
         env.pop(variable, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    gh = which("gh")
-    if gh:
-        n = int(env.get("GIT_CONFIG_COUNT") or 0)
-        env[f"GIT_CONFIG_KEY_{n}"] = "credential.https://github.com.helper"
-        env[f"GIT_CONFIG_VALUE_{n}"] = f'!"{Path(gh).as_posix()}" auth git-credential'
-        env["GIT_CONFIG_COUNT"] = str(n + 1)
     return env
 
 
@@ -153,7 +147,7 @@ def latest_commit(url: str, ref: str | None, run: Runner = subprocess.run) -> st
     except subprocess.TimeoutExpired:
         raise RuntimeError("GitHub didn't answer in time") from None
     if proc.returncode != 0:
-        raise RuntimeError(f"can't reach {url} (offline, or not signed in to GitHub? try `gh auth login`)")
+        raise RuntimeError(f"can't reach {url} (are you offline?)")
     wanted = {ref, f"refs/heads/{ref}", f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}"}
     found: dict[str, str] = {}
     for line in proc.stdout.splitlines():
@@ -167,20 +161,13 @@ def latest_commit(url: str, ref: str | None, run: Runner = subprocess.run) -> st
 
 
 def changes(old: str, new: str, run: Runner = subprocess.run, limit: int = 10) -> list[str]:
-    """First line of each new commit message, best effort (needs the GitHub CLI; empty list otherwise)."""
-    gh = find_program("gh")
-    if not gh:
-        return []
+    """First line of each new commit message, best effort (GitHub's public API; empty list when it can't be reached)."""
     try:
-        proc = run([gh, "api", f"repos/{REPO}/compare/{old}...{new}",
-                    "--jq", '.commits[].commit.message | split("\\n")[0]'],
-                   capture_output=True, text=True, timeout=15, cwd=safe_cwd())
-    except (OSError, subprocess.TimeoutExpired):
+        data = http_json("GET", f"https://api.github.com/repos/{REPO}/compare/{old}...{new}", timeout=15)
+        titles = [str(c["commit"]["message"]).split("\n")[0].strip() for c in data.get("commits", [])]
+    except Exception:  # offline, rate-limited, or an unexpected answer: the update itself doesn't need this
         return []
-    if proc.returncode != 0:
-        return []
-    titles = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    return list(reversed(titles))[:limit]  # GitHub lists oldest first; show newest first
+    return list(reversed([t for t in titles if t]))[:limit]  # GitHub lists oldest first; show newest first
 
 
 def check(install: Install | None = None, run: Runner = subprocess.run) -> Status:
@@ -269,11 +256,11 @@ def on_windows() -> bool:
 
 
 def reinstall_hint() -> str:
-    """The one-line installer for this system. The repository is private, so it signs in with the GitHub CLI."""
+    """The one-line installer for this system."""
     raw = f"https://raw.githubusercontent.com/{REPO}/{DEFAULT_REF}"
     if on_windows():
-        return f'irm -Headers @{{ Authorization = "token $(gh auth token)" }} {raw}/install.ps1 | iex'
-    return f'curl -fsSL -H "Authorization: token $(gh auth token)" {raw}/install.sh | sh'
+        return f"irm {raw}/install.ps1 | iex"
+    return f"curl -fsSL {raw}/install.sh | sh"
 
 
 def run_upgrade(cmd: list[str], run: Runner = subprocess.run) -> int:
