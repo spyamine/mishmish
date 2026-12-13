@@ -510,30 +510,45 @@ class Workspace:
                 # Anything unreadable, oddly shaped or too deeply nested counts as a broken file: only the baseline is trusted.
                 undone = list(PROTECTED_LOCAL_SECTIONS)
                 text = json.dumps({key: before[key] for key in PROTECTED_LOCAL_SECTIONS if key in before}, indent=2) + "\n"
-            self._replace_local_file(text)
-            self._protected_guards = [g for g in self._protected_guards if g is not before]  # only once the file is safe
-            self.config = self._read_config()
+            if self._replace_local_file(text):
+                self._protected_guards = [g for g in self._protected_guards if g is not before]  # only once the file is safe
+            self.config = self._read_config()  # (with the guard kept, the baseline still overrides what the file says)
             return undone
 
-    def _replace_local_file(self, text: str) -> None:
+    def _replace_local_file(self, text: str) -> bool:
         """Put `text` in config.local.json by replacing the file itself (never writing through a symlink, and whatever its
-        permissions are). If even that fails, remove the file so the defaults apply, and say so."""
+        permissions are). A directory in its way is moved aside. If the baseline still can't be saved, the file is removed so
+        the defaults apply; True only when the baseline is in place or the file is verifiably gone."""
         path = self.root / LOCAL_CONFIG_FILE
-        fd, temp = tempfile.mkstemp(dir=self.root, prefix=".config.local.", suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            os.replace(temp, path)
+            if path.is_dir() and not path.is_symlink():
+                os.rename(path, self.root / f"config.local.json.tampered-{os.getpid()}")
+            fd, temp = tempfile.mkstemp(dir=self.root, prefix=".config.local.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.replace(temp, path)
+                return True
+            except BaseException:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+                raise
         except OSError:
-            try:
-                os.unlink(temp)
-            except OSError:
-                pass
-            try:
-                path.unlink()
-            except OSError:
-                pass
+            pass
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+        if not os.path.lexists(path):
             print("⚠ Couldn't restore config.local.json after a turn changed it; removed it so the defaults apply.")
+            return True
+        print("⚠ A turn changed config.local.json and I couldn't put it back. Its protected settings stay locked to the "
+              "saved baseline until you fix the file (check its permissions).")
+        return False
 
     @staticmethod
     def _keep_stricter(local: dict, before: dict, current: dict) -> None:

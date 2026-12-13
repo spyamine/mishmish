@@ -197,3 +197,25 @@ def test_a_symlinked_config_is_replaced_and_its_target_is_left_alone(fresh, tmp_
     fresh.restore_protected_settings(baseline)
     assert target.read_text() == "do not touch"
     assert not path.is_symlink() and fresh.config["safety"]["mode"] == "careful"
+
+
+def test_a_directory_in_the_way_is_moved_aside(fresh):
+    baseline = fresh.protected_settings()
+    path = fresh.root / "config.local.json"
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    (path / "x").write_text("y")
+    fresh.restore_protected_settings(baseline)
+    assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
+    assert any(p.name.startswith("config.local.json.tampered") for p in fresh.root.iterdir())
+
+
+def test_when_the_baseline_cannot_be_saved_the_guard_stays_on(fresh, monkeypatch, capsys):
+    baseline = fresh.protected_settings()
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    monkeypatch.setattr("os.replace", lambda *a, **k: (_ for _ in ()).throw(PermissionError("no")))
+    monkeypatch.setattr(type(fresh.root), "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("no")))
+    fresh.restore_protected_settings(baseline)
+    assert "couldn't put it back" in capsys.readouterr().out
+    assert any(g is baseline for g in fresh._protected_guards)  # still guarded, so the baseline still wins
+    assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
