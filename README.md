@@ -216,10 +216,10 @@ Everything goes in your home folder, no admin rights:
 4. asks which project your mishmish should live in and runs `mishmish init` there.
 
 Options, set before the command (`curl … | MISHMISH_REF=v0.2.0 sh`, or `$env:MISHMISH_REF = "v0.2.0"` on Windows):
-`MISHMISH_REF` (branch, tag or commit), `MISHMISH_SOURCE` (a local checkout or URL), `MISHMISH_NO_INIT=1` (install only),
+`MISHMISH_REF` (a tag like `v0.2.0`, a branch or a commit; the default is the newest release), `MISHMISH_CHANNEL=main` (the newest code instead of the newest release, for testers), `MISHMISH_SOURCE` (a local checkout or URL), `MISHMISH_NO_INIT=1` (install only),
 `MISHMISH_NO_MODIFY_PATH=1` (leave your shell files alone).
 
-`mishmish chat` checks GitHub for a new version at most once a day, in the background; turn that off with
+`mishmish update` follows the channel you installed: releases by default, or `mishmish update --main` for the newest code (`--stable` goes back). `mishmish chat` checks GitHub for a new version at most once a day, in the background; turn that off with
 `MISHMISH_NO_UPDATE_CHECK=1`. Uninstall with `mishmish alias remove --all` (if you added other names), then `uv tool uninstall mishmish` (your mishmishes' `.mishmish/` folders stay).
 
 **Installed before 0.2.0?** The package used to be called `minion-monster`. `mishmish update` moves you over by itself: it installs `mishmish`, then removes the old tool folder. If you ever need to do it by hand: `uv tool uninstall minion-monster`, then run the installer again.

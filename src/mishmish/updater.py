@@ -21,7 +21,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Callable
@@ -38,6 +38,7 @@ REPO_URL = f"https://github.com/{REPO}.git"
 DEFAULT_REF = "main"
 CHECK_EVERY = 24 * 3600  # seconds between automatic background checks
 SHA = re.compile(r"^[0-9a-f]{40}$")
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")  # a release is a tag like v0.2.0 (see RELEASING.md)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -62,8 +63,9 @@ class Install:
 @dataclass
 class Status:
     install: Install
-    latest: str | None = None  # newest commit on GitHub for the installed branch
+    latest: str | None = None  # newest commit on GitHub for the ref it follows
     error: str | None = None
+    ref: str | None = None  # what it follows: a release tag (the newest one) or a branch
 
     @property
     def available(self) -> bool:
@@ -160,6 +162,53 @@ def latest_commit(url: str, ref: str | None, run: Runner = subprocess.run) -> st
     raise RuntimeError(f"'{ref}' doesn't exist on {url}")
 
 
+def release_tags(url: str, run: Runner = subprocess.run) -> list[str]:
+    """Release tags (v1.2.3) at `url`, newest first. Raises RuntimeError with a friendly reason."""
+    git = find_program("git")
+    if not git:
+        raise RuntimeError("git isn't installed, so I can't look for updates")
+    try:
+        proc = run([git, "ls-remote", "--tags", "--refs", url, "v*"], capture_output=True, text=True, timeout=20,
+                   env=git_env(), cwd=safe_cwd())
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("GitHub didn't answer in time") from None
+    if proc.returncode != 0:
+        raise RuntimeError(f"can't reach {url} (are you offline?)")
+    tags = [line.partition("\t")[2].removeprefix("refs/tags/") for line in proc.stdout.splitlines()]
+    versioned = [(tuple(int(n) for n in m.groups()), tag) for tag in tags if (m := RELEASE_TAG.match(tag))]
+    return [tag for _, tag in sorted(versioned, reverse=True)]
+
+
+def latest_release(url: str = REPO_URL, run: Runner = subprocess.run) -> str | None:
+    tags = release_tags(url, run)
+    return tags[0] if tags else None
+
+
+def followed_ref(install: Install, run: Runner = subprocess.run) -> str | None:
+    """The ref this install follows. A release install follows the newest release; a branch install follows its branch."""
+    if install.ref and RELEASE_TAG.match(install.ref):
+        try:
+            return latest_release(install.url or REPO_URL, run) or install.ref
+        except RuntimeError:
+            return install.ref  # can't look it up: latest_commit will say why
+    return install.ref
+
+
+def retarget(install: Install, channel: str | None, run: Runner = subprocess.run) -> Install:
+    """The same install, following another channel: "main" (the newest code, for testers) or "stable" (the newest release).
+    None keeps the channel it is on. Raises RuntimeError with a friendly reason."""
+    if channel is None:
+        return install
+    if channel == "main":
+        return replace(install, ref=DEFAULT_REF)
+    if channel == "stable":
+        tag = latest_release(install.url or REPO_URL, run)
+        if not tag:
+            raise RuntimeError("there is no release yet, so there's nothing stable to follow. Use `mishmish update --main`")
+        return replace(install, ref=tag)
+    raise RuntimeError(f"unknown channel {channel!r}: choose main or stable")
+
+
 def changes(old: str, new: str, run: Runner = subprocess.run, limit: int = 10) -> list[str]:
     """First line of each new commit message, best effort (GitHub's public API; empty list when it can't be reached)."""
     try:
@@ -175,7 +224,8 @@ def check(install: Install | None = None, run: Runner = subprocess.run) -> Statu
     if install.kind != "git":
         return Status(install)
     try:
-        status = Status(install, latest_commit(install.url or REPO_URL, install.ref, run=run))
+        ref = followed_ref(install, run)
+        status = Status(install, latest_commit(install.url or REPO_URL, ref, run=run), ref=ref)
     except RuntimeError as e:
         return Status(install, error=str(e))
     save_cache(status)
@@ -298,7 +348,8 @@ def save_cache(status: Status) -> None:
         path = cache_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"checked": time.time(), "installed": status.install.commit,
-                                    "latest": status.latest}))
+                                    "latest": status.latest, "installed_ref": status.install.ref,
+                                    "latest_ref": status.ref}))
     except OSError:
         pass
 
@@ -319,7 +370,12 @@ def notice(install: Install | None = None) -> str | None:
     latest = cached.get("latest")
     if install.kind != "git" or not latest or cached.get("installed") != install.commit or latest == install.commit:
         return None
-    return f"🌱 A new mishmish is available ({short(install.commit)} → {short(latest)}). Run `mishmish update` to get it."
+    tags = (install.ref, cached.get("latest_ref"))
+    if all(t and RELEASE_TAG.match(t) for t in tags):  # releases are named; branches are shown as commits
+        before, after = tags
+    else:
+        before, after = short(install.commit), short(latest)
+    return f"🌱 A new mishmish is available ({before} → {after}). Run `mishmish update` to get it."
 
 
 def refresh_in_background(install: Install | None = None) -> threading.Thread | None:

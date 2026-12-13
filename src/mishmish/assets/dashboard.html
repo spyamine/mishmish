@@ -1325,6 +1325,8 @@ async function loadSettings() {
           : el("p", { class: "small" }, "✓ You have the newest mishmish."));
       } catch (e) { fail(e); }
     } }, "Check for updates") : null,
+    update.kind === "git" ? el("button", { class: "btn small", onclick: () => confirm("Follow releases (the newest vX.Y.Z) from now on, and switch to the newest one?") && runTask(() => api("/api/update/run", { channel: "stable" })) }, "Follow releases") : null,
+    update.kind === "git" ? el("button", { class: "btn small", onclick: () => confirm("Follow the newest code on main (for testers) from now on, and switch to it?") && runTask(() => api("/api/update/run", { channel: "main" })) }, "Follow main (testers)") : null,
     update.kind !== "editable" ? el("button", { class: "btn small", onclick: () => confirm("Reinstall the latest mishmish from GitHub?") && runTask(() => api("/api/update/run", { force: true })) }, "Reinstall") : null)));
   // every setting there is
   const sections = {};

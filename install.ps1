@@ -10,7 +10,8 @@
 # Later, `mishmish update` fetches new versions (running this installer again works too).
 #
 # Options (set before running, e.g.  $env:MISHMISH_REF = "v0.2.0"):
-#   MISHMISH_REF      branch, tag or commit to install (default: main)
+#   MISHMISH_REF      tag, branch or commit to install, e.g. v0.2.0 (default: the newest release)
+#   MISHMISH_CHANNEL  set to main to install the newest code on main instead of the newest release (for testers)
 #   MISHMISH_SOURCE   a local checkout or any pip-style URL instead of GitHub
 #   MISHMISH_NO_INIT  install only, don't ask questions or plant a mishmish
 #   MISHMISH_NO_MODIFY_PATH  don't change your saved user PATH
@@ -74,10 +75,32 @@
         return $uv
     }
 
+    # The newest release is the highest tag named vX.Y.Z. Returns it, or $null when there is none yet.
+    function Get-LatestRelease {
+        if (Has git) {
+            $env:GIT_TERMINAL_PROMPT = '0'
+            $lines = @(git ls-remote --tags --refs "https://github.com/$Repo.git" 'v*' 2>$null)
+            $tags = $lines | ForEach-Object { ($_ -split "`t")[1] -replace '^refs/tags/', '' } |
+                Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Sort-Object { [version]($_.Substring(1)) }
+            return ($tags | Select-Object -Last 1)
+        }
+        try {
+            $response = Invoke-WebRequest "https://github.com/$Repo/releases/latest" -Method Head -UseBasicParsing
+            $final = if ($response.BaseResponse.ResponseUri) { $response.BaseResponse.ResponseUri.AbsoluteUri } else { $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
+            if ($final -match '/releases/tag/(v[\d.]+)$') { return $Matches[1] }
+        } catch { }
+        return $null
+    }
+
     # Decide where to install mishmish from.
     function Resolve-Source {
-        $ref = if ($env:MISHMISH_REF) { $env:MISHMISH_REF } else { 'main' }
         if ($env:MISHMISH_SOURCE) { Ok "installing from $env:MISHMISH_SOURCE"; return $env:MISHMISH_SOURCE }
+        $ref = $env:MISHMISH_REF
+        if (-not $ref -and $env:MISHMISH_CHANNEL -eq 'main') { $ref = 'main' }
+        if (-not $ref) {
+            $ref = Get-LatestRelease
+            if (-not $ref) { $ref = 'main'; Warn 'no release found yet, so installing the newest code on main' }
+        }
 
         if (Has git) {
             Ok "installing $ref from GitHub"

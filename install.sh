@@ -11,7 +11,8 @@
 # Later, `mishmish update` fetches new versions (running this installer again works too).
 #
 # Options (environment variables):
-#   MISHMISH_REF=<branch|tag|commit>   install a specific version (default: main)
+#   MISHMISH_REF=<tag|branch|commit>   install a specific version, e.g. v0.2.0 (default: the newest release)
+#   MISHMISH_CHANNEL=main              install the newest code on main instead of the newest release (for testers)
 #   MISHMISH_SOURCE=<path|url>         install from a local checkout or any pip-style URL instead of GitHub
 #   MISHMISH_NO_INIT=1                 install only, don't ask questions or plant a mishmish
 #   MISHMISH_NO_MODIFY_PATH=1          don't touch your shell startup files
@@ -85,8 +86,28 @@ ensure_uv() {
 }
 
 # Decide where to install mishmish from; sets SPEC (what uv installs).
+# The newest release is the highest tag named vX.Y.Z. Prints it, or nothing when there is none yet.
+latest_release() {
+  if has git; then
+    GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "https://github.com/$REPO.git" 'v*' 2>/dev/null \
+      | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1
+  elif has curl; then
+    curl -fsIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null \
+      | sed -n 's|.*/releases/tag/\(v[0-9.]*\)$|\1|p'
+  fi
+}
+
 resolve_source() {
-  ref="${MISHMISH_REF:-main}"
+  ref="${MISHMISH_REF:-}"
+  if [ -z "$ref" ] && [ "${MISHMISH_CHANNEL:-stable}" = "main" ]; then
+    ref="main"
+  elif [ -z "$ref" ] && [ -z "${MISHMISH_SOURCE:-}" ]; then
+    ref=$(latest_release)
+    if [ -z "$ref" ]; then
+      ref="main"
+      warn "no release found yet, so installing the newest code on main"
+    fi
+  fi
 
   if [ -n "${MISHMISH_SOURCE:-}" ]; then
     SPEC="$MISHMISH_SOURCE"

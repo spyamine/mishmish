@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -676,17 +677,25 @@ def update_view(check: bool = True) -> dict:
                             "source": str(install.source_dir) if install.source_dir else None, "available": False}
     if check and install.kind == "git":
         status = updater.check(install)
-        view.update(available=status.available, latest=updater.short(status.latest), error=status.error)
+        view.update(available=status.available, latest=updater.short(status.latest), error=status.error,
+                    following=status.ref)
         if status.available:
             view["changes"] = updater.changes(install.commit, status.latest)
     return view
 
 
-def update_task(force: bool, say: Say) -> bool:
+def update_task(force: bool, say: Say, channel: str | None = None) -> bool:
     install = updater.installed()
     if install.kind == "editable":
         say(f"This mishmish runs straight from the source code in {install.source_dir or 'your checkout'}. Update it with git pull.")
         return False
+    if install.kind == "git":
+        try:
+            install = updater.retarget(install, channel)
+            install = replace(install, ref=updater.followed_ref(install))  # a release install goes to the newest release
+        except RuntimeError as e:
+            say(f"✗ {e}")
+            return False
     command = updater.upgrade_command(install)
     if command is None:
         say("I don't know how this mishmish was installed, so I can't update it safely. Reinstall it from the project's page.")

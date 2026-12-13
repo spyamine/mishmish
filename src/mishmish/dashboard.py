@@ -80,7 +80,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                    "unlearn": "/api/preferences/forget"},
     "dashboard": {"outside": "starts this page"},
     "whatsnew": {"route": "/api/whatsnew", "--all": "/api/whatsnew"},
-    "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run"},
+    "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run", "--main": "/api/update/run", "--stable": "/api/update/run"},
     "mcp": {"outside": "internal: the server Codex talks to, not something people run"},
     "reset": {"route": "/api/reset", "--rebirth": "/api/reset"},
     "alias": {"route": "/api/aliases", "list": "/api/aliases", "add": "/api/aliases/add", "remove": "/api/aliases/remove",
@@ -598,7 +598,7 @@ class DashboardApp:
             ("POST", "/api/channels/start"): lambda q, b: self.start_channel(str(b.get("channel", ""))),
             ("POST", "/api/channels/stop"): lambda q, b: self.stop_channel(str(b.get("channel", ""))),
             ("POST", "/api/git/action"): lambda q, b: actions.git_action(ws, b),
-            ("POST", "/api/update/run"): lambda q, b: self.task("Updating mishmish", lambda say: actions.update_task(bool(b.get("force")), say)),
+            ("POST", "/api/update/run"): lambda q, b: self.task("Updating mishmish", lambda say: actions.update_task(bool(b.get("force")), say, b.get("channel") if b.get("channel") in ("main", "stable") else None)),
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
         for action in ("mode", "use", "order", "chain", "level", "block", "unblock", "enable", "disable", "remove", "consent", "add", "model", "checkins",

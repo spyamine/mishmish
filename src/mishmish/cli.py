@@ -7,6 +7,7 @@ import builtins
 import getpass
 import json
 import sys
+from dataclasses import replace
 from typing import Callable
 from pathlib import Path
 
@@ -1063,17 +1064,27 @@ def cmd_update(args) -> int:
         print("   Run `mishmish update --force` to reinstall the latest version from GitHub.")
         return 1
 
+    channel = "main" if getattr(args, "main", False) else "stable" if getattr(args, "stable", False) else None
+    switching = False
     if install.kind == "git":
+        try:
+            retargeted = updater.retarget(install, channel)
+        except RuntimeError as e:
+            print(f"✗ {str(e)[0].upper()}{str(e)[1:]}.")
+            return 1
+        switching = retargeted.ref != install.ref
+        install = retargeted
         print(f"🔍 Looking for a newer mishmish ({install.ref or updater.DEFAULT_REF} · {updater.short(install.commit)})…")
         status = updater.check(install)
         if status.error:
             print(f"✗ {status.error[0].upper()}{status.error[1:]}.")
             return 1
-        if not status.available and not args.force:
+        if not status.available and not args.force and not switching:
             print(f"{garden.paint('✓', 'leaf')} You have the newest mishmish.")
             return 0
         if status.available:
-            print(f"🌸 A new mishmish is available: {updater.short(install.commit)} → {updater.short(status.latest)}")
+            print(f"🌸 A new mishmish is available: {updater.short(install.commit)} → {updater.short(status.latest)}"
+                  + (f" ({status.ref})" if status.ref else ""))
             for title in updater.changes(install.commit, status.latest):
                 print(f"   • {title}")
         if args.check:
@@ -1083,6 +1094,8 @@ def cmd_update(args) -> int:
     elif args.check:
         return 1
 
+    if install.kind == "git" and status.ref:
+        install = replace(install, ref=status.ref)  # reinstall what the check found: the newest release, or the branch
     cmd = updater.upgrade_command(install)
     if cmd is None:
         print("✗ I don't know how this mishmish was installed, so I can't update it safely. Reinstall with:")
@@ -1560,9 +1573,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--all", action="store_true", help="show every entry, not just what's new to you")
     s.set_defaults(func=cmd_whatsnew)
 
-    s = sub.add_parser("update", help="get the newest mishmish from GitHub (--check: only look)")
+    s = sub.add_parser("update", help="get the newest release from GitHub (--check: only look, --main: the newest code, for testers)")
     s.add_argument("--check", action="store_true", help="only say whether a new version exists")
     s.add_argument("--force", action="store_true", help="reinstall even if already up to date")
+    channel = s.add_mutually_exclusive_group()
+    channel.add_argument("--stable", action="store_true", help="follow releases (the newest vX.Y.Z tag); what the installers do")
+    channel.add_argument("--main", action="store_true", help="follow the newest code on main instead, for testers")
     s.set_defaults(func=cmd_update)
 
     s = sub.add_parser("mcp")  # internal: MCP server used by the Codex backend

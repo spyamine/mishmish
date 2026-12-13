@@ -252,3 +252,75 @@ def test_installed_finds_the_old_package_name(monkeypatch):
     monkeypatch.setattr(updater.metadata, "distribution", distribution)
     found = updater.installed()
     assert found.kind == "git" and found.package == "minion-monster" and found.commit == OLD
+
+
+# ----------------------------------------------------------------------------- releases
+TAGS = "\n".join(f"{OLD}\trefs/tags/{t}" for t in ("v0.2.0", "v0.10.0", "v0.9.1", "v1.0.0-rc1", "vnext", "v0.2.0.1"))
+
+
+def fake_tags(out=TAGS, code=0):
+    return lambda cmd, **k: subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
+
+
+def test_the_newest_release_is_the_highest_version_not_the_last_alphabetically():
+    assert updater.release_tags("u", run=fake_tags()) == ["v0.10.0", "v0.9.1", "v0.2.0"]  # only vX.Y.Z tags count
+    assert updater.latest_release("u", run=fake_tags()) == "v0.10.0"
+    assert updater.latest_release("u", run=fake_tags("")) is None
+    with pytest.raises(RuntimeError, match="offline"):
+        updater.release_tags("u", run=fake_tags(code=128))
+
+
+def test_a_release_install_follows_the_newest_release_and_a_branch_install_its_branch():
+    run = fake_tags()
+    assert updater.followed_ref(Install("git", "u", "v0.2.0", OLD), run) == "v0.10.0"
+    assert updater.followed_ref(Install("git", "u", "main", OLD), run) == "main"
+    assert updater.followed_ref(Install("git", "u", OLD, OLD), run) == OLD
+    assert updater.followed_ref(Install("git", "u", "v0.2.0", OLD), fake_tags(code=1)) == "v0.2.0"  # can't look: stay put
+
+
+def test_check_looks_at_the_newest_release_tag(monkeypatch):
+    seen = []
+    monkeypatch.setattr(updater, "release_tags", lambda url, run=None: ["v0.3.0", "v0.2.0"])
+    monkeypatch.setattr(updater, "latest_commit", lambda url, ref, run=None: seen.append(ref) or NEW)
+    status = updater.check(Install("git", "u", "v0.2.0", OLD))
+    assert seen == ["v0.3.0"] and status.ref == "v0.3.0" and status.available
+    assert updater.spec_for(Install("git", "https://g/r.git", status.ref, OLD)) == "git+https://g/r.git@v0.3.0"
+
+
+def test_the_notice_names_releases(monkeypatch):
+    monkeypatch.setattr(updater, "release_tags", lambda url, run=None: ["v0.3.0"])
+    monkeypatch.setattr(updater, "latest_commit", lambda url, ref, run=None: NEW)
+    install = Install("git", "u", "v0.2.0", OLD)
+    updater.check(install)
+    assert "v0.2.0 → v0.3.0" in updater.notice(install)
+
+
+def test_channels_can_be_switched(monkeypatch):
+    monkeypatch.setattr(updater, "release_tags", lambda url, run=None: ["v0.3.0"])
+    release = Install("git", "u", "v0.2.0", OLD)
+    assert updater.retarget(release, None) is release
+    assert updater.retarget(release, "main").ref == "main"
+    assert updater.retarget(Install("git", "u", "main", OLD), "stable").ref == "v0.3.0"
+    monkeypatch.setattr(updater, "release_tags", lambda url, run=None: [])
+    with pytest.raises(RuntimeError, match="no release yet"):
+        updater.retarget(release, "stable")
+
+
+def test_update_main_switches_a_release_install_even_when_the_commit_is_the_same(monkeypatch, capsys):
+    install = Install("git", "u", "v0.2.0", OLD)
+    seen = []
+    monkeypatch.setattr(updater, "installed", lambda: install)
+    monkeypatch.setattr(updater, "check", lambda i: seen.append(i.ref) or Status(i, OLD, ref=i.ref))
+    monkeypatch.setattr(updater, "changes", lambda old, new: [])
+    ran = []
+    monkeypatch.setattr(updater, "upgrade_command", lambda i: ran.append(i.ref) or ["pip", "install", "x"])
+    monkeypatch.setattr(updater, "run_upgrade", lambda cmd: 0)
+    code = cli.cmd_update(SimpleNamespace(check=False, force=False, main=True, stable=False))
+    assert code == 0 and seen == ["main"] and ran == ["main"]
+
+
+def test_update_stable_says_when_there_is_no_release(monkeypatch, capsys):
+    monkeypatch.setattr(updater, "installed", lambda: Install("git", "u", "main", OLD))
+    monkeypatch.setattr(updater, "release_tags", lambda url, run=None: [])
+    assert cli.cmd_update(SimpleNamespace(check=False, force=False, main=False, stable=True)) == 1
+    assert "no release yet" in capsys.readouterr().out
