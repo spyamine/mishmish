@@ -7,6 +7,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **Installed as `mishmish` now.** The package used to be called `minion-monster`. `mishmish update` moves an older install over by itself and removes the old tool folder; your mishmishes are not touched.
 - **Careful by default.** A new mishmish asks before risky actions, and `mishmish init` asks which mode you want, with one line on each. Choose `free` there and only the terminal stops asking. Mishmishes that already chose a mode keep it; ones that never did are careful now.
 - **Codex keeps its sandbox.** ChatGPT sign-in no longer runs without a sandbox unless you say so on this computer: `mishmish safety --codex-full-access on`, or the switch on the dashboard's Settings page. It only applies in `free` mode.
+- **Pairing with a code.** The first person to message your Telegram or Discord bot no longer becomes its owner. When the bot starts, a one-time code is printed in the terminal (and shown on the dashboard's Channels page); send it to the bot in a private message. It works once, expires after 10 minutes and is replaced after 5 wrong guesses. Until then the bot answers nobody.
 - **A short command, `mish`.** `mish chat` works like `mishmish chat`. `minion` still works too.
 
 ## 2026-12-10 · Talk to your mishmish

@@ -308,7 +308,7 @@ class DashboardApp:
     # ---------------------------------------------------------------- actions
     def settings(self, body: dict) -> dict:
         actions.settings_updates(self.ws, body)
-        return self.overview()
+        return self.overview()  # it lists each channel's mode, so a tightened pin shows up there
 
     def _start_job(self, work: Callable[[Callable], str]) -> str:
         job_id = uuid.uuid4().hex[:12]

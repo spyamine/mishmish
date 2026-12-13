@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import threading
+import time
 
 import discord
 
@@ -20,6 +21,7 @@ from .. import garden
 from ..agent import Agent, Event
 from ..help import chat_help
 from ..narrate import describe
+from ..pairing import NOT_A_CODE, PAIRED, Pairing, reply_for
 
 log = logging.getLogger("mishmish.discord")
 MAX_LEN = 2000
@@ -45,7 +47,8 @@ class MishmishBot(discord.Client):
         intents.message_content = True
         super().__init__(intents=intents)
         self.agent = agent
-        self._just_paired: set[int] = set()
+        self.pairing = Pairing("discord")
+        self._hinted: dict[int, float] = {}  # user id -> when they last got "I'm waiting to be paired"
 
     @property
     def cfg(self) -> dict:
@@ -55,17 +58,33 @@ class MishmishBot(discord.Client):
         if self.cfg.get("locked"):  # the project's channel settings aren't imported yet: nobody gets in, nobody pairs
             return False
         allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
-        if allowed:
-            return message.author.id in allowed
-        if self.cfg.get("pairing", True):
+        return message.author.id in allowed  # no owner yet: nobody gets in (see _pairing_step)
+
+    def _pairing_open(self) -> bool:
+        cfg = self.cfg
+        return bool(cfg.get("pairing", True)) and not cfg.get("locked") and not cfg.get("allowed_user_ids")
+
+    async def _pairing_step(self, message: discord.Message) -> bool:
+        """While nobody is paired, a private message is a pairing attempt. True when this message was one."""
+        if message.author.bot or not isinstance(message.channel, discord.DMChannel) or not self._pairing_open():
+            return False
+        outcome = self.pairing.attempt(message.content or "")
+        if outcome == PAIRED:
             self.agent.ws.save_config({"discord": {"allowed_user_ids": [message.author.id], "pairing": False}})
-            self._just_paired.add(message.channel.id)
-            print(f"\n[discord] paired with {message.author} (user id {message.author.id}). "
-                  "Only they can talk to me there now.")
+            print(f"\n[discord] paired with {message.author} (user id {message.author.id}). Only they can talk to me there now.")
+            await message.channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
+            return True
+        now = time.time()
+        if outcome == NOT_A_CODE and now - self._hinted.get(message.author.id, 0) < 60:
+            return True  # don't answer a flood of messages one by one
+        self._hinted[message.author.id] = now
+        await message.channel.send(reply_for(outcome))
         return True
 
     async def on_ready(self) -> None:
         print(f"[discord] {self.agent.ws.name} is online as {self.user} (id {self.user.id})")
+        if self._pairing_open():
+            self.pairing.ensure()
 
     def _should_answer(self, message: discord.Message) -> bool:
         if message.author.bot or message.author == self.user:
@@ -115,6 +134,8 @@ class MishmishBot(discord.Client):
         return "\n".join(heard)
 
     async def on_message(self, message: discord.Message) -> None:
+        if await self._pairing_step(message):
+            return
         if not self._should_answer(message):
             return
         text = self._clean_content(message)
@@ -179,10 +200,6 @@ class MishmishBot(discord.Client):
             except Exception:
                 await channel.send("↪ Noted. I'll read this at my next step.")
             return
-        if channel.id in self._just_paired:
-            self._just_paired.discard(channel.id)
-            await channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
-
         def on_loop(coro):  # run a coroutine on the bot's loop from the worker thread and wait for it
             return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=15)
 
@@ -321,12 +338,13 @@ def run_discord(agent: Agent, token: str) -> None:
     MishmishBot(agent).run(token, log_handler=None)
 
 
-def start_discord_in_background(agent: Agent, token: str) -> threading.Thread:
+def start_discord_in_background(agent: Agent, token: str, bot: MishmishBot | None = None) -> threading.Thread:
     """Run the bot on its own event loop in a daemon thread (used with the terminal REPL)."""
+    bot = bot or MishmishBot(agent)
 
     def _target() -> None:
         try:
-            asyncio.run(MishmishBot(agent).start(token))
+            asyncio.run(bot.start(token))
         except Exception as e:
             print(f"[discord] stopped: {type(e).__name__}: {e}")
 

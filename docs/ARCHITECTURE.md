@@ -267,8 +267,10 @@ voice.py (in mishmish) ──▶ ~/.mishmish-voice/env/python -I voice_worker.py
 1. `setup_channel` (a tool the mishmish calls during onboarding) or `mishmish setup …` validates the token with the
    platform (`getMe` / `users/@me`), stores it in `credentials.json` and enables the channel.
 2. In the terminal the token is read from a **hidden prompt** (`getpass`), so it never enters the conversation.
-3. With `pairing` on and no allowed users yet, the **first person to message the bot privately** becomes its only
-   allowed user (`allowed_user_ids`). Everyone else is ignored.
+3. With `pairing` on and no allowed users yet, the bot answers nobody. It prints a **one-time pairing code** in the
+   terminal (and on the dashboard; `pairing.py`). Whoever sends that code in a private message becomes its only allowed
+   user (`allowed_user_ids`). The code lives in memory, works once, expires after 10 minutes and is replaced after 5
+   wrong guesses. Everyone else is ignored.
 
 ## 5. The heartbeat
 

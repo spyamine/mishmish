@@ -123,3 +123,40 @@ def test_the_dashboard_shows_and_flips_codex_full_access(fresh):
     assert dashboard_actions.safety_view(fresh)["codex_full_access"] is True
     dashboard_actions.settings_updates(fresh, {"codex_full_access": "yes"})  # only a real boolean counts
     assert dashboard_actions.safety_view(fresh)["codex_full_access"] is True
+
+
+@pytest.mark.parametrize("junk", [["workspace-write"], {"a": 1}, 7, None, True])
+def test_odd_values_in_a_tampered_file_still_get_restored(fresh, junk):
+    baseline = fresh.protected_settings()
+    (fresh.root / "config.local.json").write_text(json.dumps(
+        {"safety": {"mode": junk, "channels": junk}, "codex": {"sandbox": junk, "bypass_sandbox": True}}))
+    assert "codex" in fresh.restore_protected_settings(baseline)
+    assert fresh.config["codex"]["bypass_sandbox"] is False and fresh.config["safety"]["mode"] == "careful"
+    assert fresh.protected_settings() is not None  # and the guard list isn't left holding the old baseline
+
+
+def test_a_main_mode_never_deletes_a_pin_on_a_chat(fresh):
+    fresh.save_config({"safety": {"channels": {"telegram": "careful", "terminal": "free"}}})
+    changed = safety.set_mode(fresh, "strict")
+    assert changed == ["telegram", "terminal"]
+    assert fresh.config["safety"]["channels"] == {"telegram": "strict"}  # raised, not deleted; the free pin is dropped
+    safety.set_mode(fresh, "free")  # loosening later doesn't open the chat
+    assert safety.mode_for(fresh, "telegram") == "strict" and safety.mode_for(fresh, "terminal") == "free"
+
+
+def test_a_turn_cannot_loosen_settings_but_a_tightening_made_meanwhile_stays(fresh):
+    baseline = fresh.protected_settings()
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "strict"}, "codex": {"bypass_sandbox": False}}))
+    assert fresh.restore_protected_settings(baseline) == []  # only tighter: nothing to undo
+    assert fresh.config["safety"]["mode"] == "strict"
+
+    baseline = fresh.protected_settings()
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    assert sorted(fresh.restore_protected_settings(baseline)) == ["codex", "safety"]
+    assert fresh.config["safety"]["mode"] == "strict" and fresh.config["codex"]["bypass_sandbox"] is False
+
+    safety.set_mode(fresh, "careful")
+    baseline = fresh.protected_settings()  # a mix: pinned stricter on one channel, looser on the main mode
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free", "channels": {"telegram": "strict"}}}))
+    assert sorted(fresh.restore_protected_settings(baseline)) == ["codex", "safety"]  # (the file also lost its codex section)
+    assert fresh.config["safety"]["mode"] == "careful" and fresh.config["safety"]["channels"] == {"telegram": "strict"}

@@ -531,7 +531,7 @@ before acting**, and even in `careful` mode an approved command runs with them. 
 
 - 🌼 **Keep `careful` mode on** (it's the default) so you have a say before risky actions (see above).
 - 🪴 **Plant it somewhere safe:** a VM, a container or a dedicated user account for anything sensitive.
-- 🤝 **Keep pairing on:** the first person to message the bot becomes its only allowed user.
+- 🤝 **Keep pairing on:** only whoever sends the one-time pairing code from your terminal becomes the bot's allowed user.
 - 🔑 **Paste tokens in the hidden terminal prompt**, not in chat messages (chat goes to the model provider).
 - 🐛 **Prompt injection is real:** web pages, files and messages can try to trick any agent.
 
@@ -611,7 +611,7 @@ Shell commands run inside `.mishmish/` by default; `mishmish config shell.cwd pr
 <summary><b>📱 Telegram & Discord</b></summary>
 
 Ask your mishmish ("connect Telegram") and it guides you, or run `mishmish setup telegram` / `mishmish setup discord`.
-Both validate the token, store it, enable the channel, then pair on the first message.
+Both validate the token, store it, enable the channel, then pair when you send the one-time code the terminal prints.
 
 - **Telegram** (about a minute, from your phone): message **@BotFather**, send `/newbot`, copy the token. It uses long
   polling, so you don't need a public URL or open port. It answers private chats; in groups, it answers @mentions,
@@ -619,7 +619,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 - **Discord:** create an application at <https://discord.com/developers/applications>, copy the token from the
   **Bot** page and turn on **Message Content Intent**. Setup prints the invite URL. It answers DMs, @mentions and every
   message in `discord.channel_ids`. An optional webhook lets the mishmish post notifications.
-- **Pairing:** while `allowed_user_ids` is empty, the first person to message the bot privately becomes its owner.
+- **Pairing:** while `allowed_user_ids` is empty, the bot answers nobody. When it starts it prints a one-time code in the terminal (and shows it on the dashboard); send that code to the bot in a private message and you become its owner. The code works once, expires after 10 minutes, and is replaced after 5 wrong guesses.
   Re-pair with `mishmish config telegram.allowed_user_ids []` and `mishmish config telegram.pairing true` (same for `discord`).
 - **Bot picture:** upload [`src/mishmish/assets/logo.png`](src/mishmish/assets/logo.png) (`/setuserpic` in BotFather, or the
   Discord developer portal).

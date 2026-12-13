@@ -154,7 +154,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cwd": "workspace",  # "workspace" or "project"
     },
     # Chat channels. `enabled` channels start automatically with `mishmish chat` / `mishmish serve`.
-    # `pairing`: while no allowed user is set, the first person to message the bot becomes its owner.
+    # `pairing`: while no allowed user is set, whoever sends the one-time pairing code (printed in the terminal) becomes its owner.
     "discord": {
         "enabled": False,
         "pairing": True,
@@ -229,8 +229,9 @@ def _tighten(config: dict, shared: dict) -> dict:
     if asked_codex.get("bypass_sandbox") is False:
         codex["bypass_sandbox"] = False
     strength = {"read-only": 2, "workspace-write": 1}
-    if strength.get(asked_codex.get("sandbox"), 0) > strength.get(codex.get("sandbox"), 0):
-        codex["sandbox"] = asked_codex["sandbox"]
+    asked_sandbox, own_sandbox = asked_codex.get("sandbox"), codex.get("sandbox")
+    if isinstance(asked_sandbox, str) and strength.get(asked_sandbox, 0) > (strength.get(own_sandbox, 0) if isinstance(own_sandbox, str) else 0):
+        codex["sandbox"] = asked_sandbox
     return config
 
 
@@ -486,14 +487,38 @@ class Workspace:
             changed = [key for key in PROTECTED_LOCAL_SECTIONS if local.get(key) != before.get(key)]
             if not changed:
                 return []
+            current = {key: copy.deepcopy(local.get(key)) for key in changed}
             for key in changed:
                 if key in before:
                     local[key] = before[key]
                 else:
                     local.pop(key, None)
+            baseline = copy.deepcopy(local)
+            try:
+                self._keep_stricter(local, before, current)
+            except Exception:  # tampered content must never leave the guard half done: fall back to the plain baseline
+                local = baseline
+            undone = [key for key in changed if local.get(key) != current[key]]
             (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
             self.config = self._read_config()
-            return changed
+            return undone
+
+    @staticmethod
+    def _keep_stricter(local: dict, before: dict, current: dict) -> None:
+        """Changes that only tighten safety survive the restore (you ran `mishmish safety strict` in another window while a
+        turn was running, or the brain locked itself down). Anything looser is undone."""
+        if not any(key in current for key in ("safety", "codex")):
+            return
+        config = {key: copy.deepcopy(local.get(key)) if isinstance(local.get(key), dict) else {} for key in ("safety", "codex")}
+        asked = {key: current.get(key) if isinstance(current.get(key), dict) else {} for key in ("safety", "codex")}
+        _tighten(config, asked)
+        for key, value in config.items():
+            if key == "safety" and not value.get("channels") and not (before.get("safety") or {}).get("channels"):
+                value.pop("channels", None)  # _tighten adds an empty one; don't invent a setting
+            if value:
+                local[key] = value
+            else:
+                local.pop(key, None)
 
     def own_local_section(self, key: str) -> dict:
         """This project's own part of a config.local.json section, without what comes from this computer."""

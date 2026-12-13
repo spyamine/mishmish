@@ -123,11 +123,26 @@ class ChannelManager:
             thread = threading.Thread(target=_run, name="mishmish-telegram", daemon=True)
             thread.start()
         else:
-            from .discord_bot import start_discord_in_background
+            from .discord_bot import MishmishBot, start_discord_in_background
 
-            thread = start_discord_in_background(self.agent, token)
+            bot = MishmishBot(self.agent)
+            self.bots[name] = bot
+            thread = start_discord_in_background(self.agent, token, bot)
         self.threads[name] = thread
         return f"{name} started."
+
+    def pairing_code(self, name: str) -> dict | None:
+        """The live pairing code of a running bot that has no owner yet, for the dashboard (never for a chat or the brain)."""
+        bot = self.bots.get(name)
+        pairing = getattr(bot, "pairing", None)
+        if pairing is None or not self.is_running(name):
+            return None
+        cfg = self.agent.ws.config[name] if self.agent else {}
+        if not cfg.get("pairing", True) or cfg.get("locked") or cfg.get("allowed_user_ids"):
+            return None
+        pairing.ensure()  # a fresh one if the last expired
+        live = pairing.current()
+        return {"code": live[0], "seconds_left": live[1]} if live else None
 
     def can_stop(self, name: str) -> bool:
         return self.is_running(name) and callable(getattr(self.bots.get(name), "stop", None))

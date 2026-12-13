@@ -23,6 +23,7 @@ from ..agent import Agent, Event
 from ..help import chat_help
 from ..narrate import describe
 from ..net import HTTPError, http_download, http_json
+from ..pairing import NOT_A_CODE, PAIRED, Pairing, reply_for
 
 API = getenv("TELEGRAM_API", "https://api.telegram.org")
 MAX_LEN = 4096
@@ -60,6 +61,8 @@ class TelegramBot:
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mishmish-telegram")
         self._approvals: dict[str, dict] = {}  # request id -> {"event", "answer", "chat_id", "user_id"}
         self._approvals_lock = threading.Lock()
+        self.pairing = Pairing("telegram")
+        self._hinted: dict[int, float] = {}  # user id -> when they last got "I'm waiting to be paired"
 
     @property
     def cfg(self) -> dict:
@@ -73,11 +76,20 @@ class TelegramBot:
         allowed = {int(x) for x in self.cfg.get("allowed_user_ids") or []}
         if allowed:
             return int(user.get("id", 0)) in allowed
-        if self.cfg.get("pairing", True):
-            if msg["chat"]["type"] != "private":
-                return False  # pair in a private chat only
+        if self.cfg.get("pairing", True) and msg["chat"]["type"] == "private":
+            self._try_pairing(msg)  # the message is the pairing attempt: it never reaches the brain
+        return False  # no owner yet (or pairing is off): nobody gets in
+
+    def _try_pairing(self, msg: dict) -> None:
+        outcome = self.pairing.attempt(msg.get("text") or msg.get("caption") or "")
+        if outcome == PAIRED:
             self._pair(msg)
-        return True
+            return
+        user_id, now = int(msg["from"]["id"]), time.time()
+        if outcome == NOT_A_CODE and now - self._hinted.get(user_id, 0) < 60:
+            return  # don't answer a flood of messages one by one
+        self._hinted[user_id] = now
+        self.api.call("sendMessage", chat_id=msg["chat"]["id"], text=reply_for(outcome))
 
     def _pair(self, msg: dict) -> None:
         user, chat = msg["from"], msg["chat"]
@@ -363,6 +375,8 @@ class TelegramBot:
         except Exception:
             pass
         print(f"[telegram] {self.ws.name} is online as @{self.me.get('username')}")
+        if self.cfg.get("pairing", True) and not self.cfg.get("locked") and not self.cfg.get("allowed_user_ids"):
+            self.pairing.ensure()
         offset = None
         backoff = 1.0
         while not self.stop_event.is_set():

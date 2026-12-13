@@ -185,7 +185,8 @@ def _setup_channel_flow(ws: Workspace, channel: str) -> int:
     else:
         print(f"  Add it to a server: {info['invite_url']}\n  Then DM it or @mention it once the mishmish is running.")
     if info["pairing"]:
-        print("  Pairing is on: the first person to message the bot becomes its only allowed user.")
+        print("  Pairing is on: when it starts, a one-time pairing code is printed in this terminal.\n"
+              "  Send that code to the bot in a private message to become its only allowed user (it expires in 10 minutes).")
     print("  It starts automatically with `mishmish chat` or `mishmish serve`.")
     return 0
 
@@ -791,10 +792,10 @@ def cmd_safety(args) -> int:
             print("Use `default` with --channel to remove a channel's own mode.")
             return 1
         else:
-            reset = safety.set_mode(ws, args.mode)
-            if reset:
-                print(f"{', '.join(reset)}: its own, looser mode was removed, so {args.mode} applies there too. "
-                      f"(Want it looser? mishmish safety free --channel {reset[0]})\n")
+            changed = safety.set_mode(ws, args.mode)
+            if changed:
+                print(f"{', '.join(changed)}: had its own, looser mode; it follows {args.mode} now. "
+                      f"(Want one channel looser? mishmish safety free --channel {changed[0]})\n")
     if args.timeout is not None:
         ws.save_config({"safety": {"timeout_seconds": args.timeout}})
     if args.codex_full_access:

@@ -452,7 +452,7 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
     """The switches on the Garden page, which all take effect immediately."""
     updates: dict[str, Any] = {}
     if body.get("safety") in safety.MODES:
-        safety.set_mode(ws, body["safety"])  # also lifts a channel's own, looser mode
+        safety.set_mode(ws, body["safety"])  # also tightens a channel's own, looser mode
         updates["safety"] = {"mode": body["safety"]}
     if isinstance(body.get("safety_timeout"), int) and not isinstance(body.get("safety_timeout"), bool):
         if body["safety_timeout"] < 1:
@@ -533,6 +533,7 @@ def channels_view(ws: Workspace) -> dict:
     status = channels.channel_status(ws, channels.MANAGER)
     for name, st in status.items():
         st["can_stop"] = channels.MANAGER.can_stop(name)
+        st["pairing_code"] = channels.MANAGER.pairing_code(name) if st["waiting_for_pairing"] else None
         st["guide"] = CHANNEL_GUIDES[name]
         st["link"] = CHANNEL_GUIDES_LINKS[name]
     return status

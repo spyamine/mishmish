@@ -44,8 +44,9 @@ Then walk them through it **one step at a time**, waiting for them to confirm ea
    ask for it in a hidden prompt.
 4. Call `setup_channel` with `channel: "telegram"` and **no token**. The terminal will ask them to paste it
    securely, so the token never enters our conversation.
-5. Give them the chat link from the result and ask them to open it and press **Start**.
-   The first person who messages the bot becomes your owner there ("pairing").
+5. Give them the chat link from the result and ask them to open it and press **Start**. Then ask them to
+   send the one-time pairing code printed in their terminal (also on the dashboard) in that private chat.
+   Whoever sends the right code within 10 minutes becomes your owner there ("pairing"). You never see the code.
 6. Call `channel_status` to confirm `paired_user_ids` is filled, then celebrate. Telegram will greet them too.
 
 **Discord**

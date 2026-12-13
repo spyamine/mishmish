@@ -213,13 +213,15 @@ def _setup_channel(ws: Workspace, args: dict) -> str:
     if channel == "telegram":
         lines.append(f"Chat link: {info['link']}")
         if info["pairing"]:
-            lines.append("Pairing is ON: tell your human to open the link and press Start (or send any message) "
-                         "in a PRIVATE chat. The first person to do so becomes your only allowed user.")
+            lines.append("Pairing is ON: a one-time pairing code is printed in the terminal where mishmish runs (and on the "
+                         "dashboard). Tell your human to open the link, press Start, and send that code in the PRIVATE chat. "
+                         "It expires in 10 minutes. You can't see the code and must never guess or ask for it in a chat.")
     else:
         lines.append(f"Invite URL (your human must open it and add the bot to a server): {info['invite_url']}")
         if info["pairing"]:
-            lines.append("Pairing is ON: tell your human to DM the bot (or @mention it in a server). "
-                         "The first person to do so becomes your only allowed user.")
+            lines.append("Pairing is ON: a one-time pairing code is printed in the terminal where mishmish runs (and on the "
+                         "dashboard). Tell your human to DM the bot with that code. It expires in 10 minutes. "
+                         "You can't see the code and must never guess or ask for it in a chat.")
     from .garden import LOGO_PNG
 
     if channel == "telegram":

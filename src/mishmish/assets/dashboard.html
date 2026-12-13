@@ -939,7 +939,7 @@ async function loadChannels() {
       const token = el("input", { class: "text", type: "password", autocomplete: "off", placeholder: `${name} bot token`, "aria-label": `${name} bot token` });
       const webhook = name === "discord" ? el("input", { class: "text", type: "password", autocomplete: "off", placeholder: "Webhook for notifications (optional)", "aria-label": "Discord webhook" }) : null;
       return card(name, el("div", {}, el("span", { class: "dot " + dot }), word),
-        (st.paired_user_ids || []).length ? hint(`Only answers: ${st.paired_user_ids.join(", ")}`) : st.waiting_for_pairing && st.enabled ? hint("Pairing is on: the first person to message the bot becomes its only allowed user.") : null,
+        (st.paired_user_ids || []).length ? hint(`Only answers: ${st.paired_user_ids.join(", ")}`) : st.waiting_for_pairing && st.enabled ? (st.pairing_code ? hint(`Pairing code: ${st.pairing_code.code}. Send it to the bot in a private message (it works once and expires in ${Math.ceil(st.pairing_code.seconds_left / 60)} min).`) : hint("Pairing is on. Start the bot here: it shows a one-time code to send it in a private message.")) : null,
         st.token_set ? sw("On", st.enabled, (v) => act(() => api("/api/channels/toggle", { channel: name, enabled: v }), v ? `${name} on` : `${name} off`)()) : null,
         el("div", { class: "row", style: "margin-top:8px" },
           st.token_set && st.enabled && !st.running ? el("button", { class: "btn primary small", onclick: act(() => api("/api/channels/start", { channel: name })) }, "Start it here") : null,

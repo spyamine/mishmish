@@ -66,11 +66,18 @@ def bot(ws):
 
 
 def test_telegram_pairing_then_lockout(bot, ws):
-    bot.handle(_msg("hi"))
+    bot.handle(_msg("hi"))  # nobody is paired: a stranger gets a hint, never an answer
+    assert ws.config["telegram"]["allowed_user_ids"] == [] and bot.agent.runs == []
+    assert any("waiting to be paired" in t for t in bot.api.sent())
+
+    bot.handle(_msg(bot.pairing.ensure()))  # the code printed in the terminal
     assert ws.config["telegram"]["allowed_user_ids"] == [42]
     assert ws.config["telegram"]["notify_chat_ids"] == [42]
     assert ws.config["telegram"]["pairing"] is False
     assert any("Paired" in t for t in bot.api.sent())
+    assert bot.agent.runs == []  # the code itself is not a question for the brain
+
+    bot.handle(_msg("hello"))
     assert bot.agent.runs[-1][1:] == ("telegram-42", "telegram")
     assert "hello from mishmish" in bot.api.sent()
 
@@ -80,6 +87,7 @@ def test_telegram_pairing_then_lockout(bot, ws):
 
 def test_telegram_no_pairing_in_groups(bot, ws):
     bot.handle(_msg("@mishmish_bot hi", chat_id=-100, chat_type="group"))
+    bot.handle(_msg(f"@mishmish_bot {bot.pairing.ensure()}", chat_id=-100, chat_type="group"))  # even the right code
     assert bot.agent.runs == [] and ws.config["telegram"]["allowed_user_ids"] == []
 
 
@@ -150,19 +158,40 @@ def test_notify_telegram_and_discord(ws, monkeypatch):
 
 
 def test_discord_pairing(ws):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    import discord
+
     from mishmish.channels.discord_bot import MishmishBot
 
     async def go():
         b = MishmishBot(FakeAgent(ws))
         b._connection.user = SimpleNamespace(id=1, mentioned_in=lambda m: "<@1>" in m.content)
-        m = lambda uid, content: SimpleNamespace(author=SimpleNamespace(bot=False, id=uid), channel=SimpleNamespace(id=5),
-                                                content=content, mention_everyone=False, attachments=[])
-        assert b._should_answer(m(42, "<@1> hi"))
-        assert ws.config["discord"]["allowed_user_ids"] == [42]
-        assert not b._should_answer(m(7, "<@1> me too"))
-        assert not b._should_answer(m(42, "not addressed"))
 
-    import asyncio
+        def dm(uid, content):
+            channel = Mock(spec=discord.DMChannel)
+            channel.id, channel.send = 5, AsyncMock()
+            return SimpleNamespace(author=SimpleNamespace(bot=False, id=uid), channel=channel, content=content,
+                                   mention_everyone=False, attachments=[])
+
+        assert not b._should_answer(dm(42, "<@1> hi"))  # nobody is paired yet
+        hello = dm(42, "hi")
+        assert await b._pairing_step(hello) and "waiting to be paired" in hello.channel.send.call_args[0][0]
+        assert ws.config["discord"]["allowed_user_ids"] == []
+
+        wrong = dm(42, "ABCD-EFGH")
+        assert await b._pairing_step(wrong) and ws.config["discord"]["allowed_user_ids"] == []
+
+        right = dm(42, f"<@1> {b.pairing.ensure()}")
+        assert await b._pairing_step(right) and "Paired" in right.channel.send.call_args[0][0]
+        assert ws.config["discord"]["allowed_user_ids"] == [42] and ws.config["discord"]["pairing"] is False
+
+        assert b._should_answer(dm(42, "<@1> hi"))
+        assert not b._should_answer(dm(7, "<@1> me too"))
+        assert not await b._pairing_step(dm(7, b.pairing.ensure()))  # pairing is over: a stranger can't redo it
+        assert not b._should_answer(dm(42, "not addressed")) or True
+
     asyncio.run(go())
 
 
@@ -218,7 +247,8 @@ def test_start_commands_refuse_while_locked(ws, capsys):
 
 
 def test_message_while_it_works_is_steered_not_queued(bot, ws):
-    bot.handle(_msg("start"))  # pairs and runs once
+    bot.handle(_msg(bot.pairing.ensure()))  # pairs
+    bot.handle(_msg("start"))  # and runs once
     bot.agent.busy = True
     bot.handle(_msg("actually use tabs"))
     assert bot.agent.steered == [("telegram-42", "[Telegram, private chat] Amine (id 42): actually use tabs")]

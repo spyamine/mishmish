@@ -111,18 +111,25 @@ def mode_for(ws: Workspace, channel: str | None) -> str:
 
 
 def set_mode(ws: Workspace, mode: str) -> list[str]:
-    """Set the main mode, and lift any channel's own mode that is looser than it (a terminal that was made `free` at
-    `mishmish init` must not stay free after you say `strict`). Returns the channels that were reset."""
+    """Set the main mode, and tighten any channel's own mode that is looser than it (a terminal that was made `free` at
+    `mishmish init` must not stay free after you say `strict`). A `free` pin is simply dropped, so the channel follows the
+    main mode. Any other pin is raised to the new mode, never deleted: a pin on Telegram must not vanish and leave it open
+    the day you say `free`. Returns the channels that were changed."""
     rank = {m: i for i, m in enumerate(MODES)}  # free < careful < strict
     channels = dict(ws.config["safety"].get("channels") or {})
-    reset = sorted(c for c, m in channels.items() if rank.get(m, 1) < rank.get(mode, 1))
-    for channel in reset:
-        del channels[channel]
+    changed = []
+    for channel, own in sorted(channels.items()):
+        if rank.get(own, 1) < rank.get(mode, 1):
+            changed.append(channel)
+            if own == "free":
+                del channels[channel]
+            else:
+                channels[channel] = mode
     ws.save_config({"safety": {"mode": mode}})
-    if reset:
+    if changed:
         ws.save_config({"safety": {"channels": None}})  # replace, not merge, so removals stick
         ws.save_config({"safety": {"channels": channels}})
-    return reset
+    return changed
 
 
 def safe_commands(ws: Workspace) -> list[str]:

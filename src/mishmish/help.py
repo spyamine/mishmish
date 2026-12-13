@@ -114,7 +114,9 @@ Telegram: message @BotFather, send /newbot, copy the token. You don't need a pub
 Discord:  discord.com/developers/applications > New Application > Bot > Reset Token,
           and turn ON "Message Content Intent". Setup prints the invite URL.
 
-Pairing: the first person to message the bot privately becomes its only allowed user.
+Pairing: when the bot starts it prints a one-time code in the terminal (and on the dashboard). Send that code to the
+bot in a private message and you become its only allowed user. The code works once and expires after 10 minutes;
+nobody else gets in, and wrong guesses make it print a new one.
 Re-pair:  mishmish config telegram.allowed_user_ids []  &&  mishmish config telegram.pairing true
 Answer every message in a group/channel:
           mishmish config telegram.chat_ids [-1001234]   /   mishmish config discord.channel_ids [1234]"""),
