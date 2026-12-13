@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -30,7 +31,8 @@ from urllib.request import url2pathname
 
 from .compat import getenv
 
-PACKAGE = "minion-monster"  # the install name is unchanged, so `mishmish update` still upgrades older installs
+PACKAGE = "mishmish"
+LEGACY_PACKAGE = "minion-monster"  # what versions before 0.2.0 were installed as; `mishmish update` moves them over
 REPO = "spyamine/mishmish"
 REPO_URL = f"https://github.com/{REPO}.git"
 DEFAULT_REF = "main"
@@ -48,6 +50,7 @@ class Install:
     url: str | None = None
     ref: str | None = None
     commit: str | None = None
+    package: str = PACKAGE  # the name it was installed under (LEGACY_PACKAGE for installs before 0.2.0)
 
     @property
     def source_dir(self) -> Path | None:
@@ -94,24 +97,29 @@ def safe_cwd() -> str:
 
 # ----------------------------------------------------------------------------- what's installed
 def installed(read: Callable[[str], str | None] | None = None) -> Install:
+    package = PACKAGE
     if read is None:
-        try:
-            read = metadata.distribution(PACKAGE).read_text
-        except metadata.PackageNotFoundError:
+        for package in (PACKAGE, LEGACY_PACKAGE):  # an install from before the rename is still found
+            try:
+                read = metadata.distribution(package).read_text
+                break
+            except metadata.PackageNotFoundError:
+                continue
+        else:
             return Install("unknown")
     raw = read("direct_url.json")
     if not raw:
-        return Install("unknown")  # installed from a package index, not from GitHub
+        return Install("unknown", package=package)  # installed from a package index, not from GitHub
     data = json.loads(raw)
     url = data.get("url")
     if data.get("dir_info", {}).get("editable"):
-        return Install("editable", url)
+        return Install("editable", url, package=package)
     if "vcs_info" in data:
         vcs = data["vcs_info"]
-        return Install("git", url, vcs.get("requested_revision"), vcs.get("commit_id"))
+        return Install("git", url, vcs.get("requested_revision"), vcs.get("commit_id"), package)
     if "archive_info" in data:
-        return Install("archive", url)
-    return Install("local", url)
+        return Install("archive", url, package=package)
+    return Install("local", url, package=package)
 
 
 # ----------------------------------------------------------------------------- talking to GitHub
@@ -215,21 +223,44 @@ def _uv_tool_dir(uv: str, run: Runner) -> Path | None:
     return Path(proc.stdout.strip()).resolve() if proc.returncode == 0 and proc.stdout.strip() else None
 
 
+class Command(list):
+    """An upgrade command, plus what an install from before the rename needs around it.
+
+    `before` runs first (remove the old package from a virtualenv); `cleanup` is the old uv tool folder to delete after
+    the new tool is in place. We delete the folder instead of running `uv tool uninstall minion-monster`, because that
+    would also remove the `mishmish` command the new tool now owns.
+    """
+
+    before: list[str] | None = None
+    cleanup: Path | None = None
+
+
 def upgrade_command(install: Install, run: Runner = subprocess.run, prefix: str | None = None,
-                    which: Callable[[str], str | None] = find_program) -> list[str] | None:
+                    which: Callable[[str], str | None] = find_program) -> Command | None:
     """The command that reinstalls mishmish the same way it was installed (uv tool, or pip in a virtualenv)."""
     spec = spec_for(install)
     python = f"{sys.version_info.major}.{sys.version_info.minor}"  # keep the Python it runs on now
     prefix_path = Path(prefix or sys.prefix).resolve()
+    legacy = install.package == LEGACY_PACKAGE
     uv = _uv(which)
     if uv:
         tool_dir = _uv_tool_dir(uv, run)
         if tool_dir and prefix_path.is_relative_to(tool_dir):
-            return [uv, "tool", "install", "--reinstall-package", PACKAGE, "--python", python, spec]
+            if legacy:  # a new tool called mishmish takes over the commands, then the old folder goes
+                cmd = Command([uv, "tool", "install", "--force", "--python", python, spec])
+                cmd.cleanup = tool_dir / LEGACY_PACKAGE
+                return cmd
+            return Command([uv, "tool", "install", "--reinstall-package", PACKAGE, "--python", python, spec])
     if (prefix_path / "pyvenv.cfg").exists() or sys.prefix != sys.base_prefix:
         if uv:  # works in any virtual environment, even without pip
-            return [uv, "pip", "install", "--python", sys.executable, "--reinstall-package", PACKAGE, spec]
-        return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", spec]
+            cmd = Command([uv, "pip", "install", "--python", sys.executable, "--reinstall-package", PACKAGE, spec])
+            if legacy:
+                cmd.before = [uv, "pip", "uninstall", "--python", sys.executable, LEGACY_PACKAGE]
+            return cmd
+        cmd = Command([sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", spec])
+        if legacy:
+            cmd.before = [sys.executable, "-m", "pip", "uninstall", "-y", LEGACY_PACKAGE]
+        return cmd
     return None
 
 
@@ -251,13 +282,22 @@ def run_upgrade(cmd: list[str], run: Runner = subprocess.run) -> int:
         line = subprocess.list2cmdline(cmd)
         # The exe can stay locked a moment after we exit (antivirus, another mishmish window), so retry twice.
         wait = "timeout /t 3 /nobreak >nul"
-        script = (f"{wait} & {line} || ({wait} & {line}) || ({wait} & {line}) "
+        cleanup = getattr(cmd, "cleanup", None)
+        after = f' && rmdir /s /q "{cleanup}"' if cleanup else ""  # the old minion-monster tool folder, once the new one works
+        script = (f"{wait} & {line} || ({wait} & {line}) || ({wait} & {line}){after} "
                   "& echo. & echo Done. Press any key to close. & pause >nul")
         # One string, not a list: cmd strips the outer quotes and runs the rest as written.
         subprocess.Popen(f'cmd /c "{script}"', env=git_env(), cwd=safe_cwd(),
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         return 0
-    return run(cmd, env=git_env(), cwd=safe_cwd()).returncode
+    before = getattr(cmd, "before", None)
+    if before:
+        run(before, env=git_env(), cwd=safe_cwd())  # best effort: it may already be gone
+    code = run(cmd, env=git_env(), cwd=safe_cwd()).returncode
+    cleanup = getattr(cmd, "cleanup", None)
+    if code == 0 and cleanup and cleanup.name == LEGACY_PACKAGE:
+        shutil.rmtree(cleanup, ignore_errors=True)
+    return code
 
 
 # ----------------------------------------------------------------------------- "a new mishmish is available"

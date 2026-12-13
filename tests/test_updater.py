@@ -136,13 +136,13 @@ def test_reinstalls_the_same_way_it_was_installed(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))  # don't find the real ~/.local/bin/uv
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     tools = tmp_path / "uv-tools"
-    (tools / "minion-monster").mkdir(parents=True)
+    (tools / "mishmish").mkdir(parents=True)
     which = lambda name: "/bin/uv" if name == "uv" else None
     uv_dir = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=f"{tools}\n")
     install = Install("git", "https://github.com/spyamine/Minion-monster-.git", "main", OLD)
 
-    cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(tools / "minion-monster"), which=which)
-    assert cmd[:5] == ["/bin/uv", "tool", "install", "--reinstall-package", "minion-monster"]
+    cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(tools / "mishmish"), which=which)
+    assert cmd[:5] == ["/bin/uv", "tool", "install", "--reinstall-package", "mishmish"]
     assert cmd[-1] == "git+https://github.com/spyamine/Minion-monster-.git@main"
 
     venv = tmp_path / "venv"
@@ -207,3 +207,37 @@ def test_update_unknown_install_points_at_this_systems_installer(monkeypatch, ca
 def test_update_is_listed():
     args = cli.build_parser().parse_args(["update", "--check"])
     assert args.func is cli.cmd_update and args.check
+
+
+def test_an_install_from_before_the_rename_moves_over(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    tools = tmp_path / "uv-tools"
+    (tools / "minion-monster").mkdir(parents=True)
+    which = lambda name: "/bin/uv" if name == "uv" else None
+    uv_dir = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, stdout=f"{tools}\n")
+    old = Install("git", "https://github.com/spyamine/mishmish.git", "main", OLD, package="minion-monster")
+
+    cmd = updater.upgrade_command(old, run=uv_dir, prefix=str(tools / "minion-monster"), which=which)
+    assert cmd[:4] == ["/bin/uv", "tool", "install", "--force"] and "--reinstall-package" not in cmd
+    assert cmd.cleanup == (tools / "minion-monster").resolve()
+
+    ran = []
+    code = updater.run_upgrade(cmd, run=lambda c, **k: ran.append(c) or subprocess.CompletedProcess(c, 0))
+    assert code == 0 and ran == [list(cmd)] and not (tools / "minion-monster").exists()  # the old folder is gone
+
+    failed = updater.upgrade_command(old, run=uv_dir, prefix=str(tools / "mishmish"), which=which)
+    (tools / "minion-monster").mkdir()
+    updater.run_upgrade(failed, run=lambda c, **k: subprocess.CompletedProcess(c, 1))
+    assert (tools / "minion-monster").exists()  # a failed install leaves the old one alone
+
+
+def test_installed_finds_the_old_package_name(monkeypatch):
+    def distribution(name):
+        if name != "minion-monster":
+            raise updater.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(read_text=lambda f: json.dumps({"url": "https://g/r.git", "vcs_info": {
+            "vcs": "git", "requested_revision": "main", "commit_id": OLD}}))
+    monkeypatch.setattr(updater.metadata, "distribution", distribution)
+    found = updater.installed()
+    assert found.kind == "git" and found.package == "minion-monster" and found.commit == OLD

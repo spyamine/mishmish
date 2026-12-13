@@ -210,7 +210,7 @@ def test_saying_no_makes_nothing(ws, monkeypatch):
 def test_the_dashboard_card(ws):
     app = DashboardApp(ws, agent=object(), token="secret")
     view = app.route("GET", "/api/aliases", {}, {})
-    assert view["built_in"] == ["mishmish", "minion"] and view["can_add"] and view["suggestion"]
+    assert view["built_in"] == ["mishmish", "mish", "minion"] and view["can_add"] and view["suggestion"]
     made = app.route("POST", "/api/aliases/add", {}, {"name": "zqpage", "project": True})
     assert made["aliases"][0]["here"] and made["suggestion"] is None and "opens this project" in made["message"]
     app.route("POST", "/api/aliases/add", {}, {"name": "zqpage2", "project": False})

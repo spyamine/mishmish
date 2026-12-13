@@ -21,7 +21,7 @@ from . import homestore
 from .compat import getenv
 
 MAIN = "mishmish"
-BUILT_IN = (MAIN, "minion")  # installed with mishmish itself (minion is its old name)
+BUILT_IN = (MAIN, "mish", "minion")  # installed with mishmish itself (minion is its old name)
 KEY = "aliases"
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}

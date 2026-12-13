@@ -173,7 +173,7 @@ Your editable dev install isn't affected: there, `mishmish update` just reminds 
 | Problem | Fix |
 |---|---|
 | `mishmish: command not found` | activate the environment: `source .venv/bin/activate` |
-| My code change isn't used | check `pip show minion-monster` says `Editable project location: …/mishmish`; if not, run `pip install -e ".[dev]"` again |
+| My code change isn't used | check `pip show mishmish` says `Editable project location: …/mishmish`; if not, run `pip install -e ".[dev]"` again |
 | `No mishmish found here` | `cd` into the playground (or any folder with `.mishmish/`), or set `MISHMISH_HOME` |
 | Telegram bot silent | another `mishmish` is already running with the same bot; stop it or use a dev bot |
 | Weird boxes instead of flowers | your terminal font lacks the symbols; try a font such as JetBrains Mono or Cascadia Code |

@@ -17,14 +17,15 @@
 #   MISHMISH_NO_INIT  install only, don't ask questions or plant a mishmish
 #   MISHMISH_NO_MODIFY_PATH  don't change your saved user PATH
 #
-# Uninstall:  uv tool uninstall minion-monster
+# Uninstall:  uv tool uninstall mishmish
 #
 # Everything is inside one script block that runs on the last line, so a half-downloaded script never runs.
 
 & {
     $ErrorActionPreference = 'Stop'
     $Repo = 'spyamine/mishmish'
-    $Package = 'minion-monster'
+    $Package = 'mishmish'
+    $LegacyPackage = 'minion-monster'  # what versions before 0.2.0 were installed as
     $PythonRequest = '>=3.10'
 
     # The old names (from when this was called minion) still work.
@@ -126,10 +127,12 @@
     # the install half done. So look first, and say what to close.
     function Assert-NotRunning([string]$Uv) {
         $toolDir = Join-Path (& $Uv tool dir).Trim() $Package
+        $legacyDir = Join-Path (& $Uv tool dir).Trim() $LegacyPackage
         $exe = Join-Path (& $Uv tool dir --bin).Trim() 'mishmish.exe'
         $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
             $_.ExecutablePath -and ($_.ExecutablePath -eq $exe -or
-                $_.ExecutablePath.StartsWith("$toolDir\", [StringComparison]::OrdinalIgnoreCase))
+                $_.ExecutablePath.StartsWith("$toolDir\", [StringComparison]::OrdinalIgnoreCase) -or
+                $_.ExecutablePath.StartsWith("$legacyDir\", [StringComparison]::OrdinalIgnoreCase))
         })
         if (-not $running) { return }
 
@@ -144,6 +147,13 @@
 
     function Install-Mishmish([string]$Uv, [string]$Spec) {
         Assert-NotRunning $Uv
+        # An install from before the rename owns the same commands: take it out first (your mishmishes are not touched).
+        if (@(& $Uv tool list 2>$null) -match "^$LegacyPackage ") {
+            Step "Moving over from the old install name ($LegacyPackage)…"
+            if (-not (Test-Native { & $Uv tool uninstall $LegacyPackage })) {
+                Warn "couldn't remove the old $LegacyPackage tool; run: uv tool uninstall $LegacyPackage"
+            }
+        }
         Step 'Installing mishmish…'
         & $Uv tool install --reinstall --quiet --python $PythonRequest $Spec | Out-Host
         if ($LASTEXITCODE -ne 0) { Die 'Installation failed (see the messages above).' }

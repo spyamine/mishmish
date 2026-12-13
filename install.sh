@@ -17,14 +17,15 @@
 #   MISHMISH_NO_MODIFY_PATH=1          don't touch your shell startup files
 #   NO_COLOR=1                       plain output
 #
-# Uninstall:  uv tool uninstall minion-monster
+# Uninstall:  uv tool uninstall mishmish
 #
 # Everything lives in main(), called on the last line, so a half-downloaded script never runs.
 
 set -eu
 
 REPO="spyamine/mishmish"
-PACKAGE="minion-monster"
+PACKAGE="mishmish"
+LEGACY_PACKAGE="minion-monster"  # what versions before 0.2.0 were installed as
 PYTHON_REQUEST=">=3.10"
 
 # The old names (from when this was called minion) still work.
@@ -137,6 +138,11 @@ resolve_source() {
 }
 
 install_mishmish() {
+  # An install from before the rename owns the same commands: take it out first (your mishmishes are not touched).
+  if "$UV" tool list 2>/dev/null | grep -q "^$LEGACY_PACKAGE "; then
+    step "Moving over from the old install name ($LEGACY_PACKAGE)…"
+    "$UV" tool uninstall "$LEGACY_PACKAGE" >/dev/null 2>&1 || warn "couldn't remove the old $LEGACY_PACKAGE tool; run: uv tool uninstall $LEGACY_PACKAGE"
+  fi
   step "Installing mishmish…"
   "$UV" tool install --reinstall --quiet --python "$PYTHON_REQUEST" "$SPEC" \
     || die "Installation failed (see the messages above)."

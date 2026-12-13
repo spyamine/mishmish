@@ -8,7 +8,7 @@ from .agent import Agent, Event
 from .tools import Tool, ToolBox, ToolResult
 from .workspace import Workspace, WorkspaceError
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 class Mishmish:

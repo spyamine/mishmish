@@ -17,6 +17,11 @@ from .compat import getenv
 from .tools import ToolBox
 from .workspace import Workspace
 
+
+def _version() -> str:
+    from . import __version__  # imported late: the package finishes loading before this runs
+    return __version__
+
 EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
                  "recall_lessons", "share_experience", "propose_delegation", "whats_new", "set_statusline", "new_chat", "recall_chats",
                  "transcribe_audio", "manage_voice",
@@ -79,7 +84,7 @@ class MCPServer:
             return {
                 "protocolVersion": params.get("protocolVersion") or DEFAULT_PROTOCOL,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "mishmish", "version": "0.1.0"},
+                "serverInfo": {"name": "mishmish", "version": _version()},
             }
         if method == "ping":
             return {}

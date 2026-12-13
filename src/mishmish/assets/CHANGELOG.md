@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-13 · A new package name, and `mish`
+
+- **Installed as `mishmish` now.** The package used to be called `minion-monster`. `mishmish update` moves an older install over by itself and removes the old tool folder; your mishmishes are not touched.
+- **A short command, `mish`.** `mish chat` works like `mishmish chat`. `minion` still works too.
+
 ## 2026-12-10 · Talk to your mishmish
 
 - **Voice messages on Telegram and Discord.** Send one and your mishmish shows you what it heard (`🎙 I heard: «…»`), then answers it. Audio files and Telegram's round videos work too.

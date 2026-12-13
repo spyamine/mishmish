@@ -45,7 +45,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
 Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."""),
 
     "aliases": ("Other names to type", """\
-mishmish answers to other names too. `minion` is built in. Make your own:
+mishmish answers to other names too. `mish` and `minion` are built in. Make your own:
 
   mishmish alias add mm              another name for mishmish: `mm chat` works like `mishmish chat`,
                                      and finds the project from the folder you're in
