@@ -522,7 +522,8 @@ class Workspace:
         path = self.root / LOCAL_CONFIG_FILE
         try:
             if path.is_dir() and not path.is_symlink():
-                os.rename(path, self.root / f"config.local.json.tampered-{os.getpid()}")
+                quarantine = tempfile.mkdtemp(dir=self.root, prefix="config.local.json.tampered-")  # an unpredictable name
+                os.rename(path, Path(quarantine) / "moved")
             fd, temp = tempfile.mkstemp(dir=self.root, prefix=".config.local.", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -543,7 +544,14 @@ class Workspace:
             pass
         except OSError:
             pass
-        if not os.path.lexists(path):
+        try:
+            os.lstat(path)
+            gone = False
+        except FileNotFoundError:
+            gone = True  # only "not there" proves it; any other error means we can't tell
+        except OSError:
+            gone = False
+        if gone:
             print("⚠ Couldn't restore config.local.json after a turn changed it; removed it so the defaults apply.")
             return True
         print("⚠ A turn changed config.local.json and I couldn't put it back. Its protected settings stay locked to the "

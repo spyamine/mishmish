@@ -207,7 +207,7 @@ def test_a_directory_in_the_way_is_moved_aside(fresh):
     (path / "x").write_text("y")
     fresh.restore_protected_settings(baseline)
     assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
-    assert any(p.name.startswith("config.local.json.tampered") for p in fresh.root.iterdir())
+    assert any(p.name.startswith("config.local.json.tampered-") for p in fresh.root.iterdir())
 
 
 def test_when_the_baseline_cannot_be_saved_the_guard_stays_on(fresh, monkeypatch, capsys):
