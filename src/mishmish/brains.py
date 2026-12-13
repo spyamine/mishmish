@@ -51,6 +51,12 @@ class BrainSpec:
         return f"{self.kind}:{self.account}"
 
     @property
+    def context_key(self) -> str:
+        if self.is_local:
+            return f"{self.key}:{self.role}:{self.model or 'default'}"
+        return self.key
+
+    @property
     def session_key(self) -> str:
         """Which history it continues. A thread can't resume under another account, so accounts keep separate ones."""
         return self.name if self.account == "default" else f"{self.name}@{self.account}"

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from mishmish import accounts, auth, brain_cli, brains, homestore, legume, usage
+from mishmish import accounts, auth, brain_cli, brains, homestore, legume, statusline, usage
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.providers import claude_code, make_provider
@@ -238,6 +238,19 @@ def test_usage_is_read_from_real_turns(ws, claude):
     assert [(w["name"], w["used_percent"]) for w in found["windows"]] == [("five_hour", 25.0), ("seven_day", 50.0)]
     assert [usage.window_label(w) for w in found["windows"]] == ["5-hour", "weekly"]
     assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
+
+
+def test_ollama_reports_context_for_the_model_and_role_that_ran(ws, monkeypatch):
+    worker = brains.BrainSpec("worker", "ollama", "worker", model="test-coder")
+    caretaker = brains.BrainSpec("legume", "ollama", "legume", model="test-coder")
+    make_provider(ws, worker).on_usage(900, 100)
+    assert homestore.context(worker.context_key)["used"] == 1000
+    assert statusline.piece_context(ws, worker)[0].startswith("ctx 1")
+    assert statusline.piece_context(ws, caretaker)[0] == "ctx –"
+    assert homestore.spend(worker.key) == 0
+    make_provider(ws, caretaker).on_usage(40, 2)
+    monkeypatch.setattr(legume, "legume_model", lambda ws, spec: "test-coder")
+    assert statusline.piece_context(ws, brains.BrainSpec("legume", "ollama", "legume"))[0] == "ctx 42"
 
 
 @pytest.mark.parametrize("info", [

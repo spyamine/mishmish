@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -373,7 +374,11 @@ def piece_brain(ws: Workspace, spec) -> Piece:
 def piece_context(ws: Workspace, spec) -> Piece:
     if spec is None:
         return "ctx –", None
-    entry = homestore.context(spec.key)
+    if spec.role == "legume" and not spec.model:
+        from .legume import legume_model
+
+        spec = replace(spec, model=legume_model(ws, spec))
+    entry = homestore.context(spec.context_key)
     if spec.kind == "codex":  # Codex's own log beats an earlier note
         fresh = usage.read_codex_context(usage.codex_home(_codex_env(spec)))
         if fresh:

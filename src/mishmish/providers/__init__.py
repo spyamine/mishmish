@@ -20,7 +20,8 @@ def _spend_tracker(spec, ws: Workspace):
 
     def record(input_tokens: int, output_tokens: int) -> None:
         if input_tokens:
-            homestore.save_context(spec.key, input_tokens + output_tokens, window or (200_000 if spec.kind == "anthropic" else None))
+            homestore.save_context(spec.context_key, input_tokens + output_tokens,
+                                   window or (200_000 if spec.kind == "anthropic" else None))
         if spec.cap_usd is not None:
             homestore.add_spend(spec.key, (input_tokens * price["input"] + output_tokens * price["output"]) / 1_000_000)
 
@@ -39,7 +40,7 @@ def make_provider(ws: Workspace, spec=None) -> Provider:
         if not model:
             raise WorkspaceError("No local model is set up. Run `mishmish brain add legume`.")
         options = {"base_url": f"{ollama_url(ws)}/v1", "max_history_chars": 20000, "timeout": 180}
-        return OpenAIProvider("ollama", model, 2048, options)
+        return OpenAIProvider("ollama", model, 2048, options, on_usage=_spend_tracker(spec, ws))
     if name == "anthropic":
         from .anthropic_provider import AnthropicProvider
 
