@@ -1173,8 +1173,10 @@ async function loadSettings() {
   const parts = [];
   const timeout = el("input", { class: "text", type: "number", min: 1, value: safety.timeout, "aria-label": "Seconds before an unanswered question counts as no", style: "width:110px" });
   timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
-  parts.push(card("Ask before acting", hint("Free never asks. Careful asks before risky actions. Strict asks before everything but reading."),
+  parts.push(card("Ask before acting", hint("Careful (the default) asks before risky actions. Strict asks before everything but reading. Free never asks."),
     seg(safety.mode, safety.modes.map((m) => [m, m]), (m) => act(() => api("/api/settings", { safety: m }), `Safety: ${m}`)()),
+    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "ChatGPT/Codex full access (no sandbox, only when safety is free)"),
+      seg(safety.codex_full_access ? "on" : "off", [["off", "Off"], ["on", "On"]], (m) => act(() => api("/api/settings", { codex_full_access: m === "on" }), `Codex full access: ${m}`)())),
     el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "Seconds before an unanswered question counts as no"), timeout),
     el("details", {}, el("summary", {}, "Per channel"), ...safety.channels.map((c) => el("div", { class: "field" }, el("span", { class: "small" }, `${c.channel}: ${c.effective}`),
       seg(c.own || "default", [["default", "default"], ...safety.modes.map((m) => [m, m])], (m) => act(() => api("/api/settings", { safety_channel: { channel: c.channel, mode: m } }), "Saved")())))),

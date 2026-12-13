@@ -3,7 +3,7 @@ import sys
 import pytest
 
 from mishmish import skills, tools
-from mishmish.workspace import Workspace
+from mishmish.workspace import DEFAULT_CONFIG, Workspace
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +25,16 @@ def isolated_computer(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     tools.RUNTIME.channel = None  # thread-local: a channel test must not leak into the next test
     tools.RUNTIME.approver = None
+
+
+@pytest.fixture(autouse=True)
+def old_defaults(request, monkeypatch):
+    """Most tests were written when the terminal never asked and Codex ran without a sandbox. The real defaults are
+    careful and sandboxed now, so every test starts from the old ones, unless it is marked `real_defaults`."""
+    if request.node.get_closest_marker("real_defaults"):
+        return
+    monkeypatch.setitem(DEFAULT_CONFIG["safety"], "mode", "free")
+    monkeypatch.setitem(DEFAULT_CONFIG["codex"], "bypass_sandbox", True)
 
 
 @pytest.fixture

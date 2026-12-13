@@ -203,6 +203,7 @@ def cmd_init(args) -> int:
     hatch = "mishmish chat" + (f" --home {ws.root}" if args.dir else "")
     _git_flow(ws, mode=args.git_mode, interactive=sys.stdin.isatty() and not args.no_auth)
     if sys.stdin.isatty() and not args.no_auth:
+        _choose_safety(ws)
         _offer_project_alias(ws)
     if args.no_auth or not sys.stdin.isatty():
         print(f"\nNext: `mishmish auth` to add an API key, then `{hatch}`.")
@@ -219,6 +220,30 @@ def cmd_init(args) -> int:
         return cmd_chat(args)
     print(f"\nWake it up later with:  {hatch}")
     return 0
+
+
+SAFETY_MENU = """\
+How much may your mishmish do without asking you first?
+  1) careful: asks before risky actions (shell commands, changing files, deleting). Recommended.
+  2) strict:  asks before everything except reading.
+  3) free:    never asks in the terminal, with your permissions: only for a project you trust.
+              Telegram, Discord and heartbeats stay careful."""
+
+
+def _choose_safety(ws: Workspace) -> None:
+    """Asked once, when the project is made. Careful is the default; free only ever comes from a deliberate 3."""
+    print("\n" + SAFETY_MENU)
+    while True:
+        choice = _ask("Choose", "1").lower()
+        mode = {"1": "careful", "careful": "careful", "2": "strict", "strict": "strict", "3": "free", "free": "free"}.get(choice)
+        if mode:
+            break
+        print("Type 1, 2 or 3.")
+    if mode == "free":  # for the terminal only: a chat account shouldn't get a free hand because you do
+        ws.save_config({"safety": {"mode": "careful", "channels": {"terminal": "free"}}})
+    else:
+        ws.save_config({"safety": {"mode": mode}})
+    print(f"  {garden.paint('✓', 'leaf')} Safety: {mode}. Change it any time with `mishmish safety careful|strict|free`.")
 
 
 def _offer_project_alias(ws: Workspace) -> None:
@@ -766,14 +791,22 @@ def cmd_safety(args) -> int:
             print("Use `default` with --channel to remove a channel's own mode.")
             return 1
         else:
-            ws.save_config({"safety": {"mode": args.mode}})
+            reset = safety.set_mode(ws, args.mode)
+            if reset:
+                print(f"{', '.join(reset)}: its own, looser mode was removed, so {args.mode} applies there too. "
+                      f"(Want it looser? mishmish safety free --channel {reset[0]})\n")
     if args.timeout is not None:
         ws.save_config({"safety": {"timeout_seconds": args.timeout}})
+    if args.codex_full_access:
+        on = args.codex_full_access == "on"
+        ws.save_config({"codex": {"bypass_sandbox": on}})  # saved on this computer only: a project can't set it
+        print(("⚠️  Codex now runs with full access when safety is `free`: no sandbox, no approvals."
+               if on else "Codex keeps its sandbox.") + "\n")
 
     cfg = ws.config["safety"]
     icons = {"free": "🌿", "careful": "🌼", "strict": "🛡️"}
     print(f"{icons[safety.mode_for(ws, None)]} safety: {safety.mode_for(ws, None)}"
-          f"  {garden.dim('(free = never asks · careful = asks before risky actions · strict = asks before everything but reading)')}")
+          f"  {garden.dim('(free = never asks · careful = asks before risky actions, the default · strict = asks before everything but reading)')}")
     for channel, mode in sorted((cfg.get("channels") or {}).items()):
         print(f"   {channel}: {mode}")
     print(garden.dim(f"   unanswered requests are denied after {int(cfg.get('timeout_seconds') or 600)}s · "
@@ -1485,6 +1518,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--channel", choices=("terminal", "telegram", "discord", "dashboard", "heartbeat", "cli", "python-api"),
                    help="set the mode for one channel only ('default' removes it)")
     s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
+    s.add_argument("--codex-full-access", choices=("on", "off"),
+                   help="ChatGPT/Codex: off (default) keeps its sandbox; on removes it, but only when safety is free")
     s.set_defaults(func=cmd_safety)
 
     s = sub.add_parser("rules", help="list or remove 'always allow' rules")

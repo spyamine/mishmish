@@ -111,13 +111,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # OpenAI via the Codex CLI with ChatGPT sign-in (provider = "codex").
     "codex": {
         "command": "codex",
-        "bypass_sandbox": True,  # full access, like the built-in tools; False -> use `sandbox`
+        "bypass_sandbox": False,  # True = full access, no sandbox. Only your own choice on this computer (`mishmish safety --codex-full-access on`), and only in `free` mode
         "sandbox": "workspace-write",
         "extra_args": [],
     },
     # Ask before acting: "free" (never asks), "careful" (risky actions), "strict" (everything but reading).
     "safety": {
-        "mode": "free",
+        "mode": "careful",
         "channels": {},  # per-channel overrides, e.g. {"telegram": "careful"}
         "timeout_seconds": 600,  # no answer in time = no
         "safe_commands": None,  # None = built-in list (ls, cat, git status, pytest…)

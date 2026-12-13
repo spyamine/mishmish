@@ -489,13 +489,13 @@ mishmish brain drill     # pretend the main brain died and test each backup (one
 
 ## ✋ Ask before acting
 
-By default a mishmish acts on its own. Choose how much it may do without you:
+A new mishmish starts in `careful` mode: it asks before risky actions. `mishmish init` asks which mode you want, and you can change it any time. Choose how much it may do without you:
 
 | Mode | It asks before… | Good for |
 |---|---|---|
-| 🌿 **`free`** *(terminal default; Telegram, Discord and heartbeats stay `careful` until you choose a mode)* | nothing | your own machine, when you trust it |
-| 🌼 **`careful`** | risky actions: shell commands (except safe ones like `ls`, `git status`, `pytest`), changing project files, deleting files, connecting channels | everyday use |
-| 🛡️ **`strict`** | everything except reading | new mishmishes, shared bots, sensitive projects |
+| 🌼 **`careful`** *(the default)* | risky actions: shell commands (except safe ones like `ls`, `git status`, `pytest`), changing project files, deleting files, connecting channels | everyday use |
+| 🛡️ **`strict`** | everything except reading | shared bots, sensitive projects |
+| 🌿 **`free`** *(only if you choose it)* | nothing | your own machine, a project you trust. Telegram, Discord and heartbeats stay `careful` until you choose a mode for them too |
 
 ```text
   ✋ Mishmish asks before digging in the soil (shell command)
@@ -514,20 +514,22 @@ By default a mishmish acts on its own. Choose how much it may do without you:
 - **Different mode per channel:** e.g. relaxed in the terminal, careful on your phone.
 
 ```bash
-mishmish safety careful                      # or free / strict
+mishmish safety careful                      # the default; or strict / free
 mishmish safety strict --channel telegram    # stricter on one channel
 mishmish rules                               # your "always allow" rules
 ```
 
 With ChatGPT sign-in, Codex runs commands itself, so `careful` and `strict` switch it to Codex's own sandbox
-(`workspace-write` and `read-only`), and approval prompts cover the mishmish's own tools.
+(`workspace-write` and `read-only`), and approval prompts cover the mishmish's own tools. Even in `free` mode Codex keeps
+its sandbox. To take it off, you have to say so on this computer: `mishmish safety --codex-full-access on` (or the switch on the
+dashboard's Settings page). A project's own config can never do it.
 
 ## ⚠️ Read this: security is yours
 
-A mishmish is powerful on purpose: in the default `free` mode it runs **with your user's permissions and doesn't ask
-before acting**. It can run any command and touch any file you can, and anyone it accepts on Telegram or Discord can ask it to.
+A mishmish is powerful on purpose: in `free` mode it runs **with your user's permissions and doesn't ask
+before acting**, and even in `careful` mode an approved command runs with them. It can run any command and touch any file you can, and anyone it accepts on Telegram or Discord can ask it to.
 
-- 🌼 **Turn on `careful` mode** when you want a say before risky actions (see above).
+- 🌼 **Keep `careful` mode on** (it's the default) so you have a say before risky actions (see above).
 - 🪴 **Plant it somewhere safe:** a VM, a container or a dedicated user account for anything sensitive.
 - 🤝 **Keep pairing on:** the first person to message the bot becomes its only allowed user.
 - 🔑 **Paste tokens in the hidden terminal prompt**, not in chat messages (chat goes to the model provider).
@@ -597,7 +599,7 @@ Shell commands run inside `.mishmish/` by default; `mishmish config shell.cwd pr
 - **Claude subscription:** works through Anthropic's own Claude Code CLI, with your own sign-in (`mishmish auth`, option 5). mishmish runs it unmodified and never sees your login.
 - **With ChatGPT, Codex is the brain:** it uses its own shell and file tools, reaches the mishmish's extras (`notify`,
   `setup_channel`, `channel_status`) through a built-in MCP server (`mishmish mcp`), and reads the mishmish's memory files
-  on every message. It runs with full access by default; `mishmish config codex.bypass_sandbox false` uses Codex's sandbox.
+  on every message. It keeps Codex's own sandbox unless you remove it yourself (`mishmish safety --codex-full-access on`).
 - **Claude** requests use adaptive thinking, an `effort` level, prompt caching, server-side compaction for long
   conversations and automatic fallback on refusals.
 - Environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`,
@@ -638,7 +640,7 @@ Both validate the token, store it, enable the channel, then pair on the first me
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
 | `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |
-| `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S]` | ask before acting |
+| `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S] [--codex-full-access on\|off]` | ask before acting |
 | `mishmish rules [--remove N\|--clear]` | "always allow" rules |
 | `mishmish telegram` / `mishmish discord` | run a single channel |
 | `mishmish ask "…"` | one-shot question (also reads stdin) |

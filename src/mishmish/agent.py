@@ -272,7 +272,7 @@ class Agent:
         key = brain.spec.session_key
         state = self.sessions.load_state(session_id, key)
         state["session"] = session_id  # lets the brain's own tools leave a proposal for this conversation
-        guarded = channel != "terminal" and mode_for(self.ws, channel) != "free"
+        guarded = mode_for(self.ws, channel) != "free"  # the terminal too: a sandboxed brain could still edit config.local.json
         protected = self.ws.protected_settings() if guarded else None
         started = time.time()
         try:

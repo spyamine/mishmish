@@ -1,8 +1,8 @@
 """Ask before acting: three safety modes, risk rules, "always allow" rules and approval requests.
 
 Modes (config `safety.mode`, per-channel overrides in `safety.channels`):
-- free     never asks (the default in the terminal; Telegram and Discord stay careful until you choose a mode)
-- careful  asks before risky actions: shell commands (except a safe list), project file changes,
+- free     never asks (only if you choose it; Telegram, Discord and heartbeats stay careful until you choose a mode)
+- careful  the default. Asks before risky actions: shell commands (except a safe list), project file changes,
            deleting files, connecting channels, unknown tools
 - strict   asks before everything except reading
 
@@ -102,12 +102,27 @@ def mode_for(ws: Workspace, channel: str | None) -> str:
     cfg = ws.config["safety"]
     mode = (cfg.get("channels") or {}).get(channel or "")
     if not mode:
-        mode = cfg.get("mode") or "free"
+        mode = cfg.get("mode") or "careful"
         # A stolen chat account could otherwise run commands here. Heartbeats count too: they run unattended, from a
         # checklist a chat can change. All of them stay careful until you choose a mode on this computer.
         if channel in GUARDED_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
             mode = "careful"
     return mode if mode in MODES else "careful"  # unknown values fail safe
+
+
+def set_mode(ws: Workspace, mode: str) -> list[str]:
+    """Set the main mode, and lift any channel's own mode that is looser than it (a terminal that was made `free` at
+    `mishmish init` must not stay free after you say `strict`). Returns the channels that were reset."""
+    rank = {m: i for i, m in enumerate(MODES)}  # free < careful < strict
+    channels = dict(ws.config["safety"].get("channels") or {})
+    reset = sorted(c for c, m in channels.items() if rank.get(m, 1) < rank.get(mode, 1))
+    for channel in reset:
+        del channels[channel]
+    ws.save_config({"safety": {"mode": mode}})
+    if reset:
+        ws.save_config({"safety": {"channels": None}})  # replace, not merge, so removals stick
+        ws.save_config({"safety": {"channels": channels}})
+    return reset
 
 
 def safe_commands(ws: Workspace) -> list[str]:

@@ -70,7 +70,7 @@ class CodexBackend:
             args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
         elif mode == "careful":
             args += ["--sandbox", "workspace-write"]  # writes stay inside its working folder
-        elif cfg.get("bypass_sandbox", True):
+        elif cfg.get("bypass_sandbox", False):
             args.append("--dangerously-bypass-approvals-and-sandbox")
         else:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]

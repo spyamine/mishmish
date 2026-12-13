@@ -214,15 +214,16 @@ already reported, so checking it never spends any."""),
     "safety": ("Ask before acting", """\
 Choose how much your mishmish may do on its own:
 
-  free      never asks (the default in the terminal; Telegram, Discord and heartbeats stay careful until you choose)
-  careful   asks before risky actions: shell commands (except safe ones like ls, git status,
+  careful   the default. Asks before risky actions: shell commands (except safe ones like ls, git status,
             pytest), changing project files, deleting files, connecting channels
   strict    asks before everything except reading
+  free      never asks (Telegram, Discord and heartbeats stay careful until you choose a mode for them)
 
   mishmish safety careful                     set the mode
   mishmish safety strict --channel telegram   a stricter mode for one channel
   mishmish safety default --channel telegram  back to the main mode on that channel
   mishmish safety --timeout 300               deny requests nobody answers within 5 minutes
+  mishmish safety --codex-full-access on      ChatGPT/Codex without its sandbox, in free mode only (off by default)
   mishmish rules                              list "always allow" rules (--remove N, --clear)
 
 How you answer:
@@ -289,9 +290,9 @@ DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
 Add your own tools from Python:  Mishmish.load().agent.toolbox.add(Tool(...))"""),
 
     "security": ("Security", """\
-By default (safety mode "free") the mishmish asks nothing: it can run any command and touch any
-file your user can, and anyone it accepts on Telegram/Discord can ask it to.
-Want a check first? `mishmish safety careful` (see: mishmish help safety). You are responsible for:
+By default (safety mode "careful") the mishmish asks before risky actions, but what you approve runs with your
+user's permissions: it can run any command and touch any file you can, and anyone it accepts on Telegram/Discord
+can ask it to. In "free" mode it asks nothing. Change it with `mishmish safety` (see: mishmish help safety). You are responsible for:
   - where it runs (VM, container, dedicated user)
   - who can reach it (pairing / allowed_user_ids)
   - credentials.json (chmod 600, git-ignored; never commit it)

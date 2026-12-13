@@ -5,6 +5,8 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 ## 2026-12-13 · A new package name, and `mish`
 
 - **Installed as `mishmish` now.** The package used to be called `minion-monster`. `mishmish update` moves an older install over by itself and removes the old tool folder; your mishmishes are not touched.
+- **Careful by default.** A new mishmish asks before risky actions, and `mishmish init` asks which mode you want, with one line on each. Choose `free` there and only the terminal stops asking. Mishmishes that already chose a mode keep it; ones that never did are careful now.
+- **Codex keeps its sandbox.** ChatGPT sign-in no longer runs without a sandbox unless you say so on this computer: `mishmish safety --codex-full-access on`, or the switch on the dashboard's Settings page. It only applies in `free` mode.
 - **A short command, `mish`.** `mish chat` works like `mishmish chat`. `minion` still works too.
 
 ## 2026-12-10 · Talk to your mishmish

@@ -452,11 +452,14 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
     """The switches on the Garden page, which all take effect immediately."""
     updates: dict[str, Any] = {}
     if body.get("safety") in safety.MODES:
-        updates.setdefault("safety", {})["mode"] = body["safety"]
+        safety.set_mode(ws, body["safety"])  # also lifts a channel's own, looser mode
+        updates["safety"] = {"mode": body["safety"]}
     if isinstance(body.get("safety_timeout"), int) and not isinstance(body.get("safety_timeout"), bool):
         if body["safety_timeout"] < 1:
             raise ValueError("Give at least one second.")
         updates.setdefault("safety", {})["timeout_seconds"] = body["safety_timeout"]
+    if isinstance(body.get("codex_full_access"), bool):  # saved on this computer only; a project's config can't set it
+        updates["codex"] = {"bypass_sandbox": body["codex_full_access"]}
     beat: dict[str, Any] = {}
     if isinstance(body.get("heartbeat"), bool):
         beat["enabled"] = body["heartbeat"]
@@ -497,6 +500,7 @@ def set_channel_safety(ws: Workspace, channel: str, mode: str) -> None:
 def safety_view(ws: Workspace) -> dict:
     cfg = ws.config["safety"]
     return {"mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
+            "codex_full_access": bool(ws.config["codex"].get("bypass_sandbox")),
             "channels": [{"channel": c, "effective": safety.mode_for(ws, c), "own": (cfg.get("channels") or {}).get(c)} for c in SAFETY_CHANNELS],
             "rules": [safety.describe_rule(rule) for rule in safety.rules(ws)]}
 

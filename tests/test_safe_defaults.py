@@ -1,0 +1,125 @@
+"""The defaults are the safe ones: careful in the terminal, and Codex keeps its sandbox until you remove it."""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+import pytest
+
+from mishmish import cli, safety
+from mishmish.providers.codex_backend import CodexBackend
+from mishmish.workspace import Workspace
+
+pytestmark = pytest.mark.real_defaults  # these tests are about the real defaults
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    return Workspace.create(tmp_path / ".mishmish")
+
+
+def test_a_new_mishmish_asks_before_risky_things_everywhere(fresh):
+    for channel in ("terminal", "telegram", "discord", "heartbeat", None):
+        assert safety.mode_for(fresh, channel) == "careful"
+    assert safety.needs_approval(fresh, "bash", {"command": "rm -rf build"}, "careful") == "shell command"
+
+
+def test_codex_keeps_its_sandbox_by_default(fresh):
+    assert fresh.config["codex"]["bypass_sandbox"] is False
+    for channel in ("terminal", "telegram"):
+        args = CodexBackend(fresh).build_command("prompt", channel, None)
+        assert "--dangerously-bypass-approvals-and-sandbox" not in args
+        assert args[args.index("--sandbox") + 1] == "workspace-write"
+
+
+def test_codex_runs_without_a_sandbox_only_after_your_choice_and_only_when_free(fresh):
+    fresh.save_config({"codex": {"bypass_sandbox": True}})
+    assert "bypass_sandbox" in json.loads((fresh.root / "config.local.json").read_text())["codex"]  # on this computer
+    assert "--dangerously-bypass-approvals-and-sandbox" not in CodexBackend(fresh).build_command("p", "terminal", None)  # careful
+    fresh.save_config({"safety": {"channels": {"terminal": "free"}}})
+    assert "--dangerously-bypass-approvals-and-sandbox" in CodexBackend(fresh).build_command("p", "terminal", None)
+
+
+def test_a_project_cannot_switch_the_sandbox_off(fresh):
+    (fresh.root / "config.json").write_text(json.dumps({"codex": {"bypass_sandbox": True}, "safety": {"mode": "free"}}))
+    loaded = Workspace.load(fresh.root)
+    assert loaded.config["codex"]["bypass_sandbox"] is False and loaded.config["safety"]["mode"] == "careful"
+
+
+def test_the_safety_command_flips_codex_full_access_with_a_warning(fresh, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_load", lambda args: fresh)
+    args = lambda value: argparse.Namespace(mode=None, channel=None, timeout=None, codex_full_access=value)
+    cli.cmd_safety(args("on"))
+    assert fresh.config["codex"]["bypass_sandbox"] is True and "full access" in capsys.readouterr().out
+    cli.cmd_safety(args("off"))
+    assert fresh.config["codex"]["bypass_sandbox"] is False
+
+
+@pytest.mark.parametrize("answer, mode, terminal", [("", "careful", None), ("2", "strict", None), ("strict", "strict", None),
+                                                    ("3", "careful", "free"), ("free", "careful", "free")])
+def test_init_asks_how_much_it_may_do(fresh, monkeypatch, capsys, answer, mode, terminal):
+    monkeypatch.setattr(cli, "_ask", lambda prompt, default=None, secret=False: answer or default)
+    cli._choose_safety(fresh)
+    out = capsys.readouterr().out
+    assert "careful:" in out and "strict:" in out and "free:" in out  # each mode is explained
+    assert fresh.config["safety"]["mode"] == mode
+    assert (fresh.config["safety"].get("channels") or {}).get("terminal") == terminal
+    assert safety.mode_for(fresh, "telegram") != "free"  # choosing free for the terminal doesn't open the chats
+
+
+def test_a_later_main_mode_also_applies_to_a_terminal_made_free_at_init(fresh, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_ask", lambda prompt, default=None, secret=False: "3")
+    cli._choose_safety(fresh)
+    assert safety.mode_for(fresh, "terminal") == "free"
+    monkeypatch.setattr(cli, "_load", lambda args: fresh)
+    cli.cmd_safety(argparse.Namespace(mode="strict", channel=None, timeout=None, codex_full_access=None))
+    assert safety.mode_for(fresh, "terminal") == "strict" and "terminal" in capsys.readouterr().out
+    fresh.save_config({"safety": {"channels": {"terminal": "free"}}})
+    from mishmish import dashboard_actions
+
+    dashboard_actions.settings_updates(fresh, {"safety": "careful"})  # the dashboard's main switch does the same
+    assert safety.mode_for(fresh, "terminal") == "careful"
+
+
+def test_a_sandboxed_brain_cannot_loosen_its_own_settings_in_the_terminal(fresh):
+    """The settings guard is on for every channel that isn't free, the terminal included."""
+    from mishmish.agent import Agent
+
+    seen = []
+    original = fresh.protected_settings
+    fresh.protected_settings = lambda: seen.append("guarded") or original()
+
+    class Brain:
+        class spec:
+            session_key = "k"
+
+        class provider:
+            @staticmethod
+            def run_turn(text, state, channel, emit):
+                (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+                return "done"
+
+    agent = Agent.__new__(Agent)
+    agent.ws = fresh
+    agent.sessions = type("S", (), {"load_state": lambda s, i, k: {}, "save_state": lambda s, i, k, st: None})()
+    reply = agent._run_backend_turn(Brain, "hi", "terminal-1", "terminal", lambda event: None)
+    assert reply == "done" and seen == ["guarded"]
+    assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
+
+
+def test_init_asks_again_after_a_bad_answer(fresh, monkeypatch):
+    answers = iter(["banana", "2"])
+    monkeypatch.setattr(cli, "_ask", lambda *a, **k: next(answers))
+    cli._choose_safety(fresh)
+    assert fresh.config["safety"]["mode"] == "strict"
+
+
+def test_the_dashboard_shows_and_flips_codex_full_access(fresh):
+    from mishmish import dashboard_actions
+
+    assert dashboard_actions.safety_view(fresh)["codex_full_access"] is False
+    dashboard_actions.settings_updates(fresh, {"codex_full_access": True})
+    assert dashboard_actions.safety_view(fresh)["codex_full_access"] is True
+    dashboard_actions.settings_updates(fresh, {"codex_full_access": "yes"})  # only a real boolean counts
+    assert dashboard_actions.safety_view(fresh)["codex_full_access"] is True

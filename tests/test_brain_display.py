@@ -74,7 +74,7 @@ def test_the_safety_note_about_codex_follows_the_brains_not_the_old_setting(ws, 
     on_claude_code(ws, monkeypatch)
     ws.save_config({"safety": {"mode": "careful"}, "brains": {"blocked": ["codex"]}})
     monkeypatch.setattr(cli, "_load", lambda args: ws)
-    cli.cmd_safety(argparse.Namespace(mode=None, channel=None, timeout=None))
+    cli.cmd_safety(argparse.Namespace(mode=None, channel=None, timeout=None, codex_full_access=None))
     assert "ChatGPT/Codex" not in capsys.readouterr().out
 
 
