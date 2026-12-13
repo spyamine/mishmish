@@ -123,7 +123,7 @@ class Router:
         return homestore.usage(spec.key)
 
     def _highest(self, spec: BrainSpec) -> dict | None:
-        return usage.highest(self.read_usage(spec), self.clock())
+        return usage.highest(self.read_usage(spec), self.clock(), model=spec.model)
 
     def _is_low(self, spec: BrainSpec) -> bool:
         top = self._highest(spec)
@@ -134,7 +134,7 @@ class Router:
         reading = self.read_usage(spec)
         now = self.clock()
         threshold = brains.percent(self.ws, "warn_percent", WARN_PERCENT)
-        for window in usage.live_windows(reading, now):
+        for window in usage.live_windows(reading, now, model=spec.model):
             label = usage.window_label(window)
             stamp = f"{spec.key}:{window['name']}:{window.get('resets_at')}"
             if window["used_percent"] >= threshold and homestore.once("warned", stamp):
@@ -390,6 +390,10 @@ class Router:
 
     def _cool_down(self, spec: BrainSpec, failure: BrainFailure) -> None:
         now = self.clock()
+        if failure.kind == "limit" and spec.kind == "claude_code" and usage.claude_block(
+            homestore.usage(spec.key), now, model=spec.model
+        ):
+            return  # health can now use the reported window directly, including model scope
         until = failure.retry_at
         if failure.kind == "limit" and not until:
             # Prefer the reset time the brain itself reported for the window that's full.

@@ -282,10 +282,15 @@ def _owners_chain(ws: Workspace, entries: list[str], cfg: dict, blocked: set[str
 
 def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:
     """Can this brain think right now? Uses no allowance: only local checks and remembered failures."""
-    from . import legume
+    from . import legume, usage
 
     now = time.time() if now is None else now
     entry = homestore.cooldown(spec.key, now)
+    if spec.kind == "claude_code":
+        blocked = usage.claude_block(homestore.usage(spec.key), now, model=spec.model)
+        if blocked and (not entry or entry.get("kind") == "limit"):
+            label, reset, retry = blocked
+            return Health("cooling", f"{label} limit reached" + (" (reset unknown)" if reset is None else ""), retry)
     if entry:
         status = {"auth": "login", "billing": "billing"}.get(entry.get("kind"), "cooling")
         return Health(status, entry.get("message") or entry.get("kind") or "", float(entry["until"]))

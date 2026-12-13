@@ -412,7 +412,10 @@ def piece_usage(ws: Workspace, spec) -> Piece:
         if reading:
             homestore.save_usage(spec.key, reading)
     reading = reading or homestore.usage(spec.key)
-    windows = usage.live_windows(reading)
+    now = time.time()
+    if usage.claude_block(reading, now, model=spec.model):
+        return " · ".join(usage.quota_parts(reading, now, model=spec.model)), "poppy"
+    windows = usage.live_windows(reading, now, model=spec.model)
     if not windows:
         return "usage –", None
     text = " · ".join(f"{_SHORT.get(usage.window_label(w), usage.window_label(w))} {w['used_percent']:.0f}%" for w in windows)

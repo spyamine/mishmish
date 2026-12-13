@@ -128,7 +128,7 @@ def clear_cooldown(key: str) -> None:
 HISTORY_LIMIT = 40
 
 
-def save_usage(key: str, reading: dict) -> None:
+def save_usage(key: str, reading: dict, *, keep_unexpired_windows: bool = False) -> None:
     def change(data: dict) -> None:
         usage = data.setdefault("usage", {})
         entry = usage.get(key) if isinstance(usage.get(key), dict) else {}
@@ -139,7 +139,14 @@ def save_usage(key: str, reading: dict) -> None:
             if not samples or samples[-1][0] != point[0]:
                 samples.append(point)
             del samples[:-HISTORY_LIMIT]
-        usage[key] = {**reading, "history": history}
+        windows = reading.get("windows") or []
+        if keep_unexpired_windows:
+            current = {window["name"] for window in windows}
+            checked_at = reading.get("checked_at") or time.time()
+            previous = [window for window in entry.get("windows") or []
+                        if window["name"] not in current and (window.get("resets_at") or 0) > checked_at]
+            windows = [*previous, *windows]
+        usage[key] = {**reading, "windows": windows, "history": history}
 
     update(change)
 

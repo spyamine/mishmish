@@ -32,10 +32,9 @@ def usage_text(spec: BrainSpec, now: float | None = None, ws: Workspace | None =
         if reading:
             homestore.save_usage(spec.key, reading)
     reading = reading or homestore.usage(spec.key)
-    windows = usage.live_windows(reading, now)
-    if not windows:
+    parts = usage.quota_parts(reading, now)
+    if not parts:
         return "usage unknown"
-    parts = [f"{usage.window_label(w)} {w['used_percent']:.0f}%" for w in windows]
     age = now - float(reading.get("checked_at") or now)
     return " · ".join(parts) + f" · checked {usage.in_words(max(age, 60))} ago"
 
@@ -710,7 +709,9 @@ def _use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> 
 
 def account_lines(ws: Workspace, kind: str) -> list[str]:
     current = accounts.current(ws, kind)
-    return [f"  {'*' if name == current else ' '} {accounts.summary(kind, name)}" for name in accounts.all_accounts(kind)]
+    now = time.time()
+    return [f"  {'*' if name == current else ' '} {accounts.summary(kind, name, now, resets=True)}"
+            for name in accounts.all_accounts(kind)]
 
 
 # ----------------------------------------------------------------------------- who is signed in
@@ -792,12 +793,17 @@ def accounts_to_offer(ws: Workspace, spec: BrainSpec) -> tuple[list[str], list[s
     for name in accounts.all_accounts(spec.kind):
         if name == spec.account:
             continue
-        if login_ok(ws, replace(spec, account=name)) is False:
+        alternative = replace(spec, account=name)
+        if login_ok(ws, alternative) is False:
             left_out.append(f"{name} isn't signed in ({accounts.login_command(spec.name, name)})")
         elif email and (identity(ws, spec.kind, name).get("email") or "").lower() == email:
             left_out.append(f"{name} has the same email as {spec.account}, so it shares its limits")
         else:
-            useful.append(name)
+            state = brains.health(ws, alternative)
+            if state.status == "cooling":
+                left_out.append(f"{name} is {brains.describe_health(alternative, state)}")
+            else:
+                useful.append(name)
     return useful, left_out
 
 

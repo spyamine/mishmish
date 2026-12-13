@@ -16,6 +16,8 @@ from . import homestore
 
 TAIL_BYTES = 512 * 1024
 MAX_FILES = 6
+UNKNOWN_RESET_RECHECK = 30 * 60
+CLAUDE_WINDOWS = {"five_hour": 300, "seven_day": 10080, "seven_day_sonnet": 10080, "seven_day_opus": 10080}
 
 
 def _window(name: str, raw: object) -> dict | None:
@@ -33,6 +35,9 @@ def _window(name: str, raw: object) -> dict | None:
 
 
 def window_label(window: dict) -> str:
+    model_window = {"seven_day_sonnet": "weekly Sonnet", "seven_day_opus": "weekly Opus"}
+    if window.get("name") in model_window:
+        return model_window[window["name"]]
     minutes = window.get("window_minutes")
     if minutes == 300:
         return "5-hour"
@@ -150,17 +155,74 @@ def read_codex_context(home: Path | None = None) -> dict | None:
     return None
 
 
-def live_windows(reading: dict | None, now: float | None = None) -> list[dict]:
+def _window_applies(name: str, model: str | None) -> bool:
+    family = {"seven_day_sonnet": "sonnet", "seven_day_opus": "opus"}.get(name)
+    return not family or not model or family in model.lower()
+
+
+def live_windows(reading: dict | None, now: float | None = None, *, model: str | None = None) -> list[dict]:
     """Windows that still apply: one that has already reset says nothing about today."""
     if not reading:
         return []
     now = time.time() if now is None else now
-    return [w for w in reading.get("windows") or [] if not w.get("resets_at") or w["resets_at"] > now]
+    return [w for w in reading.get("windows") or []
+            if (not w.get("resets_at") or w["resets_at"] > now) and _window_applies(w["name"], model)]
 
 
-def highest(reading: dict | None, now: float | None = None) -> dict | None:
-    windows = live_windows(reading, now)
+def highest(reading: dict | None, now: float | None = None, *, model: str | None = None) -> dict | None:
+    windows = live_windows(reading, now, model=model)
     return max(windows, key=lambda w: w["used_percent"]) if windows else None
+
+
+def claude_block(reading: dict | None, now: float, *, model: str | None = None) -> tuple[str, float | None, float] | None:
+    """A rejected limit can have a reset time even when Claude omits its utilization."""
+    if not reading or reading.get("source") != "claude_code":
+        return None
+    checked = reading.get("checked_at")
+    windows = reading.get("windows") or []
+    blocked = {w["name"]: w.get("resets_at") for w in windows if w["used_percent"] >= 100}
+    reached = reading.get("reached")
+    if isinstance(reached, str) and reached in CLAUDE_WINDOWS:
+        blocked[reached] = reading.get("reached_resets_at") or next(
+            (w.get("resets_at") for w in windows if w["name"] == reached), None
+        )
+    active = []
+    for name, reset in blocked.items():
+        if name not in CLAUDE_WINDOWS or not _window_applies(name, model):
+            continue
+        retry = reset or (checked + UNKNOWN_RESET_RECHECK if checked else None)
+        if retry and retry > now:
+            label = window_label({"name": name, "window_minutes": CLAUDE_WINDOWS[name]})
+            active.append((label, reset, retry))
+    return max(active, key=lambda window: window[2], default=None)
+
+
+def quota_parts(reading: dict | None, now: float, *, resets: bool = False, model: str | None = None) -> list[str]:
+    parts = []
+    block = claude_block(reading, now, model=model)
+    if block:
+        label, reset, _ = block
+        reached = (reading or {}).get("reached")
+        rejected = isinstance(reached, str) and reached in CLAUDE_WINDOWS and label == window_label(
+            {"name": reached, "window_minutes": CLAUDE_WINDOWS[reached]}
+        )
+        text = f"Last request rate-limited ({label})" if rejected else f"{label} quota reported full"
+        if resets:
+            checked = (reading or {}).get("checked_at")
+            if not rejected:
+                checked = next((w.get("checked_at") for w in live_windows(reading, now, model=model)
+                                if window_label(w) == label), None) or checked
+            if checked:
+                text += f" · observed {clock(checked, now)}"
+            text += f" · resets {clock(reset, now)}" if reset else " · reset not reported"
+        parts.append(text)
+    for window in live_windows(reading, now, model=model):
+        label = window_label(window)
+        if block and label == block[0]:
+            continue
+        reset = window.get("resets_at")
+        parts.append(f"{label} {window['used_percent']:.0f}%" + (f" (resets {clock(reset, now)})" if reset and resets else ""))
+    return parts
 
 
 def in_words(seconds: float) -> str:

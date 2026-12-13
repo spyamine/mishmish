@@ -16,6 +16,7 @@ Three things here matter more than they look:
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -26,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import homestore
+from .. import homestore, usage
 from ..auth import claude_env
 from ..failures import BrainFailure, kind_from_text
 from ..workspace import Workspace, WorkspaceError
@@ -37,7 +38,6 @@ MIN_VERSION = "2.1.317"
 PROVEN_KEY = "claude_code_proven"
 LOCKDOWN = ["--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
 RETRY_ERRORS = {"rate_limit": "limit", "billing_error": "billing", "authentication_failed": "auth"}
-WINDOW_MINUTES = {"five_hour": 300, "seven_day": 10080}
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
@@ -78,26 +78,38 @@ def permission_args(mode: str) -> list[str]:
 
 
 def usage_from_event(info: object, now: float | None = None) -> dict | None:
-    """The undocumented `rate_limit_event`: anything missing or unfamiliar just means unknown."""
+    """Read both the SDK's single-window fields and the CLI's bundled windows."""
     if not isinstance(info, dict):
         return None
-    windows_in = info.get("unifiedWindows")
-    if not isinstance(windows_in, dict):
-        return None
+    checked_at = time.time() if now is None else now
+    bundled = info.get("unifiedWindows")
+    windows_in = dict(bundled) if isinstance(bundled, dict) else {}
+    limit = info.get("rateLimitType")
+    if isinstance(limit, str) and limit and limit != "overage":
+        windows_in.setdefault(limit, info)
     windows = []
     for name, raw in windows_in.items():
         if not isinstance(raw, dict):
             continue
         used = raw.get("utilization")
-        if not isinstance(used, (int, float)) or isinstance(used, bool):
+        if not isinstance(used, (int, float)) or isinstance(used, bool) or not 0 <= used <= 1 or name == "overage":
             continue
-        resets = raw.get("resetsAt")
-        windows.append({"name": str(name), "used_percent": float(used) * 100, "window_minutes": WINDOW_MINUTES.get(name),
-                        "resets_at": float(resets) if isinstance(resets, (int, float)) else None})
-    if not windows:
+        windows.append({"name": str(name), "used_percent": float(used) * 100, "window_minutes": usage.CLAUDE_WINDOWS.get(name),
+                        "resets_at": _reset_at(raw.get("resetsAt")), "checked_at": checked_at})
+    reached = limit if info.get("status") == "rejected" and isinstance(limit, str) else None
+    if not windows and reached not in usage.CLAUDE_WINDOWS:
         return None
-    return {"windows": windows, "checked_at": time.time() if now is None else now, "plan": None,
-            "reached": info.get("rateLimitType") if info.get("status") == "rejected" else None, "source": "claude_code"}
+    blocked_window = windows_in.get(reached)
+    resets = _reset_at(info.get("resetsAt")) or (
+        _reset_at(blocked_window.get("resetsAt")) if isinstance(blocked_window, dict) else None)
+    return {"windows": windows, "checked_at": checked_at, "plan": None,
+            "reached": reached, "reached_resets_at": resets if reached else None, "source": "claude_code"}
+
+
+def _reset_at(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value and math.isfinite(value):
+        return float(value)
+    return None
 
 
 class ClaudeCodeBackend:
@@ -204,12 +216,13 @@ class ClaudeCodeBackend:
             elif kind == "system" and event.get("subtype") == "api_retry":
                 retry_kind = RETRY_ERRORS.get(event.get("error"), retry_kind)
             elif kind == "rate_limit_event":
-                reading = usage_from_event(event.get("rate_limit_info"))
+                info = event.get("rate_limit_info")
+                reading = usage_from_event(info)
                 if reading:
                     self._save_usage(reading)
-                    info = event["rate_limit_info"]
-                    if info.get("status") == "rejected" and isinstance(info.get("resetsAt"), (int, float)):
-                        retry_kind, retry_at = "limit", float(info["resetsAt"])
+                if isinstance(info, dict) and info.get("status") == "rejected":
+                    retry_kind = "limit"
+                    retry_at = (reading or {}).get("reached_resets_at") or _reset_at(info.get("resetsAt"))
             elif kind == "assistant":
                 self._note_context(event)
                 self._handle_message(event.get("message"), replies, emit)
@@ -268,7 +281,7 @@ class ClaudeCodeBackend:
 
     def _save_usage(self, reading: dict) -> None:
         account = self.spec.account if self.spec is not None else "default"
-        homestore.save_usage(f"claude_code:{account}", reading)
+        homestore.save_usage(f"claude_code:{account}", reading, keep_unexpired_windows=True)
 
     def _watch(self, proc) -> threading.Event | None:
         """Lets a running job be stopped: `stop` ends a helper rather than waiting for its next message."""

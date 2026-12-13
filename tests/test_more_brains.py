@@ -240,6 +240,18 @@ def test_usage_is_read_from_real_turns(ws, claude):
     assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
 
 
+def test_single_window_events_keep_other_unexpired_windows(ws, claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.25, "resetsAt": 4000000000}},
+        {"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed", "rateLimitType": "seven_day", "utilization": 0.5, "resetsAt": 4000000100}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "fine"},
+    ]))
+    assert Agent(ws).run("hello") == "fine"
+    assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
+
+
 def test_ollama_reports_context_for_the_model_and_role_that_ran(ws, monkeypatch):
     worker = brains.BrainSpec("worker", "ollama", "worker", model="test-coder")
     caretaker = brains.BrainSpec("legume", "ollama", "legume", model="test-coder")
@@ -269,6 +281,35 @@ def test_no_usage_event_means_usage_unknown(ws, claude, monkeypatch):
     assert "usage unknown" in "\n".join(brain_cli.status_lines(ws))
 
 
+def test_a_blocked_short_window_is_visible_and_skipped_even_without_a_percentage(ws, claude, monkeypatch):
+    reset = 4000000000
+    monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
+        {"type": "rate_limit_event", "rate_limit_info": {
+            "status": "rejected", "rateLimitType": "five_hour", "resetsAt": reset,
+            "unifiedWindows": {"seven_day": {"utilization": 0.09, "resetsAt": reset + 100}}}},
+        {"type": "result", "is_error": True, "result": "limit"},
+    ]))
+    spec = brains.BrainSpec("claude_code", "claude_code")
+    with pytest.raises(BrainFailure):
+        ClaudeCodeBackend(ws, spec).run_turn("hello", {}, "terminal", lambda k, d: None)
+    status = accounts.summary("claude_code", "default", resets=True)
+    assert "Last request rate-limited (5-hour) · observed " in status
+    assert f" · resets {usage.clock(reset)}" in status and "weekly 9%" in status
+    assert brains.health(ws, spec, reset - 1).until == reset
+    assert not Router(ws, clock=lambda: reset - 1)._usable(spec)
+    assert brains.health(ws, spec, reset + 1).ok
+
+
+def test_an_exhausted_model_window_is_scoped_to_that_family(ws, claude):
+    reset = 4000000000
+    homestore.save_usage("claude_code:default", usage_from_event({
+        "status": "allowed_warning", "rateLimitType": "seven_day_sonnet", "utilization": 1.0, "resetsAt": reset,
+    }))
+    assert not brains.health(ws, brains.BrainSpec("claude_code", "claude_code", model="sonnet")).ok
+    assert brains.health(ws, brains.BrainSpec("claude_code", "claude_code", model="haiku")).ok
+    assert "weekly Sonnet quota reported full" in accounts.summary("claude_code", "default")
+
+
 # ----------------------------------------------------------------------------- failures
 @pytest.mark.parametrize("events, kind", [
     ([{"type": "system", "subtype": "api_retry", "error": "rate_limit"},
@@ -294,10 +335,11 @@ def test_failures_are_classified(ws, claude, monkeypatch, events, kind):
     assert caught.value.kind == kind
 
 
-def test_a_rejected_limit_carries_its_reset_time(ws, claude, monkeypatch):
+@pytest.mark.parametrize("windows", [{}, {"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 4000000000}}}])
+def test_a_rejected_limit_carries_its_reset_time(ws, claude, monkeypatch, windows):
     monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", json.dumps([
         {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 4000000000, "rateLimitType": "five_hour",
-                                                         "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 4000000000}}}},
+                                                         **windows}},
         {"type": "result", "is_error": True, "result": "limit"}]))
     backend = ClaudeCodeBackend(ws, brains.BrainSpec("claude_code", "claude_code"))
     with pytest.raises(BrainFailure) as caught:

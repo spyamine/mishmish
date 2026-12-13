@@ -7,6 +7,7 @@ CODEX_HOME or CLAUDE_CONFIG_DIR, and lets the vendor's own login command fill it
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 
 from . import auth, homestore
@@ -197,11 +198,11 @@ def _renamed(chain, kind: str, old: str, new: str) -> list[str] | None:
     return [f"{kind}@{new}" if entry == f"{kind}@{old}" else entry for entry in chain]
 
 
-def summary(kind: str, account: str, now: float | None = None) -> str:
+def summary(kind: str, account: str, now: float | None = None, *, resets: bool = False) -> str:
     """"work: 5-hour 40%", or "usage unknown". What it knows, with no calls."""
     from . import usage
 
-    windows = usage.live_windows(homestore.usage(f"{kind}:{account}"), now)
-    if not windows:
-        return f"{account}: usage unknown"
-    return f"{account}: " + ", ".join(f"{usage.window_label(w)} {w['used_percent']:.0f}%" for w in windows)
+    now = time.time() if now is None else now
+    reading = usage.read_codex(usage.codex_home(env_for(kind, account) or None)) if kind == "codex" else None
+    parts = usage.quota_parts(reading or homestore.usage(f"{kind}:{account}"), now, resets=resets)
+    return f"{account}: " + (", ".join(parts) if parts else "usage unknown")
