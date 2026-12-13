@@ -128,6 +128,8 @@ class ClaudeCodeBackend:
         self._context_used = 0  # prompt size of the newest reply in the run
         self.stop_check: Callable[[], bool] | None = None
         self.system_text: Callable[[str], str] | None = None
+        self.task_mode = False
+        self.task_safety: str | None = None
 
     @property
     def command(self) -> str:
@@ -149,9 +151,13 @@ class ClaudeCodeBackend:
     def build_command(self, system_prompt: str, channel: str, state: dict) -> list[str]:
         from ..safety import mode_for
 
+        mode = self.task_safety or mode_for(self.ws, channel)
+        if self.task_mode and mode == "free":
+            mode = "careful"
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
-               "--mcp-config", self._mcp_config(channel, state), *permission_args(mode_for(self.ws, channel))]
-        if mode_for(self.ws, channel) == "free":
+               "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state),
+               *permission_args(mode)]
+        if mode == "free":
             cmd += ["--add-dir", str(self.ws.project_root)]
         if self.model:
             cmd += ["--model", self.model]
@@ -212,6 +218,8 @@ class ClaudeCodeBackend:
             kind = event.get("type")
             if kind == "system" and event.get("subtype") == "init" and event.get("session_id"):
                 state["thread_id"] = event["session_id"]
+                if self.task_mode:
+                    emit("session", {"id": state["thread_id"]})
                 emit("model", {"brain": "Claude Code", "model": str(event.get("model") or "default model")})
             elif kind == "system" and event.get("subtype") == "api_retry":
                 retry_kind = RETRY_ERRORS.get(event.get("error"), retry_kind)

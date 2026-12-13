@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from mishmish import brains, cli, delegate, experience, homestore, legume, skills, tools, usage
+from mishmish import brains, cli, delegate, experience, homestore, legume, skills, tasks, tools, usage
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
@@ -282,6 +282,11 @@ def test_the_real_backends_mark_the_helper_and_work_in_the_project(ws, monkeypat
     assert seen["helper"] == "1" and seen["args"][seen["args"].index("-C") + 1] == str(ws.project_root)
     assert any("MISHMISH_HELPER" in a for a in seen["args"])
     assert not any("You are a mishmish" in a for a in seen["args"])  # it gets its own short instructions
+    backend.task_mode = True
+    backend.task_safety = "careful"
+    args = backend.build_command("instructions", "terminal", None)
+    assert "--ignore-user-config" in args and "workspace-write" in args
+    assert not any("mcp_servers.mishmish" in arg for arg in args)
 
 
 # ----------------------------------------------------------------------------- while it runs
@@ -662,14 +667,92 @@ def test_telegram_commands(world, ws):
     assert "Usage" in api.sent[-1]
     say("/delegate claude_code fix the tests", user=666)  # a stranger
     assert built == []
+    _committed_project(ws)
     say("/delegate claude_code fix the tests")
-    assert built and helper.prompts and api.sent[-1] == "reported back"
+    assert built and helper.prompts and "completed" in api.sent[-1]
+    task_id = api.sent[-1].split()[1]
+    say(f"/delegate status {task_id}")
+    assert "Worker report" in api.sent[-1] and not main.prompts
 
 
 def test_the_cli_command(ws, monkeypatch, capsys):
-    monkeypatch.setattr(Agent, "delegate", lambda self, program, task, *a, **k: f"{program}: {task}")
+    monkeypatch.setattr(Agent, "delegate_command", lambda self, program, task, *a, **k: f"{program}: {task}")
     assert cli.main(["--home", str(ws.root), "delegate", "codex", "fix", "it"]) == 0
     assert "codex: fix it" in capsys.readouterr().out
+
+
+def _committed_project(ws):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=ws.project_root, check=True, capture_output=True)
+
+    git("init", "-q")
+    (ws.project_root / "tracked.txt").write_text("original\n")
+    git("add", "tracked.txt")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Base")
+
+
+def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
+    agent, main, _, _ = world
+    _committed_project(ws)
+    (ws.project_root / "tracked.txt").write_text("human edit\n")
+
+    class StartsWork:
+        def run_turn(self, prompt, state, channel, emit):
+            assert (self.cwd / "tracked.txt").read_text() == "original\n"
+            (self.cwd / "tracked.txt").write_text("partial edit\n")
+            emit("session", {"id": "codex-thread"})
+            emit("tool_result", {"name": "shell", "is_error": True, "content": "checkout test failed"})
+            active = tasks.Tasks(ws).list().split()[0]
+            assert agent.running_delegate_task("terminal") == active and not agent.steer("terminal", "another task")
+            assert "already running" in agent.delegate_command("resume", f"{active} claude_code", "other", "telegram")
+            raise BrainFailure("limit", "daily limit")
+
+    agent.helper_factory = lambda *_: StartsWork()
+    first = agent.delegate_command("codex", "fix the file", request_id="msg-1")
+    task_id = first.split()[1]
+    assert "waiting for quota" in first and "tracked.txt" in first
+    assert agent.delegate_command("codex", "fix the file", request_id="msg-1") == first
+    assert (ws.project_root / "tracked.txt").read_text() == "human edit\n"
+    assert subprocess.check_output(["git", "check-ignore", ".mishmish/tasks/tasks.sqlite3"],
+                                   cwd=ws.project_root, text=True).strip()
+
+    class FinishesWork:
+        def run_turn(self, prompt, state, channel, emit):
+            assert state == {} and channel == "telegram"
+            assert (self.cwd / "tracked.txt").read_text() == "partial edit\n"
+            assert "daily limit" in prompt and "tracked.txt" in prompt and "checkout test failed" in prompt
+            (self.cwd / "tracked.txt").write_text("finished edit\n")
+            return "Checked the file."
+
+    restarted = Agent(Workspace.load(ws.root))
+    restarted.helper_factory = lambda *_: FinishesWork()
+    assert "waiting for quota" in restarted.delegate_command("status", task_id, "telegram-5", "telegram")
+    assert "private chat" in restarted.delegate_command("status", task_id, "telegram-9", "telegram", private=False)
+    result = restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", request_id="msg-2")
+    assert "completed" in result and "Checked the file" in result and not main.prompts
+    assert restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", request_id="msg-2") == result
+    assert (tasks.Tasks(ws).worktree(task_id) / "tracked.txt").read_text() == "finished edit\n"
+    assert "is complete" in restarted.delegate_command("resume", task_id)
+
+
+def test_tracked_delegate_reuses_only_the_same_worker_session(world, ws):
+    agent, _, _, _ = world
+    _committed_project(ws)
+
+    class Worker:
+        def run_turn(self, prompt, state, channel, emit):
+            if not state:
+                state["thread_id"] = "worker-thread"
+                emit("session", {"id": state["thread_id"]})
+                raise BrainFailure("limit", "limit reached")
+            assert state["thread_id"] == "worker-thread"
+            return "Finished after the reset."
+
+    agent.helper_factory = lambda *_: Worker()
+    initial = agent.delegate_command("claude_code", "fix the file")
+    assert "waiting for quota" in initial
+    task_id = initial.split()[1]
+    assert "Finished after the reset" in agent.delegate_command("resume", task_id)
 
 
 # ----------------------------------------------------------------------------- you approve exactly what runs

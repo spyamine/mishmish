@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume
+from . import brains, chats, delegate, handoff, learning, legume, tasks
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -135,6 +135,7 @@ class Agent:
         # Live steering: messages sent while a turn runs are read by the model at its next step.
         self._steer_guard = threading.Lock()
         self._running: set[str] = set()
+        self._delegate_tasks: dict[str, str] = {}
         self._steering: dict[str, list[str]] = {}
         self._cancelled: set[str] = set()
 
@@ -197,10 +198,14 @@ class Agent:
         with self._steer_guard:
             return session_id in self._running
 
+    def running_delegate_task(self, session_id: str) -> str | None:
+        with self._steer_guard:
+            return self._delegate_tasks.get(session_id)
+
     def steer(self, session_id: str, text: str) -> bool:
         """Hand a message to the turn that is running right now. False = nothing is running: send it normally."""
         with self._steer_guard:
-            if session_id not in self._running:
+            if session_id not in self._running or session_id in self._delegate_tasks:
                 return False
             self._steering.setdefault(session_id, []).append(text)
             return True
@@ -454,6 +459,125 @@ class Agent:
             return None
 
     # ---------------------------------------------------------------- handing a job to another program
+    def delegate_command(self, action: str, text: str, session_id: str = "terminal", channel: str = "terminal",
+                         on_event: EventHandler | None = None, approver=None, *, private: bool = True,
+                         request_id: str | int | None = None) -> str:
+        """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
+        if channel == "heartbeat" or delegate.is_helper():
+            return "Only a human in an interactive channel can start or inspect a delegate task."
+        if action == "once":
+            parts = text.split(None, 1)
+            if len(parts) != 2:
+                return "/delegate once codex|claude_code TASK"
+            return self.delegate(*parts, session_id, channel, on_event, approver)
+        if not private:
+            if action in tasks.COMMANDS:
+                return "Open the bot in a private chat to manage delegate tasks."
+            return self.delegate(action, text, session_id, channel, on_event, approver)
+        store = tasks.Tasks(self.ws)
+        words = text.split()
+        request = f"{session_id}:{request_id}" if request_id else None
+        try:
+            if action == "list" and not words:
+                return store.list()
+            if action == "status" and len(words) == 1:
+                return store.status(words[0])
+            if action in tasks.COMMANDS and (action != "resume" or len(words) not in (1, 2)):
+                return tasks.HELP
+            with self._lock(session_id):
+                if action == "resume":
+                    task_id = words[0]
+                    _, previous = store.get(task_id)
+                    if len(words) == 1 and not previous:
+                        return f"Choose a worker: /delegate resume {task_id} codex or claude_code."
+                    program = words[1] if len(words) == 2 else previous["program"]
+                else:
+                    program = action
+                spec = delegate.helper_spec(self.ws, program)
+                if action != "resume":
+                    task_id, created = store.create(text, request)
+                    if not created:
+                        return store.status(task_id)
+                return self._watched_turn(session_id, channel,
+                                          lambda: self._run_delegate_task(store, task_id, spec, session_id, channel,
+                                                                          on_event, request),
+                                          doing=f"delegating task {task_id}")
+        except (tasks.TaskError, delegate.DelegationError) as error:
+            return str(error)
+
+    def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
+                           on_event: EventHandler | None, request: str | None) -> str:
+        task, _ = store.get(task_id)
+        mode = "strict" if mode_for(self.ws, channel) == "strict" else "careful"
+        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request)
+        if number is None:
+            return store.status(task_id)
+        state = {}
+        if previous and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
+            spec.kind, spec.account, spec.model, mode
+        ) and previous["thread"]:
+            state["thread_id"] = previous["thread"]
+        emit = self._watched(session_id, on_event)
+        last_worker_text = ""
+        last_failed_check = ""
+
+        def send(kind: str, data: dict) -> None:
+            nonlocal last_worker_text, last_failed_check
+            if kind == "text":
+                last_worker_text = str(data.get("text") or "")[:1200]
+                return  # show the worker's final report once
+            if kind == "tool_result" and data.get("is_error"):
+                last_failed_check = str(data.get("content") or "")[:500]
+            try:
+                emit(Event(kind, data))
+            except Exception:
+                pass  # a disconnected chat must not stop an otherwise healthy worker
+
+        with self._steer_guard:
+            self._running.add(session_id)
+            self._delegate_tasks[session_id] = task_id
+            self._cancelled.discard(session_id)
+        outcome, report = "interrupted", "The worker did not report an outcome. Review the worktree before resuming."
+        try:
+            worktree = store.prepare(task)
+            send("brain", {"text": f"Task {task_id} · {spec.label} · worktree based on {task['base'][:8]}. "
+                                    f"Check progress with /delegate status {task_id}."})
+            brief = task["goal"]
+            if previous:
+                brief += ("\n\nResume this task from the existing checkout. Inspect the changes and any earlier test evidence "
+                          "before repeating work. Check for actions already taken.\n"
+                          f"Files already changed relative to the task base:\n{store.changes(task)}\n"
+                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
+            result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
+                                         lambda: self._was_cancelled(session_id),
+                                         self.router.read_usage if self.router else None, self.helper_factory,
+                                         worktree=worktree, state=state, on_spawn=lambda pid: store.child_started(number, pid),
+                                         spec=spec, task_safety=mode, on_thread=lambda thread: store.thread_started(number, thread))
+            if state.get("thread_id"):
+                store.thread_started(number, state["thread_id"])
+            if result.stopped:
+                outcome, report = "stopped", "Stopped by the user. Partial changes are in the worktree."
+            elif result.ok:
+                outcome, report = "completed", delegate._strip_section(result.reply) or "The worker returned no report."
+            else:
+                outcome = "waiting for quota" if result.failure_kind == "limit" else "interrupted"
+                report = result.error or "The worker could not finish."
+            if outcome != "completed":
+                if last_worker_text:
+                    report += f"\nLast worker update (unverified)\n{last_worker_text}"
+                if last_failed_check:
+                    report += f"\nLast tool error\n{last_failed_check}"
+        except tasks.TaskError as error:
+            report = str(error)
+        finally:
+            with self._steer_guard:
+                self._running.discard(session_id)
+                self._delegate_tasks.pop(session_id, None)
+                self._cancelled.discard(session_id)
+                self._steering.pop(session_id, None)
+            store.finish(number, outcome, report)
+        return store.status(task_id)
+
     def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
                  on_event: EventHandler | None = None, approver=None) -> str:
         """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""

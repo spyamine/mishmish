@@ -355,7 +355,7 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
     try:
         approver = terminal_approver(agent, spinner, ask=questions.ask if questions else None)
         if program:
-            reply = agent.delegate(program, text, SESSION, "terminal", on_event, approver)
+            reply = agent.delegate_command(program, text, SESSION, "terminal", on_event, approver)
             if reply:
                 spinner.print_above(f"\n{_mishmish_prefix(agent)} {reply}\n")
         else:
@@ -518,6 +518,10 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if not text:
             continue
+        if text == "/delegate list" or text.startswith("/delegate status "):
+            parts = text.split(None, 2)
+            notice(agent.delegate_command(parts[1], parts[2] if len(parts) == 3 else ""))
+            continue
         if busy():
             if text in ("/stop", "/cancel"):
                 agent.cancel(SESSION)
@@ -546,6 +550,10 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 from .. import aliases
 
                 print(aliases.chat_command(ws, text))  # instant and needs no brain, so no need to wait
+                continue
+            task_id = agent.running_delegate_task(SESSION)
+            if task_id:
+                notice(f"  Task {task_id} is running. Use /delegate status {task_id} or /stop.")
                 continue
             if text == "/voice" or text.startswith("/voice "):
                 from .. import voice
@@ -595,7 +603,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if text == "/delegate" or text.startswith("/delegate "):
             parts = text.split(None, 2)
             if len(parts) < 3:
-                notice("  Usage: /delegate codex|claude_code what you want done")
+                notice("  /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 continue
             start_turn(parts[2], program=parts[1])
             continue

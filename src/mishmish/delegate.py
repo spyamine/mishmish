@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import brains, experience, skills, tools, usage
+from . import brains, experience, homestore, skills, tools, usage
 from .brains import BrainSpec
 from .compat import getenv
 from .failures import classify
@@ -239,6 +239,7 @@ class HelperResult:
     before: float | None = None
     after: float | None = None
     used_tools: list[str] = field(default_factory=list)
+    failure_kind: str | None = None
 
 
 def build_brief(ws: Workspace, task: str) -> str:
@@ -298,14 +299,23 @@ def make_helper(ws: Workspace, spec: BrainSpec, stop_check: Callable[[], bool]):
 
 def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Callable[[str, dict], None],
                stop_check: Callable[[], bool] = lambda: False, read_usage: Callable[[BrainSpec], dict | None] | None = None,
-               factory: Callable | None = None) -> HelperResult:
+               factory: Callable | None = None, *, worktree: Path | None = None, state: dict | None = None,
+               on_spawn: Callable[[int], None] | None = None, spec: BrainSpec | None = None,
+               task_safety: str | None = None, on_thread: Callable[[str], None] | None = None) -> HelperResult:
     """Run one job. A failure is reported, never raised: a failed helper must not end the conversation."""
     read_usage = read_usage or _stored
-    spec = helper_spec(ws, program)
+    spec = spec or helper_spec(ws, program)
     result = HelperResult(program, task, before=_percent(ws, spec, read_usage))
-    state = brains.health(ws, spec)
-    if not state.ok:
-        result.error = f"{spec.label}: {brains.describe_health(spec, state)}"
+    health = brains.health(ws, spec)
+    if not health.ok:
+        result.error = f"{spec.label}: {brains.describe_health(spec, health)}"
+        result.failure_kind = health.status
+        if health.status == "cooling":
+            cooldown = homestore.cooldown(spec.key) or {}
+            if usage.claude_block(homestore.usage(spec.key), time.time(), model=spec.model):
+                result.failure_kind = "limit"
+            else:
+                result.failure_kind = cooldown.get("kind") or health.status
         record_route(ws, result)
         return result
     started = time.time()
@@ -313,17 +323,44 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
     steering = _steering_files(ws)
 
     def tracked(kind: str, data: dict) -> None:
+        if kind == "session" and on_thread:
+            on_thread(data["id"])
+            return
         if kind == "tool_call":
             result.used_tools.append(str(data.get("name") or "tool"))
         emit(kind, data)
 
     try:
         backend = (factory or make_helper)(ws, spec, stop_check)
-        result.reply = backend.run_turn(build_brief(ws, task), {}, channel, tracked) or ""
+        if worktree is not None:
+            backend.cwd = worktree
+            backend.task_mode = True
+            backend.task_safety = task_safety
+            backend.system_text = lambda _: (HELPER_SYSTEM + " Work only in this task's checkout. "
+                                             "Leave changes for human review. Do not publish, push, or open pull requests.")
+            if on_spawn is not None and hasattr(backend, "runner"):
+                runner = backend.runner
+
+                def recorded_runner(*args, **kwargs):
+                    proc = runner(*args, **kwargs)
+                    try:
+                        on_spawn(proc.pid)
+                    except Exception:
+                        proc.terminate()
+                        proc.wait()
+                        raise
+                    return proc
+
+                backend.runner = recorded_runner
+        session = state if state is not None else {}
+        brief = task if worktree is not None and session.get("thread_id") else build_brief(ws, task)
+        result.reply = backend.run_turn(brief, session, channel, tracked) or ""
         result.stopped = stop_check()
         result.ok = not result.stopped
     except Exception as error:
-        result.error = str(classify(error))
+        failure = classify(error)
+        result.error = str(failure)
+        result.failure_kind = failure.kind
         result.stopped = stop_check()
     finally:
         result.seconds = time.time() - started

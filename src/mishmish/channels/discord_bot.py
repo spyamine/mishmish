@@ -183,18 +183,32 @@ class MishmishBot(discord.Client):
         if heard:
             text = f"{heard}\n{text}"
         program, task = None, ""
+        private = isinstance(message.channel, discord.DMChannel)
         if lowered.split()[0] in ("/delegate", "!delegate"):
             parts = text.strip().split(None, 2)
-            if len(parts) < 3:
-                await message.channel.send("Usage: /delegate codex|claude_code what you want done")
+            program = parts[1] if len(parts) > 1 else ""
+            task = parts[2] if len(parts) > 2 else ""
+            if program in ("list", "status"):
+                reply = await asyncio.to_thread(self.agent.delegate_command, program, task, channel="discord", private=private)
+                for chunk in split_message(reply):
+                    await message.channel.send(chunk)
                 return
-            program, task = parts[1], parts[2]
+            if not task:
+                await message.channel.send("Usage: /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
+                return
 
         loop = asyncio.get_running_loop()
         channel = message.channel
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
         prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
-        if self.agent.steer(f"discord-{channel.id}", prompt):  # still working on your last message: add to that run
+        task_id = self.agent.running_delegate_task(f"discord-{channel.id}")
+        if task_id:
+            await channel.send(f"Task {task_id} is running. Use /delegate status {task_id} or /stop.")
+            return
+        if program and self.agent.is_running(f"discord-{channel.id}"):
+            await channel.send("This chat is already running a turn. Use /delegate status ID or /stop.")
+            return
+        if not program and self.agent.steer(f"discord-{channel.id}", prompt):  # add to the current turn
             try:
                 await message.add_reaction("👀")
             except Exception:
@@ -257,7 +271,8 @@ class MishmishBot(discord.Client):
                 status.start()
             try:
                 if program:
-                    return self.agent.delegate(program, task, f"discord-{channel.id}", "discord", on_event, approve)
+                    return self.agent.delegate_command(program, task, f"discord-{channel.id}", "discord", on_event,
+                                                       approve, private=private, request_id=getattr(message, "id", None))
                 return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve)
             finally:
                 if status:

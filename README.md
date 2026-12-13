@@ -453,9 +453,26 @@ another account already uses it. For Claude Code, `--email` fills in the sign-in
 Each brain has an everyday and a strong model (`mishmish brain model`). When usage runs low on the strong one, it steps
 down to the everyday one first, before changing vendor, unless you chose a list and a level: then the level stays.
 
-**It can hand a job to another program.** `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`) sends one
-coding job to Codex or Claude Code, on its strong model, and its report goes to your main brain. A brain can also propose
-it when a task is big and usage is low, and it shows the numbers:
+**It can hand a job to another program.** `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`) starts a
+tracked coding task in the terminal or a paired Telegram or Discord DM. Use the same workspace on the runner and in the bot.
+Mishmish prints the task ID as it starts and delivers the worker's report directly.
+
+```text
+/delegate list
+/delegate status ID
+/delegate resume ID
+/delegate resume ID codex
+```
+
+Tracked tasks start from the current Git commit in a detached worktree. Commit any local edits you want the worker to see
+before starting the task. The task's status shows the base commit, changed files, and worktree path for reviewing the patch.
+The changes stay there until you bring them back into your branch. `/stop` preserves partial work. Resume uses the prior
+worker session when the provider, account, model, and safety mode match. A different worker receives the task, changed
+files, and any saved report. Each task accepts one active attempt. The task records and worktrees stay under the local
+workspace's ignored `tasks/` directory. For a one-off job in your current checkout, including projects without a Git commit,
+use `/delegate once codex TASK`. Group chats and approved suggestions use one-off delegation.
+
+A brain can also propose a delegation when a task is big and usage is low, and it shows the numbers:
 
 ```text
 ✋ Mishmish asks before handing this job to Claude Code:
@@ -468,8 +485,8 @@ it when a task is big and usage is low, and it shows the numbers:
 Nothing runs without your yes, even in `free` mode, and heartbeats can't delegate. `/stop` ends a helper, and a helper can't
 delegate in turn.
 
-**It keeps learning while someone else does the work.** The helper starts with your project's relevant lessons and skills, and
-finishes with a "what I learned" section that mishmish saves itself, with no model call, so this works however low your main
+**It keeps learning while someone else does the work.** The helper starts with your project's relevant lessons and skills. For
+one-off delegation, mishmish can save a "what I learned" section with no model call, so this works however low your main
 brain is. Helpers read content that may be hostile, so those lessons stay private until you check them
 (`mishmish experience review`), and they can't overwrite a lesson you already trust. When similar lessons keep coming up,
 mishmish offers to save a skill. It also keeps a record, on this computer, of which program handled which kind of job and how

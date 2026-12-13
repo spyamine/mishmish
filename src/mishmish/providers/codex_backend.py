@@ -56,6 +56,8 @@ class CodexBackend:
         self.stop_check: Callable[[], bool] | None = None
         self.system_text: Callable[[str], str] | None = None
         self._session: str | None = None
+        self.task_mode = False
+        self.task_safety: str | None = None
 
     # ---------------------------------------------------------------- command line
     def _base_args(self, system_prompt: str, channel: str) -> list[str]:
@@ -65,26 +67,30 @@ class CodexBackend:
             args += ["-m", self.model]
         from ..safety import mode_for
 
-        mode = mode_for(self.ws, channel)
+        mode = self.task_safety or mode_for(self.ws, channel)
         if mode == "strict":
             args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
-        elif mode == "careful":
+        elif mode == "careful" or self.task_mode:
             args += ["--sandbox", "workspace-write"]  # writes stay inside its working folder
         elif cfg.get("bypass_sandbox", False):
             args.append("--dangerously-bypass-approvals-and-sandbox")
         else:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]
-        overrides = {
-            "mcp_servers.mishmish.command": toml_string(sys.executable),
-            "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
-            "mcp_servers.mishmish.env": "{ %s }" % ", ".join(f"{k} = {toml_string(v)}" for k, v in self._mcp_env(channel).items()),
-            "mcp_servers.mishmish.tool_timeout_sec": str(TOOL_TIMEOUT),
-        }
+        if self.task_mode:
+            args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
+            overrides = {"sandbox_workspace_write.network_access": "false"}
+        else:
+            overrides = {
+                "mcp_servers.mishmish.command": toml_string(sys.executable),
+                "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
+                "mcp_servers.mishmish.env": "{ %s }" % ", ".join(f"{k} = {toml_string(v)}" for k, v in self._mcp_env(channel).items()),
+                "mcp_servers.mishmish.tool_timeout_sec": str(TOOL_TIMEOUT),
+            }
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
             overrides["developer_instructions"] = toml_string(system_prompt)
         for key, value in overrides.items():
             args += ["-c", f"{key}={value}"]
-        return args + list(cfg.get("extra_args") or [])
+        return args if self.task_mode else args + list(cfg.get("extra_args") or [])
 
     def _mcp_env(self, channel: str) -> dict:
         env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env}
@@ -135,6 +141,8 @@ class CodexBackend:
                 kind = event.get("type")
                 if kind == "thread.started" and event.get("thread_id"):
                     state["thread_id"] = event["thread_id"]
+                    if self.task_mode:
+                        emit("session", {"id": state["thread_id"]})
                 elif kind in ("item.started", "item.completed"):
                     self._watch_download(kind, event.get("item") or {}, downloads, emit)
                     self._handle_item(kind, event.get("item") or {}, replies, emit)
@@ -151,12 +159,12 @@ class CodexBackend:
         if self.stop_check and self.stop_check():
             return replies[-1] if replies else ""
 
-        if failure and not replies:
+        if failure and (not replies or self.task_mode):
             raise CodexError(f"Codex failed: {failure}")
         if failure and kind_from_text(failure) in ("limit", "auth", "billing"):
             # It said something, then ran out: that reply may be a midway "now I'll…", not an answer.
             raise BrainFailure(kind_from_text(failure), f"Codex failed: {failure}", partial=True)
-        if code != 0 and not replies:
+        if code != 0 and (not replies or self.task_mode):
             tail = "\n".join(stderr.strip().splitlines()[-5:])
             hint = " Is Codex signed in? Run `mishmish auth`." if "login" in stderr.lower() or "auth" in stderr.lower() else ""
             raise CodexError(f"codex exited with code {code}.{hint}\n{tail}".strip())

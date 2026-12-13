@@ -209,12 +209,18 @@ class TelegramBot:
             self.api.call("sendMessage", chat_id=chat_id, text=reply)
             return
         program, task = None, ""
+        private = msg["chat"]["type"] == "private"
         if command == "/delegate":
             parts = text.split(None, 2)
-            if len(parts) < 3:
-                self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code what you want done")
+            program = parts[1] if len(parts) > 1 else ""
+            task = parts[2] if len(parts) > 2 else ""
+            if program in ("list", "status"):
+                for chunk in split_message(self.agent.delegate_command(program, task, channel="telegram", private=private)):
+                    self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
-            program, task = parts[1], parts[2]
+            if not task:
+                self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
+                return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 
@@ -235,7 +241,14 @@ class TelegramBot:
         where = "private chat" if msg["chat"]["type"] == "private" else f"group {msg['chat'].get('title', chat_id)}"
         prompt = f"[Telegram, {where}] {user.get('first_name', '')} (id {user.get('id')}): {text}"
 
-        if self.agent.steer(f"telegram-{chat_id}", prompt):  # it's still working on your last message: add to that run
+        task_id = self.agent.running_delegate_task(f"telegram-{chat_id}")
+        if task_id:
+            self.api.call("sendMessage", chat_id=chat_id, text=f"Task {task_id} is running. Use /delegate status {task_id} or /stop.")
+            return
+        if program and self.agent.is_running(f"telegram-{chat_id}"):
+            self.api.call("sendMessage", chat_id=chat_id, text="This chat is already running a turn. Use /delegate status ID or /stop.")
+            return
+        if not program and self.agent.steer(f"telegram-{chat_id}", prompt):  # add to the current turn
             self.api.call("sendMessage", chat_id=chat_id, text="↪ Noted. I'll read this at my next step.")
             return
 
@@ -269,7 +282,8 @@ class TelegramBot:
         try:
             approver = self.approver_for(chat_id, int(user.get("id", 0)))
             if program:
-                reply = self.agent.delegate(program, task, f"telegram-{chat_id}", "telegram", on_event, approver)
+                reply = self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", on_event,
+                                                    approver, private=private, request_id=msg.get("message_id"))
             else:
                 reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event, approver=approver)
         except Exception as e:

@@ -1402,7 +1402,7 @@ def cmd_delegate(args) -> int:
             print(garden.dim(f"  ⚙ {garden.tool_verb(event.data['name'])[0]} · {describe_tool(event.data['name'], event.data.get('args'))}"), file=sys.stderr)
 
     approver = terminal_approver(agent, garden.Spinner("working")) if sys.stdin.isatty() else None
-    print(agent.delegate(args.program, " ".join(args.task), "cli", "cli", on_event, approver))
+    print(agent.delegate_command(args.program, " ".join(args.task), "cli", "cli", on_event, approver))
     return 0
 
 
@@ -1500,9 +1500,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--clear", action="store_true", help="for `queue`: remove what's queued")
     s.set_defaults(func=cmd_brain)
 
-    s = sub.add_parser("delegate", help="hand a coding job to another program, then report back to your main brain")
-    s.add_argument("program", choices=("codex", "claude_code"))
-    s.add_argument("task", nargs="+", help="what you want done")
+    s = sub.add_parser("delegate", help="start, inspect, or resume a coding task")
+    s.add_argument("program", choices=("codex", "claude_code", "list", "status", "resume", "once"))
+    s.add_argument("task", nargs="*", help="task text or task ID, with an optional worker for resume")
     s.set_defaults(func=cmd_delegate)
 
     s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")

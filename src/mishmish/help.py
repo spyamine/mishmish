@@ -77,7 +77,8 @@ Terminal:
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
   /brain          which brain is in use, and how switching works (see: /help brains)
-  /delegate NAME TASK   hand a coding job to codex or claude_code, then report back
+  /delegate NAME TASK   start a tracked coding job with codex or claude_code
+  /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
   /learning [verbose|quiet|off]   hear about what it learns about you and the work (or learn silently, or not at all)
@@ -94,7 +95,8 @@ Telegram and Discord:
   /help           short help
   /new            fresh conversation for this chat
   /brain          which brain is in use, and how switching works
-  /delegate NAME TASK   hand a coding job to codex or claude_code
+  /delegate NAME TASK   start a tracked coding job in a paired DM
+  /delegate list | status ID | resume ID [NAME]   follow the same tracked job from a DM
   /stop           stop what it's doing, including a helper
   /whatsnew [all] what changed in mishmish
   /voice [status|model|language|engine|on|off|remove]   voice message settings, and freeing its disk space
@@ -205,10 +207,10 @@ leaves it for /brain queue run (off).
 mishmish never hops between accounts by itself. When one runs out, it continues on the next brain and offers you the
 others with a button each. Your choice stays until you change it.
 
-Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). A brain may also
-propose it when a task is big and usage is low, with the numbers, and nothing runs without your yes, even in free mode.
-The helper's report goes to your main brain. What it learned is saved as private lessons until you check them:
-`mishmish experience review`. When similar lessons keep coming up, mishmish offers to save a skill.
+Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). Use
+`/delegate status ID` to see the worktree and the worker's report, or `/delegate resume ID [NAME]` to continue an
+interrupted task. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
+the helper's lessons stay private until you check them with `mishmish experience review`.
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has
 already reported, so checking it never spends any."""),

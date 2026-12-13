@@ -57,7 +57,8 @@ TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sa
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
 BRAIN_STATE_FILE = "brain-state.json"
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
-                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/", "settings-changes.jsonl"]
+                    BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/", "settings-changes.jsonl",
+                    "tasks/"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
