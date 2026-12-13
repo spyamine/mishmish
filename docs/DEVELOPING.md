@@ -181,4 +181,4 @@ Your editable dev install isn't affected: there, `mishmish update` just reminds 
 
 ---
 
-<sub>mishmish is proprietary software. All rights reserved. Don't publish it to PyPI or a public repository.</sub>
+<sub>mishmish is MIT licensed. See <a href="../LICENSE">LICENSE</a>.</sub>

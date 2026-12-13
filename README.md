@@ -737,5 +737,5 @@ Ideas, not promises:
 <p align="center">
   <img src="docs/logo-animated.svg" width="72" alt=""><br>
   <sub>Plant a mishmish. Watch it grow. 🌱</sub><br>
-  <sub>Proprietary software. All rights reserved.</sub>
+  <sub>MIT licensed. See <a href="LICENSE">LICENSE</a>.</sub>
 </p>
