@@ -11,6 +11,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import threading
 from importlib import resources
 from pathlib import Path
@@ -482,6 +483,9 @@ class Workspace:
         with self._lock:
             undone: list[str] = []
             try:
+                path = self.root / LOCAL_CONFIG_FILE
+                if path.is_symlink() or (path.exists() and not path.is_file()):
+                    raise ValueError("config.local.json is not a plain file")  # never read or write through it
                 local = self._read_json(LOCAL_CONFIG_FILE)
                 if not isinstance(local, dict):
                     raise ValueError("config.local.json is not an object")
@@ -506,10 +510,30 @@ class Workspace:
                 # Anything unreadable, oddly shaped or too deeply nested counts as a broken file: only the baseline is trusted.
                 undone = list(PROTECTED_LOCAL_SECTIONS)
                 text = json.dumps({key: before[key] for key in PROTECTED_LOCAL_SECTIONS if key in before}, indent=2) + "\n"
-            (self.root / LOCAL_CONFIG_FILE).write_text(text)
+            self._replace_local_file(text)
             self._protected_guards = [g for g in self._protected_guards if g is not before]  # only once the file is safe
             self.config = self._read_config()
             return undone
+
+    def _replace_local_file(self, text: str) -> None:
+        """Put `text` in config.local.json by replacing the file itself (never writing through a symlink, and whatever its
+        permissions are). If even that fails, remove the file so the defaults apply, and say so."""
+        path = self.root / LOCAL_CONFIG_FILE
+        fd, temp = tempfile.mkstemp(dir=self.root, prefix=".config.local.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(temp, path)
+        except OSError:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            print("⚠ Couldn't restore config.local.json after a turn changed it; removed it so the defaults apply.")
 
     @staticmethod
     def _keep_stricter(local: dict, before: dict, current: dict) -> None:

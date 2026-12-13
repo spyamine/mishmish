@@ -171,3 +171,29 @@ def test_a_broken_or_odd_file_is_replaced_by_the_baseline(fresh, content):
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
     json.loads((fresh.root / "config.local.json").read_text())  # valid again
     assert not any(g is baseline for g in fresh._protected_guards)
+
+
+def test_the_restore_replaces_the_file_even_when_it_is_read_only(fresh):
+    import os
+    import stat
+
+    baseline = fresh.protected_settings()
+    path = fresh.root / "config.local.json"
+    path.write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # 0444
+    assert "safety" in fresh.restore_protected_settings(baseline)
+    assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
+    assert not list(fresh.root.glob(".config.local.*"))  # no temp file left behind
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "symlink"), reason="needs symlinks")
+def test_a_symlinked_config_is_replaced_and_its_target_is_left_alone(fresh, tmp_path):
+    baseline = fresh.protected_settings()
+    target = tmp_path / "precious.txt"
+    target.write_text("do not touch")
+    path = fresh.root / "config.local.json"
+    path.unlink(missing_ok=True)
+    path.symlink_to(target)
+    fresh.restore_protected_settings(baseline)
+    assert target.read_text() == "do not touch"
+    assert not path.is_symlink() and fresh.config["safety"]["mode"] == "careful"
