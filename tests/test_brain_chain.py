@@ -58,10 +58,10 @@ def test_a_list_with_accounts_becomes_the_chain(team, ws):
     assert keys(ws) == ["claude_code@g-account", "claude_code@bberry", "codex"]
 
 
-def test_accounts_that_cannot_help_are_left_out_and_named(team, ws):
+def test_duplicate_identities_are_left_out_but_unknown_plan_is_allowed(team, ws):
     text = brain_cli.set_chain(ws, ["claude_code@g-account", "claude_code", "claude_code@spyamine", "codex"])
-    assert "default has the same email as g-account" in text and "spyamine has no plan" in text
-    assert keys(ws) == ["claude_code@g-account", "codex"]
+    assert "default has the same email as g-account" in text
+    assert keys(ws) == ["claude_code@g-account", "claude_code@spyamine", "codex"]
 
 
 def test_an_ambiguous_bare_name_asks_which_kind(team, ws):
@@ -71,10 +71,53 @@ def test_an_ambiguous_bare_name_asks_which_kind(team, ws):
         brain_cli.set_chain(ws, ["work"])
 
 
-def test_a_list_where_nothing_can_answer_is_refused(team, ws):
+def test_a_list_where_nothing_can_answer_is_refused(team, ws, monkeypatch):
+    monkeypatch.setattr(brain_cli, "login_ok", lambda ws, spec: False)
     with pytest.raises(ValueError, match="Nothing in that list can answer"):
         brain_cli.set_chain(ws, ["claude_code@spyamine"])
     assert brains.chain_setting(ws) is None
+
+
+def test_project_account_controls_preserve_the_automatic_chain_and_computer_defaults(team, ws, tmp_path):
+    from mishmish.workspace import Workspace
+
+    other = Workspace.create(tmp_path / "other" / ".mishmish", provider="claude_code")
+    ws.save_config({"brains": {"mode": "ask"}})
+    brain_cli.set_project_brain(ws, "claude_code@spyamine", True, first=True)
+    assert keys(ws)[:2] == ["claude_code@spyamine", "claude_code"]
+    assert brains.effective_mode(ws) == "ask" and homestore.consent("claude_code") is None
+    assert "claude_code@spyamine" not in keys(other)
+    brain_cli.set_project_brain(ws, "claude_code@default", False)
+    assert "claude_code" not in keys(ws) and "claude_code" in keys(other)
+    brain_cli.block(ws, "claude_code")
+    assert not any(s.kind == "claude_code" for s in brains.resolve_chain(ws))
+    brain_cli.set_project_brain(ws, "claude_code@bberry", True)
+    assert [s.account for s in brains.resolve_chain(ws) if s.kind == "claude_code"] == ["bberry"]
+
+
+def test_project_enabling_appends_to_a_custom_chain_and_reenabling_keeps_the_order(team, ws):
+    brain_cli.set_chain(ws, ["codex", "g-account"])
+    brain_cli.set_project_brain(ws, "claude_code@bberry", True)
+    assert keys(ws) == ["codex", "claude_code@g-account", "claude_code@bberry"]
+    brain_cli.set_project_brain(ws, "claude_code@g-account", False)
+    assert keys(ws) == ["codex", "claude_code@bberry"]
+    brain_cli.set_project_brain(ws, "claude_code@g-account", True)
+    assert keys(ws) == ["codex", "claude_code@g-account", "claude_code@bberry"]
+
+
+def test_ask_mode_approval_is_for_the_specific_account(team, ws):
+    agent, made, _ = team
+    ws.save_config({"provider": "codex", "brains": {"mode": "ask"}})
+    for name in ("claude_code@bberry", "claude_code@spyamine"):
+        brain_cli.set_project_brain(ws, name, True)
+    homestore.set_cooldown("codex:default", time.time() + 300, "limit", "out")
+    homestore.set_cooldown("claude_code:bberry", time.time() + 300, "limit", "out")
+    ws.update_brain_state({"approved_brain": "claude_code@bberry"})
+    asked = []
+    agent.run("hello", approver=lambda request: asked.append(request) or ALLOW)
+    assert any("Claude Code (spyamine)" in request.detail for request in asked)
+    assert made["claude_code@spyamine"].prompts and not made["claude_code@bberry"].prompts
+    assert ws.read_brain_state()["approved_brain"] == "claude_code@spyamine"
 
 
 def test_legume_only_when_named(team, ws):

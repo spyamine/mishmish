@@ -269,10 +269,9 @@ def helper_spec(ws: Workspace, program: str) -> BrainSpec:
     """Delegated coding uses the strong model, on that program's current account."""
     if program not in brains.PROGRAMS:
         raise DelegationError(f"Delegate to one of: {', '.join(brains.PROGRAMS)}.")
-    blocked = brains.settings(ws).get("blocked") or []
-    if program in blocked:
-        raise DelegationError(f"{brains.LABELS[program]} is blocked in this project.")
     spec = brains._spec(ws, program, program, "helper")
+    if brains.project_disabled(ws, spec):
+        raise DelegationError(f"{brains.key_label(spec.project_entry)} is blocked in this project.")
     return replace(spec, model=spec.strong_model or spec.everyday_model)
 
 

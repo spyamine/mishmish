@@ -62,6 +62,10 @@ class BrainSpec:
         return self.name if self.account == "default" else f"{self.name}@{self.account}"
 
     @property
+    def project_entry(self) -> str:
+        return f"{self.name}@{self.account}" if self.kind in PROGRAMS else self.name
+
+    @property
     def is_local(self) -> bool:
         return self.kind == "ollama"
 
@@ -141,7 +145,9 @@ def program_path(ws: Workspace, program: str) -> str | None:
 def pending_consent(ws: Workspace) -> list[str]:
     """Programs on this computer that could be backups but nobody has answered for yet."""
     main = main_kind(ws)
-    return [p for p in PROGRAMS if p != main and program_path(ws, p) and homestore.consent(p) is None]
+    return [p for p in PROGRAMS if p != main and program_path(ws, p) and homestore.consent(p) is None
+            and not project_disabled(ws, _spec(ws, p, p, "backup"))
+            and not any(parse_entry(e)[0] == p for e in enabled_entries(ws))]
 
 
 def _order(ws: Workspace) -> list[str]:
@@ -160,6 +166,18 @@ def parse_entry(entry: str) -> tuple[str, str | None]:
     """"claude_code@bberry" -> ("claude_code", "bberry"); "codex" -> ("codex", None), meaning its account in use."""
     name, _, account = entry.partition("@")
     return name, account or None
+
+
+def enabled_entries(ws: Workspace) -> list[str]:
+    value = settings(ws).get("enabled")
+    return [str(e) for e in value] if isinstance(value, list) else []
+
+
+def project_disabled(ws: Workspace, spec: BrainSpec) -> bool:
+    value = settings(ws).get("blocked")
+    blocked = value if isinstance(value, list) else []
+    selection = spec.project_entry
+    return selection in blocked or (spec.name in blocked and selection not in enabled_entries(ws))
 
 
 def _cap(item) -> float | None:
@@ -213,12 +231,11 @@ def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = No
 
 
 def resolve_chain(ws: Workspace) -> list[BrainSpec]:
-    """The brains to try, best first, excluding anything blocked here. Every kind appears at most once."""
+    """The brains to try, best first, with additional accounts included only by explicit project choice."""
     cfg = settings(ws)
-    blocked = {str(b) for b in cfg.get("blocked") or []}
     wanted = chain_setting(ws)
     if wanted:
-        return _owners_chain(ws, wanted, cfg, blocked)
+        return _owners_chain(ws, wanted, cfg)
     main = main_kind(ws)
     chain = [_spec(ws, main, main, "main")]
     items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
@@ -237,19 +254,26 @@ def resolve_chain(ws: Workspace) -> list[BrainSpec]:
     if legume.get("enabled", True):  # 5. the caretaker
         chain.append(BrainSpec("legume", "ollama", "legume", "default", legume.get("model")))
 
-    wanted = _order(ws)
+    seen = {s.project_entry for s in chain}
+    for spec in _owners_chain(ws, enabled_entries(ws), cfg):
+        if spec.project_entry not in seen:
+            chain.append(replace(spec, role="backup") if spec.role == "main" else spec)
+            seen.add(spec.project_entry)
+
+    project_order = cfg.get("project_order")
+    wanted = project_order if isinstance(project_order, list) and project_order else _order(ws)
     if wanted:
         rank = {name: i for i, name in enumerate(wanted)}
-        chain.sort(key=lambda s: (rank.get(s.name, len(wanted)), 0))
+        chain.sort(key=lambda s: rank.get(s.project_entry, rank.get(s.name, len(wanted))))
     prefer = cfg.get("prefer")
     if prefer:
-        chain.sort(key=lambda s: 0 if s.name == prefer else 1)
+        chain.sort(key=lambda s: prefer not in (s.name, s.project_entry))
     # The caretaker stays last even when a reorder forgets it: it must never answer while a real brain can.
     chain.sort(key=lambda s: 1 if s.role == "legume" else 0)
-    return [s for s in chain if s.name not in blocked]
+    return [s for s in chain if not project_disabled(ws, s)]
 
 
-def _owners_chain(ws: Workspace, entries: list[str], cfg: dict, blocked: set[str]) -> list[BrainSpec]:
+def _owners_chain(ws: Workspace, entries: list[str], cfg: dict) -> list[BrainSpec]:
     """The owner's list, in order. Naming a brain is the consent; what can't run here is skipped, never fatal."""
     from . import accounts
 
@@ -260,8 +284,6 @@ def _owners_chain(ws: Workspace, entries: list[str], cfg: dict, blocked: set[str
     for entry in entries:
         name, account = parse_entry(entry)
         spec = None
-        if name in blocked:
-            continue
         if name in PROGRAMS and program_path(ws, name):
             account = account_for(ws, name) if account is None else account
             if account in accounts.all_accounts(name):
@@ -272,12 +294,35 @@ def _owners_chain(ws: Workspace, entries: list[str], cfg: dict, blocked: set[str
             spec = BrainSpec("worker", "ollama", "worker", "default", worker["model"])
         elif name == "legume":
             spec = BrainSpec("legume", "ollama", "legume", "default", legume_cfg.get("model"))
-        if spec is not None and all(s.session_key != spec.session_key for s in chain):
+        if spec is not None and not project_disabled(ws, spec) and all(s.project_entry != spec.project_entry for s in chain):
             chain.append(spec)
     chain.sort(key=lambda s: 1 if s.role == "legume" else 0)  # the caretaker never answers while a real brain can
-    if chain and chain[0].role != "legume":
+    if chain and not chain[0].is_local:
         chain[0] = replace(chain[0], role="main")
     return chain
+
+
+def project_inventory(ws: Workspace) -> list[BrainSpec]:
+    """Configured accounts and brains, including those this project's chain excludes."""
+    from . import accounts
+
+    cfg = settings(ws)
+    entries = []
+    for kind in PROGRAMS:
+        installed = program_path(ws, kind)
+        entries.extend(_spec(ws, kind, kind, "backup", account=name) for name in accounts.all_accounts(kind)
+                       if installed or name != accounts.DEFAULT)
+    items = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+    for kind in API_KINDS:
+        cap = _cap(items.get(kind))
+        if cap is not None or (ws.config.get("provider") == kind):
+            entries.append(_spec(ws, kind, kind, "api", cap))
+    worker = (cfg.get("worker") or {}).get("model") if isinstance(cfg.get("worker"), dict) else None
+    if worker:
+        entries.append(BrainSpec("worker", "ollama", "worker", model=worker))
+    legume = cfg.get("legume") if isinstance(cfg.get("legume"), dict) else {}
+    entries.append(BrainSpec("legume", "ollama", "legume", model=legume.get("model")))
+    return entries
 
 
 def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:

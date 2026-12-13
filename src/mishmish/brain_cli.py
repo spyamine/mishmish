@@ -103,7 +103,7 @@ def status_lines(ws: Workspace) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- every project, or just this one
-PROJECT_ONLY = ("accounts", "blocked")  # an account chosen for one project, and brains never used in it
+PROJECT_ONLY = ("accounts", "blocked", "enabled", "project_order")
 
 
 def everywhere(ws: Workspace) -> str:
@@ -242,6 +242,8 @@ def _to_front(ws: Workspace, entry: str) -> None:
 
 def use(ws: Workspace, name: str) -> str:
     """A preference, not a lock. With the owner's list, it moves that entry to the front instead."""
+    if "@" in name:
+        return set_project_brain(ws, name, True, first=True)
     if brains.chain_setting(ws):
         entry = _resolve_entry(name)
         _to_front(ws, entry)
@@ -269,15 +271,66 @@ def _list_setting(ws: Workspace, key: str) -> list[str]:
 
 
 def block(ws: Workspace, name: str, blocked: bool = True) -> str:
-    current = [b for b in _list_setting(ws, "blocked") if b != name] + ([name] if blocked else [])
-    ws.save_config({"brains": {"blocked": None}})  # replace, not merge
-    ws.save_config({"brains": {"blocked": current}})
+    with ws._lock:
+        ws.reload()
+        current = [b for b in _list_setting(ws, "blocked") if b != name] + ([name] if blocked else [])
+        updates = {"blocked": current}
+        if blocked and name in brains.PROGRAMS:
+            updates["enabled"] = [e for e in brains.enabled_entries(ws) if brains.parse_entry(e)[0] != name]
+        ws.save_config({"brains": updates})
     return f"{name} is {'blocked' if blocked else 'allowed again'} in this project."
 
 
-def set_order(ws: Workspace, names: list[str]) -> str:
-    ws.save_config({"brains": {"order": None}})
-    ws.save_config({"brains": {"order": names}})
+def set_project_brain(ws: Workspace, name: str, enabled: bool, *, first: bool = False) -> str:
+    """Change a concrete account or brain here, leaving computer-wide consent alone."""
+    kind, account = brains.parse_entry(_resolve_entry(name))
+    if kind in brains.PROGRAMS:
+        account = account or accounts.current(ws, kind)
+    candidates = brains.project_inventory(ws)
+    spec = next((s for s in candidates if s.name == kind and (account is None or s.account == account)), None)
+    if spec is None:
+        raise ValueError(f"{brains.key_label(name)} needs setup before it can be used here.")
+    entry = spec.project_entry
+    label = brains.key_label(entry)
+    if first and spec.role == "legume":
+        raise ValueError("Legume mode stays last in the chain.")
+    if not enabled:
+        block(ws, entry)
+        return f"Disabled {label} in this project."
+    if spec.kind in brains.PROGRAMS:
+        if not brains.program_path(ws, kind):
+            raise ValueError(f"Install {spec.label} before enabling it here.")
+        if login_ok(ws, spec) is False:
+            raise ValueError(f"Sign in first: {accounts.login_command(kind, spec.account)}")
+    if spec.kind in brains.API_KINDS and not (
+        ws.credential(f"{kind}_api_key") or (kind == "openai" and ws.config["openai"].get("base_url"))
+        or (kind == "anthropic" and ws.config["anthropic"].get("auth") == "oauth")
+    ):
+        raise ValueError(f"Configure credentials for {label} before enabling it here.")
+    with ws._lock:
+        ws.reload()
+        wanted = brains.chain_setting(ws)
+        if spec.kind in brains.API_KINDS and spec.cap_usd is None and (wanted or brains.main_kind(ws) != kind):
+            raise ValueError(f"Set a monthly cap for {label} before adding it as a backup.")
+        updates = {"blocked": [e for e in _list_setting(ws, "blocked") if e != entry],
+                   "enabled": list(dict.fromkeys([*brains.enabled_entries(ws), entry]))}
+        if wanted:
+            bare_matches = kind in brains.PROGRAMS and account == accounts.current(ws, kind)
+            if first:
+                updates["chain"] = [entry, *(e for e in wanted if e != entry and not (bare_matches and e == kind))]
+            elif entry not in wanted and not (bare_matches and kind in wanted):
+                updates["chain"] = [*wanted, entry]
+        elif first:
+            updates["prefer"] = entry
+        ws.save_config({"brains": updates})
+    return f"Using {label} first in this project." if first else f"Enabled {label} in this project."
+
+
+def set_order(ws: Workspace, names: list[str], *, project: bool = False) -> str:
+    if project or any("@" in name for name in names):
+        ws.save_config({"brains": {"project_order": names}})
+    else:
+        ws.save_config({"brains": {"order": names, "project_order": None}})
     return "Chain order saved:\n" + "\n".join(chain_lines(ws))
 
 
@@ -321,8 +374,6 @@ def why_unusable(ws: Workspace, kind: str, account: str | None, earlier_emails: 
         email = (who.get("email") or "").lower()
         if email and email in earlier_emails:
             return f"has the same email as {earlier_emails[email]}, so it shares its limits"
-        if kind == "claude_code" and who.get("auth") == "claude.ai" and not who.get("plan"):
-            return "has no plan"
         return None
     cfg = brains.settings(ws)
     if kind in brains.API_KINDS and brains._cap((cfg.get("items") or {}).get(kind)) is None:
@@ -566,6 +617,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain chain A B C        use only these brains, in this order (off = automatic)\n"
               "/brain level everyday|strong|off  the same model level on every brain (Sonnet/sol, Opus/astra)\n"
               "/brain block NAME         never use it in this project\n"
+              "/brain enable|disable NAME[@ACCOUNT]   change which brains this project can use\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear|run]  requests saved for a real brain; run finishes them now\n"
               "/brain legume [N|off]     this computer, and which local model legume mode uses (/legume)\n"
@@ -591,7 +643,7 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
         if action == "login" and args:
             return chat_login(ws, args[0], args[1] if len(args) > 1 else accounts.DEFAULT, private, send)
         if not action:
-            return "\n".join(status_lines(ws) + [""] + chain_lines(ws))
+            return "\n".join(status_lines(ws) + [""] + chain_lines(ws) + ["", "All configured brains: /brain list"])
         if action == "list":
             return "\n".join(list_lines(ws))
         if action == "everywhere":
@@ -618,6 +670,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return clear_chain(ws) if [a.lower() for a in args] == ["off"] else set_chain(ws, args)
         if action == "block" and args:
             return block(ws, args[0])
+        if action in ("enable", "disable") and args:
+            return set_project_brain(ws, args[0], action == "enable")
         if action == "unblock" and args:
             return block(ws, args[0], False)
         if action == "doctor":
@@ -794,7 +848,9 @@ def accounts_to_offer(ws: Workspace, spec: BrainSpec) -> tuple[list[str], list[s
         if name == spec.account:
             continue
         alternative = replace(spec, account=name)
-        if login_ok(ws, alternative) is False:
+        if brains.project_disabled(ws, alternative):
+            left_out.append(f"{name} is disabled in this project")
+        elif login_ok(ws, alternative) is False:
             left_out.append(f"{name} isn't signed in ({accounts.login_command(spec.name, name)})")
         elif email and (identity(ws, spec.kind, name).get("email") or "").lower() == email:
             left_out.append(f"{name} has the same email as {spec.account}, so it shares its limits")
@@ -831,26 +887,24 @@ def second_account_answered(kind: str) -> None:
 def list_lines(ws: Workspace) -> list[str]:
     """Every brain that is set up, and for the program ones each account with the email it is signed in as."""
     chain = resolve_chain(ws)
-    place = {(s.kind, s.account): i for i, s in enumerate(chain, 1)}
+    place = {s.project_entry: i for i, s in enumerate(chain, 1)}
     rows = [("BRAIN", "ACCOUNT", "SIGNED IN AS", "PLAN", "IN CHAIN")]
-    for kind in brains.PROGRAMS:
-        if not brains.program_path(ws, kind):
-            continue
-        current = accounts.current(ws, kind)
-        for name in accounts.all_accounts(kind):
-            who = identity(ws, kind, name)
-            slot = place.get((kind, name))
-            rows.append((brains.LABELS[kind], name + (" *" if name == current else ""), who.get("email") or "not signed in",
-                         who.get("plan") or "-", f"#{slot}" if slot else "no"))
-    for spec in chain:
-        if spec.kind in brains.API_KINDS:
+    for spec in brains.project_inventory(ws):
+        slot = place.get(spec.project_entry)
+        project = f"#{slot}" if slot else "disabled" if brains.project_disabled(ws, spec) else "available"
+        if spec.kind in brains.PROGRAMS:
+            who = identity(ws, spec.kind, spec.account)
+            current = accounts.current(ws, spec.kind)
+            rows.append((spec.label, spec.account + (" *" if spec.account == current else ""),
+                         who.get("email") or "sign-in unknown", who.get("plan") or "-", project))
+        elif spec.kind in brains.API_KINDS:
             cap = f"API key, ${spec.cap_usd:g}/month cap" if spec.cap_usd else "API key"
-            rows.append((spec.label, "-", cap, "-", f"#{place[(spec.kind, spec.account)]}"))
+            rows.append((spec.label, "-", cap, "-", project))
         elif spec.is_local:
-            rows.append((spec.label, "-", "local, no account", "-", f"#{place[(spec.kind, spec.account)]}"))
+            rows.append((spec.label, "-", "local, no account", "-", project))
     widths = [max(len(r[i]) for r in rows) for i in range(5)]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows]
-    return lines + ["", "* = the account in use. Switch: mishmish brain use claude_code --account NAME"]
+    return lines + ["", "* = the default account. Enable, disable or use first: mishmish brain enable|disable|use NAME[@ACCOUNT]"]
 
 
 def chat_account(ws: Workspace, args: list[str]) -> str:

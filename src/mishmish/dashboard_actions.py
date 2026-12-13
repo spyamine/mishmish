@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, safety, updater, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, safety, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -45,7 +45,7 @@ def relay(say: Say) -> Callable[..., subprocess.CompletedProcess]:
 # ----------------------------------------------------------------------------- brains
 def _brain_row(ws: Workspace, spec: BrainSpec, active: BrainSpec | None, now: float) -> dict:
     state = brains.health(ws, spec, now)
-    return {"name": spec.name, "label": spec.label, "kind": spec.kind, "role": spec.role, "account": spec.account,
+    return {"name": spec.name, "entry": spec.project_entry, "label": spec.label, "kind": spec.kind, "role": spec.role, "account": spec.account,
             "model": model_text(ws, spec), "usage": usage_text(spec, now, ws), "status": state.status, "ok": state.ok,
             "word": "active" if spec == active and state.ok else brains.describe_health(spec, state, now),
             "active": spec == active, "cap": spec.cap_usd}
@@ -78,8 +78,31 @@ def brains_view(ws: Workspace) -> dict:
                       "cap": (items.get(kind) or {}).get("cap_usd") if isinstance(items.get(kind), dict) else None})
     for name in ("legume", "worker"):
         known.append({"name": name, "label": brains.LABELS[name], "type": "local", "ollama": local_ok, "in_chain": name in in_chain})
+    enabled = {s.project_entry for s in chain}
+    inventory = []
+    for spec in brains.project_inventory(ws):
+        row = _brain_row(ws, spec, None, now)
+        row["enabled"] = spec.project_entry in enabled
+        row["disabled"] = brains.project_disabled(ws, spec)
+        row["can_enable"] = row["status"] != "missing"
+        if spec.kind in brains.PROGRAMS:
+            identity = brain_cli.identity(ws, spec.kind, spec.account)
+            row["email"], row["plan"] = identity.get("email"), identity.get("plan")
+            row["label"] = brains.key_label(spec.project_entry)
+            reading = homestore.usage(spec.key) or {}  # _brain_row refreshes Codex from its logs first
+            windows = usage.live_windows(reading, now, model=spec.model)
+            block = usage.claude_block(reading, now, model=spec.model)
+            row["quota"] = [{"label": usage.window_label(w), "used": w["used_percent"], "reset": w.get("resets_at"),
+                             "blocked": bool(block and usage.window_label(w) == block[0])} for w in windows]
+            if block and not any(w["blocked"] for w in row["quota"]):
+                row["quota"].insert(0, {"label": block[0], "used": None, "reset": block[1], "blocked": True})
+            row["quota_checked_at"] = reading.get("checked_at")
+        elif spec.kind in brains.API_KINDS:
+            row["can_enable"] = _anthropic_ready(ws) if spec.kind == "anthropic" else _openai_ready(ws)
+        inventory.append(row)
     return {
         "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
+        "inventory": inventory,
         "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
         "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
         "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],
@@ -127,9 +150,11 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
     if action == "mode":
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
     elif action == "use":
-        message = brain_cli.use(ws, name)
+        message = brain_cli.set_project_brain(ws, name, True, first=True) if body.get("project") else brain_cli.use(ws, name)
+    elif action in ("enable", "disable"):
+        message = brain_cli.set_project_brain(ws, name, action == "enable")
     elif action == "order":
-        message = brain_cli.set_order(ws, [str(n) for n in body.get("names") or []]).split("\n")[0]
+        message = brain_cli.set_order(ws, [str(n) for n in body.get("names") or []], project=bool(body.get("project"))).split("\n")[0]
     elif action == "settings-undo":
         message = chat_settings.undo(ws, str(body.get("id") or "") or None)
     elif action == "level":

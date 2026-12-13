@@ -170,8 +170,9 @@ def rename(ws: Workspace, kind: str, old: str, new: str) -> tuple[str, bool]:
 
     homestore.update(move)
     shared = homestore.computer_brains()
-    if _renamed(shared.get("chain"), kind, old, new) is not None:
-        homestore.set_computer_brains({**shared, "chain": _renamed(shared.get("chain"), kind, old, new)})
+    shared_changes = _renamed_choices(shared, kind, old, new)
+    if shared_changes:
+        homestore.set_computer_brains({**shared, **shared_changes})
     for root in {str(ws.root), *(p["path"] for p in projects.recent())}:  # projects that chose it for themselves
         try:
             project = ws if root == str(ws.root) else _Workspace(Path(root))
@@ -181,10 +182,9 @@ def rename(ws: Workspace, kind: str, old: str, new: str) -> tuple[str, bool]:
         chosen = own.get("accounts") or {}
         if chosen.get(kind) == old:
             project.save_config({"brains": {"accounts": {**chosen, kind: new}}})
-        chain = _renamed(own.get("chain"), kind, old, new)
-        if chain is not None:  # the owner's list names accounts too
-            project.save_config({"brains": {"chain": None}})
-            project.save_config({"brains": {"chain": chain}})
+        changes = _renamed_choices(own, kind, old, new)
+        if changes:
+            project.save_config({"brains": changes})
     message = f"Renamed {kind} account {old} to {new}."
     if relogin:
         message += " On macOS its login is kept under the old name, so it was signed out: sign it in again."
@@ -196,6 +196,17 @@ def _renamed(chain, kind: str, old: str, new: str) -> list[str] | None:
     if not isinstance(chain, list) or f"{kind}@{old}" not in chain:
         return None
     return [f"{kind}@{new}" if entry == f"{kind}@{old}" else entry for entry in chain]
+
+
+def _renamed_choices(settings: dict, kind: str, old: str, new: str) -> dict:
+    changes = {}
+    for key in ("chain", "enabled", "blocked", "order", "project_order"):
+        renamed = _renamed(settings.get(key), kind, old, new)
+        if renamed is not None:
+            changes[key] = renamed
+    if settings.get("prefer") == f"{kind}@{old}":
+        changes["prefer"] = f"{kind}@{new}"
+    return changes
 
 
 def summary(kind: str, account: str, now: float | None = None, *, resets: bool = False) -> str:

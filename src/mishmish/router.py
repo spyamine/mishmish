@@ -152,6 +152,12 @@ class Router:
     def _save_state(self, **changes: Any) -> None:
         self.ws.update_brain_state(changes)
 
+    def _approved_entry(self) -> str | None:
+        approved = self._state().get("approved_brain")
+        if approved in brains.PROGRAMS:
+            return f"{approved}@{brains.account_for(self.ws, approved)}"  # older project state stored only the program
+        return approved
+
     # ---------------------------------------------------------------- choosing
     def choose(self, turn: Turn) -> Brain | None:
         """The brain for this turn, or None for the floor."""
@@ -159,6 +165,8 @@ class Router:
         chain = [s for s in brains.resolve_chain(self.ws) if s.session_key not in turn.tried]
         if turn.local_only:  # no network: skip straight to local brains
             chain = [s for s in chain if s.is_local]
+        if not chain:
+            return None
         mode = brains.effective_mode(self.ws)
         spec = {"auto": self._pick_auto, "ask": self._pick_ask, "off": self._pick_off}[mode](chain, turn)
         if spec is None:
@@ -229,9 +237,9 @@ class Router:
             return usable[0] if usable else main
         if ok(main) and not self._is_low(main):
             return main
-        approved = self._state().get("approved_brain")
+        approved = self._approved_entry()
         for spec in chain:
-            if spec.name == approved and spec.is_real and ok(spec):
+            if spec.project_entry == approved and spec.is_real and ok(spec):
                 return spec
         if ok(main) or any(s.is_real and not s.is_local and s != main and ok(s) for s in chain):
             return main  # it will ask you first
@@ -268,12 +276,11 @@ class Router:
             return checkin
         full = brains.resolve_chain(self.ws)
         main = full[0]
-        state = self._state()
-        approved = state.get("approved_brain")
+        approved = self._approved_entry()
         if main in chain and self._usable(main):
             if self._is_low(main):
                 for spec in chain:  # an earlier yes holds until this window resets
-                    if spec.name == approved and spec.is_real and self._usable(spec):
+                    if spec.project_entry == approved and spec.is_real and self._usable(spec):
                         return spec
                 return self._propose_early(main, chain, turn)
             if approved:
@@ -281,13 +288,13 @@ class Router:
             return main
         if approved:
             for spec in chain:
-                if spec.name == approved and spec.is_real and self._usable(spec):
+                if spec.project_entry == approved and spec.is_real and self._usable(spec):
                     return spec
         options = [s for s in chain if s.is_real and not s.is_local and s != main and self._usable(s)]
         if options and not turn.declined_cross_vendor:
             target = options[0]
-            if self._ask_switch(target, f"{self._out_text(main)} Switch to {target.label}?", turn):
-                self._save_state(approved_brain=target.name)
+            if self._ask_switch(target, f"{self._out_text(main)} Switch to {brains.key_label(target.project_entry)}?", turn):
+                self._save_state(approved_brain=target.project_entry)
                 return target
             turn.declined_cross_vendor = True
         for spec in chain:  # no answer: only local help, and nothing goes to another vendor
@@ -306,18 +313,18 @@ class Router:
             return main
         self._save_state(asked_window=stamp)
         question = (f"{main.label} has used {top.get('used_percent', 0):.0f}% of its {usage.window_label(top)} limit. "
-                    f"Switch to {target.label} now?")
+                    f"Switch to {brains.key_label(target.project_entry)} now?")
         if self._ask_switch(target, question, turn):
-            self._save_state(approved_brain=target.name)
+            self._save_state(approved_brain=target.project_entry)
             return target
         return main
 
     def _ask_switch(self, target: BrainSpec, question: str, turn: Turn) -> bool:
         if turn.approver is None:
-            turn.emit(f"{question} Nobody can answer here. Say yes with `mishmish brain use {target.name}`, or set "
+            turn.emit(f"{question} Nobody can answer here. Say yes with `mishmish brain use {target.project_entry}`, or set "
                       "`mishmish brain mode auto`.")
             return False
-        request = one_shot_request(f"switching to {target.label}", question,
+        request = one_shot_request(f"switching to {brains.key_label(target.project_entry)}", question,
                                    "this sends the conversation to another brain")
         try:
             return turn.approver(request) in (ALLOW, ALWAYS)

@@ -1273,6 +1273,7 @@ def cmd_brain(args) -> int:
             _consent_flow(ws)
             for line in brain_cli.status_lines(ws) + [""] + brain_cli.chain_lines(ws):
                 print(line)
+            print("\nAll configured brains: mishmish brain list")
         elif action == "mode":
             print(brain_cli.set_mode(ws, names[0]) if names else f"Switch mode: {ws.config['brains'].get('mode')}. "
                   "Change it with: mishmish brain mode auto|ask|off")
@@ -1336,6 +1337,9 @@ def cmd_brain(args) -> int:
                 print(brain_cli.remove(ws, names[0]))
         elif action in ("block", "unblock"):
             print(brain_cli.block(ws, names[0], action == "block") if names else f"Usage: mishmish brain {action} NAME")
+        elif action in ("enable", "disable"):
+            print(brain_cli.set_project_brain(ws, names[0], action == "enable") if names else
+                  f"Usage: mishmish brain {action} NAME[@ACCOUNT]")
         elif action == "order":
             print(brain_cli.set_order(ws, names) if names else "Usage: mishmish brain order NAME NAME ...")
         elif action == "level":
@@ -1485,7 +1489,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, chain, login, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
-                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "order", "chain", "level", "login", "doctor",
+                   choices=("show", "mode", "use", "add", "remove", "block", "unblock", "enable", "disable", "order", "chain", "level", "login", "doctor",
                             "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")

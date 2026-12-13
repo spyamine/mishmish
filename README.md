@@ -429,11 +429,17 @@ only used if you add them, each with a monthly cap (`mishmish brain add anthropi
 project can have its own default. On its own, mishmish never hops between accounts of one kind when one runs out: it moves
 on to another kind of brain and offers you the others, with a button each. Your choice stays until you change it.
 
+Open **Brains → Brains for this project** in the dashboard to see the configured accounts and local brains, including
+entries this project has disabled. Use **Enable here**, **Disable here**, or **Use first** for a specific account. In the
+terminal, `mishmish brain list` shows the same choices and `mishmish brain enable claude_code@work` adds that account here.
+The corresponding `disable` and `use` commands take the same account name. These choices are saved in the project's local
+settings and leave computer-wide backup consent alone.
+
 **Your own list, accounts included.** `mishmish brain chain g-account bberry codex` (or `/brain chain …` in any chat, or
 "Your list" on the dashboard) says exactly which brains to use, in order. From then on mishmish switches by itself, with
 nobody watching: when one runs out it moves to the next in the same message, says so in one line, and comes back to the
 first when it's alive again. Accounts that can't help are left out and named: not signed in, the same email as one
-already in the list, or no plan. Legume mode is only used if you name it. Hopping between accounts of one vendor is your
+already in the list, or a missing installation. Legume mode is only used if you name it. Hopping between accounts of one vendor is your
 call: their terms are written for one person's ordinary use, so an account could be suspended. `mishmish brain chain off`
 goes back to the automatic chain.
 

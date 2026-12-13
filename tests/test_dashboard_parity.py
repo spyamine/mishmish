@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mishmish import brains, experience, homestore, skills
+from mishmish import accounts, brain_cli, brains, experience, homestore, skills
 from mishmish.channels import manager as channels
 from mishmish.cli import build_parser
 from mishmish.dashboard import CHAT_COVERAGE, CLI_COVERAGE, DashboardApp
@@ -188,6 +188,38 @@ def test_brain_mode_order_block(app, ws, monkeypatch):
     assert "codex" in view["blocked"] and "codex" not in [b["name"] for b in view["chain"]]
     post(app, "/api/brains/unblock", name="codex")
     assert app.route("GET", "/api/brains", {}, {})["blocked"] == []
+
+
+def test_project_picker_lists_accounts_and_toggles_the_exact_entry(app, ws, monkeypatch):
+    monkeypatch.setattr(brains, "program_path", lambda ws, name: f"/bin/{name}")
+    monkeypatch.setattr(brain_cli, "login_ok", lambda ws, spec: True)
+    monkeypatch.setattr(brain_cli, "identity", lambda ws, kind, name: {"email": f"{name}@example.invalid"})
+    ws.save_config({"provider": "codex", "brains": {"mode": "ask"}})
+    accounts.add("claude_code", "project-a")
+    accounts.add("claude_code", "project-b")
+    now = time.time()
+    homestore.save_usage("claude_code:project-a", {"source": "claude_code", "checked_at": now, "windows": [
+        {"name": "seven_day", "window_minutes": 10080, "used_percent": 23, "resets_at": now + 86400}],
+        "reached": "five_hour", "reached_resets_at": now + 3600})
+
+    def view():
+        return app.route("GET", "/api/brains", {}, {})
+
+    inventory = {b["entry"]: b for b in view()["inventory"]}
+    assert {"codex@default", "claude_code@default", "claude_code@project-a", "claude_code@project-b"} <= inventory.keys()
+    assert not inventory["claude_code@project-a"]["enabled"]
+    assert inventory["claude_code@project-a"]["quota"] == [
+        {"label": "5-hour", "used": None, "reset": now + 3600, "blocked": True},
+        {"label": "weekly", "used": 23, "reset": now + 86400, "blocked": False},
+    ]
+    post(app, "/api/brains/enable", name="claude_code@project-a")
+    post(app, "/api/brains/use", name="claude_code@project-b", project=True)
+    assert [b["entry"] for b in view()["chain"]][:3] == ["claude_code@project-b", "codex@default", "claude_code@project-a"]
+    post(app, "/api/brains/disable", name="claude_code@project-b")
+    assert [b["entry"] for b in view()["chain"]][:2] == ["codex@default", "claude_code@project-a"]
+    disabled = next(b for b in view()["inventory"] if b["entry"] == "claude_code@project-b")
+    assert disabled["disabled"] and not disabled["enabled"]
+    assert homestore.consent("claude_code") is None and brains.effective_mode(ws) == "ask"
 
 
 def test_adding_a_paid_brain_needs_a_cap_and_a_key(app, ws):

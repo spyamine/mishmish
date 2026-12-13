@@ -7,28 +7,26 @@
 <link rel="icon" href="/logo.png">
 <style>
 :root {
-  --ink: #3A2A26; --petal: #FFFFFF; --sky: #1B9BD8; --marigold: #F7A21B; --sunflower: #FFC414;
-  --poppy: #EF4B2C; --leaf: #2C9F4B;
-  --bg: #FBF7F0; --card: #FFFFFF; --text: #3A2A26; --muted: #7A6A64; --line: #EADFD3; --soft: #F4EDE3;
-  --bubble-me: #E7F4FB; --bubble-it: #FFFFFF; --shadow: 0 1px 2px rgba(58,42,38,.06), 0 4px 16px rgba(58,42,38,.05);
+  color-scheme: light;
+  --ink: #211b29; --petal: #FFFFFF; --sky: #235fc4; --marigold: #9b5700; --sunflower: #ffcb51;
+  --poppy: #a33145; --leaf: #187650; --violet: #6a54bd; --coral: #ab4b2e;
+  --bg: #f7f5f1; --card: #fffdf9; --text: #211e2a; --muted: #5e5b6c; --line: #e4e0e7; --soft: #efedf3;
+  --bubble-me: #e9efff; --bubble-it: var(--card); --shadow: 0 1px 2px #2018270d;
+  --page-width: 1360px;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #1C1513; --card: #2A201D; --text: #F3ECE6; --muted: #B3A49D; --line: #3E312C; --soft: #332824;
-    --bubble-me: #18394A; --bubble-it: #2A201D; --shadow: none;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #1C1513; --card: #2A201D; --text: #F3ECE6; --muted: #B3A49D; --line: #3E312C; --soft: #332824;
-  --bubble-me: #18394A; --bubble-it: #2A201D; --shadow: none;
+:root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #111116; --card: #1a1a23; --text: #f5f2f8; --muted: #b4b0c1; --line: #33313e; --soft: #242431;
+  --sky: #92baff; --marigold: #f3ae60; --poppy: #ff8ea0; --leaf: #7fe0a9; --violet: #c0aaff; --coral: #ff9f80;
+  --bubble-me: #222c46; --shadow: none;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.5 ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 code, pre, textarea.code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
 button, input, select, textarea { font: inherit; color: inherit; }
-header { display: flex; align-items: center; gap: 14px; padding: 18px 20px 10px; max-width: 1100px; margin: 0 auto; }
+header { display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px; max-width: var(--page-width); margin: 0 auto; }
 header > div:nth-child(2) { min-width: 0; flex: 1; }
 header .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header img { width: 44px; height: 44px; border-radius: 12px; background: var(--ink); }
@@ -38,21 +36,28 @@ header .sub { color: var(--muted); font-size: 13px; }
   border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px 6px 8px; font-size: 13px; white-space: nowrap; }
 .level-pill .flower { font-size: 20px; }
 nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
-nav .inner { display: flex; gap: 4px; overflow-x: auto; max-width: 1100px; margin: 0 auto; padding: 0 14px; scrollbar-width: none; }
-@media (min-width: 761px) { nav .inner { flex-wrap: wrap; overflow-x: visible; } nav button { padding: 10px 9px 8px; } }
-nav button { border: 0; background: none; padding: 12px 12px 10px; cursor: pointer; color: var(--muted);
-  border-bottom: 3px solid transparent; white-space: nowrap; font-weight: 600; }
-nav button.on { color: var(--text); border-color: var(--marigold); }
-main { max-width: 1100px; margin: 0 auto; padding: 18px 16px 60px; }
+nav .inner { display: flex; gap: 5px; overflow-x: auto; max-width: var(--page-width); margin: 0 auto; padding: 7px 16px; scrollbar-width: none; }
+nav button { --tab-accent: var(--violet); display: inline-flex; align-items: center; gap: 7px; border: 1px solid transparent;
+  border-radius: 9px; background: none; padding: 7px 10px; cursor: pointer; color: var(--muted); white-space: nowrap; font-size: 13px; font-weight: 650; }
+nav button::before { content: ""; background: var(--tab-accent); width: 7px; height: 7px; border-radius: 2px; }
+nav button[data-tab="garden"], nav button[data-tab="experience"] { --tab-accent: var(--sunflower); }
+nav button[data-tab="chat"], nav button[data-tab="files"], nav button[data-tab="channels"] { --tab-accent: var(--sky); }
+nav button[data-tab="brains"], nav button[data-tab="skills"] { --tab-accent: var(--leaf); }
+nav button[data-tab="memory"], nav button[data-tab="settings"] { --tab-accent: var(--coral); }
+nav button:hover { color: var(--text); background: var(--soft); }
+nav button.on { color: var(--text); border-color: var(--line); background: var(--soft); }
+main { max-width: var(--page-width); margin: 0 auto; padding: 18px 16px 60px; }
 section { display: none; } section.on { display: block; }
-.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
-.card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
+.card h3 { margin: 0 0 9px; font-size: 15px; font-weight: 700; color: var(--text); }
+.card p { overflow-wrap: anywhere; }
 .big { font-size: 20px; font-weight: 700; }
 .muted { color: var(--muted); } .small { font-size: 13px; }
 .growth { grid-column: 1 / -1; display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
-.growth .flower { font-size: 56px; line-height: 1; }
-.growth .info { flex: 1; min-width: 220px; }
+.growth .flower { display: grid; place-items: center; width: 76px; aspect-ratio: 1; border-radius: 16px;
+  font-size: 44px; line-height: 1; background: color-mix(in srgb, var(--sunflower) 15%, var(--card)); }
+.growth .info { flex: 1; min-width: min(100%, 220px); }
 .bar { height: 12px; background: var(--soft); border-radius: 999px; overflow: hidden; margin: 8px 0 4px; }
 .bar > div { height: 100%; background: linear-gradient(90deg, var(--leaf), var(--sunflower)); border-radius: 999px; transition: width .6s; }
 .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
@@ -68,16 +73,15 @@ section { display: none; } section.on { display: block; }
 .dot.ok { background: var(--leaf); } .dot.warn { background: var(--marigold); }
 .btn { border: 1px solid var(--line); background: var(--card); padding: 7px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; }
 .btn:hover { border-color: var(--muted); }
-.btn.primary { background: var(--ink); color: var(--petal); border-color: var(--ink); }
-:root[data-theme="dark"] .btn.primary { background: var(--sunflower); color: var(--ink); border-color: var(--sunflower); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.primary { background: var(--sunflower); color: var(--ink); border-color: var(--sunflower); } }
+.btn.primary { background: var(--sunflower); color: var(--ink); border-color: var(--sunflower); }
 .btn.danger { color: var(--poppy); }
 .btn:disabled { opacity: .5; cursor: default; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--sky); outline-offset: 3px; }
 input.text, textarea, select { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
 textarea { resize: vertical; min-height: 120px; }
 input.text:focus, textarea:focus, select:focus { outline: 2px solid var(--sky); outline-offset: -1px; }
-.split { display: grid; grid-template-columns: 240px 1fr; gap: 14px; }
-.split.wide { grid-template-columns: 320px 1fr; }
+.split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; }
+.split.wide { grid-template-columns: 320px minmax(0, 1fr); }
 .split > * { min-width: 0; }
 @media (max-width: 760px) { .split, .split.wide { grid-template-columns: 1fr; } header { padding: 14px 16px 8px; } header img { width: 36px; height: 36px; } .level-pill .lvl-xp { display: none; } }
 .list { display: flex; flex-direction: column; gap: 2px; }
@@ -87,8 +91,8 @@ input.text:focus, textarea:focus, select:focus { outline: 2px solid var(--sky); 
 .row.end { justify-content: flex-end; }
 .spacer { flex: 1; }
 .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); margin: 2px 4px 2px 0; }
-.kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 6px; color: #fff; }
-.kind.tip { background: var(--sky); } .kind.pitfall { background: var(--poppy); } .kind.success { background: var(--leaf); }
+.kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 6px; background: var(--soft); }
+.kind.tip { color: var(--sky); } .kind.pitfall { color: var(--poppy); } .kind.success { color: var(--leaf); }
 .lesson { border-bottom: 1px solid var(--line); padding: 12px 0; } .lesson:last-child { border: 0; }
 .lesson h4 { margin: 6px 0 4px; font-size: 15px; }
 .lesson p { margin: 0; white-space: pre-wrap; }
@@ -109,7 +113,9 @@ input.text:focus, textarea:focus, select:focus { outline: 2px solid var(--sky); 
 .approval { border: 2px solid var(--marigold); background: var(--card); border-radius: 14px; padding: 12px 14px; margin: 6px 0; }
 .approval code { display: block; margin: 6px 0 10px; white-space: pre-wrap; word-break: break-all; }
 .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 20; max-width: calc(100% - 32px); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--card); color: var(--text); border: 1px solid var(--line);
+  padding: 9px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 20;
+  width: max-content; max-width: calc(100% - 32px); }
 .toast.on { opacity: 1; }
 .notice { background: var(--soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
 details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
@@ -118,13 +124,56 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .notice.bad { background: var(--card); border: 2px solid var(--poppy); }
 .notice button.linky { all: unset; cursor: pointer; display: block; padding: 3px 0; }
 .notice button.linky:hover, .notice button.linky:focus-visible { text-decoration: underline; }
-.chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
-.chip.ok { color: #fff; background: var(--leaf); } .chip.warn { color: var(--ink); background: var(--sunflower); } .chip.bad { color: #fff; background: var(--poppy); }
+.chip { display: inline-block; justify-self: start; font-size: 12px; font-weight: 650; padding: 2px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); color: var(--muted); }
+.chip.ok { color: var(--leaf); } .chip.warn { color: var(--marigold); } .chip.bad { color: var(--poppy); }
 .stack { display: grid; gap: 14px; }
-.brain { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.stack > *, .brain > * { min-width: 0; }
+.brain { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .brain:last-child { border: 0; }
-.brain .rank { color: var(--muted); font-weight: 700; text-align: center; }
+.brain .rank { color: var(--muted); font-weight: 700; text-align: center; line-height: 24px; border-radius: 6px; background: var(--soft); }
 .brain .acts { grid-column: 2 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.brain-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.brain-kpi { --accent: var(--sunflower); border-top: 2px solid var(--accent); }
+.brain-kpi:nth-child(2) { --accent: var(--leaf); }
+.brain-kpi:nth-child(3) { --accent: var(--sky); }
+.brain-kpi .big { overflow-wrap: anywhere; }
+.project-brain { --brain-accent: var(--violet); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 16rem;
+  align-items: center; gap: 10px 22px; padding: 12px 0; border-top: 1px solid var(--line); }
+.project-brain[data-kind="claude_code"], .project-brain[data-kind="anthropic"] { --brain-accent: var(--coral); }
+.project-brain[data-kind="codex"], .project-brain[data-kind="openai"] { --brain-accent: var(--leaf); }
+.project-brain > * { min-width: 0; }
+.brain-ident { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
+.brain-ident b, .brain-meta { overflow-wrap: anywhere; }
+.brain-glyph { display: grid; place-items: center; width: 32px; aspect-ratio: 1; border-radius: 9px; font-size: 13px;
+  color: var(--brain-accent); background: color-mix(in srgb, var(--brain-accent) 13%, var(--card)); font-weight: 750; }
+.brain-meta { display: block; color: var(--muted); font-size: 12px; }
+.brain-controls { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.brain-controls .chip { white-space: normal; }
+.quota-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 102px), 1fr)); gap: 8px 12px; }
+.quota-cell { min-width: 0; }
+.quota-head { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 5px; }
+.quota-head b, .brain-kpi .big, .stats b { font-variant-numeric: tabular-nums; }
+.quota-track { height: 4px; background: var(--soft); border-radius: 999px; margin: 4px 0 3px; overflow: hidden; }
+.quota-track div { height: 100%; background: var(--brain-accent); border-radius: inherit; }
+.quota-track.low div { background: var(--poppy); }
+.quota-times { margin-top: 5px; }
+@media (max-width: 960px) {
+  .project-brain { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .project-brain .brain-quota { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 560px) {
+  .brain-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .brain-kpi:first-child { grid-column: 1 / -1; }
+  .brain-kpi { padding: 12px; }
+  .brain-kpi .big { font-size: 17px; }
+  .project-brain { grid-template-columns: minmax(0, 1fr); }
+  .brain-controls { justify-content: flex-start; }
+  .brain { grid-template-columns: 22px minmax(0, 1fr); }
+  .brain > .chip { grid-column: 2; }
+  .composer .actions .btn { padding-inline: 8px; }
+}
+.provider-settings { margin-top: 9px; padding-top: 6px; border-top: 1px solid var(--line); }
+.provider-settings .row { margin-top: 6px; }
 .btn.small { padding: 3px 9px; font-size: 13px; }
 .field { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 1.3fr); gap: 6px 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .field:last-child { border: 0; }
@@ -146,6 +195,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .composer .actions { display: flex; flex-direction: column; gap: 6px; }
 @keyframes sway { 0%,100% { transform: rotate(-6deg) } 50% { transform: rotate(6deg) } }
 .working { display: inline-block; animation: sway 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .working { animation: none; } * { transition: none !important; } }
 </style>
 </head>
 <body>
@@ -156,18 +206,19 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
     <div class="sub" id="subtitle"></div>
   </div>
   <div class="level-pill" id="pill" title="Growth"></div>
+  <button class="btn small" id="theme-toggle" type="button">Light theme</button>
 </header>
 <nav><div class="inner" id="tabs">
-  <button data-tab="garden" class="on">🌼 Garden</button>
-  <button data-tab="chat">💬 Chat</button>
-  <button data-tab="sessions">📜 Conversations</button>
-  <button data-tab="memory">🧠 Files</button>
-  <button data-tab="brains">🌱 Brains</button>
-  <button data-tab="channels">📡 Channels</button>
-  <button data-tab="skills">🧰 Skills</button>
-  <button data-tab="experience">🌻 Experience</button>
-  <button data-tab="settings">⚙️ Settings</button>
-  <button data-tab="help">❓ Help</button>
+  <button data-tab="garden" class="on">Garden</button>
+  <button data-tab="chat">Chat</button>
+  <button data-tab="sessions">Conversations</button>
+  <button data-tab="memory">Files</button>
+  <button data-tab="brains">Brains</button>
+  <button data-tab="channels">Channels</button>
+  <button data-tab="skills">Skills</button>
+  <button data-tab="experience">Experience</button>
+  <button data-tab="settings">Settings</button>
+  <button data-tab="help">Help</button>
 </div></nav>
 
 <main>
@@ -381,6 +432,19 @@ const sizeText = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 10
 // Every button that changes something: says what happened, then shows the page as it now really is.
 const act = (fn, done) => async () => { try { const r = await fn(); if (r && r.message) toast(r.message); else if (typeof done === "string") toast(done); else if (done) done(r); refreshCurrent(true); refreshPill(); return r; } catch (e) { fail(e); } };
 const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "checkbox"; };
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("theme-toggle").textContent = theme === "light" ? "Dark theme" : "Light theme";
+}
+let theme = "dark";
+try { if (localStorage.getItem("mishmish-theme") === "light") theme = "light"; } catch (e) {}
+applyTheme(theme);
+$("theme-toggle").addEventListener("click", () => {
+  theme = theme === "light" ? "dark" : "light";
+  applyTheme(theme);
+  try { localStorage.setItem("mishmish-theme", theme); } catch (e) {}
+});
 
 // ---------------------------------------------------------------- tabs
 const loaders = {}, refreshers = {};
@@ -724,16 +788,70 @@ loaders.memory = loadMemory;
 
 // ---------------------------------------------------------------- brains
 function brainActs(b, i, chain) {
-  const name = b.name, acts = [];
-  if (!b.active && b.role !== "legume") acts.push(el("button", { class: "btn small", onclick: act(() => api("/api/brains/use", { name })) }, "Use first"));
-  const names = chain.map((c) => c.name);
-  const move = (by) => act(() => { const n = [...names]; n.splice(i, 1); n.splice(i + by, 0, name); return api("/api/brains/order", { names: n }); }, "Order saved");
-  if (i > 0 && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${b.label} up`, onclick: move(-1) }, "↑"));
-  if (i < chain.length - 1 && chain[i + 1].role !== "legume" && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${b.label} down`, onclick: move(1) }, "↓"));
-  if (b.kind === "codex" || b.kind === "claude_code" || (b.kind === "anthropic" && brainData.main_auth === "oauth")) acts.push(el("button", { class: "btn small", onclick: () => runTask(() => api("/api/brains/login", { name })) }, "Sign in"));
-  acts.push(el("button", { class: "btn small", onclick: act(() => api("/api/brains/block", { name })) }, "Block here"));
-  if (b.role !== "main") acts.push(el("button", { class: "btn small danger", onclick: () => confirm(`Remove ${b.label} from the chain?`) && act(() => api("/api/brains/remove", { name }))() }, "Remove"));
+  const name = b.entry, acts = [];
+  const names = chain.map((c) => c.entry);
+  const move = (by) => act(() => { const n = [...names]; n.splice(i, 1); n.splice(i + by, 0, name); return api("/api/brains/order", { names: n, project: true }); }, "Order saved");
+  if (brainData.chain_list) return acts;
+  const label = `${b.label} (${b.account})`;
+  if (i > 0 && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${label} up`, onclick: move(-1) }, "↑"));
+  if (i < chain.length - 1 && chain[i + 1].role !== "legume" && b.role !== "legume") acts.push(el("button", { class: "btn small", "aria-label": `Move ${label} down`, onclick: move(1) }, "↓"));
   return acts;
+}
+function brainSummary(d) {
+  const active = d.chain.find((b) => b.active);
+  const ready = d.chain.filter((b) => b.ok).length;
+  return el("div", { class: "brain-summary" },
+    el("div", { class: "card brain-kpi" }, el("h3", {}, "Next to answer"),
+      el("div", { class: "big" }, active ? `${active.label}${active.account !== "default" ? ` (${active.account})` : ""}` : "No brain ready"),
+      active ? el("div", { class: "brain-meta" }, active.model) : null),
+    el("div", { class: "card brain-kpi" }, el("h3", {}, "Enabled here"), el("div", { class: "big" }, d.chain.length),
+      el("div", { class: "brain-meta" }, `${ready} ready`)),
+    el("div", { class: "card brain-kpi" }, el("h3", {}, "Configured"), el("div", { class: "big" }, d.inventory.length),
+      el("div", { class: "brain-meta" }, "On this computer")));
+}
+function quotaTime(seconds) {
+  const date = new Date(seconds * 1000);
+  const time = { hour: "numeric", minute: "2-digit" };
+  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString(undefined, time)
+    : date.toLocaleString(undefined, { month: "short", day: "numeric", ...time });
+}
+function quotaDetails(b) {
+  if (!b.quota?.length) return el("div", { class: "brain-quota brain-meta" }, b.kind === "ollama" ? "Ollama" : b.usage);
+  const windows = b.quota.map((q) => {
+    const remaining = q.used == null || q.blocked ? null : Math.min(100, Math.max(0, 100 - q.used));
+    const text = q.blocked ? "Rate limited" : `${Math.round(remaining)}% left`;
+    return el("div", { class: "quota-cell" },
+      el("div", { class: "quota-head small" }, el("span", { class: "muted" }, q.label), el("b", {}, text)),
+      remaining == null ? null : el("div", { class: "quota-track" + (remaining <= 15 ? " low" : ""),
+        role: "meter", "aria-label": `${q.label} quota remaining`, "aria-valuemin": 0, "aria-valuemax": 100,
+        "aria-valuenow": Math.round(remaining) }, el("div", { style: `width:${remaining}%` })),
+      q.reset ? el("span", { class: "brain-meta" }, `Resets ${quotaTime(q.reset)}`) : null);
+  });
+  return el("div", { class: "brain-quota" }, el("div", { class: "quota-grid" }, windows),
+    b.quota_checked_at ? el("div", { class: "brain-meta quota-times" }, `Checked ${quotaTime(b.quota_checked_at)}`) : null);
+}
+function projectBrainCard(d) {
+  const toggle = (b) => b.enabled ? api("/api/brains/disable", { name: b.entry }) : api("/api/brains/enable", { name: b.entry });
+  return card("Brains for this project",
+    ...d.inventory.map((b) => el("div", { class: "project-brain", "data-kind": b.kind },
+      el("div", { class: "brain-ident" }, el("span", { class: "brain-glyph", "aria-hidden": "true" },
+        ({ claude_code: "C", codex: "X", anthropic: "A", openai: "O", ollama: "L" })[b.kind] || "·"),
+        el("div", {}, el("b", {}, b.label),
+          b.email ? el("span", { class: "brain-meta" }, b.email) : null,
+          el("span", { class: "brain-meta" }, [b.plan, b.model].filter(Boolean).join(" · ")))),
+      quotaDetails(b),
+      el("div", { class: "brain-controls" },
+        el("span", { class: "chip " + (b.enabled ? (b.ok ? "ok" : "warn") : "") },
+          b.enabled ? (b.ok ? "Enabled" : b.word) : b.disabled ? "Disabled" : b.can_enable ? "Available" : "Setup needed"),
+        b.enabled || b.can_enable ? el("button", { class: "btn small", "aria-label": `${b.enabled ? "Disable" : "Enable"} ${b.label} here`,
+          onclick: act(() => toggle(b)) }, b.enabled ? "Disable here" : "Enable here") : null,
+        b.can_enable && b.role !== "legume" && d.chain[0]?.entry !== b.entry ? el("button", { class: "btn small",
+          "aria-label": `Use ${b.label} first`, onclick: act(() => api("/api/brains/use", { name: b.entry, project: true })) }, "Use first") : null))),
+    el("details", { class: "provider-settings" }, el("summary", {}, "Provider settings"),
+      ...d.programs.filter((name) => d.inventory.some((b) => b.kind === name)).map((name) => el("div", { class: "row" },
+        el("button", { class: "btn small", onclick: act(() => api("/api/brains/block", { name })) }, `Disable all ${brainLabel(name)} accounts here`),
+        el("button", { class: "btn small", onclick: () => confirm(`Turn off the computer-wide ${brainLabel(name)} backup default? Project choices still apply.`)
+          && act(() => api("/api/brains/remove", { name }))() }, `Turn off computer-wide ${brainLabel(name)} backup`)))));
 }
 function modelForm(kind) {
   const m = brainData.models[kind] || {};
@@ -782,7 +900,7 @@ let brainData = null;
 async function loadBrains() {
   try { brainData = await api("/api/brains"); } catch (e) { return fail(e); }
   const d = brainData;
-  const parts = [];
+  const parts = [brainSummary(d), projectBrainCard(d)];
   if (d.pending_consent.length) parts.push(card("A question for you", ...d.pending_consent.map((p) => el("div", {},
     el("p", {}, `${p.label} is installed on this computer. If your main brain runs out, may it be used as a backup?`),
     hint("It would see the conversation and use that account's allowance. This applies to every project here; “Block here” excludes one project."),
@@ -790,15 +908,17 @@ async function loadBrains() {
       el("button", { class: "btn primary", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: true })) }, "Yes, as a backup"),
       el("button", { class: "btn", onclick: act(() => api("/api/brains/consent", { name: p.program, allow: false })) }, "No"))))));
   if (d.account_offer) parts.push(accountOffer(d.account_offer));
-  parts.push(chainCard(d));
   parts.push(card("The chain", hint("Your mishmish uses the first brain that can answer, and tells you when that changes."),
     ...(d.chain.length ? d.chain.map((b, i) => el("div", { class: "brain" },
       el("div", { class: "rank" }, i + 1),
       el("div", {}, el("b", {}, b.label), b.account !== "default" ? ` (${b.account})` : "", " ", el("span", { class: "muted small" }, b.model), el("div", { class: "small muted" }, b.usage)),
       el("span", { class: "chip " + (b.active ? "ok" : b.ok ? "" : "bad") }, b.word),
       el("div", { class: "acts" }, brainActs(b, i, d.chain)))) : [el("p", {}, "No brain can answer: all of them are blocked. Allow one below.")]),
-    d.blocked.length ? el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Blocked in this project: "), d.blocked.map((n) => el("button", { class: "btn small", style: "margin:2px 4px", onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Allow ${brainLabel(n)} again`))) : null));
-  parts.push(card("Every project", hint({ project: "These brain settings are for this project only. New projects start from scratch.",
+    d.blocked.some((n) => !n.includes("@") && d.accounts[n]) ? el("div", { class: "row", style: "margin-top:10px" },
+      ...d.blocked.filter((n) => !n.includes("@") && d.accounts[n]).map((n) => el("button", { class: "btn small",
+        onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Clear provider block for ${brainLabel(n)}`))) : null));
+  parts.push(chainCard(d));
+  parts.push(card("Every project", hint({ project: "This project has its own brain settings and can use sign-ins on this computer.",
       computer: "These are this computer's brain settings: every project uses them. A change made here stays in this project.",
       changed: "This project uses this computer's brain settings, with changes made here." }[d.scope]),
     d.scope !== "computer" ? el("button", { class: "btn small", onclick: act(() => api("/api/brains/everywhere", {})) }, "Use these settings in every project") : null));
@@ -914,8 +1034,8 @@ function accountRows(kind) {
   return el("details", {}, el("summary", {}, brainLabel(kind)),
     email ? el("div", { class: "row" }, email) : null,
     ...brainData.accounts[kind].map((a) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { class: "dot " + (a.current ? "ok" : "") }), a.summary, el("span", { class: "muted" }, ` · ${a.email ? a.email + (a.plan ? " (" + a.plan + ")" : "") : "not signed in"}`), el("span", { class: "spacer" }),
-      a.current ? el("span", { class: "chip" }, "in use") : [
-        el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name, project: true })) }, "Use in this project"),
+      a.current ? el("span", { class: "chip" }, "default account") : [
+        el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name, project: true })) }, "Set project default"),
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/account-use", { name: kind, account: a.name })) }, "Use on this computer")],
       el("button", { class: "btn small", onclick: () => signIn(a.name) }, "Sign in"),
       a.name !== "default" ? el("button", { class: "btn small", onclick: async () => {
