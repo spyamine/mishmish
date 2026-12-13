@@ -160,3 +160,14 @@ def test_a_turn_cannot_loosen_settings_but_a_tightening_made_meanwhile_stays(fre
     (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free", "channels": {"telegram": "strict"}}}))
     assert sorted(fresh.restore_protected_settings(baseline)) == ["codex", "safety"]  # (the file also lost its codex section)
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["safety"]["channels"] == {"telegram": "strict"}
+
+
+@pytest.mark.parametrize("content", ["[1, 2]", "not json", "[" * 100000, json.dumps({"x": "[" * 10}),
+                                     json.dumps({"safety": {"mode": "free"}, "other": {"deep": "[" * 50}})])
+def test_a_broken_or_odd_file_is_replaced_by_the_baseline(fresh, content):
+    baseline = fresh.protected_settings()
+    (fresh.root / "config.local.json").write_text(content)
+    fresh.restore_protected_settings(baseline)
+    assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
+    json.loads((fresh.root / "config.local.json").read_text())  # valid again
+    assert not any(g is baseline for g in fresh._protected_guards)

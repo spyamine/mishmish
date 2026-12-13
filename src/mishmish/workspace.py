@@ -480,27 +480,34 @@ class Workspace:
         Codex and Claude Code write files themselves, inside their own sandbox, so `safety.check` never sees it. On a
         channel with nobody at the keyboard no legitimate step of a turn changes these, so any change is undone."""
         with self._lock:
-            self._protected_guards = [g for g in self._protected_guards if g is not before]
+            undone: list[str] = []
             try:
                 local = self._read_json(LOCAL_CONFIG_FILE)
-            except (OSError, ValueError):  # the file was broken on purpose or by accident: only the backup is trusted
-                local = {}
-            changed = [key for key in PROTECTED_LOCAL_SECTIONS if local.get(key) != before.get(key)]
-            if not changed:
-                return []
-            current = {key: copy.deepcopy(local.get(key)) for key in changed}
-            for key in changed:
-                if key in before:
-                    local[key] = before[key]
-                else:
-                    local.pop(key, None)
-            baseline = copy.deepcopy(local)
-            try:
-                self._keep_stricter(local, before, current)
-            except Exception:  # tampered content must never leave the guard half done: fall back to the plain baseline
-                local = baseline
-            undone = [key for key in changed if local.get(key) != current[key]]
-            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
+                if not isinstance(local, dict):
+                    raise ValueError("config.local.json is not an object")
+                changed = [key for key in PROTECTED_LOCAL_SECTIONS if local.get(key) != before.get(key)]
+                if not changed:
+                    self._protected_guards = [g for g in self._protected_guards if g is not before]
+                    return []
+                current = {key: copy.deepcopy(local.get(key)) for key in changed}
+                for key in changed:
+                    if key in before:
+                        local[key] = copy.deepcopy(before[key])
+                    else:
+                        local.pop(key, None)
+                baseline = copy.deepcopy(local)
+                try:
+                    self._keep_stricter(local, before, current)
+                except Exception:  # tampered content must never leave the guard half done: use the plain baseline
+                    local = baseline
+                undone = [key for key in changed if local.get(key) != current[key]]
+                text = json.dumps(local, indent=2) + "\n"
+            except Exception:
+                # Anything unreadable, oddly shaped or too deeply nested counts as a broken file: only the baseline is trusted.
+                undone = list(PROTECTED_LOCAL_SECTIONS)
+                text = json.dumps({key: before[key] for key in PROTECTED_LOCAL_SECTIONS if key in before}, indent=2) + "\n"
+            (self.root / LOCAL_CONFIG_FILE).write_text(text)
+            self._protected_guards = [g for g in self._protected_guards if g is not before]  # only once the file is safe
             self.config = self._read_config()
             return undone
 
