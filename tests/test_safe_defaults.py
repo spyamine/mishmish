@@ -205,6 +205,7 @@ def test_a_directory_in_the_way_is_moved_aside(fresh):
     path.unlink(missing_ok=True)
     path.mkdir()
     (path / "x").write_text("y")
+    path.chmod(0o555)  # read-only: it still has to be moved aside
     fresh.restore_protected_settings(baseline)
     assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
     assert any(p.name.startswith("config.local.json.tampered-") for p in fresh.root.iterdir())
@@ -219,3 +220,17 @@ def test_when_the_baseline_cannot_be_saved_the_guard_stays_on(fresh, monkeypatch
     assert "couldn't put it back" in capsys.readouterr().out
     assert any(g is baseline for g in fresh._protected_guards)  # still guarded, so the baseline still wins
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
+
+
+def test_a_read_only_directory_is_still_moved_aside_and_cleaned_up_after(fresh):
+    import stat
+
+    path = fresh.root / "config.local.json"
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    path.chmod(0o555)
+    baseline = fresh.protected_settings()
+    fresh.restore_protected_settings(baseline)
+    assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
+    for moved in fresh.root.glob("config.local.json.tampered-*"):
+        moved.chmod(stat.S_IRWXU)  # so pytest can delete it

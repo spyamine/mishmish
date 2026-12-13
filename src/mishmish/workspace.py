@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -522,8 +523,7 @@ class Workspace:
         path = self.root / LOCAL_CONFIG_FILE
         try:
             if path.is_dir() and not path.is_symlink():
-                quarantine = tempfile.mkdtemp(dir=self.root, prefix="config.local.json.tampered-")  # an unpredictable name
-                os.rename(path, Path(quarantine) / "moved")
+                os.rename(path, self.root / f"config.local.json.tampered-{secrets.token_hex(8)}")  # same parent, so any mode works
             fd, temp = tempfile.mkstemp(dir=self.root, prefix=".config.local.", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
