@@ -13,9 +13,12 @@ import threading
 import time
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.application import run_in_terminal
+from prompt_toolkit.application import get_app, run_in_terminal
+from prompt_toolkit.completion import Completer, Completion, DummyCompleter
+from prompt_toolkit.filters import Condition, has_completions, has_selection
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding.bindings.named_commands import get_by_name
 from prompt_toolkit.layout import Dimension
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
@@ -32,6 +35,50 @@ CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom"
 BOX_LINES = 10  # the writing area grows to this and then scrolls, so a long paste can't hide what's running
 ECHO_LINES = 12  # what stays in the scrollback of a long message once sent; the brain gets all of it
 
+_CHAT_COMMANDS = {
+    "/alias": "Manage names for opening mishmish",
+    "/brain": "Show or change the active brain",
+    "/brain refresh": "Refresh subscription quotas",
+    "/brain usage": "Show subscription quotas",
+    "/commands": "Control whether tool commands are shown",
+    "/delegate": "Start or manage a tracked coding job",
+    "/exit": "Quit the chat",
+    "/heartbeat": "Run a heartbeat check",
+    "/help": "Show chat help or a help topic",
+    "/history": "List saved chats",
+    "/learn history": "Review earlier chats for lessons",
+    "/learning": "Control what mishmish learns and reports",
+    "/legume": "Show or change the local model",
+    "/new": "Save this chat and start a fresh one",
+    "/resume": "Continue a saved chat by number",
+    "/status": "Show brain, channel and heartbeat status",
+    "/statusline": "Customize the line below the composer",
+    "/stop": "Stop the current run",
+    "/voice": "Speak instead of typing or change voice settings",
+    "/whatsnew": "Show recent changes",
+}
+
+
+def _command_prefix(document) -> str:
+    text = document.text
+    if document.is_cursor_at_the_end and text.startswith("/") and "\n" not in text:
+        return text
+    return ""
+
+
+class _ChatCompleter(Completer):
+    def get_completions(self, document, complete_event):
+        prefix = _command_prefix(document)
+        if prefix:
+            for command, description in _CHAT_COMMANDS.items():
+                if command.startswith(prefix):
+                    yield Completion(command, start_position=-len(prefix), display_meta=description)
+
+
+_CHAT_COMPLETER = _ChatCompleter()
+_COMMAND_INPUT = Condition(lambda: bool(_command_prefix(get_app().current_buffer.document)))
+_BACKSPACE = get_by_name("backward-delete-char").handler
+
 
 def _short(value, limit: int = 120) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
@@ -39,13 +86,26 @@ def _short(value, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-_NEW_LINE_KEYS = KeyBindings()
+_CHAT_KEYS = KeyBindings()
 
 
 # Not Ctrl-J: Enter pressed while the box isn't up arrives as the same character, and has to send.
-@_NEW_LINE_KEYS.add("escape", "enter")
+@_CHAT_KEYS.add("escape", "enter")
 def _new_line(event) -> None:
     event.current_buffer.insert_text("\n")
+
+
+@_CHAT_KEYS.add("escape", filter=has_completions)
+def _dismiss_commands(event) -> None:
+    event.current_buffer.cancel_completion()
+
+
+@_CHAT_KEYS.add("backspace", filter=_COMMAND_INPUT & ~has_selection, save_before=lambda event: not event.is_repeat)
+def _widen_command_matches(event) -> None:
+    buffer = event.current_buffer
+    _BACKSPACE(event)
+    if buffer.complete_while_typing():
+        buffer.start_completion()
 
 
 class _Live:
@@ -83,7 +143,7 @@ class _Live:
         elif self.status:
             hint = self.status.line()
         else:
-            hint = garden.dim("  Enter to send · Alt+Enter for a new line · /help")
+            hint = garden.dim("  Enter to send · Alt+Enter for a new line · / for commands")
         line = self.bar.line(self.session.app.output.get_size().columns) if self.bar else ""
         return ANSI(self._rule() + "\n" + (line + "\n" if line else "") + hint)
 
@@ -92,7 +152,9 @@ class _Live:
         session.layout.current_window.height = Dimension(max=BOX_LINES)
         session.app.erase_when_done = True
         text = session.prompt(
-            self._top, bottom_toolbar=self._bottom, key_bindings=_NEW_LINE_KEYS, refresh_interval=0.25, enable_suspend=True,
+            self._top, bottom_toolbar=self._bottom, key_bindings=_CHAT_KEYS, refresh_interval=0.25, enable_suspend=True,
+            completer=DummyCompleter() if self.listening else _CHAT_COMPLETER,
+            complete_while_typing=False if self.listening else _COMMAND_INPUT, reserve_space_for_menu=5,
             prompt_continuation=lambda width, line, wrap: " " * width,
             style=Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse"}),
         )

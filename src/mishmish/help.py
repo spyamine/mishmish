@@ -90,6 +90,8 @@ While it is working you can keep typing: your message is added to the run and it
 step (no need to wait). /stop (or Ctrl-C) stops it after the current step.
 You write in the box at the bottom, and what it's doing appears above. Paste as many lines as you like: they stay
 together as one message. Enter sends it, and Alt+Enter starts a new line.
+Type / to see commands, then keep typing to narrow the list. Use the arrow keys to choose one
+and Enter to send it, or Esc to close the list.
 
 Telegram and Discord:
   /help           short help

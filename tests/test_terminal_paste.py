@@ -174,6 +174,17 @@ def test_the_chat_asks_the_terminal_to_mark_pastes(chat):
     chat.wait_until(lambda: b"\x1b[?2004h" in chat.screen, "the request for marked pastes")
 
 
+def test_typing_slash_shows_commands_and_arrow_keys_choose_one(chat):
+    chat.send("/")
+    chat.wait_until(lambda: b"/alias" in chat.screen and b"/brain" in chat.screen, "the command menu")
+    assert chat.said() == []
+    chat.send("histx\x7f")
+    chat.wait_until(lambda: b"List saved chats" in chat.screen, "the matching history command")
+    chat.send("\x1b[B\r")
+    chat.wait_until(lambda: b"No saved chats yet" in chat.screen, "the history command running")
+    assert chat.said() == []
+
+
 def test_a_paste_in_the_real_chat_is_one_message_and_waits_for_enter(chat):
     chat.send(f"{PASTE_START}one\ntwo\nthree\n{PASTE_END}")
     time.sleep(0.5)
