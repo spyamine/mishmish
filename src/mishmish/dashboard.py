@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
-from . import chats, garden, launcher, projects
+from . import chats, garden, launcher, projects, quota_refresh
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .narrate import describe, exact_command
 from .workspace import Workspace
@@ -352,6 +352,9 @@ class DashboardApp:
         text = (text or "").strip()
         if not text:
             raise ValueError("Empty message.")
+        quota_action = quota_refresh.chat_request(text)
+        if quota_action:
+            return {"reply": quota_refresh.chat_reply(self.ws, quota_action)}
         agent = self._thinking_agent()
         if agent.steer(SESSION_ID, text):  # it's working: it reads this at its next step, as in the terminal
             return {"job": self.current_job, "steered": True}
@@ -548,6 +551,7 @@ class DashboardApp:
             ("POST", "/api/history/delete"): lambda q, b: delete_chat(b),
             ("GET", "/api/approvals"): lambda q, b: self.approvals.pending(),
             ("GET", "/api/brains"): lambda q, b: actions.brains_view(ws),
+            ("POST", "/api/brains/refresh-usage"): lambda q, b: self.task("Refreshing usage", lambda say: quota_refresh.refresh(ws, say)),
             ("GET", "/api/brains/local-plan"): lambda q, b: actions.local_plan(ws, q("role", "legume")),
             ("GET", "/api/brains/legume"): lambda q, b: actions.legume_view(ws),
             ("POST", "/api/brains/legume"): lambda q, b: self.task("Setting up legume mode", lambda say: actions.choose_legume_task(ws, str(b.get("model") or ""), bool(b.get("install")), say)),

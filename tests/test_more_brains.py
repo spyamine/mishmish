@@ -237,7 +237,7 @@ def test_usage_is_read_from_real_turns(ws, claude):
     found = homestore.usage("claude_code:default")
     assert [(w["name"], w["used_percent"]) for w in found["windows"]] == [("five_hour", 25.0), ("seven_day", 50.0)]
     assert [usage.window_label(w) for w in found["windows"]] == ["5-hour", "weekly"]
-    assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
+    assert "5-hour 75% left · weekly 50% left" in "\n".join(brain_cli.status_lines(ws))
 
 
 def test_single_window_events_keep_other_unexpired_windows(ws, claude, monkeypatch):
@@ -249,7 +249,7 @@ def test_single_window_events_keep_other_unexpired_windows(ws, claude, monkeypat
         {"type": "result", "subtype": "success", "is_error": False, "result": "fine"},
     ]))
     assert Agent(ws).run("hello") == "fine"
-    assert "5-hour 25% · weekly 50%" in "\n".join(brain_cli.status_lines(ws))
+    assert "5-hour 75% left · weekly 50% left" in "\n".join(brain_cli.status_lines(ws))
 
 
 def test_ollama_reports_context_for_the_model_and_role_that_ran(ws, monkeypatch):
@@ -294,7 +294,7 @@ def test_a_blocked_short_window_is_visible_and_skipped_even_without_a_percentage
         ClaudeCodeBackend(ws, spec).run_turn("hello", {}, "terminal", lambda k, d: None)
     status = accounts.summary("claude_code", "default", resets=True)
     assert "Last request rate-limited (5-hour) · observed " in status
-    assert f" · resets {usage.clock(reset)}" in status and "weekly 9%" in status
+    assert f" · resets {usage.clock(reset)}" in status and "weekly 91% left" in status
     assert brains.health(ws, spec, reset - 1).until == reset
     assert not Router(ws, clock=lambda: reset - 1)._usable(spec)
     assert brains.health(ws, spec, reset + 1).ok
@@ -474,7 +474,7 @@ def test_a_tap_picks_the_next_account_and_it_stays(world, ws):
         return "work" if request.choices else ALLOW
 
     agent.run("hello", "terminal", "terminal", approver=tap)
-    assert any(req.choices == [("work", "work: 5-hour 40%")] for req in asked)
+    assert any(req.choices == [("work", "work: 5-hour 60% left")] for req in asked)
     made["codex@work"].default = "from work"
     assert agent.run("next") == "from work"
     homestore.clear_cooldown("codex:default")  # the first account's limit resets…

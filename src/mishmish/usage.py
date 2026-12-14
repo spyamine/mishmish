@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -26,6 +27,8 @@ def _window(name: str, raw: object) -> dict | None:
     try:
         used = float(raw["used_percent"])
     except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(used):
         return None
     minutes = raw.get("window_minutes")
     resets = raw.get("resets_at")
@@ -126,6 +129,36 @@ def read_codex(home: Path | None = None) -> dict | None:
     return None
 
 
+def codex_account_reading(account: str, home: Path) -> dict | None:
+    """Combine passive session logs with newer readings from an explicit refresh."""
+    key = f"codex:{account}"
+    saved = homestore.usage(key)
+    logged = read_codex(home)
+    if logged and (not saved or (logged.get("checked_at") or 0) > (saved.get("checked_at") or 0)):
+        homestore.save_usage(key, logged)
+        return homestore.usage(key)
+    return saved
+
+
+def codex_app_server_reading(result: dict) -> dict | None:
+    limits_by_id = result.get("rateLimitsByLimitId")
+    limits = limits_by_id.get("codex") if isinstance(limits_by_id, dict) else None
+    if not isinstance(limits, dict):
+        limits = result.get("rateLimits")
+    if not isinstance(limits, dict) or limits.get("limitId") not in (None, "codex"):
+        return None
+    windows = []
+    for name in ("primary", "secondary"):
+        raw = limits.get(name)
+        if isinstance(raw, dict):
+            window = _window(name, {"used_percent": raw.get("usedPercent"), "window_minutes": raw.get("windowDurationMins"),
+                                    "resets_at": raw.get("resetsAt")})
+            if window:
+                windows.append(window)
+    return ({"windows": windows, "checked_at": time.time(), "plan": limits.get("planType"),
+             "reached": limits.get("rateLimitReachedType"), "source": "codex"} if windows else None)
+
+
 def read_codex_context(home: Path | None = None) -> dict | None:
     """How much of the context window Codex's newest session has used, or None when unknown."""
     root = (home or codex_home()) / "sessions"
@@ -172,6 +205,11 @@ def live_windows(reading: dict | None, now: float | None = None, *, model: str |
 def highest(reading: dict | None, now: float | None = None, *, model: str | None = None) -> dict | None:
     windows = live_windows(reading, now, model=model)
     return max(windows, key=lambda w: w["used_percent"]) if windows else None
+
+
+def percent_left(used: float) -> int:
+    """Remaining quota, rounded to a whole percent for display."""
+    return round(min(100, max(0, 100 - used)))
 
 
 def claude_block(reading: dict | None, now: float, *, model: str | None = None) -> tuple[str, float | None, float] | None:
@@ -221,7 +259,8 @@ def quota_parts(reading: dict | None, now: float, *, resets: bool = False, model
         if block and label == block[0]:
             continue
         reset = window.get("resets_at")
-        parts.append(f"{label} {window['used_percent']:.0f}%" + (f" (resets {clock(reset, now)})" if reset and resets else ""))
+        remaining = f"{label} {percent_left(window['used_percent'])}% left"
+        parts.append(remaining + (f" (resets {clock(reset, now)})" if reset and resets else ""))
     return parts
 
 

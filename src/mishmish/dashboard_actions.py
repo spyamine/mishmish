@@ -93,10 +93,11 @@ def brains_view(ws: Workspace) -> dict:
             reading = homestore.usage(spec.key) or {}  # _brain_row refreshes Codex from its logs first
             windows = usage.live_windows(reading, now, model=spec.model)
             block = usage.claude_block(reading, now, model=spec.model)
-            row["quota"] = [{"label": usage.window_label(w), "used": w["used_percent"], "reset": w.get("resets_at"),
+            row["quota"] = [{"label": usage.window_label(w), "used": w["used_percent"],
+                             "remaining": usage.percent_left(w["used_percent"]), "reset": w.get("resets_at"),
                              "blocked": bool(block and usage.window_label(w) == block[0])} for w in windows]
             if block and not any(w["blocked"] for w in row["quota"]):
-                row["quota"].insert(0, {"label": block[0], "used": None, "reset": block[1], "blocked": True})
+                row["quota"].insert(0, {"label": block[0], "used": None, "remaining": None, "reset": block[1], "blocked": True})
             row["quota_checked_at"] = reading.get("checked_at")
         elif spec.kind in brains.API_KINDS:
             row["can_enable"] = _anthropic_ready(ws) if spec.kind == "anthropic" else _openai_ready(ws)
@@ -104,6 +105,7 @@ def brains_view(ws: Workspace) -> dict:
     return {
         "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
         "inventory": inventory,
+        "usage_refresh_at": homestore.read().get("usage_refresh_at"),
         "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
         "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
         "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],

@@ -129,7 +129,7 @@ def _percent(ws: Workspace, spec: BrainSpec, read_usage: Callable[[BrainSpec], d
 
 
 def usage_words(spec: BrainSpec, percent: float | None) -> str:
-    return f"{spec.label} is at {percent:.0f}%" if percent is not None else f"{spec.label}'s usage is unknown"
+    return f"{spec.label} has {usage.percent_left(percent)}% left" if percent is not None else f"{spec.label}'s usage is unknown"
 
 
 def worth_asking(current: float | None, target: float | None) -> bool:

@@ -194,7 +194,7 @@ def test_the_proposal_states_the_numbers(world, ws, monkeypatch):
     asked = []
     agent.run("refactor billing", approver=lambda r: asked.append(r) or DENY)
     detail = next(r.detail for r in asked if "Hand it over" in r.detail)
-    assert "Codex is at 88%" in detail and "Claude Code is at 12%" in detail and "It's big." in detail
+    assert "Codex has 12% left" in detail and "Claude Code has 88% left" in detail and "It's big." in detail
 
 
 def test_unknown_usage_is_said_not_guessed(world, ws):

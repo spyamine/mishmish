@@ -20,7 +20,7 @@ from prompt_toolkit.layout import Dimension
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 
-from .. import garden, tools
+from .. import garden, quota_refresh, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
 from ..narrate import describe, exact_command
@@ -636,7 +636,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
 
             choose_legume(ws, text.split(None, 2)[2], live.out if live else print, ask_yes, install=install)
             continue
-        if text == "/brain" or text.startswith("/brain "):
+        if text == "/brain" or text.startswith("/brain ") or quota_refresh.chat_request(text):
             from ..brain_cli import chat_command
 
             print(chat_command(ws, text))

@@ -155,7 +155,8 @@ def test_the_bar_shows_brain_context_and_usage(ws, on_claude):
     bar = statusline.StatusBar(ws)
     bar.refresh()
     line = bar.line(200, color=False)
-    assert "Claude Code" in line and "ctx 42% (84k/200k)" in line and "5h 67% · wk 28%" in line and ws.project_root.name in line
+    assert "Claude Code" in line and "ctx 42% (84k/200k)" in line and "5h 33% left · wk 72% left" in line
+    assert ws.project_root.name in line
     assert "\033" not in line
 
 

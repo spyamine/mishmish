@@ -682,7 +682,8 @@ async function send() {
   $("msgs").append(bubble({ role: "user", text })); scrollChat();
   try {
     const r = await api("/api/chat", { text });
-    if (!r.steered) follow(r.job);
+    if (r.reply != null) { $("msgs").append(bubble({ role: "assistant", text: r.reply })); scrollChat(); }
+    else if (!r.steered) follow(r.job);
   } catch (e) { fail(e); $("input").value = text; }
   $("input").focus();
 }
@@ -816,23 +817,30 @@ function quotaTime(seconds) {
     : date.toLocaleString(undefined, { month: "short", day: "numeric", ...time });
 }
 function quotaDetails(b) {
-  if (!b.quota?.length) return el("div", { class: "brain-quota brain-meta" }, b.kind === "ollama" ? "Ollama" : b.usage);
+  const checked = b.quota_checked_at ? el("div", { class: "brain-meta quota-times" }, `Checked ${quotaTime(b.quota_checked_at)}`) : null;
+  if (!b.quota?.length) return el("div", { class: "brain-quota brain-meta" }, b.kind === "ollama" ? "Ollama" : b.usage, checked);
   const windows = b.quota.map((q) => {
-    const remaining = q.used == null || q.blocked ? null : Math.min(100, Math.max(0, 100 - q.used));
-    const text = q.blocked ? "Rate limited" : `${Math.round(remaining)}% left`;
+    const remaining = q.blocked ? null : q.remaining;
+    const text = q.blocked ? "Rate limited" : remaining == null ? "Usage unknown" : `${remaining}% left`;
     return el("div", { class: "quota-cell" },
       el("div", { class: "quota-head small" }, el("span", { class: "muted" }, q.label), el("b", {}, text)),
       remaining == null ? null : el("div", { class: "quota-track" + (remaining <= 15 ? " low" : ""),
         role: "meter", "aria-label": `${q.label} quota remaining`, "aria-valuemin": 0, "aria-valuemax": 100,
-        "aria-valuenow": Math.round(remaining) }, el("div", { style: `width:${remaining}%` })),
+        "aria-valuenow": remaining }, el("div", { style: `width:${remaining}%` })),
       q.reset ? el("span", { class: "brain-meta" }, `Resets ${quotaTime(q.reset)}`) : null);
   });
-  return el("div", { class: "brain-quota" }, el("div", { class: "quota-grid" }, windows),
-    b.quota_checked_at ? el("div", { class: "brain-meta quota-times" }, `Checked ${quotaTime(b.quota_checked_at)}`) : null);
+  return el("div", { class: "brain-quota" }, el("div", { class: "quota-grid" }, windows), checked);
 }
 function projectBrainCard(d) {
   const toggle = (b) => b.enabled ? api("/api/brains/disable", { name: b.entry }) : api("/api/brains/enable", { name: b.entry });
+  const refresh = el("button", { class: "btn small", onclick: async () => {
+    refresh.disabled = true;
+    try { await runTask(() => api("/api/brains/refresh-usage", {})); }
+    finally { refresh.disabled = false; }
+  } }, "Refresh usage");
   return card("Brains for this project",
+    el("div", { class: "row" }, refresh,
+      d.usage_refresh_at ? el("span", { class: "brain-meta" }, `Last refresh attempt ${quotaTime(d.usage_refresh_at)}`) : null),
     ...d.inventory.map((b) => el("div", { class: "project-brain", "data-kind": b.kind },
       el("div", { class: "brain-ident" }, el("span", { class: "brain-glyph", "aria-hidden": "true" },
         ({ claude_code: "C", codex: "X", anthropic: "A", openai: "O", ollama: "L" })[b.kind] || "·"),

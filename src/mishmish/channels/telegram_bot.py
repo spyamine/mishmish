@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .. import garden
+from .. import garden, quota_refresh
 from ..compat import getenv
 from ..agent import Agent, Event
 from ..help import chat_help
@@ -182,7 +182,7 @@ class TelegramBot:
             self.agent.new_chat(f"telegram-{chat_id}")
             self.api.call("sendMessage", chat_id=chat_id, text="🌱 Fresh soil: new conversation started (I still remember you).")
             return
-        if command in ("/brain", "/legume"):
+        if command in ("/brain", "/legume") or quota_refresh.chat_request(text):
             from ..brain_cli import chat_command
 
             reply = chat_command(self.ws, text, private=msg["chat"]["type"] == "private",

@@ -113,13 +113,9 @@ class Router:
 
     def read_usage(self, spec: BrainSpec) -> dict | None:
         """The newest usage this account has reported. Costs nothing."""
-        reading = None
         if spec.kind == "codex":
             env = accounts.env_for(spec.kind, spec.account)
-            reading = usage.read_codex(usage.codex_home(env) if env else None)
-        if reading:
-            homestore.save_usage(spec.key, reading)
-            return reading
+            return usage.codex_account_reading(spec.account, usage.codex_home(env or None))
         return homestore.usage(spec.key)
 
     def _highest(self, spec: BrainSpec) -> dict | None:
@@ -139,7 +135,7 @@ class Router:
             stamp = f"{spec.key}:{window['name']}:{window.get('resets_at')}"
             if window["used_percent"] >= threshold and homestore.once("warned", stamp):
                 resets = f", resets at {usage.clock(window['resets_at'], now)}" if window.get("resets_at") else ""
-                turn.emit(f"⚠ {spec.label} has used {window['used_percent']:.0f}% of its {label} limit{resets}.")
+                turn.emit(f"⚠ {spec.label} has {usage.percent_left(window['used_percent'])}% left in its {label} quota{resets}.")
             pace = usage.forecast(spec.key, window, now)
             if pace and homestore.once("forecast", stamp):
                 turn.emit(f"⏳ At this pace, {spec.label} runs out in {usage.in_words(pace[0])} "
@@ -195,10 +191,11 @@ class Router:
             return spec
         if mode == "auto":
             self._save_state(cheaper_window=stamp)
-            turn.emit(f"🌿 {spec.label} is at {top['used_percent']:.0f}%, so I'm using its everyday model ({everyday or 'default'}).")
+            turn.emit(f"🌿 {spec.label} has {usage.percent_left(top['used_percent'])}% left in its {usage.window_label(top)} quota, "
+                      f"so I'm using its everyday model ({everyday or 'default'}).")
             return replace(spec, model=everyday)
         self._save_state(cheaper_declined=stamp)  # one question per window
-        question = (f"{spec.label} has used {top['used_percent']:.0f}% of its {usage.window_label(top)} limit. "
+        question = (f"{spec.label} has {usage.percent_left(top['used_percent'])}% left in its {usage.window_label(top)} quota. "
                     f"Use its everyday model ({everyday or 'default'}) to make it last?")
         if turn.approver is not None and self._yes(question, "using a cheaper model", turn):
             self._save_state(cheaper_window=stamp)
@@ -312,7 +309,7 @@ class Router:
         if self._state().get("asked_window") == stamp:
             return main
         self._save_state(asked_window=stamp)
-        question = (f"{main.label} has used {top.get('used_percent', 0):.0f}% of its {usage.window_label(top)} limit. "
+        question = (f"{main.label} has {usage.percent_left(top.get('used_percent', 0))}% left in its {usage.window_label(top)} quota. "
                     f"Switch to {brains.key_label(target.project_entry)} now?")
         if self._ask_switch(target, question, turn):
             self._save_state(approved_brain=target.project_entry)

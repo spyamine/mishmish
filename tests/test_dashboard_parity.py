@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mishmish import accounts, brain_cli, brains, experience, homestore, skills
+from mishmish import accounts, brain_cli, brains, experience, homestore, skills, usage
 from mishmish.channels import manager as channels
 from mishmish.cli import build_parser
 from mishmish.dashboard import CHAT_COVERAGE, CLI_COVERAGE, DashboardApp
@@ -201,6 +201,9 @@ def test_project_picker_lists_accounts_and_toggles_the_exact_entry(app, ws, monk
     homestore.save_usage("claude_code:project-a", {"source": "claude_code", "checked_at": now, "windows": [
         {"name": "seven_day", "window_minutes": 10080, "used_percent": 23, "resets_at": now + 86400}],
         "reached": "five_hour", "reached_resets_at": now + 3600})
+    monkeypatch.setattr(usage, "read_codex", lambda home=None: {
+        "source": "codex", "checked_at": now, "windows": [
+            {"name": "secondary", "window_minutes": 10080, "used_percent": 23, "resets_at": now + 86400}]})
 
     def view():
         return app.route("GET", "/api/brains", {}, {})
@@ -209,9 +212,11 @@ def test_project_picker_lists_accounts_and_toggles_the_exact_entry(app, ws, monk
     assert {"codex@default", "claude_code@default", "claude_code@project-a", "claude_code@project-b"} <= inventory.keys()
     assert not inventory["claude_code@project-a"]["enabled"]
     assert inventory["claude_code@project-a"]["quota"] == [
-        {"label": "5-hour", "used": None, "reset": now + 3600, "blocked": True},
-        {"label": "weekly", "used": 23, "reset": now + 86400, "blocked": False},
+        {"label": "5-hour", "used": None, "remaining": None, "reset": now + 3600, "blocked": True},
+        {"label": "weekly", "used": 23, "remaining": 77, "reset": now + 86400, "blocked": False},
     ]
+    assert inventory["codex@default"]["quota"] == [inventory["claude_code@project-a"]["quota"][1]]
+    assert all("weekly 77% left" in inventory[entry]["usage"] for entry in ("codex@default", "claude_code@project-a"))
     post(app, "/api/brains/enable", name="claude_code@project-a")
     post(app, "/api/brains/use", name="claude_code@project-b", project=True)
     assert [b["entry"] for b in view()["chain"]][:3] == ["claude_code@project-b", "codex@default", "claude_code@project-a"]

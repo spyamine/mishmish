@@ -19,19 +19,16 @@ from .workspace import Workspace
 
 
 def usage_text(spec: BrainSpec, now: float | None = None, ws: Workspace | None = None) -> str:
-    """"5-hour 67% · weekly 28% · checked 2 min ago", or what is known instead. Spends nothing."""
+    """Show saved remaining quota and when it was checked, without making provider calls."""
     now = time.time() if now is None else now
     if spec.cap_usd is not None:
         return f"${homestore.spend(spec.key, now):.2f} of ${spec.cap_usd:g} this month (estimated)"
     if spec.is_local:
         return "local, no limit"
-    reading = None
+    reading = homestore.usage(spec.key)
     if ws is not None and spec.kind == "codex":
         env = accounts.env_for(spec.kind, spec.account)
-        reading = usage.read_codex(usage.codex_home(env) if env else None)
-        if reading:
-            homestore.save_usage(spec.key, reading)
-    reading = reading or homestore.usage(spec.key)
+        reading = usage.codex_account_reading(spec.account, usage.codex_home(env or None))
     parts = usage.quota_parts(reading, now)
     if not parts:
         return "usage unknown"
@@ -611,6 +608,8 @@ def offer_better_legume(ws: Workspace, ask: Callable[[str], str], say: Callable[
 
 # ----------------------------------------------------------------------------- chat: /brain
 CHAT_USAGE = ("/brain                    show the chain\n"
+              "/brain usage              show quotas and when they were checked\n"
+              "/brain refresh            refresh subscription quotas\n"
               "/brain mode auto|ask|off  how switching behaves\n"
               "/brain use NAME           prefer a brain\n"
               "/brain order A B C        change the order\n"
@@ -634,6 +633,11 @@ CHAT_USAGE = ("/brain                    show the chain\n"
 
 def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print) -> str:
     """Handles `/brain ...` in the terminal, Telegram and Discord. Those channels only reach here for their paired owner."""
+    from . import quota_refresh
+
+    quota_action = quota_refresh.chat_request(text)
+    if quota_action:
+        return quota_refresh.chat_reply(ws, quota_action)
     if text.split()[0].lower() in ("/legume", "!legume"):  # a shortcut for /brain legume
         text = "/brain legume " + " ".join(text.split()[1:])
     words = text.split()[1:]

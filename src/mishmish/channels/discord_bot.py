@@ -17,7 +17,7 @@ import time
 
 import discord
 
-from .. import garden
+from .. import garden, quota_refresh
 from ..agent import Agent, Event
 from ..help import chat_help
 from ..narrate import describe
@@ -149,7 +149,7 @@ class MishmishBot(discord.Client):
             await message.channel.send("🌱 Fresh soil: new conversation started (I still remember you).")
             return
 
-        if text.strip().lower().split()[0] in ("/brain", "!brain", "/legume", "!legume"):
+        if text.strip().lower().split()[0] in ("/brain", "!brain", "/legume", "!legume") or quota_refresh.chat_request(text):
             from ..brain_cli import chat_command
 
             brain_loop = asyncio.get_running_loop()

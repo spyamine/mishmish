@@ -406,20 +406,21 @@ def piece_usage(ws: Workspace, spec) -> Piece:
         return f"${spent:.2f}/${spec.cap_usd:g}", _level(spent * 100 / spec.cap_usd if spec.cap_usd else None)
     if spec.is_local:
         return "local", "leaf"
-    reading = None
     if spec.kind == "codex":
-        reading = usage.read_codex(usage.codex_home(_codex_env(spec)))
-        if reading:
-            homestore.save_usage(spec.key, reading)
-    reading = reading or homestore.usage(spec.key)
+        reading = usage.codex_account_reading(spec.account, usage.codex_home(_codex_env(spec)))
+    else:
+        reading = homestore.usage(spec.key)
     now = time.time()
     if usage.claude_block(reading, now, model=spec.model):
         return " · ".join(usage.quota_parts(reading, now, model=spec.model)), "poppy"
     windows = usage.live_windows(reading, now, model=spec.model)
     if not windows:
         return "usage –", None
-    text = " · ".join(f"{_SHORT.get(usage.window_label(w), usage.window_label(w))} {w['used_percent']:.0f}%" for w in windows)
-    return text, _level(max(w["used_percent"] for w in windows))
+    parts = []
+    for window in windows:
+        label = usage.window_label(window)
+        parts.append(f"{_SHORT.get(label, label)} {usage.percent_left(window['used_percent'])}% left")
+    return " · ".join(parts), _level(max(w["used_percent"] for w in windows))
 
 
 def piece_spend(ws: Workspace, spec) -> Piece | None:

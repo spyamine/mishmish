@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, tasks
+from . import brains, chats, delegate, handoff, learning, legume, tasks, usage
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -685,7 +685,7 @@ class Agent:
     def _usage_change(result) -> str:
         if result.before is None or result.after is None:
             return ""
-        return f" Its usage went from {result.before:.0f}% to {result.after:.0f}%."
+        return f" Its remaining quota went from {usage.percent_left(result.before)}% to {usage.percent_left(result.after)}%."
 
     def _learn_from(self, result, say: Callable[[str], None], approver) -> None:
         """Delegated work keeps growing the mishmish. Nothing here can stop the report from reaching you."""

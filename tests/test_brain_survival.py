@@ -437,7 +437,7 @@ def test_warns_once_per_window_at_80(world, monkeypatch):
     events = []
     agent.run("one", on_event=events.append)
     agent.run("two", on_event=events.append)
-    warnings = [e for e in events if e.kind == "brain" and "82%" in e.data["text"]]
+    warnings = [e for e in events if e.kind == "brain" and "18% left" in e.data["text"]]
     assert len(warnings) == 1 and "5-hour" in warnings[0].data["text"]
 
 
@@ -497,7 +497,7 @@ def test_off_only_warns(world, ws, monkeypatch):
     monkeypatch.setattr(usage, "read_codex", lambda home=None: reading(96))
     events = []
     assert agent.run("hi", on_event=events.append) == "ok" and made["codex"].prompts
-    assert any("96%" in e.data["text"] for e in events if e.kind == "brain")
+    assert any("4% left" in e.data["text"] for e in events if e.kind == "brain")
 
 
 def test_the_forecast_warns_before_the_threshold(world, monkeypatch):
@@ -741,7 +741,7 @@ def test_status_lines_read_clearly(world, ws, monkeypatch):
                     {"name": "secondary", "used_percent": 28, "window_minutes": 10080, "resets_at": time.time() + 9999}],
         "checked_at": time.time() - 120})
     lines = "\n".join(brain_cli.status_lines(ws))
-    assert "Codex" in lines and "5-hour 67% · weekly 28% · checked 2 minutes ago" in lines
+    assert "Codex" in lines and "5-hour 33% left · weekly 72% left · checked 2 minutes ago" in lines
     assert "Claude Code, then Legume mode (qwen2.5:3b)" in lines and "OK" in lines
 
 

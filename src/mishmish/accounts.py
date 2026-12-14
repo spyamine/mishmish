@@ -210,10 +210,13 @@ def _renamed_choices(settings: dict, kind: str, old: str, new: str) -> dict:
 
 
 def summary(kind: str, account: str, now: float | None = None, *, resets: bool = False) -> str:
-    """"work: 5-hour 40%", or "usage unknown". What it knows, with no calls."""
+    """Show saved remaining quota, without making provider calls."""
     from . import usage
 
     now = time.time() if now is None else now
-    reading = usage.read_codex(usage.codex_home(env_for(kind, account) or None)) if kind == "codex" else None
-    parts = usage.quota_parts(reading or homestore.usage(f"{kind}:{account}"), now, resets=resets)
+    if kind == "codex":
+        reading = usage.codex_account_reading(account, usage.codex_home(env_for(kind, account) or None))
+    else:
+        reading = homestore.usage(f"{kind}:{account}")
+    parts = usage.quota_parts(reading, now, resets=resets)
     return f"{account}: " + (", ".join(parts) if parts else "usage unknown")

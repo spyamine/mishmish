@@ -132,6 +132,8 @@ def save_usage(key: str, reading: dict, *, keep_unexpired_windows: bool = False)
     def change(data: dict) -> None:
         usage = data.setdefault("usage", {})
         entry = usage.get(key) if isinstance(usage.get(key), dict) else {}
+        if (reading.get("checked_at") or 0) < (entry.get("checked_at") or 0):
+            return
         history = entry.get("history") if isinstance(entry.get("history"), dict) else {}
         for window in reading.get("windows") or []:
             samples = history.setdefault(window["name"], [])

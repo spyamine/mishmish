@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from ..failures import BrainFailure, kind_from_text
 from ..workspace import Workspace
+from .stdio import json_stdio
 
 # `python -m mishmish` would look in the current folder first, so a project could plant its own `mishmish/` there.
 _MCP_BOOT = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
@@ -35,6 +36,22 @@ def toml_string(value: str) -> str:
 def mcp_server_args(ws: Workspace) -> list[str]:
     """How a brain's program starts mishmish's own tools, without ever importing code from the project."""
     return ["-c", _MCP_BOOT, "--home", str(ws.root), "mcp"]
+
+
+def refresh_quota(command: str, account_env: dict) -> dict | None:
+    """Read ChatGPT limits through the signed-in CLI, without starting a turn."""
+    from .. import usage
+
+    env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "CODEX_API_KEY"}}
+    cmd = [command, "app-server", "--disable", "hooks", "--disable", "plugins"]
+    with json_stdio(cmd, {**env, **account_env}) as exchange:
+        init = {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "mishmish", "version": "1"}}}
+        if not exchange(init, lambda reply: reply.get("id") == 1).get("result"):
+            return None
+        exchange({"method": "initialized"})
+        request = {"id": 2, "method": "account/rateLimits/read"}
+        result = exchange(request, lambda reply: reply.get("id") == 2).get("result")
+        return usage.codex_app_server_reading(result) if isinstance(result, dict) else None
 
 
 class CodexError(RuntimeError):

@@ -95,6 +95,8 @@ Telegram and Discord:
   /help           short help
   /new            fresh conversation for this chat
   /brain          which brain is in use, and how switching works
+  /brain usage    account quotas and when they were checked
+  /brain refresh  refresh subscription quotas now
   /delegate NAME TASK   start a tracked coding job in a paired DM
   /delegate list | status ID | resume ID [NAME]   follow the same tracked job from a DM
   /stop           stop what it's doing, including a helper
