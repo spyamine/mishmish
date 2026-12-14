@@ -6,6 +6,7 @@ import os
 import time
 
 import pytest
+from prompt_toolkit.utils import get_cwidth
 
 from mishmish import brain_cli, brains, homestore, statusline, usage
 from mishmish.dashboard import DashboardApp
@@ -167,13 +168,35 @@ def test_unknown_things_show_a_dash_not_a_crash(ws, on_claude):
     assert "ctx –" in line and "usage –" in line
 
 
-def test_a_narrow_terminal_drops_elements_from_the_right(ws, on_claude):
+def test_a_narrow_terminal_keeps_the_brain_and_fallback(ws, on_claude):
     homestore.save_context(on_claude.key, 1000, 2000)
     bar = statusline.StatusBar(ws)
     bar.refresh()
-    wide, narrow = bar.line(200, color=False), bar.line(40, color=False)
-    assert len(narrow) <= 40 and narrow.startswith("  Claude Code") and "usage" not in narrow and len(narrow) < len(wide)
+    wide, narrow = bar.line(200, color=False), bar.line(45, color=False)
+    assert len(narrow) <= 45 and narrow.startswith("  Claude Code") and "ctx 50%" in narrow
+    assert "fallback" in narrow.lower() or "next:" in narrow or "Ask:" in narrow
+    assert "(1k/2k)" not in narrow and len(narrow) < len(wide)
     assert len(bar.line(8, color=False)) <= 8
+
+
+def test_wide_unicode_counts_toward_the_terminal_width(ws, on_claude):
+    statusline.set_items(ws, ["project"])
+    bar = statusline.StatusBar(ws, pieces={"project": lambda *_: ("杏杏杏杏杏", None)})
+    bar.refresh()
+    line = bar.line(10, color=False)
+    assert line.endswith("…") and get_cwidth(line) <= 10
+
+
+def test_fallback_skips_unavailable_brains_and_respects_switch_policy(ws, monkeypatch):
+    main = brains.BrainSpec("codex", "codex")
+    backup = brains.BrainSpec("claude_code", "claude_code")
+    other = brains.BrainSpec("codex", "codex", account="other")
+    monkeypatch.setattr(brains, "resolve_chain", lambda _: [main, backup, other])
+    monkeypatch.setattr(brains, "health", lambda _, spec, now: brains.Health("cooling" if spec == backup else "ready"))
+    for mode, expected in [("auto", "next: Codex"), ("ask", "Ask: Codex"), ("off", "Fallback off")]:
+        monkeypatch.setattr(brains, "effective_mode", lambda _, mode=mode: mode)
+        text, _ = statusline.piece_next(ws, main)
+        assert text.startswith(expected)
 
 
 def test_colors_follow_how_full_things_are(ws, on_claude):
@@ -316,7 +339,13 @@ def test_the_chat_box_shows_the_status_line(ws, on_claude, monkeypatch):
     live.bar = statusline.StatusBar(ws)
     live.bar.refresh()
     text = live._bottom().value
-    assert "ctx 50%" in text and "Enter to send" in text
+    assert "ctx 50%" in text and "/ for commands" in text
+    status = terminal._Status(live).start()
+    status.delegation({"worker": "Codex", "state": "running", "task": "abc123"})
+    assert "Delegated to Codex · running" in live._bottom().value
+    status.delegation({"worker": "Codex", "state": "waiting for quota", "task": "abc123"})
+    status.stop()
+    assert "Codex · waiting for quota · /delegate status abc123" in live._bottom().value
     live.bar = None
     assert "ctx" not in live._bottom().value
 

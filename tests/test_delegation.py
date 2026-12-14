@@ -708,8 +708,12 @@ def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
             raise BrainFailure("limit", "daily limit")
 
     agent.helper_factory = lambda *_: StartsWork()
-    first = agent.delegate_command("codex", "fix the file", request_id="msg-1")
+    events = []
+    first = agent.delegate_command("codex", "fix the file", request_id="msg-1", on_status=events.append)
     task_id = first.split()[1]
+    assert [(event.data["task"], event.data["state"]) for event in events if event.kind == "delegation"] == [
+        (task_id, "running"), (task_id, "waiting for quota"),
+    ]
     assert "waiting for quota" in first and "tracked.txt" in first
     assert agent.delegate_command("codex", "fix the file", request_id="msg-1") == first
     assert (ws.project_root / "tracked.txt").read_text() == "human edit\n"

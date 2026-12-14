@@ -226,12 +226,7 @@ class Router:
             return brains.health(self.ws, spec, self.clock()).ok
 
         if mode == "auto":
-            usable = [s for s in chain if ok(s)]
-            real = [s for s in usable if s.is_real]
-            for i, spec in enumerate(real):
-                if not (self._is_low(spec) and any(not self._is_low(other) for other in real[i + 1:])):
-                    return spec
-            return usable[0] if usable else main
+            return self._auto_candidate([s for s in chain if ok(s)]) or main
         if ok(main) and not self._is_low(main):
             return main
         approved = self._approved_entry()
@@ -241,6 +236,29 @@ class Router:
         if ok(main) or any(s.is_real and not s.is_local and s != main and ok(s) for s in chain):
             return main  # it will ask you first
         return next((s for s in chain if s.is_local and ok(s)), main)
+
+    def fallback(self, active: BrainSpec | None) -> tuple[str, BrainSpec | None]:
+        """Preview a fresh fallback from cached health, without probing or asking for approval."""
+        mode = brains.effective_mode(self.ws)
+        if mode == "off":
+            return "off", None
+        chain = brains.resolve_chain(self.ws)
+        if not chain or active is None:
+            return "none", None
+        now = self.clock()
+        usable = [s for s in chain if s.session_key != active.session_key and brains.health(self.ws, s, now).ok]
+        if mode == "auto":
+            target = self._auto_candidate(usable)
+            return ("next", target) if target else ("none", None)
+        approved = self._approved_entry()
+        for spec in usable:
+            if spec.project_entry == approved and spec.is_real:
+                return "next", spec
+        options = self._cloud_candidates(usable, chain[0])
+        if options:
+            return "ask", options[0]
+        target = next((s for s in usable if s.is_local), None)
+        return ("next", target) if target else ("none", None)
 
     def _free_checkin(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
         if turn.channel == "heartbeat" and brains.settings(self.ws).get("free_checkins"):
@@ -253,7 +271,9 @@ class Router:
         checkin = self._free_checkin(chain, turn)
         if checkin:
             return checkin
-        usable = [s for s in chain if self._usable(s)]
+        return self._auto_candidate([s for s in chain if self._usable(s)])
+
+    def _auto_candidate(self, usable: list[BrainSpec]) -> BrainSpec | None:
         real = [s for s in usable if s.is_real]
         for i, spec in enumerate(real):
             # Leaving at the threshold only makes sense if another real brain is next. Otherwise someone with one brain
@@ -262,6 +282,10 @@ class Router:
                 continue
             return spec
         return usable[0] if usable else None
+
+    @staticmethod
+    def _cloud_candidates(chain: list[BrainSpec], main: BrainSpec) -> list[BrainSpec]:
+        return [s for s in chain if s.is_real and not s.is_local and s != main]
 
     def _pick_off(self, chain: list[BrainSpec], turn: Turn) -> BrainSpec | None:
         main = brains.resolve_chain(self.ws)[0]
@@ -287,7 +311,7 @@ class Router:
             for spec in chain:
                 if spec.project_entry == approved and spec.is_real and self._usable(spec):
                     return spec
-        options = [s for s in chain if s.is_real and not s.is_local and s != main and self._usable(s)]
+        options = [s for s in self._cloud_candidates(chain, main) if self._usable(s)]
         if options and not turn.declined_cross_vendor:
             target = options[0]
             if self._ask_switch(target, f"{self._out_text(main)} Switch to {brains.key_label(target.project_entry)}?", turn):

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
 import textwrap
@@ -120,6 +121,7 @@ class Chat:
 
         self.log, self.screen = tmp_path / "said.jsonl", b""
         self.master, slave = pty.openpty()
+        self.resize(80, 24)
         script = tmp_path / "chat.py"
         script.write_text(CHAT)
         self.process = subprocess.Popen(
@@ -151,6 +153,12 @@ class Chat:
     def send(self, text):
         os.write(self.master, text.encode())
 
+    def resize(self, width, height):
+        import fcntl
+        import termios
+
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+
     def said(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
@@ -180,9 +188,24 @@ def test_typing_slash_shows_commands_and_arrow_keys_choose_one(chat):
     assert chat.said() == []
     chat.send("histx\x7f")
     chat.wait_until(lambda: b"List saved chats" in chat.screen, "the matching history command")
+    chat.screen = b""
+    chat.resize(42, 18)
+    chat.wait_until(lambda: b"/history" in chat.screen, "the command menu redrawn after resizing")
     chat.send("\x1b[B\r")
     chat.wait_until(lambda: b"No saved chats yet" in chat.screen, "the history command running")
     assert chat.said() == []
+
+
+def test_resizing_preserves_a_wrapped_draft(chat):
+    draft = "A draft that wraps to multiple lines in a narrower terminal"
+    chat.send(draft)
+    chat.wait_until(lambda: draft.encode() in chat.screen, "the draft")
+    chat.screen = b""
+    chat.resize(30, 16)
+    chat.wait_until(lambda: b"/ for commands" in chat.screen, "the footer redrawn after resizing")
+    assert chat.said() == []
+    chat.send("\r")
+    chat.expect_said(draft)
 
 
 def test_a_paste_in_the_real_chat_is_one_message_and_waits_for_enter(chat):
@@ -239,10 +262,10 @@ def test_heartbeat_command_runs_and_the_prompt_comes_back(chat):
     chat.expect_said("after")
 
 
-def test_the_writing_area_is_marked_out_and_says_what_is_happening(chat):
-    chat.wait_until(lambda: "─".encode() in chat.screen and b"Enter to send" in chat.screen, "the box")
+def test_the_footer_says_what_is_happening(chat):
+    chat.wait_until(lambda: b"/ for commands" in chat.screen, "the idle hint")
     chat.send("be slow\r")
-    chat.wait_until(lambda: b"/stop to stop" in chat.screen, "the working line under the box")
+    chat.wait_until(lambda: b"Working" in chat.screen and b"/stop" in chat.screen, "the working line under the box")
 
 
 def test_what_you_sent_stays_in_the_conversation_but_a_long_paste_is_shortened(chat):

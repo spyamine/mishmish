@@ -19,14 +19,17 @@ from prompt_toolkit.filters import Condition, has_completions, has_selection
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.bindings.named_commands import get_by_name
-from prompt_toolkit.layout import Dimension
+from prompt_toolkit.layout import Dimension, HSplit
+from prompt_toolkit.layout.containers import VerticalAlign
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 
 from .. import garden, quota_refresh, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
 from ..narrate import describe, exact_command
+from ..statusline import StatusBar, fit_cells
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
@@ -121,7 +124,8 @@ class _Live:
         self.status: _Status | None = None  # the run in progress, if any
         self.asking = False  # a question is waiting for your answer
         self.listening = False  # /voice is recording: Enter stops it
-        self.bar = None  # the status line (statusline.StatusBar), once the chat has one
+        self.bar: StatusBar | None = None
+        self.delegate_attention = ""
 
     @property
     def session(self) -> PromptSession:
@@ -129,26 +133,32 @@ class _Live:
             self._session = PromptSession()
         return self._session
 
-    def _rule(self) -> str:
-        return garden.dim("─" * self.session.app.output.get_size().columns)
-
     def _top(self):
-        return ANSI(self._rule() + "\n" + _you_prompt())
+        return ANSI(_you_prompt())
 
     def _bottom(self):
+        width = self.session.app.output.get_size().columns - 1
+        status = self.status
+        color = "ink"
         if self.listening:
-            hint = f"  {garden.paint('🎙', 'poppy')} {garden.bold('Listening…')} {garden.dim('Enter when you are done · Ctrl-C to cancel')}"
+            hint, color = "Listening · Enter to finish", "poppy"
         elif self.asking:
-            hint = f"  {garden.paint('✋', 'marigold')} {garden.bold('Waiting for your answer above')}"
-        elif self.status:
-            hint = self.status.line()
+            hint, color = "Waiting for your answer", "marigold"
+        elif status:
+            hint = status.line(width - 2)
+        elif self.delegate_attention:
+            hint, color = self.delegate_attention, "marigold"
         else:
-            hint = garden.dim("  Enter to send · Alt+Enter for a new line · / for commands")
-        line = self.bar.line(self.session.app.output.get_size().columns) if self.bar else ""
-        return ANSI(self._rule() + "\n" + (line + "\n" if line else "") + hint)
+            hint = "/ for commands"
+        line = self.bar.line(width) if self.bar else ""
+        hint = "  " + garden.paint(fit_cells(hint, width - 2), color) if width > 2 else ""
+        return ANSI((line + "\n" if line else "") + hint)
 
     def read(self) -> str:
         session = self.session
+        if isinstance(session.layout.container, HSplit):
+            # Let the terminal reflow text against its bottom edge on resize.
+            session.layout.container.align = VerticalAlign.BOTTOM
         session.layout.current_window.height = Dimension(max=BOX_LINES)
         session.app.erase_when_done = True
         text = session.prompt(
@@ -189,13 +199,12 @@ class _Live:
 
 
 class _Status:
-    """The spinner's stand-in while you can type: the flower and its caption live under the box, never over your text."""
-
-    CAPTION_EVERY = 2.4  # seconds
+    """Activity shown below the editor while a turn or delegated worker runs."""
 
     def __init__(self, live: _Live, mood: str = "working") -> None:
         self.live, self.mood, self._started = live, mood, 0.0
-        self._caption, self._caption_slot = garden.pun(mood), 0
+        self.route: Event | None = None
+        self.worker: tuple[str, float] | None = None
 
     @property
     def elapsed(self) -> float:
@@ -209,18 +218,37 @@ class _Status:
     def stop(self) -> None:
         if self.live.status is self:
             self.live.status = None
+            if self.live.bar:
+                self.live.bar.request_refresh()
 
     def set_mood(self, mood: str) -> None:
         self.mood = mood
 
-    def line(self) -> str:
-        elapsed = self.elapsed
-        slot = int(elapsed / self.CAPTION_EVERY)
-        if slot != self._caption_slot:
-            self._caption, self._caption_slot = garden.pun(self.mood), slot
-        i = int(elapsed * 4) % len(garden.SPINNER_FRAMES)
-        glyph = garden.paint(garden.SPINNER_FRAMES[i], garden.SPINNER_COLORS[i % len(garden.SPINNER_COLORS)])
-        return f"  {glyph} {garden.bold(self._caption)} {garden.dim(f'{int(elapsed)}s · type to add a note · /stop to stop')}"
+    def delegation(self, data: dict) -> None:
+        worker, state = data["worker"], data["state"]
+        if state == "running":
+            self.worker = worker, time.monotonic()
+        else:
+            self.worker = None
+            if state in {"waiting for quota", "interrupted"}:
+                task = data.get("task")
+                self.live.delegate_attention = f"{worker} · {state}" + (f" · /delegate status {task}" if task else "")
+
+    def line(self, width: int) -> str:
+        worker = self.worker
+        elapsed = int(time.monotonic() - worker[1] if worker else self.elapsed)
+        minutes, seconds = divmod(elapsed, 60)
+        duration = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+        action = "Waking" if self.mood == "waking" else "Working"
+        glyph = garden.SPINNER_FRAMES[int(self.elapsed * 4) % len(garden.SPINNER_FRAMES)]
+        detail = f"Delegated to {worker[0]} · running {duration}" if worker else f"{glyph} {action} {duration}"
+        short = f"{worker[0]} · {duration}" if worker else f"{action} {duration}"
+        suffix = " · /stop"
+        if get_cwidth(detail + suffix) <= width:
+            return detail + suffix
+        if width <= len(suffix):
+            return fit_cells(short, width)
+        return fit_cells(short, width - len(suffix)) + suffix
 
     def print_above(self, line: str) -> None:
         self.live.out(line)
@@ -391,8 +419,19 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
 def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,
           questions: _Questions | None = None, program: str | None = None) -> None:
     """Run one turn, or with `program`, hand it to that helper. With `live` it runs beside the prompt, so you can keep typing."""
-    spinner = _Status(live).start() if live else garden.Spinner(mood).start()
+    status = _Status(live, mood).start() if live else None
+    spinner = status or garden.Spinner(mood).start()
     say = live.out if live else print
+
+    def on_status(event: Event) -> None:
+        if status is None:
+            return
+        if event.kind == "routing":
+            status.route = event
+            if live.bar:
+                live.bar.request_refresh()
+        elif event.kind == "delegation":
+            status.delegation(event.data)
 
     def on_event(event: Event) -> None:
         if event.kind == "tool_call":
@@ -417,11 +456,11 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
     try:
         approver = terminal_approver(agent, spinner, ask=questions.ask if questions else None)
         if program:
-            reply = agent.delegate_command(program, text, SESSION, "terminal", on_event, approver)
+            reply = agent.delegate_command(program, text, SESSION, "terminal", on_event, approver, on_status=on_status)
             if reply:
                 spinner.print_above(f"\n{_mishmish_prefix(agent)} {reply}\n")
         else:
-            agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event, approver=approver)
+            agent.run(text, session_id=SESSION, channel="terminal", on_event=on_event, approver=approver, on_status=on_status)
         _start_new_channels(agent)
     except KeyboardInterrupt:
         spinner.stop()
@@ -529,14 +568,22 @@ def run_terminal(agent: Agent) -> None:
         _chat(agent, None)
         return
     live = _Live()
-    from ..statusline import StatusBar
+    from ..brain_cli import active_brain
 
-    live.bar = StatusBar(ws).start()
+    def shown_brain(workspace):
+        status = live.status
+        route = status.route if status else None
+        return route.data["spec"] if route else active_brain(workspace)
+
+    live.bar = StatusBar(ws, brain=shown_brain).start()
     tools.SECRET_PROMPT = live.secret
     _start_heartbeat(agent, reprompt=False)  # the prompt redraws itself
     # Once for the whole chat, not around each prompt: closing it can drop a line a run is printing as you press Enter.
-    with patch_stdout(raw=True):
-        _chat(agent, live)
+    try:
+        with patch_stdout(raw=True):
+            _chat(agent, live)
+    finally:
+        live.bar.stop()
 
 
 def _chat(agent: Agent, live: _Live | None) -> None:
@@ -552,6 +599,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if not live:
             _turn(agent, message, program=program)
             return
+        live.delegate_attention = ""
         worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions, program),
                                   daemon=True, name="mishmish-turn")
         worker.start()

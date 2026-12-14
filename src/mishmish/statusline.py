@@ -21,9 +21,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
+from prompt_toolkit.utils import get_cwidth
+
 from . import garden, homestore, usage
+from .safety import printable
 from .tools import Tool, _schema
-from .workspace import Workspace
+from .workspace import DEFAULT_STATUSLINE_ITEMS, Workspace
 
 # name -> what it shows
 ELEMENTS: dict[str, str] = {
@@ -35,11 +38,11 @@ ELEMENTS: dict[str, str] = {
     "git": "the git branch, with * when there are uncommitted changes",
     "heartbeat": "whether scheduled check-ins are on, and how often",
     "channels": "which chat channels (Telegram, Discord) are running",
-    "next": "the brain mishmish would switch to next",
+    "next": "the available fallback and whether switching requires approval",
     "safety": "the safety mode (free, careful or strict)",
     "time": "the time",
 }
-DEFAULT_ITEMS = ["brain", "context", "usage", "project"]
+DEFAULT_ITEMS = list(DEFAULT_STATUSLINE_ITEMS)
 SEPARATOR = " · "
 
 # words people use for each element, for the quick offline reading of /statusline (see parse_request)
@@ -357,6 +360,22 @@ def _tokens(n: float) -> str:
 
 
 _SHORT = {"5-hour": "5h", "weekly": "wk"}
+_COMPACT = {"context": " (", "brain": SEPARATOR, "usage": SEPARATOR}
+
+
+def fit_cells(text: str, width: int) -> str:
+    if get_cwidth(text) <= width:
+        return text
+    if width < 1:
+        return ""
+    end = 0
+    remaining = width - get_cwidth("…")
+    for char in text:
+        remaining -= get_cwidth(char)
+        if remaining < 0:
+            break
+        end += 1
+    return text[:end] + "…"
 
 
 def _brain(ws: Workspace):
@@ -463,12 +482,14 @@ def piece_channels(ws: Workspace, spec) -> Piece | None:
 
 
 def piece_next(ws: Workspace, spec) -> Piece | None:
-    from .brains import resolve_chain
-
     from .brain_cli import shown_name
+    from .router import Router
 
-    following = [s for s in resolve_chain(ws) if s != spec]
-    return (f"next: {shown_name(ws, following[0])}", "ink") if following else None
+    state, target = Router(ws).fallback(spec)
+    if target:
+        prefix = "Ask" if state == "ask" else "next"
+        return f"{prefix}: {shown_name(ws, target)}", "marigold" if state == "ask" else "ink"
+    return ("Fallback off" if state == "off" else "No fallback"), "ink"
 
 
 def piece_safety(ws: Workspace, spec) -> Piece:
@@ -612,10 +633,12 @@ class StatusBar:
 
     def __init__(self, ws: Workspace, interval: float = 3.0, run: Callable[..., str] | None = None,
                  clock: Callable[[], float] = time.monotonic, items: Callable[[Workspace], list[str]] | None = None,
-                 pieces: dict[str, Callable[[Workspace, Any], "Piece | None"]] | None = None):
+                 pieces: dict[str, Callable[[Workspace, Any], "Piece | None"]] | None = None,
+                 brain: Callable[[Workspace], Any] = _brain):
         self.ws = ws
         self._items = items or (lambda ws: settings(ws)["items"])  # `mishmish serve` shows more than the chat does
         self._makers = {**PIECES, **(pieces or {})}
+        self._brain = brain
         self.interval = interval
         self._run = run
         self._clock = clock
@@ -623,6 +646,7 @@ class StatusBar:
         self._pieces: dict[str, Piece | None] = {}
         self._custom: dict[str, tuple[float, str]] = {}  # name -> (when run, text)
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> "StatusBar":
@@ -634,9 +658,17 @@ class StatusBar:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
+
+    def request_refresh(self) -> None:
+        self._wake.set()
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval):
+        while not self._stop.is_set():
+            self._wake.wait(self.interval)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
             self.refresh()
 
     def refresh(self) -> None:
@@ -647,7 +679,7 @@ class StatusBar:
                 return
             spec = None
             try:
-                spec = _brain(self.ws)
+                spec = self._brain(self.ws)
             except Exception:  # noqa: BLE001  (a broken brain setup must not break the chat)
                 pass
             gathered: dict[str, Piece | None] = {}
@@ -673,34 +705,52 @@ class StatusBar:
             self._custom[name] = (now, run_custom(self.ws, item["command"], self._run))
         return f"{name} {self._custom[name][1]}", "ink"  # named, so a bare "0" still says what it counts
 
-    def parts(self) -> list[tuple[str, str | None]]:
+    def _named_parts(self) -> dict[str, Piece]:
         with self._lock:
-            return [p for p in (self._pieces.get(name) for name in self._items(self.ws)) if p and p[0]]
+            return {name: piece for name in self._items(self.ws) if (piece := self._pieces.get(name)) and piece[0]}
+
+    def parts(self) -> list[Piece]:
+        return list(self._named_parts().values())
 
     def line(self, width: int, color: bool | None = None) -> str:
-        """The bar as one line of at most `width` cells; elements fall off the right end when it's narrow."""
-        if not settings(self.ws)["enabled"]:
+        """Fit one row, shortening built-in labels before dropping important fields."""
+        if width <= 2 or not settings(self.ws)["enabled"]:
             return ""
-        parts = self.parts()
-        while len(parts) > 1 and 2 + len(SEPARATOR.join(t for t, _ in parts)) > width:
-            parts.pop()
+        parts = {name: (printable(" ".join(text.split())), shade) for name, (text, shade) in self._named_parts().items()}
         if not parts:
             return ""
-        text = [t for t, _ in parts]
-        if 2 + len(SEPARATOR.join(text)) > width:  # even one element is too wide
-            text[0] = text[0][: max(width - 3, 1)] + "…"
+
+        def fits() -> bool:
+            return 2 + get_cwidth(SEPARATOR.join(text for text, _ in parts.values())) <= width
+
+        for name in ("context", "brain", "project", "usage"):
+            if fits():
+                break
+            if name not in parts:
+                continue
+            if name == "project" and len(parts) > 1:
+                del parts[name]
+            elif name in _COMPACT:
+                text, shade = parts[name]
+                parts[name] = text.partition(_COMPACT[name])[0], shade
+
+        drop_order = [name for name in reversed(parts) if name not in {"brain", "next"}]
+        for name in (*drop_order, "next"):
+            if len(parts) <= 1 or fits():
+                break
+            parts.pop(name, None)
         sep = garden.dim(SEPARATOR, color)
-        return "  " + sep.join(garden.paint(t, c or "ink", enabled=color) for t, (_, c) in zip(text, parts))
+        return "  " + sep.join(garden.paint(fit_cells(text, width - 2), c or "ink", enabled=color) for text, c in parts.values())
 
 
     def rows(self, width: int, color: bool | None = None) -> list[str]:
         """The whole bar, on as many lines as it takes. Nothing falls off, for places with room to spare."""
-        if not settings(self.ws)["enabled"]:
+        if width <= 2 or not settings(self.ws)["enabled"]:
             return []
         rows: list[list[tuple[str, str | None]]] = []
         for text, piece_color in self.parts():
-            text = text if len(text) <= width - 3 else text[: max(width - 4, 1)] + "…"
-            if rows and 2 + len(SEPARATOR.join(t for t, _ in rows[-1])) + len(SEPARATOR) + len(text) <= width:
+            text = fit_cells(text, width - 2)
+            if rows and 2 + get_cwidth(SEPARATOR.join(t for t, _ in rows[-1]) + SEPARATOR + text) <= width:
                 rows[-1].append((text, piece_color))
             else:
                 rows.append([(text, piece_color)])

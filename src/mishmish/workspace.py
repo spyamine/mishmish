@@ -73,6 +73,8 @@ DEFAULT_MODELS = {
     "claude_code": None,  # None = Claude Code's own default for your subscription
 }
 
+DEFAULT_STATUSLINE_ITEMS = ("brain", "context", "usage", "next", "project")
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "provider": "anthropic",
     "model": DEFAULT_MODELS["anthropic"],
@@ -147,7 +149,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # "quiet" learns and uses it without a word, "off" does neither. every_turns: how many of your messages between looks back.
     "learning": {"mode": "verbose", "every_turns": 3},
     # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
-    "statusline": {"enabled": True, "items": ["brain", "context", "usage", "project"], "custom": {}},
+    "statusline": {"enabled": True, "items": list(DEFAULT_STATUSLINE_ITEMS), "custom": {}},
     # show_commands: the exact command next to each step (/commands on). change_settings: the brain may change these
     # settings when you ask in a chat, at once and with an undo (see chat_settings.py); false takes that away.
     "chat": {"show_commands": False, "change_settings": True},

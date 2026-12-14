@@ -154,8 +154,15 @@ class Agent:
         except Exception:
             pass
 
-    def _watched(self, session_id: str, on_event: EventHandler | None) -> EventHandler:
+    def _watched(self, session_id: str, on_event: EventHandler | None, on_status: EventHandler | None = None) -> EventHandler:
         def emit(event: Event) -> None:
+            if event.kind in {"routing", "delegation"}:
+                if on_status:
+                    try:
+                        on_status(event)
+                    except Exception:
+                        pass  # status display must not interrupt a run
+                return
             self._notify(session_id, event.kind, **event.data)
             if on_event and event.kind != "model":  # channels show their own status: this one is for the watcher
                 on_event(event)
@@ -303,12 +310,14 @@ class Agent:
         channel: str = "terminal",
         on_event: EventHandler | None = None,
         approver=None,
+        *,
+        on_status: EventHandler | None = None,
     ) -> str:
         """Run one user turn to completion and return the mishmish's final reply.
 
         `approver` answers "ask before acting" requests for this turn (see safety.py); None = nobody to ask.
         """
-        emit = self._watched(session_id, on_event)
+        emit = self._watched(session_id, on_event, on_status)
         approver = self._watched_approver(session_id, approver)
         with self._lock(session_id):
             tools.RUNTIME.channel = channel
@@ -371,6 +380,8 @@ class Agent:
         while True:
             brain = self._choose(turn)
             if brain is None:
+                if channel == "terminal":
+                    emit(Event("routing", {"spec": None}))
                 reply = self._floor(turn, session_id, emit)
                 self._offer_accounts(turn)
                 return reply
@@ -461,7 +472,7 @@ class Agent:
     # ---------------------------------------------------------------- handing a job to another program
     def delegate_command(self, action: str, text: str, session_id: str = "terminal", channel: str = "terminal",
                          on_event: EventHandler | None = None, approver=None, *, private: bool = True,
-                         request_id: str | int | None = None) -> str:
+                         request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
         """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
         if channel == "heartbeat" or delegate.is_helper():
             return "Only a human in an interactive channel can start or inspect a delegate task."
@@ -469,11 +480,11 @@ class Agent:
             parts = text.split(None, 1)
             if len(parts) != 2:
                 return "/delegate once codex|claude_code TASK"
-            return self.delegate(*parts, session_id, channel, on_event, approver)
+            return self.delegate(*parts, session_id, channel, on_event, approver, on_status=on_status)
         if not private:
             if action in tasks.COMMANDS:
                 return "Open the bot in a private chat to manage delegate tasks."
-            return self.delegate(action, text, session_id, channel, on_event, approver)
+            return self.delegate(action, text, session_id, channel, on_event, approver, on_status=on_status)
         store = tasks.Tasks(self.ws)
         words = text.split()
         request = f"{session_id}:{request_id}" if request_id else None
@@ -500,13 +511,13 @@ class Agent:
                         return store.status(task_id)
                 return self._watched_turn(session_id, channel,
                                           lambda: self._run_delegate_task(store, task_id, spec, session_id, channel,
-                                                                          on_event, request),
+                                                                          on_event, request, on_status),
                                           doing=f"delegating task {task_id}")
         except (tasks.TaskError, delegate.DelegationError) as error:
             return str(error)
 
     def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
-                           on_event: EventHandler | None, request: str | None) -> str:
+                           on_event: EventHandler | None, request: str | None, on_status: EventHandler | None) -> str:
         task, _ = store.get(task_id)
         mode = "strict" if mode_for(self.ws, channel) == "strict" else "careful"
         number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request)
@@ -517,7 +528,7 @@ class Agent:
             spec.kind, spec.account, spec.model, mode
         ) and previous["thread"]:
             state["thread_id"] = previous["thread"]
-        emit = self._watched(session_id, on_event)
+        emit = self._watched(session_id, on_event, on_status)
         last_worker_text = ""
         last_failed_check = ""
 
@@ -537,8 +548,11 @@ class Agent:
             self._running.add(session_id)
             self._delegate_tasks[session_id] = task_id
             self._cancelled.discard(session_id)
+        worker = brains.key_label(spec.session_key)
         outcome, report = "interrupted", "The worker did not report an outcome. Review the worktree before resuming."
         try:
+            if channel == "terminal":
+                send("delegation", {"worker": worker, "state": "running", "task": task_id})
             worktree = store.prepare(task)
             send("brain", {"text": f"Task {task_id} · {spec.label} · worktree based on {task['base'][:8]}. "
                                     f"Check progress with /delegate status {task_id}."})
@@ -576,12 +590,14 @@ class Agent:
                 self._cancelled.discard(session_id)
                 self._steering.pop(session_id, None)
             store.finish(number, outcome, report)
+            if channel == "terminal":
+                send("delegation", {"worker": worker, "state": outcome, "task": task_id})
         return store.status(task_id)
 
     def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
-                 on_event: EventHandler | None = None, approver=None) -> str:
+                 on_event: EventHandler | None = None, approver=None, *, on_status: EventHandler | None = None) -> str:
         """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""
-        emit = self._watched(session_id, on_event)
+        emit = self._watched(session_id, on_event, on_status)
         approver = self._watched_approver(session_id, approver)
         if channel == "heartbeat":
             return "A check-in can't delegate: nobody is here to ask."
@@ -659,9 +675,23 @@ class Agent:
         say = lambda text: self._say(text, channel, emit)
         say(f"🤝 {spec.label} is on it. Say /stop to end it. Anything you send meanwhile goes to me when it's done.")
         self._notify_model(session_id, spec)
-        result = delegate.run_helper(self.ws, program, task, channel, lambda kind, data: emit(Event(kind, data)),
-                                     lambda: self._was_cancelled(session_id), self.router.read_usage if self.router else None,
-                                     self.helper_factory)
+        outcome = "interrupted"
+        worker = brains.key_label(spec.session_key)
+        if channel == "terminal":
+            emit(Event("delegation", {"worker": worker, "state": "running"}))
+        try:
+            result = delegate.run_helper(self.ws, program, task, channel, lambda kind, data: emit(Event(kind, data)),
+                                         lambda: self._was_cancelled(session_id), self.router.read_usage if self.router else None,
+                                         self.helper_factory)
+            if result.stopped:
+                outcome = "stopped"
+            elif result.ok:
+                outcome = "completed"
+            elif result.failure_kind == "limit":
+                outcome = "waiting for quota"
+        finally:
+            if channel == "terminal":
+                emit(Event("delegation", {"worker": worker, "state": outcome}))
         handoff.append(self.ws, session_id, "helper", task, f"helper:{program}", result.used_tools,
                         "ok" if result.ok else "failed")
         if result.stopped:
@@ -794,6 +824,8 @@ class Agent:
     def _run_on(self, brain: Brain, user_text: str, session_id: str, channel: str, emit: EventHandler,
                 resume: bool = False) -> str:
         provider, key = brain.provider, brain.spec.session_key
+        if channel == "terminal":
+            emit(Event("routing", {"spec": brain.spec}))
         self._notify_model(session_id, brain.spec, provider)
         if hasattr(provider, "run_turn"):
             # Codex runs its own loop, so it can't be nudged mid-run: what you add is sent as the very next turn.
