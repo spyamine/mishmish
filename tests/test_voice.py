@@ -19,6 +19,12 @@ from test_channels import FakeAgent, FakeTelegramAPI, _msg
 REAL_BUILTINS = Path(skills.__file__).with_name("builtin_skills")
 
 
+@pytest.fixture(autouse=True)
+def _a_computer_with_eight_cores(monkeypatch):
+    """The model depends on the cores (small from 8 up, base below), and a CI runner has fewer than a laptop."""
+    monkeypatch.setattr(voice.os, "cpu_count", lambda: 8)
+
+
 # ----------------------------------------------------------------------------- choosing for the device
 @pytest.mark.parametrize("gpu, cores, system, model, device", [
     (("NVIDIA RTX 4070", 12282), 8, "Windows", "large-v3-turbo", "cuda"),
