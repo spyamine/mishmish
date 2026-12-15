@@ -6,6 +6,8 @@
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-1B9BD8?style=for-the-badge&labelColor=3A2A26">
   <img alt="Brains: Claude, ChatGPT or local" src="https://img.shields.io/badge/brain-Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-F7A21B?style=for-the-badge&labelColor=3A2A26">
   <img alt="Channels: terminal, Telegram, Discord" src="https://img.shields.io/badge/talk-terminal%20%C2%B7%20telegram%20%C2%B7%20discord-2C9F4B?style=for-the-badge&labelColor=3A2A26">
+  <a href="https://github.com/spyamine/mishmish/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/spyamine/mishmish/tests.yml?style=for-the-badge&label=tests&labelColor=3A2A26"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2C9F4B?style=for-the-badge&labelColor=3A2A26"></a>
   <img alt="Status: early preview" src="https://img.shields.io/badge/status-early%20preview-EF4B2C?style=for-the-badge&labelColor=3A2A26">
 </p>
 
@@ -26,6 +28,34 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/DEVELOPING.md">Develop</a>
 </p>
+
+<p align="center"><b>A small AI agent that lives in your project folder and talks to you from the terminal, Telegram or Discord.</b></p>
+
+<!-- TODO: record docs/demo.gif (init, a chat, a Telegram message) and uncomment the line below.
+<p align="center"><img src="docs/demo.gif" alt="A mishmish in the terminal" width="80%"></p>
+-->
+
+**Install** (one line, no admin rights, installs Python too if needed)
+
+```bash
+# macOS · Linux · WSL
+curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex
+```
+
+**Three commands** (`mish` is a short name for `mishmish`)
+
+```bash
+mishmish init     # plant a mishmish in this project and choose its brain
+mishmish chat     # talk to it in the terminal
+mishmish serve    # reach it from Telegram or Discord too
+```
+
+Everything below is the long version: how it thinks, what it can touch, and how to keep it safe.
 
 ---
 
