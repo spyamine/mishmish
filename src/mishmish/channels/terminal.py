@@ -164,7 +164,7 @@ class _Live:
         text = session.prompt(
             self._top, bottom_toolbar=self._bottom, key_bindings=_CHAT_KEYS, refresh_interval=0.25, enable_suspend=True,
             completer=DummyCompleter() if self.listening else _CHAT_COMPLETER,
-            complete_while_typing=False if self.listening else _COMMAND_INPUT, reserve_space_for_menu=5,
+            complete_while_typing=False if self.listening else _COMMAND_INPUT, reserve_space_for_menu=12,
             prompt_continuation=lambda width, line, wrap: " " * width,
             style=Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse"}),
         )
