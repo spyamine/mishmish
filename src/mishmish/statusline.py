@@ -1,5 +1,5 @@
 """The status line: one always-visible line under the chat box with the brain, how full its context is, its usage, and
-whatever else you ask for (see docs/superpowers/specs/2026-11-03-statusline-design.md).
+whatever else you ask for (see docs/design/specs/2026-11-03-statusline-design.md).
 
 Reading it never spends usage and never blocks the chat: a background thread gathers the pieces, and the chat box only
 shows the latest text. Anything unknown shows as "–"; nothing here is allowed to raise into the chat.

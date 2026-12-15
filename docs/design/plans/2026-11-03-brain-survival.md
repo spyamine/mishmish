@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.10+, stdlib, the existing `anthropic` and `openai` SDKs, the `codex`, `claude` and `ollama` programs. pytest with fake CLIs.
 
-**Spec:** `docs/superpowers/specs/2026-11-02-brain-survival-design.md`
+**Spec:** `docs/design/specs/2026-11-02-brain-survival-design.md`
 
 ## Global Constraints
 

@@ -14,7 +14,7 @@ tools over an explicit allow-list, records each change, and the agent's protecte
 **Tech Stack:** Python 3.10+, pytest (run with the project's venv: `.venv/bin/python -m pytest -q -p no:cacheprovider`),
 the dashboard's single page `src/mishmish/assets/dashboard.html`.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-brain-chain-design.md`
+**Spec:** `docs/design/specs/2026-12-09-brain-chain-design.md`
 
 ## Global Constraints
 
