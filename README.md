@@ -31,9 +31,7 @@
 
 <p align="center"><b>A small AI agent that lives in your project folder and talks to you from the terminal, Telegram or Discord.</b></p>
 
-<!-- TODO: record docs/demo.gif (init, a chat, a Telegram message) and uncomment the line below.
-<p align="center"><img src="docs/demo.gif" alt="A mishmish in the terminal" width="80%"></p>
--->
+<p align="center"><img src="docs/demo.gif" alt="A mishmish in the terminal: init, a first chat, then pairing Telegram" width="80%"></p>
 
 **Install** (one line, no admin rights, installs Python too if needed)
 
