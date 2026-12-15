@@ -561,7 +561,8 @@ def _safe_env(root=None) -> dict:
 
     path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if outside(d))
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND")}
-    env.update({"PATH": path or "/usr/bin:/bin", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
+    fallback = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32") if os.name == "nt" else "/usr/bin:/bin"
+    env.update({"PATH": path or fallback, "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
                 "GIT_CONFIG_COUNT": str(len(GIT_NEUTRAL))})
     for i, (key, value) in enumerate(GIT_NEUTRAL.items()):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value

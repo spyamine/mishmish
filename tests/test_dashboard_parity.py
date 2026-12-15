@@ -4,6 +4,7 @@ import base64
 import json
 import re
 import shutil
+import sys
 import time
 from importlib import resources
 from pathlib import Path
@@ -259,6 +260,7 @@ def test_choosing_the_main_brain(app, ws, monkeypatch):
     assert ws.config["provider"] == "codex" and ws.config["model"] is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake sign-in runs /bin/sh")
 def test_signing_in_shows_the_vendors_messages(app, ws, monkeypatch):
     seen = {}
 

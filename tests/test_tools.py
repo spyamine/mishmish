@@ -1,3 +1,5 @@
+import sys
+
 from mishmish.tools import ToolBox
 
 
@@ -24,7 +26,10 @@ def test_edit_requires_unique_match(ws):
 
 def test_bash_runs_in_workspace(ws):
     res = ToolBox(ws).run("bash", {"command": "pwd && echo oops >&2 && exit 3"})
-    assert str(ws.root) in res.content
+    shown = str(ws.root)
+    if sys.platform == "win32":  # Git Bash prints C:\\x as /c/x
+        shown = "/" + shown[0].lower() + shown[2:].replace("\\", "/")
+    assert shown in res.content
     assert "[stderr]\noops" in res.content
     assert "[exit code 3]" in res.content
 

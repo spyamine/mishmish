@@ -76,7 +76,8 @@ def pytest_collection_modifyitems(config, items):
     skip = pytest.mark.skip(reason="needs a #! script as a fake program, which Windows can't run")
     for item in items:
         try:
-            writes_a_script = "#!" in inspect.getsource(item.function)
+            source = inspect.getsource(item.function)
+            writes_a_script = "#!" in source or "_program(" in source
         except (OSError, TypeError, AttributeError):
             writes_a_script = False
         if writes_a_script or SCRIPT_FIXTURES & set(getattr(item, "fixturenames", ())):

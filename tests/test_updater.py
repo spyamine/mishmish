@@ -220,6 +220,7 @@ def test_update_is_listed():
     assert args.func is cli.cmd_update and args.check
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows finishes an upgrade in a new cmd window instead")
 def test_an_install_from_before_the_rename_moves_over(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))

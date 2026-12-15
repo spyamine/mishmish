@@ -4,6 +4,7 @@ import http.client
 import json
 import plistlib
 import stat
+import sys
 import subprocess
 import threading
 from pathlib import Path
@@ -47,7 +48,8 @@ def test_mac_app_starts_the_dashboard_and_gets_out_of_the_way(tmp_path):
     info = plistlib.loads((made / "Contents" / "Info.plist").read_bytes())
     assert info["CFBundleExecutable"] == "Mishmish" and info["LSUIElement"] is True
     script = made / "Contents" / "MacOS" / "Mishmish"
-    assert script.stat().st_mode & stat.S_IXUSR
+    if sys.platform != "win32":  # Windows has no execute bit
+        assert script.stat().st_mode & stat.S_IXUSR
     text = script.read_text(encoding="utf-8")
     assert "dashboard --pick" in text and text.rstrip().endswith("&")  # exits at once, or a second double-click does nothing
     assert ">/dev/null" in text  # the private link never reaches a log
@@ -69,7 +71,9 @@ def test_mac_app_can_be_rebuilt_but_replaces_nothing_else(tmp_path):
 def test_linux_launcher(tmp_path):
     made = launcher.create(tmp_path, "linux")
     text = made.read_text(encoding="utf-8")
-    assert made.name == "Mishmish.desktop" and made.stat().st_mode & stat.S_IXUSR
+    assert made.name == "Mishmish.desktop"
+    if sys.platform != "win32":  # Windows has no execute bit
+        assert made.stat().st_mode & stat.S_IXUSR
     assert "Terminal=false" in text and "dashboard --pick" in text
 
 

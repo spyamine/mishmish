@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -456,6 +457,7 @@ def test_the_page_approves_only_the_text_on_the_card(ws):
     assert homestore.command_approved("echo two")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PATH folders")
 def test_programs_are_found_only_on_a_trusted_path(ws, monkeypatch):
     monkeypatch.setenv("PATH", f".{os.pathsep}bin{os.pathsep}/usr/bin{os.pathsep}")
     assert statusline._safe_env()["PATH"] == "/usr/bin"
@@ -475,6 +477,7 @@ def test_a_link_inside_the_project_cannot_lead_outside_it(ws, tmp_path):
     assert statusline.run_custom(ws, "echo hello") == "hello"  # a word that isn't a file is just a word
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PATH folders and symlinks")
 def test_a_project_folder_on_the_path_is_never_used(ws, monkeypatch, tmp_path):
     inside = ws.project_root / "node_modules" / ".bin"
     inside.mkdir(parents=True)
@@ -575,6 +578,7 @@ def test_nothing_can_switch_the_submodule_guard_back_on(command):
         statusline.check_command(command)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted core.fsmonitor command is `touch`")
 def test_describe_dirty_and_the_other_git_commands_stay_out_of_nested_repositories(ws, tmp_path):
     """`git describe --dirty` looks at the work tree, and describe takes no --ignore-submodules flag. What stops it entering a
     nested repository is the config-level guard (diff.ignoreSubmodules and submodule.recurse), so run it for real."""

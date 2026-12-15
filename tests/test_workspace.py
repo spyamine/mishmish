@@ -97,6 +97,7 @@ def test_legacy_hive_is_kept_when_it_exists(ws, tmp_path, monkeypatch):
     from mishmish import experience
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows reads this one
     (tmp_path / ".minion-hive").mkdir()
     assert experience.hive_root(ws) == tmp_path / ".minion-hive"
     (tmp_path / ".mishmish-hive").mkdir()
