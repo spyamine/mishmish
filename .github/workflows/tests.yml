@@ -11,6 +11,7 @@ jobs:
   pytest:
     name: ${{ matrix.os }} · Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -23,4 +24,5 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q
+      # -v names each test; a test stuck for 2 minutes prints where it is stuck, instead of hanging silently.
+      - run: python -m pytest -v -o faulthandler_timeout=120
