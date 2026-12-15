@@ -1,5 +1,7 @@
 import inspect
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -7,8 +9,26 @@ from mishmish import skills, tools
 from mishmish.workspace import DEFAULT_CONFIG, Workspace
 
 
+@pytest.fixture(scope="session")
+def no_ollama_here():
+    """An address that answers "not available" at once. A closed port does the same on macOS and Linux, but Windows
+    takes seconds to give up on one, and some tests ask many times."""
+    class Unavailable(BaseHTTPRequestHandler):
+        def _no(self):
+            self.send_error(503)
+        do_GET = do_POST = do_DELETE = _no
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Unavailable)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
 @pytest.fixture(autouse=True)
-def isolated_computer(tmp_path_factory, monkeypatch):
+def isolated_computer(tmp_path_factory, monkeypatch, no_ollama_here):
     """No test may touch this computer's real brains, accounts, hive or local models."""
     home = tmp_path_factory.mktemp("brains-home")
     monkeypatch.setenv("MISHMISH_BRAINS_HOME", str(home))
@@ -16,7 +36,7 @@ def isolated_computer(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MISHMISH_VOICE_HOME", str(home / "voice"))  # never the real Whisper setup or its downloads
     (home / "builtin-skills").mkdir()  # like the hive: a test sees only the skills it made (test_voice opts back in)
     monkeypatch.setattr(skills, "builtin_dir", lambda: home / "builtin-skills")
-    monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
+    monkeypatch.setenv("MISHMISH_OLLAMA_URL", no_ollama_here)  # an Ollama that is never there
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", "definitely-not-claude")
     monkeypatch.setenv("CODEX_HOME", str(home / "codex"))  # the real ~/.codex holds this computer's real usage
     bin_dir = home / "bin"  # aliases are made here, never next to the real mishmish command
@@ -47,7 +67,7 @@ def ws(tmp_path, monkeypatch):
 
 # Fake `codex` and `claude` programs are written as `#!python` scripts, which Windows can't run. Those tests prove
 # the same logic on macOS and Linux, so on Windows they are skipped, loudly, instead of hanging or failing.
-SCRIPT_FIXTURES = {"fake_codex", "fake_claude"}
+SCRIPT_FIXTURES = {"fake_codex", "fake_claude", "claude"}
 
 
 def pytest_collection_modifyitems(config, items):
