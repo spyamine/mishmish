@@ -433,7 +433,7 @@ def test_an_account_folder_is_private_and_only_uses_vendor_env(ws):
     if sys.platform != "win32":  # Windows has no POSIX modes
         assert stat.S_IMODE(path.stat().st_mode) == 0o700
     assert accounts.env_for("codex", "work") == {"CODEX_HOME": str(path)}
-    assert accounts.env_for("claude_code", "work")["CLAUDE_CONFIG_DIR"].endswith("claude_code/work")
+    assert accounts.env_for("claude_code", "work")["CLAUDE_CONFIG_DIR"].replace("\\", "/").endswith("claude_code/work")
     assert accounts.env_for("codex", "default") == {}
 
 

@@ -53,7 +53,8 @@ def test_mac_app_starts_the_dashboard_and_gets_out_of_the_way(tmp_path):
     text = script.read_text(encoding="utf-8")
     assert "dashboard --pick" in text and text.rstrip().endswith("&")  # exits at once, or a second double-click does nothing
     assert ">/dev/null" in text  # the private link never reaches a log
-    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+    if sys.platform != "win32":  # a Windows path with backslashes is not a bash path
+        assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
 
 
 def test_mac_app_can_be_rebuilt_but_replaces_nothing_else(tmp_path):
