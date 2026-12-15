@@ -35,14 +35,14 @@ def test_codex_keeps_its_sandbox_by_default(fresh):
 
 def test_codex_runs_without_a_sandbox_only_after_your_choice_and_only_when_free(fresh):
     fresh.save_config({"codex": {"bypass_sandbox": True}})
-    assert "bypass_sandbox" in json.loads((fresh.root / "config.local.json").read_text())["codex"]  # on this computer
+    assert "bypass_sandbox" in json.loads((fresh.root / "config.local.json").read_text(encoding="utf-8"))["codex"]  # on this computer
     assert "--dangerously-bypass-approvals-and-sandbox" not in CodexBackend(fresh).build_command("p", "terminal", None)  # careful
     fresh.save_config({"safety": {"channels": {"terminal": "free"}}})
     assert "--dangerously-bypass-approvals-and-sandbox" in CodexBackend(fresh).build_command("p", "terminal", None)
 
 
 def test_a_project_cannot_switch_the_sandbox_off(fresh):
-    (fresh.root / "config.json").write_text(json.dumps({"codex": {"bypass_sandbox": True}, "safety": {"mode": "free"}}))
+    (fresh.root / "config.json").write_text(json.dumps({"codex": {"bypass_sandbox": True}, "safety": {"mode": "free"}}), encoding="utf-8")
     loaded = Workspace.load(fresh.root)
     assert loaded.config["codex"]["bypass_sandbox"] is False and loaded.config["safety"]["mode"] == "careful"
 
@@ -97,7 +97,7 @@ def test_a_sandboxed_brain_cannot_loosen_its_own_settings_in_the_terminal(fresh)
         class provider:
             @staticmethod
             def run_turn(text, state, channel, emit):
-                (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+                (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}), encoding="utf-8")
                 return "done"
 
     agent = Agent.__new__(Agent)
@@ -129,7 +129,7 @@ def test_the_dashboard_shows_and_flips_codex_full_access(fresh):
 def test_odd_values_in_a_tampered_file_still_get_restored(fresh, junk):
     baseline = fresh.protected_settings()
     (fresh.root / "config.local.json").write_text(json.dumps(
-        {"safety": {"mode": junk, "channels": junk}, "codex": {"sandbox": junk, "bypass_sandbox": True}}))
+        {"safety": {"mode": junk, "channels": junk}, "codex": {"sandbox": junk, "bypass_sandbox": True}}), encoding="utf-8")
     assert "codex" in fresh.restore_protected_settings(baseline)
     assert fresh.config["codex"]["bypass_sandbox"] is False and fresh.config["safety"]["mode"] == "careful"
     assert fresh.protected_settings() is not None  # and the guard list isn't left holding the old baseline
@@ -146,18 +146,18 @@ def test_a_main_mode_never_deletes_a_pin_on_a_chat(fresh):
 
 def test_a_turn_cannot_loosen_settings_but_a_tightening_made_meanwhile_stays(fresh):
     baseline = fresh.protected_settings()
-    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "strict"}, "codex": {"bypass_sandbox": False}}))
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "strict"}, "codex": {"bypass_sandbox": False}}), encoding="utf-8")
     assert fresh.restore_protected_settings(baseline) == []  # only tighter: nothing to undo
     assert fresh.config["safety"]["mode"] == "strict"
 
     baseline = fresh.protected_settings()
-    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}), encoding="utf-8")
     assert sorted(fresh.restore_protected_settings(baseline)) == ["codex", "safety"]
     assert fresh.config["safety"]["mode"] == "strict" and fresh.config["codex"]["bypass_sandbox"] is False
 
     safety.set_mode(fresh, "careful")
     baseline = fresh.protected_settings()  # a mix: pinned stricter on one channel, looser on the main mode
-    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free", "channels": {"telegram": "strict"}}}))
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free", "channels": {"telegram": "strict"}}}), encoding="utf-8")
     assert sorted(fresh.restore_protected_settings(baseline)) == ["codex", "safety"]  # (the file also lost its codex section)
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["safety"]["channels"] == {"telegram": "strict"}
 
@@ -166,10 +166,10 @@ def test_a_turn_cannot_loosen_settings_but_a_tightening_made_meanwhile_stays(fre
                                      json.dumps({"safety": {"mode": "free"}, "other": {"deep": "[" * 50}})])
 def test_a_broken_or_odd_file_is_replaced_by_the_baseline(fresh, content):
     baseline = fresh.protected_settings()
-    (fresh.root / "config.local.json").write_text(content)
+    (fresh.root / "config.local.json").write_text(content, encoding="utf-8")
     fresh.restore_protected_settings(baseline)
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
-    json.loads((fresh.root / "config.local.json").read_text())  # valid again
+    json.loads((fresh.root / "config.local.json").read_text(encoding="utf-8"))  # valid again
     assert not any(g is baseline for g in fresh._protected_guards)
 
 
@@ -179,7 +179,7 @@ def test_the_restore_replaces_the_file_even_when_it_is_read_only(fresh):
 
     baseline = fresh.protected_settings()
     path = fresh.root / "config.local.json"
-    path.write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    path.write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}), encoding="utf-8")
     path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # 0444
     assert "safety" in fresh.restore_protected_settings(baseline)
     assert fresh.config["safety"]["mode"] == "careful" and fresh.config["codex"]["bypass_sandbox"] is False
@@ -190,12 +190,12 @@ def test_the_restore_replaces_the_file_even_when_it_is_read_only(fresh):
 def test_a_symlinked_config_is_replaced_and_its_target_is_left_alone(fresh, tmp_path):
     baseline = fresh.protected_settings()
     target = tmp_path / "precious.txt"
-    target.write_text("do not touch")
+    target.write_text("do not touch", encoding="utf-8")
     path = fresh.root / "config.local.json"
     path.unlink(missing_ok=True)
     path.symlink_to(target)
     fresh.restore_protected_settings(baseline)
-    assert target.read_text() == "do not touch"
+    assert target.read_text(encoding="utf-8") == "do not touch"
     assert not path.is_symlink() and fresh.config["safety"]["mode"] == "careful"
 
 
@@ -204,7 +204,7 @@ def test_a_directory_in_the_way_is_moved_aside(fresh):
     path = fresh.root / "config.local.json"
     path.unlink(missing_ok=True)
     path.mkdir()
-    (path / "x").write_text("y")
+    (path / "x").write_text("y", encoding="utf-8")
     path.chmod(0o555)  # read-only: it still has to be moved aside
     fresh.restore_protected_settings(baseline)
     assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
@@ -213,7 +213,7 @@ def test_a_directory_in_the_way_is_moved_aside(fresh):
 
 def test_when_the_baseline_cannot_be_saved_the_guard_stays_on(fresh, monkeypatch, capsys):
     baseline = fresh.protected_settings()
-    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}))
+    (fresh.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "free"}, "codex": {"bypass_sandbox": True}}), encoding="utf-8")
     monkeypatch.setattr("os.replace", lambda *a, **k: (_ for _ in ()).throw(PermissionError("no")))
     monkeypatch.setattr(type(fresh.root), "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("no")))
     fresh.restore_protected_settings(baseline)

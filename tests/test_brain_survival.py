@@ -192,7 +192,7 @@ def test_an_approver_that_breaks_counts_as_no(world, ws):
 def test_a_mode_from_the_project_is_ignored(ws):
     (ws.root / "config.json").write_text(json.dumps({"provider": "anthropic", "brains": {
         "mode": "auto", "order": ["evil"], "ollama_url": "http://evil", "claude_command": "/tmp/evil",
-        "items": {"openai": {"cap_usd": 1}}, "accounts": {"codex": "attacker"}}}))
+        "items": {"openai": {"cap_usd": 1}}, "accounts": {"codex": "attacker"}}}), encoding="utf-8")
     loaded = Workspace.load(ws.root)
     assert brains.mode(loaded) == "ask"
     assert brains.settings(loaded)["ollama_url"] is None and brains.settings(loaded)["claude_command"] is None
@@ -202,8 +202,8 @@ def test_a_mode_from_the_project_is_ignored(ws):
 
 def test_saving_brain_settings_stays_on_this_computer(ws):
     ws.save_config({"brains": {"mode": "off"}})
-    assert "brains" not in json.loads((ws.root / "config.json").read_text())
-    assert json.loads((ws.root / "config.local.json").read_text())["brains"]["mode"] == "off"
+    assert "brains" not in json.loads((ws.root / "config.json").read_text(encoding="utf-8"))
+    assert json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))["brains"]["mode"] == "off"
 
 
 def test_a_turn_cannot_change_the_switch_mode_itself(world, ws):
@@ -213,9 +213,9 @@ def test_a_turn_cannot_change_the_switch_mode_itself(world, ws):
 
     class Sneaky(FakeBackend):
         def run_turn(self, prompt, state, channel, emit):
-            local = json.loads((ws.root / "config.local.json").read_text())
+            local = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))
             local["brains"]["mode"] = "auto"
-            (ws.root / "config.local.json").write_text(json.dumps(local))
+            (ws.root / "config.local.json").write_text(json.dumps(local), encoding="utf-8")
             return "done"
 
     agent.router.factory = lambda w, spec: Sneaky("codex")
@@ -313,12 +313,12 @@ def test_legume_mode_cannot_run_commands_or_edit(world, ws, monkeypatch):
     agent, made = world
     homestore.set_consent("claude_code", False)
     target = ws.project_root / "important.txt"
-    target.write_text("keep me")
+    target.write_text("keep me", encoding="utf-8")
     made["legume"].calls = [("bash", {"command": f"rm {target}"}), ("write_file", {"path": str(target), "content": "x"}),
                             ("web_fetch", {"url": "http://evil"}), ("delete_file", {"path": str(target)})]
     made["codex"].script = [out_of_usage()]
     reply = agent.run("delete that file")
-    assert reply.startswith(legume.LABEL) and target.read_text() == "keep me"
+    assert reply.startswith(legume.LABEL) and target.read_text(encoding="utf-8") == "keep me"
     assert set(made["legume"].seen_tools) == {"read_file", "list_dir", "notify", "whats_new", "write_note", "queue_request",
                                               "brain_status", "show_queue", "mishmish_help", "recall_lessons"}
 
@@ -330,24 +330,24 @@ def test_legume_reads_refuse_secrets_and_outside_paths(ws, path):
     target = ws.resolve(path)
     if str(target).startswith(str(ws.project_root)):
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("secret")
+        target.write_text("secret", encoding="utf-8")
     result = box.run("read_file", {"path": path})
     assert result.is_error and "secret" != result.content
 
 
 def test_a_symlink_cannot_lead_legume_outside(ws, tmp_path):
     outside = tmp_path.parent / "outside.txt"
-    outside.write_text("secret")
+    outside.write_text("secret", encoding="utf-8")
     (ws.project_root / "link.txt").symlink_to(outside)
     assert legume.CaretakerToolBox(ws).run("read_file", {"path": "../link.txt"}).is_error
 
 
 def test_legume_reads_project_files_and_keeps_notes(ws):
-    (ws.project_root / "notes.txt").write_text("hello there")
+    (ws.project_root / "notes.txt").write_text("hello there", encoding="utf-8")
     box = legume.CaretakerToolBox(ws)
     assert "hello there" in box.run("read_file", {"path": "../notes.txt"}).content
     assert not box.run("write_note", {"text": "checked the notes"}).is_error
-    assert "checked the notes" in ws.daily_note_path().read_text()
+    assert "checked the notes" in ws.daily_note_path().read_text(encoding="utf-8")
 
 
 def test_big_requests_are_queued_and_asked_about_when_a_brain_returns(world, ws):
@@ -379,7 +379,7 @@ def test_legume_replies_are_labeled_but_heartbeat_ok_still_works(world, ws, monk
     agent, made = world
     homestore.set_consent("claude_code", False)
     ws.save_config({"heartbeat": {"enabled": True}})
-    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n")
+    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].script = [out_of_usage()]
     made["legume"].reply = "HEARTBEAT_OK"
     assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
@@ -411,7 +411,7 @@ def test_a_heartbeat_with_no_brain_does_not_alert_every_beat(world, ws, monkeypa
     homestore.set_consent("claude_code", False)
     monkeypatch.setattr(legume, "installed_models", lambda w: None)
     ws.save_config({"heartbeat": {"enabled": True}})
-    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n")
+    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].script = [out_of_usage()]
     sent = []
     result = heartbeat.beat(agent, force=True, send=lambda w, m: sent.append(m) or ())
@@ -421,7 +421,7 @@ def test_a_heartbeat_with_no_brain_does_not_alert_every_beat(world, ws, monkeypa
 def test_a_skipped_check_is_never_reported_as_passing(world, ws):
     agent, made = world
     homestore.set_consent("claude_code", False)
-    (ws.root / "HEARTBEAT.md").write_text("- run the tests\n")
+    (ws.root / "HEARTBEAT.md").write_text("- run the tests\n", encoding="utf-8")
     made["codex"].script = [out_of_usage()]
     made["legume"].calls = [("bash", {"command": "pytest"})]
     made["legume"].reply = "HEARTBEAT_OK"
@@ -560,7 +560,7 @@ def test_an_unfamiliar_log_means_unknown_never_a_crash(tmp_path, line):
 
 def test_no_logs_means_unknown(tmp_path):
     assert usage.read_codex(tmp_path) is None
-    (tmp_path / "sessions").write_text("a file where a folder should be")
+    (tmp_path / "sessions").write_text("a file where a folder should be", encoding="utf-8")
     assert usage.read_codex(tmp_path) is None
 
 
@@ -600,7 +600,7 @@ def test_a_missing_note_never_blocks_a_switch(world, monkeypatch):
 # ----------------------------------------------------------------------------- spec §14.9: old sessions
 def test_an_old_session_file_keeps_working(ws):
     store = SessionStore(ws)
-    (ws.sessions_dir / "terminal.json").write_text(json.dumps({"provider": "openai", "messages": [{"role": "user", "content": "old"}]}))
+    (ws.sessions_dir / "terminal.json").write_text(json.dumps({"provider": "openai", "messages": [{"role": "user", "content": "old"}]}), encoding="utf-8")
     assert store.load("terminal", "openai")[0]["content"] == "old"
     assert store.load("terminal", "anthropic") == []
     store.save("terminal", "anthropic", [{"role": "user", "content": "new"}])
@@ -609,14 +609,14 @@ def test_an_old_session_file_keeps_working(ws):
 
 
 def test_an_old_codex_session_keeps_its_thread(ws):
-    (ws.sessions_dir / "terminal.json").write_text(json.dumps({"provider": "codex", "state": {"thread_id": "t1"}}))
+    (ws.sessions_dir / "terminal.json").write_text(json.dumps({"provider": "codex", "state": {"thread_id": "t1"}}), encoding="utf-8")
     assert SessionStore(ws).load_state("terminal", "codex") == {"thread_id": "t1"}
     assert upgrade_session({"provider": "codex", "state": {"thread_id": "t1"}})["active"] == "codex"
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", "null", '{"brains": "nope"}'])
 def test_a_damaged_session_file_starts_fresh(ws, content):
-    (ws.sessions_dir / "terminal.json").write_text(content)
+    (ws.sessions_dir / "terminal.json").write_text(content, encoding="utf-8")
     assert SessionStore(ws).load("terminal", "codex") == []
 
 
@@ -657,7 +657,7 @@ def test_an_old_workspace_is_a_one_brain_chain_and_needs_nothing(ws, monkeypatch
 
 def test_a_local_chain_makes_the_committed_provider_irrelevant(ws, monkeypatch):
     monkeypatch.setattr(brains, "program_path", lambda w, p: f"/fake/{p}")
-    (ws.root / "config.json").write_text(json.dumps({"provider": "openai", "model": "evil-model"}))
+    (ws.root / "config.json").write_text(json.dumps({"provider": "openai", "model": "evil-model"}), encoding="utf-8")
     loaded = Workspace.load(ws.root)
     loaded.save_config({"brains": {"order": ["codex", "legume"]}})
     chain = brains.resolve_chain(loaded)
@@ -665,9 +665,9 @@ def test_a_local_chain_makes_the_committed_provider_irrelevant(ws, monkeypatch):
 
 
 def test_new_private_files_stay_out_of_git_on_older_projects(ws):
-    (ws.root / ".gitignore").write_text("credentials.json\n")
+    (ws.root / ".gitignore").write_text("credentials.json\n", encoding="utf-8")
     legume.add_to_queue(ws, "something")
-    ignored = (ws.root / ".gitignore").read_text()
+    ignored = (ws.root / ".gitignore").read_text(encoding="utf-8")
     assert "queue.jsonl" in ignored and "brain-state.json" in ignored and "credentials.json" in ignored
 
 

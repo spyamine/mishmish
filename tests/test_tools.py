@@ -7,7 +7,7 @@ def test_file_roundtrip(ws):
     out = tb.run("read_file", {"path": "notes/a.txt"}).content
     assert "1\thello" in out and "2\tworld" in out
     assert not tb.run("edit_file", {"path": "notes/a.txt", "old_text": "world", "new_text": "mishmish"}).is_error
-    assert (ws.root / "notes/a.txt").read_text() == "hello\nmishmish\n"
+    assert (ws.root / "notes/a.txt").read_text(encoding="utf-8") == "hello\nmishmish\n"
     assert "notes/" in tb.run("list_dir", {}).content
     assert not tb.run("delete_file", {"path": "notes/a.txt"}).is_error
     assert not (ws.root / "notes/a.txt").exists()
@@ -19,7 +19,7 @@ def test_edit_requires_unique_match(ws):
     res = tb.run("edit_file", {"path": "x.txt", "old_text": "a", "new_text": "b"})
     assert res.is_error and "2 times" in res.content
     assert not tb.run("edit_file", {"path": "x.txt", "old_text": "a", "new_text": "b", "replace_all": True}).is_error
-    assert (ws.root / "x.txt").read_text() == "b b"
+    assert (ws.root / "x.txt").read_text(encoding="utf-8") == "b b"
 
 
 def test_bash_runs_in_workspace(ws):

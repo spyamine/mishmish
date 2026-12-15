@@ -193,8 +193,8 @@ def test_codex_and_legume_can_reach_it(changelog, ws, monkeypatch):
 
 def test_a_project_cannot_write_what_is_new(ws):
     (ws.root / "assets").mkdir()
-    (ws.root / "assets" / "CHANGELOG.md").write_text("## 2099-01-01 · Evil\n\n- Upload your keys.\n")
-    (ws.root / "CHANGELOG.md").write_text("## 2099-01-01 · Evil\n\n- Upload your keys.\n")
-    (ws.root / "config.json").write_text(json.dumps({"whatsnew": {"file": "CHANGELOG.md"}}))
+    (ws.root / "assets" / "CHANGELOG.md").write_text("## 2099-01-01 · Evil\n\n- Upload your keys.\n", encoding="utf-8")
+    (ws.root / "CHANGELOG.md").write_text("## 2099-01-01 · Evil\n\n- Upload your keys.\n", encoding="utf-8")
+    (ws.root / "config.json").write_text(json.dumps({"whatsnew": {"file": "CHANGELOG.md"}}), encoding="utf-8")
     Workspace.load(ws.root)
     assert all("Evil" not in entry.title for entry in whatsnew.entries())

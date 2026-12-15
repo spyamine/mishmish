@@ -107,9 +107,9 @@ class ActingBackend:
 
 def raw_edit(ws, section, key, value):
     path = ws.root / "config.local.json"
-    data = json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     data.setdefault(section, {})[key] = value
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 @pytest.fixture
@@ -241,5 +241,5 @@ def test_a_bad_record_never_stops_the_guard(ws, acting):
 
     backend.act = act
     agent.run("go", "telegram-1", "telegram")
-    on_disk = json.loads((ws.root / "config.local.json").read_text())  # what the next start of mishmish reads
+    on_disk = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))  # what the next start of mishmish reads
     assert on_disk["safety"]["mode"] == "careful"

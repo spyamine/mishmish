@@ -87,7 +87,7 @@ class FakeInstaller:
         self.commands.append(command)
         if "venv" in command:
             voice.env_python().parent.mkdir(parents=True, exist_ok=True)
-            voice.env_python().write_text("")
+            voice.env_python().write_text("", encoding="utf-8")
         if self.fail_gpu and any("nvidia" in part for part in command):
             return subprocess.CompletedProcess(command, 1, "", "no matching distribution for nvidia-cudnn-cu12")
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -189,7 +189,7 @@ def test_the_worker_copes_with_newer_pyav(monkeypatch):
 # ----------------------------------------------------------------------------- freeing the space
 def _downloaded(monkeypatch):
     _ready_env(monkeypatch)
-    (voice.env_dir() / "pyvenv.cfg").write_text("home = x")
+    (voice.env_dir() / "pyvenv.cfg").write_text("home = x", encoding="utf-8")
     (voice.env_dir() / "Lib").mkdir()
     (voice.env_dir() / "Lib" / "ctranslate2.dll").write_bytes(b"x" * 3_000_000)
     model = voice.models_dir() / "models--Systran--faster-whisper-small" / "snapshots"
@@ -217,9 +217,9 @@ def test_removing_never_touches_what_voice_didnt_make(monkeypatch, tmp_path):
     shared = tmp_path / "shared"
     monkeypatch.setenv("MISHMISH_VOICE_HOME", str(shared))
     (shared / "env").mkdir(parents=True)
-    (shared / "env" / "notes.txt").write_text("someone else's")  # no pyvenv.cfg: not voice's Python
+    (shared / "env" / "notes.txt").write_text("someone else's", encoding="utf-8")  # no pyvenv.cfg: not voice's Python
     (shared / "models").mkdir()
-    (shared / "models" / "my-model.bin").write_text("someone else's")
+    (shared / "models" / "my-model.bin").write_text("someone else's", encoding="utf-8")
     (shared / "models" / "models--Systran--faster-whisper-base").mkdir()
     voice.remove("all")
     assert (shared / "env" / "notes.txt").exists() and (shared / "models" / "my-model.bin").exists()

@@ -48,7 +48,7 @@ def test_mac_app_starts_the_dashboard_and_gets_out_of_the_way(tmp_path):
     assert info["CFBundleExecutable"] == "Mishmish" and info["LSUIElement"] is True
     script = made / "Contents" / "MacOS" / "Mishmish"
     assert script.stat().st_mode & stat.S_IXUSR
-    text = script.read_text()
+    text = script.read_text(encoding="utf-8")
     assert "dashboard --pick" in text and text.rstrip().endswith("&")  # exits at once, or a second double-click does nothing
     assert ">/dev/null" in text  # the private link never reaches a log
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
@@ -68,7 +68,7 @@ def test_mac_app_can_be_rebuilt_but_replaces_nothing_else(tmp_path):
 
 def test_linux_launcher(tmp_path):
     made = launcher.create(tmp_path, "linux")
-    text = made.read_text()
+    text = made.read_text(encoding="utf-8")
     assert made.name == "Mishmish.desktop" and made.stat().st_mode & stat.S_IXUSR
     assert "Terminal=false" in text and "dashboard --pick" in text
 
@@ -110,7 +110,7 @@ def test_creating_a_project_opens_it(app, home):
     assert app.ws.config["provider"] == "codex" and app.ws.config["git"]["mode"] == "travel"
     assert get(app, "/api/overview")["bootstrapping"] is True
     assert get(app, "/api/home")["project"]["path"] == str(root)
-    assert "credentials.json" in (root / ".gitignore").read_text()
+    assert "credentials.json" in (root / ".gitignore").read_text(encoding="utf-8")
 
 
 def test_creating_uses_the_brain_you_chose(app, home):
@@ -122,9 +122,9 @@ def test_creating_uses_the_brain_you_chose(app, home):
 def test_a_folder_that_already_has_one_is_opened_not_replaced(app, home):
     (home / "p").mkdir()
     existing = Workspace.create(home / "p" / ".mishmish")
-    (existing.root / "MEMORY.md").write_text("precious")
+    (existing.root / "MEMORY.md").write_text("precious", encoding="utf-8")
     post(app, "/api/home/create", path=str(home / "p"))
-    assert app.ws.root == existing.root and (existing.root / "MEMORY.md").read_text() == "precious"
+    assert app.ws.root == existing.root and (existing.root / "MEMORY.md").read_text(encoding="utf-8") == "precious"
 
 
 def test_an_old_minion_project_opens(app, home):

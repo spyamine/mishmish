@@ -152,7 +152,7 @@ def test_a_removed_account_is_skipped(team, ws):
 
 
 def test_a_committed_config_cannot_set_the_list(team, ws):
-    (ws.root / "config.json").write_text(json.dumps({"brains": {"chain": ["codex"]}}))
+    (ws.root / "config.json").write_text(json.dumps({"brains": {"chain": ["codex"]}}), encoding="utf-8")
     ws.reload()
     assert brains.chain_setting(ws) is None
 
@@ -242,7 +242,7 @@ def test_no_account_offer_when_a_list_is_set(listed, ws):
 def codex_models(slugs):
     home = Path(os.environ["CODEX_HOME"])
     home.mkdir(parents=True, exist_ok=True)
-    (home / "models_cache.json").write_text(json.dumps({"models": [{"slug": s, "visibility": "list"} for s in slugs]}))
+    (home / "models_cache.json").write_text(json.dumps({"models": [{"slug": s, "visibility": "list"} for s in slugs]}), encoding="utf-8")
 
 
 def test_strong_means_opus_and_the_newest_astra(team, ws):
@@ -288,7 +288,7 @@ def test_no_step_down_with_a_list(team, ws, monkeypatch):
 @pytest.mark.parametrize("content", [None, "not json", "{}", '{"models": 3}', '{"models": [{"slug": 5}]}'])
 def test_a_missing_or_broken_model_list_falls_back(tmp_path, content):
     if content is not None:
-        (tmp_path / "models_cache.json").write_text(content)
+        (tmp_path / "models_cache.json").write_text(content, encoding="utf-8")
     assert levels.newest("astra", tmp_path) == "gpt-6.2-astra"
 
 

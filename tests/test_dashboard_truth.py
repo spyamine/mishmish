@@ -69,7 +69,7 @@ def test_a_conversation_with_only_a_log_is_listed(app, ws):
 
 
 def test_a_damaged_history_file_doesnt_hide_the_conversation(app, ws):
-    (ws.sessions_dir / "terminal.json").write_text("{not json")
+    (ws.sessions_dir / "terminal.json").write_text("{not json", encoding="utf-8")
     handoff.append(ws, "terminal", "user", "still here", status="pending")
     assert [s["id"] for s in app.sessions()] == ["terminal"]
     assert app.session("terminal")["messages"][0]["text"] == "still here"
@@ -91,7 +91,7 @@ def test_the_log_keeps_long_replies_whole(ws):
 
 def test_old_log_entries_cut_at_the_old_limit_say_so(app, ws):
     entry = {"ts": 1, "role": "assistant", "text": "x" * handoff.ENTRY_CHARS, "brain": "codex", "tools": [], "status": "ok"}
-    handoff.log_path(ws, "terminal").write_text(json.dumps(entry) + "\n")
+    handoff.log_path(ws, "terminal").write_text(json.dumps(entry) + "\n", encoding="utf-8")
     assert app.session("terminal")["messages"][0]["truncated"] is True
 
 
@@ -117,13 +117,13 @@ def _names(app):
 
 def test_every_file_in_the_workspace_is_listed(app, ws):
     """Whatever lands in the workspace shows up, unless it's on the short list of what is deliberately not here."""
-    (ws.root / "TODO.md").write_text("- a thing\n")
-    (ws.root / "brain-state.json").write_text("{}")
+    (ws.root / "TODO.md").write_text("- a thing\n", encoding="utf-8")
+    (ws.root / "brain-state.json").write_text("{}", encoding="utf-8")
     for rel in ("inbox/photo.jpg", "experience/2026-11-02-a-lesson.md", "memory/ideas.md", "skills/x/SKILL.md", "skills/x/run.py"):
         (ws.root / rel).parent.mkdir(parents=True, exist_ok=True)
         (ws.root / rel).write_bytes(b"data")
-    (ws.root / "credentials.json").write_text('{"telegram_bot_token": "s3cret"}')
-    (ws.sessions_dir / "terminal.json").write_text("{}")
+    (ws.root / "credentials.json").write_text('{"telegram_bot_token": "s3cret"}', encoding="utf-8")
+    (ws.sessions_dir / "terminal.json").write_text("{}", encoding="utf-8")
 
     names = _names(app)
     on_disk = {p.relative_to(ws.root).as_posix() for p in ws.root.rglob("*") if p.is_file()}
@@ -133,16 +133,16 @@ def test_every_file_in_the_workspace_is_listed(app, ws):
 
 
 def test_everything_listed_can_be_opened(app, ws):
-    (ws.root / "TODO.md").write_text("- a thing\n")
+    (ws.root / "TODO.md").write_text("- a thing\n", encoding="utf-8")
     (ws.root / "memory").mkdir(exist_ok=True)
-    (ws.root / "memory" / "ideas.md").write_text("idea\n")  # was listed, then refused when you clicked on it
-    (ws.root / "brain-state.json").write_text("{}")
+    (ws.root / "memory" / "ideas.md").write_text("idea\n", encoding="utf-8")  # was listed, then refused when you clicked on it
+    (ws.root / "brain-state.json").write_text("{}", encoding="utf-8")
     for name, row in _names(app).items():
         assert app.read_file(name)["name"] == name, row
 
 
 def test_a_listed_file_says_whether_it_exists_and_can_be_edited(app, ws):
-    (ws.root / "TODO.md").write_text("- a thing\n")
+    (ws.root / "TODO.md").write_text("- a thing\n", encoding="utf-8")
     (ws.root / "USER.md").unlink(missing_ok=True)
     names = _names(app)
     assert names["TODO.md"]["editable"] and names["TODO.md"]["exists"]
@@ -153,7 +153,7 @@ def test_a_listed_file_says_whether_it_exists_and_can_be_edited(app, ws):
 def test_notes_are_not_cut_off_after_thirty(app, ws):
     (ws.root / "memory").mkdir(exist_ok=True)
     for day in range(1, 36):
-        (ws.root / "memory" / f"2026-01-{day:02d}.md").write_text("x")
+        (ws.root / "memory" / f"2026-01-{day:02d}.md").write_text("x", encoding="utf-8")
     assert sum(n.startswith("memory/") for n in _names(app)) == 35
 
 
@@ -170,9 +170,9 @@ def test_images_and_binaries_are_shown_honestly(app, ws):
 @pytest.mark.parametrize("name", ["credentials.json", "CREDENTIALS.JSON", "./credentials.json", "memory/../credentials.json",
                                   "../outside.md", "/etc/passwd", "sessions/terminal.json", ".git/config", ".env", "deploy.pem", ""])
 def test_secrets_and_outside_paths_are_refused(app, ws, name):
-    (ws.root / "credentials.json").write_text("{}")
-    (ws.root / ".env").write_text("A=b")
-    (ws.root / "deploy.pem").write_text("k")
+    (ws.root / "credentials.json").write_text("{}", encoding="utf-8")
+    (ws.root / ".env").write_text("A=b", encoding="utf-8")
+    (ws.root / "deploy.pem").write_text("k", encoding="utf-8")
     with pytest.raises(PermissionError):
         app.read_file(name)
     with pytest.raises(PermissionError):
@@ -181,8 +181,8 @@ def test_secrets_and_outside_paths_are_refused(app, ws, name):
 
 def test_a_link_cant_reach_outside_or_into_secrets(app, ws, tmp_path):
     outside = tmp_path / "outside.md"
-    outside.write_text("private")
-    (ws.root / "credentials.json").write_text("{}")
+    outside.write_text("private", encoding="utf-8")
+    (ws.root / "credentials.json").write_text("{}", encoding="utf-8")
     os.symlink(outside, ws.root / "escape.md")
     os.symlink(ws.root / "credentials.json", ws.root / "innocent.md")
     for name in ("escape.md", "innocent.md"):
@@ -190,33 +190,33 @@ def test_a_link_cant_reach_outside_or_into_secrets(app, ws, tmp_path):
             app.read_file(name)
         with pytest.raises(PermissionError):
             app.save_file(name, "overwritten")
-    assert outside.read_text() == "private"
+    assert outside.read_text(encoding="utf-8") == "private"
 
 
 def test_only_notes_can_be_edited(app, ws):
     (ws.root / "inbox").mkdir(exist_ok=True)
-    (ws.root / "inbox" / "x.md").write_text("x")
+    (ws.root / "inbox" / "x.md").write_text("x", encoding="utf-8")
     for name in ("config.json", "config.local.json", "inbox/x.md", "skills/a/SKILL.md", "experience/a.md", "new-file.md"):
         with pytest.raises(PermissionError):
             app.save_file(name, "x")
     app.save_file("memory/2026-11-03.md", "a new daily note")
-    (ws.root / "TODO.md").write_text("old")
+    (ws.root / "TODO.md").write_text("old", encoding="utf-8")
     app.save_file("TODO.md", "new")
-    assert (ws.root / "TODO.md").read_text() == "new"
+    assert (ws.root / "TODO.md").read_text(encoding="utf-8") == "new"
 
 
 def test_saving_doesnt_overwrite_what_changed_meanwhile(app, ws):
     from mishmish.dashboard import Conflict
 
-    (ws.root / "TODO.md").write_text("first")
+    (ws.root / "TODO.md").write_text("first", encoding="utf-8")
     opened = app.read_file("TODO.md")
-    (ws.root / "TODO.md").write_text("your mishmish wrote this meanwhile")
+    (ws.root / "TODO.md").write_text("your mishmish wrote this meanwhile", encoding="utf-8")
     with pytest.raises(Conflict):
         app.save_file("TODO.md", "mine", opened["version"])
-    assert (ws.root / "TODO.md").read_text() == "your mishmish wrote this meanwhile"
+    assert (ws.root / "TODO.md").read_text(encoding="utf-8") == "your mishmish wrote this meanwhile"
     fresh = app.read_file("TODO.md")
     assert app.save_file("TODO.md", "mine", fresh["version"])["version"] != fresh["version"]
-    assert (ws.root / "TODO.md").read_text() == "mine"
+    assert (ws.root / "TODO.md").read_text(encoding="utf-8") == "mine"
 
 
 # ----------------------------------------------------------------------------- approvals
@@ -263,7 +263,7 @@ def test_channels_say_whether_they_are_really_running(app, ws):
 
 
 def test_changes_made_elsewhere_show_up(app, ws):
-    (ws.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "strict"}}))
+    (ws.root / "config.local.json").write_text(json.dumps({"safety": {"mode": "strict"}}), encoding="utf-8")
     assert app.route("GET", "/api/overview", {}, {})["safety_default"] == "strict"
     assert any(r["key"] == "safety.mode" and r["value"] == "strict" for r in app.route("GET", "/api/config", {}, {})["settings"])
 

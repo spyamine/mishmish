@@ -123,7 +123,7 @@ class Chat:
         self.master, slave = pty.openpty()
         self.resize(80, 24)
         script = tmp_path / "chat.py"
-        script.write_text(CHAT)
+        script.write_text(CHAT, encoding="utf-8")
         self.process = subprocess.Popen(
             [sys.executable, str(script), str(tmp_path / ".mishmish"), str(self.log)],
             stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
@@ -160,7 +160,7 @@ class Chat:
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
 
     def said(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
 
     def expect_said(self, entry):
         self.wait_until(lambda: entry in self.said(), repr(entry))

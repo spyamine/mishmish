@@ -26,7 +26,7 @@ def project(tmp_path, monkeypatch):
     git(root, "init", "-q")
     git(root, "config", "user.email", "t@example.com")
     git(root, "config", "user.name", "t")
-    (root / "app.py").write_text("print('hi')\n")
+    (root / "app.py").write_text("print('hi')\n", encoding="utf-8")
     return root
 
 
@@ -39,10 +39,10 @@ def test_travel_mode_commits_the_soul_not_the_secrets(project):
     ws.save_credentials(openai_api_key="sk-secret")
     ws.save_config({"telegram": {"allowed_user_ids": [42], "enabled": True}, "codex": {"command": "/opt/codex"},
                     "safety": {"mode": "careful"}})
-    (ws.sessions_dir / "terminal.json").write_text("{}")
+    (ws.sessions_dir / "terminal.json").write_text("{}", encoding="utf-8")
     (ws.root / "inbox").mkdir()
     (ws.root / "inbox" / "photo.jpg").write_bytes(b"x")
-    (ws.root / "memory" / "2026-10-31.md").write_text("notes")
+    (ws.root / "memory" / "2026-10-31.md").write_text("notes", encoding="utf-8")
 
     report = gitsetup.check(ws, "travel")
     assert report.ok, report  # a fresh mishmish is already right in a fresh repo
@@ -51,8 +51,8 @@ def test_travel_mode_commits_the_soul_not_the_secrets(project):
             ".mishmish/memory/2026-10-31.md"} <= added
     assert not {p for p in added if "credentials" in p or "sessions" in p or "inbox" in p or "local" in p}
 
-    shared = json.loads((ws.root / "config.json").read_text())
-    local = json.loads((ws.root / "config.local.json").read_text())
+    shared = json.loads((ws.root / "config.json").read_text(encoding="utf-8"))
+    local = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))
     assert "telegram" not in shared and local["telegram"]["allowed_user_ids"] == [42]
     assert local["codex"] == {"command": "/opt/codex"} and "command" not in shared.get("codex", {})
     assert shared["safety"]["mode"] == "careful"  # shared settings travel
@@ -60,17 +60,17 @@ def test_travel_mode_commits_the_soul_not_the_secrets(project):
 
 
 def test_project_gitignore_hiding_the_mishmish_is_fixed(project):
-    (project / ".gitignore").write_text("__pycache__/\n.mishmish/\n")
+    (project / ".gitignore").write_text("__pycache__/\n.mishmish/\n", encoding="utf-8")
     ws = Workspace.create(project / ".mishmish")
     report = gitsetup.check(ws, "travel")
     assert not report.ok and report.folder_lines == [".mishmish/"]
     gitsetup.apply_fixes(ws, report)
-    assert (project / ".gitignore").read_text() == "__pycache__/\n"
+    assert (project / ".gitignore").read_text(encoding="utf-8") == "__pycache__/\n"
     assert gitsetup.check(ws, "travel").ok
 
 
 def test_other_rules_that_block_travel_are_explained(project):
-    (project / ".gitignore").write_text("*.md\n")
+    (project / ".gitignore").write_text("*.md\n", encoding="utf-8")
     ws = Workspace.create(project / ".mishmish")
     report = gitsetup.check(ws, "travel")
     assert not report.ok and "SOUL.md" in report.blocking_rules
@@ -78,12 +78,12 @@ def test_other_rules_that_block_travel_are_explained(project):
 
 
 def test_local_mode_ignores_everything(project):
-    (project / ".gitignore").write_text("__pycache__/")  # no trailing newline
+    (project / ".gitignore").write_text("__pycache__/", encoding="utf-8")  # no trailing newline
     ws = Workspace.create(project / ".mishmish")
     report = gitsetup.check(ws, "local")
     assert not report.ok
     gitsetup.apply_fixes(ws, report)
-    assert (project / ".gitignore").read_text().endswith("\n.mishmish/\n")
+    assert (project / ".gitignore").read_text(encoding="utf-8").endswith("\n.mishmish/\n")
     assert gitsetup.check(ws, "local").ok
     assert not {p for p in would_add(project) if p.startswith(".mishmish")}
     assert ws.config["git"]["mode"] == "local"
@@ -105,8 +105,8 @@ def test_older_mishmish_settings_are_reviewed_not_blanket_imported(project):
     ws = Workspace.create(project / ".mishmish")
     (ws.root / "config.json").write_text(json.dumps({
         "provider": "codex", "telegram": {"allowed_user_ids": [7]}, "codex": {"command": "/x/codex", "sandbox": "read-only"},
-    }))
-    (ws.root / ".gitignore").write_text("credentials.json\nsessions/\n")  # the old file
+    }), encoding="utf-8")
+    (ws.root / ".gitignore").write_text("credentials.json\nsessions/\n", encoding="utf-8")  # the old file
     ws.reload()
     report = gitsetup.check(ws, "travel")
     assert any(".mishmish/.gitignore" in fix for fix in report.fixes)
@@ -115,7 +115,7 @@ def test_older_mishmish_settings_are_reviewed_not_blanket_imported(project):
     assert not any("moved" in line and "telegram" in line for line in done)
     assert ws.config["telegram"]["allowed_user_ids"] == [] and ws.config["telegram"]["locked"] is True
     assert any("ignoring codex.command" in line for line in done)  # it's never copied into the trusted local file
-    shared = json.loads((ws.root / "config.json").read_text())
+    shared = json.loads((ws.root / "config.json").read_text(encoding="utf-8"))
     assert shared["telegram"] == {"allowed_user_ids": [7]} and shared["codex"] == {"command": "/x/codex", "sandbox": "read-only"}
     assert ws.config["codex"]["command"] != "/x/codex"  # a project can't choose which program gets run
     assert ws.config["codex"]["sandbox"] == "read-only"  # but it may ask for something stricter
@@ -125,7 +125,7 @@ def test_git_command_asks_per_channel_and_never_under_yes(project, monkeypatch, 
     from mishmish import cli
 
     ws = Workspace.create(project / ".mishmish")
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7, 8]}}))
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [7, 8]}}), encoding="utf-8")
     ws.reload()
     asked = []
     defaults = []
@@ -145,7 +145,7 @@ def test_git_command_asks_per_channel_and_never_under_yes(project, monkeypatch, 
 
 def test_mishmish_travels_to_a_clone(project, tmp_path):
     ws = Workspace.create(project / ".mishmish")
-    (ws.root / "IDENTITY.md").write_text("- **Name:** Mishmish\n- **Emoji:** 🌼\n")
+    (ws.root / "IDENTITY.md").write_text("- **Name:** Mishmish\n- **Emoji:** 🌼\n", encoding="utf-8")
     ws.save_credentials(openai_api_key="sk-secret")
     ws.save_config({"telegram": {"allowed_user_ids": [42]}})
     git(project, "add", "-A")
@@ -169,13 +169,13 @@ def test_not_a_git_project(tmp_path, monkeypatch, capsys):
 
 def test_cli_init_local_and_git_command(project, monkeypatch, capsys):
     monkeypatch.chdir(project)
-    (project / ".gitignore").write_text(".mishmish/\n")
+    (project / ".gitignore").write_text(".mishmish/\n", encoding="utf-8")
     assert main(["init", "--no-auth", "--travel"]) == 0  # not interactive: offers, doesn't change
     out = capsys.readouterr().out
     assert "remove '.mishmish/'" in out and "Nothing changed" in out
-    assert (project / ".gitignore").read_text() == ".mishmish/\n"
+    assert (project / ".gitignore").read_text(encoding="utf-8") == ".mishmish/\n"
     assert main(["git", "--travel", "--yes"]) == 0
-    assert (project / ".gitignore").read_text() == ""
+    assert (project / ".gitignore").read_text(encoding="utf-8") == ""
     assert "Git agrees" in capsys.readouterr().out
 
 
@@ -183,7 +183,7 @@ def test_git_command_offers_nothing_when_there_is_no_owner(project, monkeypatch,
     from mishmish import cli
 
     ws = Workspace.create(project / ".mishmish")
-    (ws.root / "config.json").write_text(json.dumps({"discord": {"channel_ids": [9], "pairing": True}}))
+    (ws.root / "config.json").write_text(json.dumps({"discord": {"channel_ids": [9], "pairing": True}}), encoding="utf-8")
     ws.reload()
     asked = []
     monkeypatch.setattr(cli, "_yes", lambda prompt, default=True: asked.append(prompt) or True)

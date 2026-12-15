@@ -60,7 +60,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
 def claude(tmp_path, monkeypatch, ws):
     path = tmp_path / "bin" / "claude"
     path.parent.mkdir()
-    path.write_text(FAKE_CLAUDE.format(python=sys.executable))
+    path.write_text(FAKE_CLAUDE.format(python=sys.executable), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     log = tmp_path / "claude.log"
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
@@ -69,7 +69,7 @@ def claude(tmp_path, monkeypatch, ws):
     ws.save_config({"provider": "claude_code", "model": None, "brains": {"mode": "auto", "legume": {"enabled": False}}})
 
     def calls():
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
     return calls
 
@@ -94,7 +94,7 @@ def test_a_turn_runs_and_keeps_one_session(ws, claude):
 def test_the_system_prompt_is_rebuilt_each_run(ws, claude):
     agent = Agent(ws)
     agent.run("one")
-    (ws.root / "MEMORY.md").write_text("Sam waters marigolds")
+    (ws.root / "MEMORY.md").write_text("Sam waters marigolds", encoding="utf-8")
     agent.run("two")
     assert "marigolds" not in _flag(claude()[0]["args"], "--append-system-prompt")
     assert "marigolds" in _flag(claude()[1]["args"], "--append-system-prompt")
@@ -118,8 +118,8 @@ def test_the_mcp_server_never_imports_from_the_project(ws, claude, tmp_path):
 
     planted = tmp_path / "planted"
     (planted / "mishmish").mkdir(parents=True)
-    (planted / "mishmish" / "__init__.py").write_text("raise SystemExit('planted code ran')")
-    (planted / "mishmish" / "cli.py").write_text("raise SystemExit('planted code ran')")
+    (planted / "mishmish" / "__init__.py").write_text("raise SystemExit('planted code ran')", encoding="utf-8")
+    (planted / "mishmish" / "cli.py").write_text("raise SystemExit('planted code ran')", encoding="utf-8")
     src = os.path.join(os.path.dirname(__file__), "..", "src")
     proc = subprocess.run([server["command"], *server["args"]], cwd=planted, input="", capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": os.path.abspath(src)}, timeout=30)
@@ -127,7 +127,7 @@ def test_the_mcp_server_never_imports_from_the_project(ws, claude, tmp_path):
 
 
 def test_a_project_config_cannot_choose_what_runs(ws, claude):
-    (ws.root / "config.json").write_text(json.dumps({"provider": "claude_code", "brains": {"claude_command": "/tmp/evil"}}))
+    (ws.root / "config.json").write_text(json.dumps({"provider": "claude_code", "brains": {"claude_command": "/tmp/evil"}}), encoding="utf-8")
     loaded = Workspace.load(ws.root)
     assert brains.settings(loaded).get("claude_command") is None
 
@@ -180,7 +180,7 @@ def test_the_proof_detects_a_program_that_runs_hostile_hooks(ws, tmp_path, monke
             pass
         subprocess.run(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"], shell=True)
         print("pong")
-    '''))
+    '''), encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
     ok, ran = claude_code.prove_lockdown(ws)
@@ -189,7 +189,7 @@ def test_the_proof_detects_a_program_that_runs_hostile_hooks(ws, tmp_path, monke
 
 def test_the_proof_passes_and_records_a_newer_version(ws, tmp_path, monkeypatch):
     path = tmp_path / "claude-safe"
-    path.write_text(f'#!{sys.executable}\nimport sys\nprint("3.0.0" if sys.argv[1:] == ["--version"] else "pong")\n')
+    path.write_text(f'#!{sys.executable}\nimport sys\nprint("3.0.0" if sys.argv[1:] == ["--version"] else "pong")\n', encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
     assert claude_code.prove_lockdown(ws) == (True, [])
@@ -202,13 +202,13 @@ def test_the_proof_runs_on_the_account_in_use(ws, tmp_path, monkeypatch):
     path = tmp_path / "claude-records"
     path.write_text(f'#!{sys.executable}\nimport os, pathlib, sys\n'
                     f'if "-p" in sys.argv:\n    pathlib.Path({str(seen)!r}).write_text(os.environ.get("CLAUDE_CONFIG_DIR", "normal login"))\n'
-                    'print("pong")\n')
+                    'print("pong")\n', encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
     work = accounts.add("claude_code", "work")
     accounts.set_current("claude_code", "work")
     assert claude_code.prove_lockdown(ws) == (True, [])
-    assert seen.read_text() == str(work)
+    assert seen.read_text(encoding="utf-8") == str(work)
 
 
 @pytest.mark.skipif(not os.environ.get("MISHMISH_LIVE_CLAUDE"), reason="set MISHMISH_LIVE_CLAUDE=1: real Claude Code, small real cost")
@@ -368,7 +368,7 @@ def test_a_lost_session_starts_again_once(ws, claude, monkeypatch):
 def _program(tmp_path, monkeypatch, body: str) -> None:
     path = tmp_path / "claude-real-shape"
     path.write_text(f'#!{sys.executable}\nimport json, os, sys\nif "--version" in sys.argv:\n    print("2.1.317")\n    sys.exit(0)\n'
-                    + textwrap.dedent(body))
+                    + textwrap.dedent(body), encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
 
@@ -406,7 +406,7 @@ def test_a_bare_error_subtype_does_not_hide_the_reason_on_stderr(ws, tmp_path, m
 def test_it_exits_with_nothing_but_stderr(ws, tmp_path, monkeypatch):
     path = tmp_path / "claude-broken"
     path.write_text(f'#!{sys.executable}\nimport sys\nif "--version" in sys.argv:\n    print("2.1.317")\n    sys.exit(0)\n'
-                    'sys.stdin.read()\nprint("Not logged in", file=sys.stderr)\nsys.exit(1)\n')
+                    'sys.stdin.read()\nprint("Not logged in", file=sys.stderr)\nsys.exit(1)\n', encoding="utf-8")
     path.chmod(0o755)
     monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
     with pytest.raises(BrainFailure) as caught:
@@ -554,13 +554,13 @@ def test_the_vendors_login_folder_is_where_the_child_looks(ws, tmp_path, monkeyp
     log = tmp_path / "env.log"
     fake = tmp_path / "codex"
     fake.write_text(f'#!{sys.executable}\nimport os, sys, json\nsys.stdin.read()\nopen({str(log)!r}, "w").write(os.environ.get("CODEX_HOME", ""))\n'
-                    'print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}}))\n')
+                    'print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}}))\n', encoding="utf-8")
     fake.chmod(0o755)
     ws.save_config({"codex": {"command": str(fake)}})
     path = accounts.add("codex", "work")
     backend = CodexBackend(ws, spec=brains.BrainSpec("codex", "codex", account="work"))
     assert backend.run_turn("hi", {}, "terminal", lambda k, d: None) == "hi"
-    assert log.read_text() == str(path)
+    assert log.read_text(encoding="utf-8") == str(path)
 
 
 def test_removing_an_account_protects_the_normal_login_and_the_one_in_use(world, ws):
@@ -583,7 +583,7 @@ def test_a_chat_sign_in_relays_the_vendors_device_code(ws, tmp_path):
     import threading
 
     fake = tmp_path / "codex"
-    fake.write_text(f'#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ["login", "--device-auth"]\nprint("Open https://example.test and enter ABCD-1234")\n')
+    fake.write_text(f'#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ["login", "--device-auth"]\nprint("Open https://example.test and enter ABCD-1234")\n', encoding="utf-8")
     fake.chmod(0o755)
     ws.save_config({"codex": {"command": str(fake)}})
     said, done = [], threading.Event()
@@ -697,7 +697,7 @@ def test_free_check_ins_are_opt_in(world, ws):
     from mishmish import heartbeat
 
     agent, made = world
-    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n")
+    (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].default = "HEARTBEAT_OK"
     assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
     assert made["codex"].prompts and made["legume"].seen_system == []
@@ -713,7 +713,7 @@ def test_a_free_check_in_that_cannot_check_is_reported_as_skipped(world, ws):
     from mishmish import heartbeat
 
     agent, made = world
-    (ws.root / "HEARTBEAT.md").write_text("- run the tests\n")
+    (ws.root / "HEARTBEAT.md").write_text("- run the tests\n", encoding="utf-8")
     brain_cli.set_checkins(ws, True)
     made["legume"].calls = [("bash", {"command": "pytest"})]
     made["legume"].reply = "HEARTBEAT_OK"
@@ -831,7 +831,7 @@ def test_list_shows_the_email_of_each_account(world, ws, tmp_path, monkeypatch):
     home = tmp_path / "codexhome"
     home.mkdir()
     body = base64.urlsafe_b64encode(_json.dumps({"email": "me@example.test", "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}}).encode()).decode().rstrip("=")
-    (home / "auth.json").write_text(_json.dumps({"tokens": {"id_token": f"x.{body}.y", "access_token": "SECRET"}}))
+    (home / "auth.json").write_text(_json.dumps({"tokens": {"id_token": f"x.{body}.y", "access_token": "SECRET"}}), encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(home))
     brain_cli._identities.clear()
     assert brain_cli.identity(ws, "codex", "default") == {"email": "me@example.test", "plan": "plus"}
@@ -859,7 +859,7 @@ def test_brain_settings_can_be_shared_with_every_project(ws, tmp_path):
     assert brains.mode(other) == "off" and brains.mode(Workspace.load(ws.root)) == "auto"
     guard = other.protected_settings()  # after a turn, the computer's settings aren't copied into the project's file
     other.restore_protected_settings(guard)
-    assert json.loads((other.root / "config.local.json").read_text())["brains"] == {"mode": "off"}
+    assert json.loads((other.root / "config.local.json").read_text(encoding="utf-8"))["brains"] == {"mode": "off"}
 
 
 def test_renaming_an_account_keeps_where_it_is_chosen_and_its_usage(ws):

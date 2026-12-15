@@ -176,7 +176,7 @@ def _stats_path(ws: Workspace) -> Path:
 
 def stats(ws: Workspace) -> dict:
     try:
-        data = json.loads(_stats_path(ws).read_text())
+        data = json.loads(_stats_path(ws).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         data = {}
     data.setdefault("uses", {})
@@ -188,7 +188,7 @@ def _save_stats(ws: Workspace, data: dict) -> None:
     path = _stats_path(ws)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 

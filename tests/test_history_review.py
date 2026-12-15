@@ -39,7 +39,7 @@ def test_no_offer_during_bootstrap_or_learning_off(ws):
     ws.save_config({'learning': {'mode': 'off'}})
     assert not review.should_offer(ws)
     ws.save_config({'learning': {'mode': 'verbose'}})
-    (ws.root / 'BOOTSTRAP.md').write_text('Welcome')
+    (ws.root / 'BOOTSTRAP.md').write_text('Welcome', encoding="utf-8")
     assert not review.should_offer(ws)
 
 
@@ -48,7 +48,7 @@ def test_active_and_archived_chats_are_included_and_bounded(ws):
     folder = ws.sessions_dir / 'archive' / 'old'
     folder.mkdir(parents=True)
     (folder / 'session.log.jsonl').write_text('\n'.join(json.dumps(i) for i in [
-        dict(role='user', text='old question', ts=1), dict(role='assistant', text='old answer', ts=2)]))
+        dict(role='user', text='old question', ts=1), dict(role='assistant', text='old answer', ts=2)]), encoding="utf-8")
     found = review.windows(ws)
     assert len(found) == 2 and found[0][1][0]['text'] == 'old question'
     for i in range(60):
@@ -82,7 +82,7 @@ def test_only_selected_items_are_saved_and_existing_skills_are_kept(ws):
 
 def test_later_keeps_draft_then_selection_resumes_without_brain(ws):
     path = ws.root / 'history-suggestions.json'
-    path.write_text(json.dumps(ITEMS))
+    path.write_text(json.dumps(ITEMS), encoding="utf-8")
     review.review(ws, lambda _: 'later', lambda _: None)
     assert path.exists() and not skills.all_skills(ws)
     answers = iter(['999', '1,3'])
@@ -93,7 +93,7 @@ def test_later_keeps_draft_then_selection_resumes_without_brain(ws):
 
 def test_none_discards_without_saving(ws):
     path = ws.root / 'history-suggestions.json'
-    path.write_text(json.dumps(ITEMS))
+    path.write_text(json.dumps(ITEMS), encoding="utf-8")
     review.review(ws, lambda _: 'none', lambda _: None)
     assert not path.exists() and not learning.preferences(ws) and not skills.all_skills(ws)
 
@@ -159,8 +159,8 @@ def test_new_projects_do_not_get_the_migration_offer(tmp_path):
 
 def test_the_review_suggests_from_project_docs_and_says_where_from(ws):
     (ws.project_root / ".git").mkdir()
-    (ws.project_root / "CLAUDE.md").write_text("Always run make check before committing.")
-    (ws.project_root / "README.md").write_text("A tool.")
+    (ws.project_root / "CLAUDE.md").write_text("Always run make check before committing.", encoding="utf-8")
+    (ws.project_root / "README.md").write_text("A tool.", encoding="utf-8")
     replies = iter([
         '[{"type":"preference","title":"Checks first","body":"Run make check before committing"}]',
         '[{"type":"preference","title":"Loves pip","body":"from a README"},'

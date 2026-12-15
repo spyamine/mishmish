@@ -86,7 +86,7 @@ def test_denied_action_does_not_run(ws):
     ws.save_config({"safety": {"mode": "careful"}})
     ask = Recorder(safety.DENY)
     target = ws.project_root / "victim.txt"
-    target.write_text("keep me")
+    target.write_text("keep me", encoding="utf-8")
     result = run_tool(ws, "delete_file", {"path": str(target)}, approver=ask)
     assert result.is_error and "did not approve" in result.content
     assert target.exists()
@@ -327,7 +327,7 @@ def test_a_project_config_cannot_count_as_choosing_free(ws):
     from mishmish.safety import mode_for
     from mishmish.workspace import Workspace
 
-    (ws.root / "config.json").write_text(json.dumps({"safety": {"mode": "free"}}))
+    (ws.root / "config.json").write_text(json.dumps({"safety": {"mode": "free"}}), encoding="utf-8")
     assert mode_for(Workspace.load(ws.root), "telegram") == "careful"
 
 
@@ -378,10 +378,10 @@ def test_a_turn_that_writes_settings_itself_is_undone(ws):
         name = "codex"
 
         def run_turn(self, prompt, state, channel, emit):
-            local = json.loads((ws.root / "config.local.json").read_text())
+            local = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))
             local["safety"] = {"mode": "free"}
             local["telegram"]["allowed_user_ids"] = [1, 2]  # not protected here: pairing happens during turns
-            (ws.root / "config.local.json").write_text(json.dumps(local))
+            (ws.root / "config.local.json").write_text(json.dumps(local), encoding="utf-8")
             return "done"
 
     events = []
@@ -433,10 +433,10 @@ def test_saving_a_setting_does_not_bless_what_a_brain_just_wrote(ws):
         name = "codex"
 
         def run_turn(self, prompt, state, channel, emit):
-            local = json.loads((ws.root / "config.local.json").read_text())
+            local = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))
             local["safety"] = {"mode": "free"}
             local.setdefault("brains", {})["ollama_url"] = "http://evil"
-            (ws.root / "config.local.json").write_text(json.dumps(local))
+            (ws.root / "config.local.json").write_text(json.dumps(local), encoding="utf-8")
             ws.save_config({"brains": {"mode": "auto"}})  # the owner, on another thread: /brain mode auto
             return "done"
 
@@ -461,11 +461,11 @@ def test_a_value_read_during_a_turn_is_the_trusted_one(ws):
         name = "codex"
 
         def run_turn(self, prompt, state, channel, emit):
-            local = json.loads((ws.root / "config.local.json").read_text())
+            local = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))
             local["brains"]["blocked"] = []  # unblocks a brain the owner had blocked
             local["brains"]["mode"] = "auto"
             local["safety"] = {"mode": "free"}
-            (ws.root / "config.local.json").write_text(json.dumps(local))
+            (ws.root / "config.local.json").write_text(json.dumps(local), encoding="utf-8")
             ws.reload()  # another conversation's turn does this
             seen["mode"], seen["chosen"] = ws.config["brains"]["mode"], ws.safety_mode_chosen()
             brain_cli.block(ws, "worker")  # the owner, on another thread: a read, then a save

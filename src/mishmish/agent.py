@@ -59,7 +59,7 @@ class SessionStore:
     def _read(self, session_id: str) -> dict:
         path = self._path(session_id)
         try:
-            data = json.loads(path.read_text()) if path.is_file() else {}
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except json.JSONDecodeError:
             return upgrade_session({})
         return upgrade_session(data if isinstance(data, dict) else {})
@@ -67,7 +67,7 @@ class SessionStore:
     def _write(self, session_id: str, data: dict) -> None:
         path = self._path(session_id)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False))
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
 
     def load(self, session_id: str, provider: str) -> list[dict]:

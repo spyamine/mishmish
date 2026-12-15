@@ -77,7 +77,7 @@ def test_a_new_detail_about_a_known_trait_replaces_the_old_one(ws):
 def test_secrets_and_rambling_are_not_kept(ws):
     learning.save(ws, "## Preferences\n- Key: sk-abcdefghijklmnopqrstuvwxyz123456\nrambling with no shape\n"
                       "## Lessons\n- Token: password = hunter2hunter2\n")
-    text = (ws.root / "PREFERENCES.md").read_text()
+    text = (ws.root / "PREFERENCES.md").read_text(encoding="utf-8")
     assert "sk-abc" not in text and "rambling" not in text
     assert not experience.own_lessons(ws)
 
@@ -239,7 +239,7 @@ def test_the_setting_has_a_default_the_page_can_show():
 
 
 def test_a_mishmish_still_being_born_does_not_look_back(ws):
-    (ws.root / "BOOTSTRAP.md").write_text("be born")
+    (ws.root / "BOOTSTRAP.md").write_text("be born", encoding="utf-8")
     talk(ws, "terminal", ("I prefer short answers", "ok"))
     agent = Agent(ws, provider=object())
     backend = Scripted()
@@ -267,7 +267,7 @@ def project(ws, **files):
     for name, text in files.items():
         path = root / name.replace("__", "/")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     return root
 
 
@@ -295,7 +295,7 @@ def test_its_own_folder_and_a_home_folder_are_not_the_project(ws, monkeypatch):
 
 
 def test_a_folder_that_is_not_a_project_is_left_alone(ws):
-    (ws.project_root / "notes.md").write_text("private")
+    (ws.project_root / "notes.md").write_text("private", encoding="utf-8")
     assert learning.project_docs(ws) == []
 
 
@@ -311,7 +311,7 @@ def test_docs_are_read_once_and_again_only_when_they_change(ws):
     assert not learning.unread_docs(ws)
     learning.learn_from_docs(ws, SPEC, factory=factory(backend))
     assert len(backend.prompts) == 2  # nothing changed: nothing read
-    (root / "README.md").write_text("readme, now with a release step")
+    (root / "README.md").write_text("readme, now with a release step", encoding="utf-8")
     learning.learn_from_docs(ws, SPEC, factory=factory(backend))
     assert len(backend.prompts) == 3 and "release step" in backend.prompts[-1]
 

@@ -28,7 +28,7 @@ class FakeAgent:
 
 def add_checks(ws, *lines):
     path = ws.ensure_heartbeat_file()
-    path.write_text(path.read_text() + "\n" + "\n".join(f"- {line}" for line in lines) + "\n")
+    path.write_text(path.read_text(encoding="utf-8") + "\n" + "\n".join(f"- {line}" for line in lines) + "\n", encoding="utf-8")
 
 
 def test_new_mishmish_has_an_empty_checklist(ws):

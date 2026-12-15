@@ -349,14 +349,14 @@ def save_cache(status: Status) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"checked": time.time(), "installed": status.install.commit,
                                     "latest": status.latest, "installed_ref": status.install.ref,
-                                    "latest_ref": status.ref}))
+                                    "latest_ref": status.ref}), encoding="utf-8")
     except OSError:
         pass
 
 
 def _read_cache() -> dict:
     try:
-        return json.loads(cache_path().read_text())
+        return json.loads(cache_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 

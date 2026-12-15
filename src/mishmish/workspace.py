@@ -266,7 +266,7 @@ def ensure_private_patterns(root: Path) -> None:
     """Older travelling projects must learn about new private files before any of them is written."""
     path = Path(root) / ".gitignore"
     try:
-        existing = path.read_text() if path.is_file() else None
+        existing = path.read_text(encoding="utf-8") if path.is_file() else None
     except OSError:
         return
     if existing is None:
@@ -275,14 +275,14 @@ def ensure_private_patterns(root: Path) -> None:
     lines = {line.strip() for line in existing.splitlines()}
     missing = [p for p in PRIVATE_PATTERNS if p not in lines]
     if missing:
-        path.write_text(existing.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+        path.write_text(existing.rstrip("\n") + "\n" + "\n".join(missing) + "\n", encoding="utf-8")
 
 
 def write_private_gitignore(root: Path) -> Path:
     """`.mishmish/.gitignore`: keys, chats and machine settings never leave this computer."""
     path = Path(root) / ".gitignore"
     header = "# Stays on this computer. Everything else in .mishmish/ can travel with the project.\n"
-    path.write_text(header + "\n".join(PRIVATE_PATTERNS) + "\n")
+    path.write_text(header + "\n".join(PRIVATE_PATTERNS) + "\n", encoding="utf-8")
     return path
 
 
@@ -326,7 +326,7 @@ class Workspace:
         write_private_gitignore(root)
         config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider),
                   "learning": {"history_offer": "not-needed"}}  # new projects have no pre-feature history
-        (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
+        (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
         return cls(root)
 
     @classmethod
@@ -362,7 +362,7 @@ class Workspace:
     # ---------------------------------------------------------------- config
     def _read_json(self, name: str) -> dict:
         path = self.root / name
-        return json.loads(path.read_text()) if path.is_file() else {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
     def _read_config(self) -> dict:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
@@ -443,7 +443,7 @@ class Workspace:
         with self._lock:
             self.ensure_private_patterns()
             data = {**self.read_brain_state(), **changes}
-            (self.root / BRAIN_STATE_FILE).write_text(json.dumps(data, indent=1) + "\n")
+            (self.root / BRAIN_STATE_FILE).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
     def _trusted_local(self) -> dict:
         """config.local.json, except that while a guarded turn runs, protected sections come from its baseline. So a value a
@@ -610,7 +610,7 @@ class Workspace:
             for name, part in ((CONFIG_FILE, shared), (LOCAL_CONFIG_FILE, local)):
                 if part:
                     merged = _deep_merge(self._read_json(name), part)
-                    (self.root / name).write_text(json.dumps(merged, indent=2) + "\n")
+                    (self.root / name).write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
                     if name == LOCAL_CONFIG_FILE:  # a change made here, by you (e.g. /brain mode), isn't tampering
                         self._accept_owner_change(part)
             self.config = self._read_config()
@@ -633,15 +633,15 @@ class Workspace:
             for name in names:
                 local[name] = self.reviewed_channel_import(name)
                 shared.pop(name, None)
-            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n")
-            (self.root / CONFIG_FILE).write_text(json.dumps(shared, indent=2) + "\n")
+            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+            (self.root / CONFIG_FILE).write_text(json.dumps(shared, indent=2) + "\n", encoding="utf-8")
             self.config = self._read_config()
         return names
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:
         path = self.root / CREDENTIALS_FILE
-        return json.loads(path.read_text()) if path.is_file() else {}
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
     def credential(self, name: str) -> str | None:
         env = CREDENTIAL_ENV.get(name)
@@ -661,7 +661,7 @@ class Workspace:
             else:
                 data.pop(key, None)
         path = self.root / CREDENTIALS_FILE
-        path.write_text(json.dumps(data, indent=2) + "\n")
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         try:
             path.chmod(0o600)
         except OSError:

@@ -131,13 +131,13 @@ def test_claude_code_names_the_model_it_really_uses(ws, claude, monkeypatch, log
 ])
 def test_codex_names_the_model_in_its_config(ws, tmp_path, monkeypatch, config, expected):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    (tmp_path / "config.toml").write_text(config)
+    (tmp_path / "config.toml").write_text(config, encoding="utf-8")
     assert brain_cli.model_text(ws, BrainSpec("codex", "codex")) == expected
 
 
 def test_a_chosen_model_beats_codex_config(ws, tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    (tmp_path / "config.toml").write_text('model = "from-config"\n')
+    (tmp_path / "config.toml").write_text('model = "from-config"\n', encoding="utf-8")
     assert brain_cli.model_text(ws, BrainSpec("codex", "codex", model="chosen")) == "chosen"
 
 
@@ -147,7 +147,7 @@ def test_without_a_codex_config_it_says_default(ws):
 
 def test_only_codex_reads_codex_config(ws, tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    (tmp_path / "config.toml").write_text('model = "gpt-6.1-sol"\n')
+    (tmp_path / "config.toml").write_text('model = "gpt-6.1-sol"\n', encoding="utf-8")
     assert brain_cli.model_text(ws, BrainSpec("claude_code", "claude_code")) == "default model"
 
 

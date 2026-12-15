@@ -301,7 +301,7 @@ def free_memory_gb() -> float | None:
             page = int(re.search(r"page size of (\d+)", out).group(1))
             pages = sum(int(m) for m in re.findall(r"Pages (?:free|inactive|speculative|purgeable):\s+(\d+)", out))
             return page * pages / 1024 ** 3
-        for line in Path("/proc/meminfo").read_text().splitlines():
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
             if line.startswith("MemAvailable:"):
                 return int(line.split()[1]) / 1024 ** 2
     except Exception:

@@ -77,7 +77,7 @@ def _folder_lines(ws: Workspace, root: Path) -> list[str]:
         return []
     prefix = ws.root.resolve().relative_to(root).as_posix()  # usually ".mishmish"
     wanted = {p.replace(".mishmish", prefix) for p in FOLDER_PATTERNS}
-    return [line for line in path.read_text().splitlines() if line.strip() in wanted]
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip() in wanted]
 
 
 # ----------------------------------------------------------------------------- check
@@ -92,7 +92,7 @@ def check(ws: Workspace, mode: str | None = None) -> GitReport:
     # 1. What needs fixing (offered to the user, applied only with their OK)
     if mode == "travel":
         private_file = ws.root / ".gitignore"
-        if not private_file.is_file() or LOCAL_CONFIG_FILE not in private_file.read_text():
+        if not private_file.is_file() or LOCAL_CONFIG_FILE not in private_file.read_text(encoding="utf-8"):
             report.fixes.append("write .mishmish/.gitignore (keys, chats and this computer's settings stay private)")
         report.folder_lines = _folder_lines(ws, root)
         if report.folder_lines:
@@ -145,16 +145,16 @@ def apply_fixes(ws: Workspace, report: GitReport, untrack_secrets: bool = False)
         done.append("wrote .mishmish/.gitignore")
         if report.folder_lines:
             path = project_gitignore(root)
-            lines = path.read_text().splitlines()
+            lines = path.read_text(encoding="utf-8").splitlines()
             kept = [line for line in lines if line not in report.folder_lines]
-            path.write_text("\n".join(kept) + ("\n" if kept else ""))
+            path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
             done.append(f"removed {', '.join(repr(l) for l in report.folder_lines)} from {path.name}")
     else:
         path = project_gitignore(root)
         prefix = ws.root.resolve().relative_to(root).as_posix()
-        existing = path.read_text() if path.is_file() else ""
+        existing = path.read_text(encoding="utf-8") if path.is_file() else ""
         addition = ("" if not existing or existing.endswith("\n") else "\n") + f"\n# mishmish (stays on this computer)\n{prefix}/\n"
-        path.write_text(existing + addition)
+        path.write_text(existing + addition, encoding="utf-8")
         done.append(f"added '{prefix}/' to {path.relative_to(root)}")
 
     if untrack_secrets and report.tracked_secrets:

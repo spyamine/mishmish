@@ -69,7 +69,7 @@ def test_programs_are_never_taken_from_the_current_folder(tmp_path, monkeypatch)
     for folder in (project, tools):
         folder.mkdir()
         program = folder / ("git.exe" if os.name == "nt" else "git")
-        program.write_text("#!/bin/sh\n")
+        program.write_text("#!/bin/sh\n", encoding="utf-8")
         program.chmod(0o755)
     monkeypatch.chdir(project)
     monkeypatch.setenv("PATHEXT", ".exe" if os.name == "nt" else "")
@@ -86,7 +86,7 @@ def test_project_git_config_cannot_run_commands(tmp_path, monkeypatch):
     home, project, marker, proxy = tmp_path / "home", tmp_path / "project", tmp_path / "ran", tmp_path / "proxy.sh"
     home.mkdir()
     project.mkdir()
-    proxy.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    proxy.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
     proxy.chmod(0o755)
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
     # core.gitProxy, because git_env's GIT_SSH_COMMAND already overrides core.sshCommand.
@@ -158,7 +158,7 @@ def test_reinstalls_the_same_way_it_was_installed(tmp_path, monkeypatch):
 
     venv = tmp_path / "venv"
     venv.mkdir()
-    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
     cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(venv), which=lambda name: None)
     assert cmd[:4] == [sys.executable, "-m", "pip", "install"]
 

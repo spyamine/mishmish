@@ -37,7 +37,7 @@ FAKE_CODEX = textwrap.dedent('''\
 def fake_codex(tmp_path, monkeypatch):
     path = tmp_path / "bin" / "codex"
     path.parent.mkdir()
-    path.write_text(FAKE_CODEX.format(python=sys.executable))
+    path.write_text(FAKE_CODEX.format(python=sys.executable), encoding="utf-8")
     path.chmod(0o755)
     log = tmp_path / "codex.log"
     monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
@@ -46,7 +46,7 @@ def fake_codex(tmp_path, monkeypatch):
 
 
 def _calls(log):
-    return [json.loads(line) for line in log.read_text().splitlines()]
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def test_codex_backend_threads_and_resume(ws, fake_codex):
@@ -72,7 +72,7 @@ def test_codex_backend_threads_and_resume(ws, fake_codex):
 
 def test_codex_failure_is_reported(ws, tmp_path, monkeypatch):
     bad = tmp_path / "codex-bad"
-    bad.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint('Not logged in. Run codex login', file=sys.stderr)\nsys.exit(1)\n")
+    bad.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint('Not logged in. Run codex login', file=sys.stderr)\nsys.exit(1)\n", encoding="utf-8")
     bad.chmod(0o755)
     ws.save_config({"provider": "codex", "codex": {"command": str(bad)}})
     reply = Agent(ws).run("hi")  # the mishmish stays up and says what's wrong
@@ -99,7 +99,7 @@ def test_anthropic_oauth_uses_profile(ws, tmp_path, monkeypatch):
             created.update(kwargs)
 
     (tmp_path / "anthropic" / "credentials").mkdir(parents=True)
-    (tmp_path / "anthropic" / "credentials" / "mishmish.json").write_text("{}")
+    (tmp_path / "anthropic" / "credentials" / "mishmish.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr("anthropic.Anthropic", FakeAnthropic)
     provider = make_provider(ws)
     assert created == {"profile": "mishmish"}

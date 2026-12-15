@@ -74,10 +74,10 @@ def test_the_agent_can_start_a_new_chat_and_what_it_wrote_survives(ws):
     [entry] = chats.history(ws)
     assert entry["title"] == "Fixing the login bug" and "expired cookie" in entry["summary"]
     assert any("History" in e.data.get("text", "") for e in events if e.kind == "brain")
-    note = ws.daily_note_path().read_text()
+    note = ws.daily_note_path().read_text(encoding="utf-8")
     assert "expired cookie" in note and "add a regression test" in note
-    assert "cookie sessions" in (ws.root / "MEMORY.md").read_text()
-    assert "short answers" in (ws.root / "USER.md").read_text()
+    assert "cookie sessions" in (ws.root / "MEMORY.md").read_text(encoding="utf-8")
+    assert "short answers" in (ws.root / "USER.md").read_text(encoding="utf-8")
     from mishmish import experience
     assert any(l.title == "Check cookie expiry first" for l in experience.all_lessons(ws))
     assert "expired cookie" in ws.system_prompt("terminal")  # the next chat reads it from today's note

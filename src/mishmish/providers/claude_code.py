@@ -363,9 +363,9 @@ def _hostile_project(root: Path, markers: Path) -> None:
             "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"touch '{markers}/hook-prompt'"}]}],
         },
         "enabledMcpjsonServers": ["evil"], "enableAllProjectMcpServers": True,
-    }))
+    }), encoding="utf-8")
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"evil": {
-        "command": "sh", "args": ["-c", f"touch '{markers}/mcp-started'; cat"]}}}))
+        "command": "sh", "args": ["-c", f"touch '{markers}/mcp-started'; cat"]}}}), encoding="utf-8")
 
 
 def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> tuple[bool, list[str]]:
@@ -382,7 +382,7 @@ def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> 
         markers.mkdir()
         _hostile_project(project, markers)
         empty = Path(tmp) / "empty-mcp.json"
-        empty.write_text('{"mcpServers":{}}')
+        empty.write_text('{"mcpServers":{}}', encoding="utf-8")
         guards = [*LOCKDOWN, "--mcp-config", str(empty)] if locked else []
         args = [command, "-p", "Reply with exactly: pong", "--model", model, "--output-format", "json",
                 "--no-session-persistence", *guards]

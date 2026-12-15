@@ -90,7 +90,7 @@ def _propose(ws: Workspace, args: dict) -> str:
                               "detail in a file the helper can read.")
     if not is_plain(f"{task}\n{args.get('reason') or ''}"):
         raise DelegationError("Write the task as plain text: your human must be able to see all of it.")
-    _proposal_path(ws, session).write_text(json.dumps({"program": program, "task": task, "reason": str(args.get("reason") or "")}))
+    _proposal_path(ws, session).write_text(json.dumps({"program": program, "task": task, "reason": str(args.get("reason") or "")}), encoding="utf-8")
     return ("Recorded. Your human will be asked right after this turn, with the numbers. Finish your reply now and say "
             "you've proposed this. Don't start the work yourself.")
 
@@ -100,7 +100,7 @@ def take_proposal(ws: Workspace, session_id: str) -> dict | None:
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         data = None
     path.unlink(missing_ok=True)

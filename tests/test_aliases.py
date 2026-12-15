@@ -119,10 +119,10 @@ def test_names_that_are_refused(name, why):
 
 
 def test_a_name_never_hides_another_program(bin_dir, monkeypatch):
-    (bin_dir / f"zqtaken{EXE}").write_text("someone else's program")
+    (bin_dir / f"zqtaken{EXE}").write_text("someone else's program", encoding="utf-8")
     with pytest.raises(aliases.AliasError, match="already a `zqtaken`"):
         aliases.add("zqtaken")
-    assert (bin_dir / f"zqtaken{EXE}").read_text() == "someone else's program"
+    assert (bin_dir / f"zqtaken{EXE}").read_text(encoding="utf-8") == "someone else's program"
     monkeypatch.setattr(aliases.shutil, "which", lambda name: "/usr/bin/claude" if name == "claude" else None)
     with pytest.raises(aliases.AliasError, match="/usr/bin/claude"):
         aliases.add("claude")
@@ -155,7 +155,7 @@ def test_started_by_python_m_it_finds_this_install_on_path(monkeypatch, tmp_path
     venv, other, mine = tmp_path / "venv", tmp_path / "other-install", tmp_path / "local-bin"
     for folder, content in ((venv, "ours"), (other, "another mishmish"), (mine, "ours")):
         folder.mkdir()
-        (folder / f"mishmish{EXE}").write_text(content)
+        (folder / f"mishmish{EXE}").write_text(content, encoding="utf-8")
     monkeypatch.setattr(sys, "executable", str(venv / "python"))
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "pkg" / "__main__.py")])
     monkeypatch.setenv("PATH", os.pathsep.join(["relative-bin", str(other), str(mine)]))
@@ -169,7 +169,7 @@ def test_started_by_python_m_it_finds_this_install_on_path(monkeypatch, tmp_path
 def test_the_list_lives_on_this_computer_only(ws):
     aliases.add("zqhere", ws.root)
     assert "zqhere" in homestore.read()["aliases"]
-    assert "zqhere" not in (ws.root / "config.json").read_text()
+    assert "zqhere" not in (ws.root / "config.json").read_text(encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- /alias in the chat

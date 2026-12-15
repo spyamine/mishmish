@@ -39,7 +39,7 @@ def fake_claude(tmp_path, monkeypatch):
         store = tmp_path / "keychain"
         path = tmp_path / "fake-claude"
         path.write_text(FAKE_CLAUDE.format(python=sys.executable, store=str(store), logout_works=logout_works,
-                                           browser_email=browser_email, ignores_hint=ignores_hint))
+                                           browser_email=browser_email, ignores_hint=ignores_hint), encoding="utf-8")
         path.chmod(0o755)
         monkeypatch.setenv("MISHMISH_CLAUDE_COMMAND", str(path))
         monkeypatch.setattr(brains, "program_path", lambda w, k: str(path) if k == "claude_code" else None)
@@ -83,7 +83,7 @@ def test_deleting_says_so_when_the_program_is_gone_and_the_login_may_remain(ws, 
 
 def test_an_api_key_in_the_environment_does_not_look_like_a_login(tmp_path, monkeypatch):
     fake = tmp_path / "claude-env"
-    fake.write_text(f'#!{sys.executable}\nimport json, os\nprint(json.dumps({{"loggedIn": bool(os.environ.get("ANTHROPIC_API_KEY"))}}))\n')
+    fake.write_text(f'#!{sys.executable}\nimport json, os\nprint(json.dumps({{"loggedIn": bool(os.environ.get("ANTHROPIC_API_KEY"))}}))\n', encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert auth.sign_out("claude_code", str(fake), {"CLAUDE_CONFIG_DIR": str(tmp_path)}) is True

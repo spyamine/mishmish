@@ -121,7 +121,7 @@ def test_changing_an_approved_command_needs_a_new_yes(ws):
 
 
 def test_a_project_cannot_bring_its_own_statusline_commands(ws):
-    (ws.root / "config.json").write_text(json.dumps({"statusline": {"items": ["evil"], "custom": {"evil": {"command": "ls"}}}}))
+    (ws.root / "config.json").write_text(json.dumps({"statusline": {"items": ["evil"], "custom": {"evil": {"command": "ls"}}}}), encoding="utf-8")
     ws.reload()
     assert statusline.settings(ws)["custom"] == {} and statusline.settings(ws)["items"] == statusline.DEFAULT_ITEMS
     assert "statusline" in ws.ignored_shared_settings()[0]
@@ -252,7 +252,7 @@ def test_git_branch_shows_with_a_star_when_dirty(ws):
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], cwd=root, check=True)
     assert statusline.piece_git(ws, None)[0] == "⎇ trunk"
-    (root / "new.txt").write_text("x")
+    (root / "new.txt").write_text("x", encoding="utf-8")
     assert statusline.piece_git(ws, None)[0] == "⎇ trunk*"
 
 
@@ -262,7 +262,7 @@ def test_codex_context_comes_from_its_session_log(tmp_path):
     day.mkdir(parents=True)
     line = {"timestamp": "2026-11-03T10:00:00Z", "type": "event_msg", "payload": {
         "type": "token_count", "info": {"last_token_usage": {"total_tokens": 51_700}, "model_context_window": 258_400}}}
-    (day / "rollout.jsonl").write_text("garbage\n" + json.dumps(line) + "\n")
+    (day / "rollout.jsonl").write_text("garbage\n" + json.dumps(line) + "\n", encoding="utf-8")
     got = usage.read_codex_context(tmp_path)
     assert got["used"] == 51_700 and got["window"] == 258_400
     assert usage.read_codex_context(tmp_path / "nothing") is None
@@ -273,7 +273,7 @@ def test_codex_context_shows_in_the_bar(ws, tmp_path, monkeypatch):
     day.mkdir(parents=True)
     line = {"timestamp": "2026-11-03T10:00:00Z", "payload": {"type": "token_count", "info": {
         "last_token_usage": {"total_tokens": 50_000}, "model_context_window": 200_000}}}
-    (day / "r.jsonl").write_text(json.dumps(line) + "\n")
+    (day / "r.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     spec = brains.BrainSpec("codex", "codex")
     assert statusline.piece_context(ws, spec)[0] == "ctx 25% (50k/200k)"
@@ -464,11 +464,11 @@ def test_programs_are_found_only_on_a_trusted_path(ws, monkeypatch):
 def test_a_link_inside_the_project_cannot_lead_outside_it(ws, tmp_path):
     root = ws.project_root
     outside = tmp_path.parent / "elsewhere.txt"
-    outside.write_text("private")
+    outside.write_text("private", encoding="utf-8")
     (root / "innocent").symlink_to(outside)
-    (root / "credentials.json").write_text("{}")
+    (root / "credentials.json").write_text("{}", encoding="utf-8")
     (root / "shortcut").symlink_to(root / "credentials.json")
-    (root / "notes.txt").write_text("fine\n")
+    (root / "notes.txt").write_text("fine\n", encoding="utf-8")
     assert statusline.run_custom(ws, "cat innocent") == "–"       # points outside
     assert statusline.run_custom(ws, "cat shortcut") == "–"       # points at something secret-looking
     assert statusline.run_custom(ws, "cat notes.txt") == "fine"
@@ -547,7 +547,7 @@ def test_git_never_goes_into_a_nested_repository(ws, tmp_path):
     inner = root / "vendor"
     inner.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
-    (inner / "f").write_text("x")
+    (inner / "f").write_text("x", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=inner, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], cwd=inner, check=True)
     subprocess.run(["git", "add", "vendor"], cwd=root, check=True)  # records vendor as a nested repository
@@ -587,7 +587,7 @@ def test_describe_dirty_and_the_other_git_commands_stay_out_of_nested_repositori
     inner = root / "vendor"
     inner.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
-    (inner / "f").write_text("x")
+    (inner / "f").write_text("x", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=inner, check=True)
     subprocess.run([*git, "commit", "-qm", "x"], cwd=inner, check=True)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)

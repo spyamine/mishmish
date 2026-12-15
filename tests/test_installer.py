@@ -60,7 +60,7 @@ def test_falls_back_to_next_method(tmp_path, monkeypatch):
 def test_find_codex_outside_path(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_INSTALL_DIR", str(tmp_path))
     exe = tmp_path / "codex"
-    exe.write_text("#!/bin/sh\n")
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
     exe.chmod(0o755)
     assert installer.find_codex(info("linux"), which=lambda name: None) == str(exe)
 
@@ -72,7 +72,7 @@ def test_auth_flow_installs_codex_then_signs_in(ws, tmp_path, monkeypatch):
     def fake_install(ask):
         assert ask("Install Codex this way now?")
         fake.parent.mkdir()
-        fake.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")  # `codex login status` -> signed in
+        fake.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n", encoding="utf-8")  # `codex login status` -> signed in
         fake.chmod(0o755)
         return str(fake)
 

@@ -373,17 +373,17 @@ def test_whatsnew_help_and_update(app, monkeypatch):
 
 
 def test_reset_clears_conversations_and_keeps_memory(app, ws):
-    (ws.sessions_dir / "terminal.json").write_text("{}")
-    (ws.root / "MEMORY.md").write_text("keep me")
+    (ws.sessions_dir / "terminal.json").write_text("{}", encoding="utf-8")
+    (ws.root / "MEMORY.md").write_text("keep me", encoding="utf-8")
     post(app, "/api/reset")
-    assert app.sessions() == [] and (ws.root / "MEMORY.md").read_text() == "keep me"
+    assert app.sessions() == [] and (ws.root / "MEMORY.md").read_text(encoding="utf-8") == "keep me"
     post(app, "/api/reset", rebirth=True)
     assert ws.is_bootstrapping
 
 
 def test_the_live_stamp_notices_new_and_removed_files(app, ws):
     first = app.route("GET", "/api/live", {}, {})["stamp"]
-    (ws.root / "TODO.md").write_text("x")
+    (ws.root / "TODO.md").write_text("x", encoding="utf-8")
     second = app.route("GET", "/api/live", {}, {})["stamp"]
     assert second != first
     (ws.root / "TODO.md").unlink()

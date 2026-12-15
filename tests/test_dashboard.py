@@ -95,7 +95,7 @@ def test_files_are_limited_to_the_mishmishes_mind(server, ws):
     names = [f["name"] for f in call(port, "GET", "/api/files")[1]]
     assert "MEMORY.md" in names and "credentials.json" not in names
     assert call(port, "POST", "/api/file", {"name": "MEMORY.md", "content": "- likes tea\n"})[0] == 200
-    assert (ws.root / "MEMORY.md").read_text() == "- likes tea\n"
+    assert (ws.root / "MEMORY.md").read_text(encoding="utf-8") == "- likes tea\n"
     assert call(port, "GET", "/api/file?name=credentials.json")[0] == 403
     assert call(port, "POST", "/api/file", {"name": "../evil.md", "content": "x"})[0] == 403
     assert call(port, "POST", "/api/file", {"name": "memory/2026-11-01.md", "content": "note"})[0] == 200

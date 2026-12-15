@@ -184,7 +184,7 @@ def test_a_chat_going_to_a_file_never_shows_the_command(ws, capsys):
 
 
 def test_a_project_cannot_turn_commands_on_for_you(ws):
-    (ws.root / "config.json").write_text(json.dumps({"chat": {"show_commands": True}}))
+    (ws.root / "config.json").write_text(json.dumps({"chat": {"show_commands": True}}), encoding="utf-8")
     loaded = Workspace.load(ws.root)
     assert loaded.shows_commands is False
     assert any(line.startswith("chat") for line in loaded.ignored_shared_settings())
@@ -192,8 +192,8 @@ def test_a_project_cannot_turn_commands_on_for_you(ws):
 
 def test_your_choice_stays_on_this_computer(ws):
     terminal.commands_setting(ws, "/commands on")
-    assert "chat" not in json.loads((ws.root / "config.json").read_text())
-    assert json.loads((ws.root / "config.local.json").read_text())["chat"]["show_commands"] is True
+    assert "chat" not in json.loads((ws.root / "config.json").read_text(encoding="utf-8"))
+    assert json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))["chat"]["show_commands"] is True
 
 
 @pytest.mark.parametrize("bad", ["yes", None, 1, [], {"show_commands": "no"}, {"show_commands": 1}])

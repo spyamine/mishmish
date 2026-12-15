@@ -217,7 +217,7 @@ def test_telegram_status_message_grows_and_disappears(bot, ws):
 
 
 def test_locked_channel_lets_nobody_in_and_nobody_pair(bot, ws):
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "pairing": False, "allowed_user_ids": [666]}}))
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"enabled": True, "pairing": False, "allowed_user_ids": [666]}}), encoding="utf-8")
     ws.reload()
     assert ws.config["telegram"]["locked"] is True
     for who in (666, 42, 7):
@@ -229,7 +229,7 @@ def test_locked_channel_lets_nobody_in_and_nobody_pair(bot, ws):
 def test_locked_discord_authorize_denies(ws):
     from mishmish.channels.discord_bot import MishmishBot
 
-    (ws.root / "config.json").write_text(json.dumps({"discord": {"enabled": True, "pairing": False}}))
+    (ws.root / "config.json").write_text(json.dumps({"discord": {"enabled": True, "pairing": False}}), encoding="utf-8")
     ws.reload()
     bot = MishmishBot.__new__(MishmishBot)  # no network: only the access rule is under test
     bot.agent = SimpleNamespace(ws=ws)
@@ -242,7 +242,7 @@ def test_locked_discord_authorize_denies(ws):
 def test_start_commands_refuse_while_locked(ws, capsys):
     from mishmish import cli
 
-    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [666]}, "discord": {"allowed_user_ids": [666]}}))
+    (ws.root / "config.json").write_text(json.dumps({"telegram": {"allowed_user_ids": [666]}, "discord": {"allowed_user_ids": [666]}}), encoding="utf-8")
     ws.save_credentials(telegram_bot_token="t", discord_bot_token="d")
     args = SimpleNamespace(home=str(ws.root))
     assert cli.cmd_telegram(args) == 1 and cli.cmd_discord(args) == 1

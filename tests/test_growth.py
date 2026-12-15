@@ -23,7 +23,7 @@ def test_create_and_use_skill(ws):
     res = tb.run("create_skill", {"name": "Deploy Preview", "description": "Ship a preview build to staging",
                                   "instructions": "## Steps\n1. run ./deploy.sh"})
     assert not res.is_error, res.content
-    (ws.root / "skills/deploy-preview/deploy.sh").write_text("echo hi")
+    (ws.root / "skills/deploy-preview/deploy.sh").write_text("echo hi", encoding="utf-8")
     assert "deploy-preview: Ship a preview build" in ws.system_prompt()
     out = tb.run("use_skill", {"name": "deploy-preview"}).content
     assert "run ./deploy.sh" in out and "deploy.sh" in out.split("[files in this skill:")[1]
@@ -67,7 +67,7 @@ def test_record_and_recall(ws):
     out = tb.run("recall_lessons", {"query": "the pytest suite fails to import"}).content
     assert "Run pytest through uv" in out
     assert xp.stats(ws)["uses"]  # recall is counted
-    assert "experience/stats.json" in (ws.root / ".gitignore").read_text()  # counts stay on this computer
+    assert "experience/stats.json" in (ws.root / ".gitignore").read_text(encoding="utf-8")  # counts stay on this computer
 
 
 def test_same_title_updates_instead_of_duplicating(ws):
