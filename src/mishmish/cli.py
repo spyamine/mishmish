@@ -1105,6 +1105,7 @@ def cmd_update(args) -> int:
     code = updater.run_upgrade(cmd)
     if code != 0:
         print("✗ The update didn't finish (see above). Your current mishmish still works.")
+        print(f"   To get the newest one anyway, run the installer (it keeps your mishmishes): {updater.reinstall_hint()}")
         return code
     if sys.platform == "win32" and "tool" in cmd:
         print("✓ Updating in a new window. Close every other mishmish (chat, dashboard, serve) so it can finish.")

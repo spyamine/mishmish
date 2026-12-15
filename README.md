@@ -250,7 +250,7 @@ Options, set before the command (`curl … | MISHMISH_REF=v0.2.0 sh`, or `$env:M
 `mishmish update` follows the channel you installed: releases by default, or `mishmish update --main` for the newest code (`--stable` goes back). `mishmish chat` checks GitHub for a new version at most once a day, in the background; turn that off with
 `MISHMISH_NO_UPDATE_CHECK=1`. Uninstall with `mishmish alias remove --all` (if you added other names), then `uv tool uninstall mishmish` (your mishmishes' `.mishmish/` folders stay).
 
-**Installed before 0.2.0?** The package used to be called `minion-monster`. `mishmish update` moves you over by itself: it installs `mishmish`, then removes the old tool folder. If you ever need to do it by hand: `uv tool uninstall minion-monster`, then run the installer again.
+**Installed before 0.2.0?** The package used to be called `minion-monster`. The newest versions' `mishmish update` move you over by themselves, but an older copy's `update` fails with `Executables already exist: minion, mishmish`. Run the installer once (`curl -fsSL https://raw.githubusercontent.com/spyamine/mishmish/main/install.sh | sh`, or `irm https://raw.githubusercontent.com/spyamine/mishmish/main/install.ps1 | iex` on Windows). It removes the old tool and installs the new one, and your mishmishes stay. By hand: `uv tool uninstall minion-monster`, then run the installer again.
 
 Prefer pip? `pip install "git+https://github.com/spyamine/mishmish.git"` in a virtual environment works too.
 </details>
