@@ -10,3 +10,12 @@ build/
 # A mishmish's workspace is personal: it holds credentials and conversation history.
 # Remove this line if you deliberately want to commit your mishmish (never commit credentials.json).
 .mishmish/
+
+# Secrets and machine leftovers: never commit these, wherever they turn up.
+.env
+.env.*
+credentials.json
+config.local.json
+.DS_Store
+.gstack/
+.superpowers/

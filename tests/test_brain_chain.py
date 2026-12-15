@@ -20,7 +20,7 @@ PEOPLE = {
     ("claude_code", "default"): {"email": "me@x", "plan": "pro", "auth": "claude.ai"},
     ("claude_code", "g-account"): {"email": "me@x", "plan": "pro", "auth": "claude.ai"},
     ("claude_code", "bberry"): {"email": "b@x", "plan": "pro", "auth": "claude.ai"},
-    ("claude_code", "spyamine"): {"email": "s@x", "auth": "claude.ai"},
+    ("claude_code", "sidekick"): {"email": "s@x", "auth": "claude.ai"},
     ("codex", "default"): {"email": "c@x", "plan": "plus"},
 }
 
@@ -34,10 +34,10 @@ def team(ws, monkeypatch):
     monkeypatch.setattr(usage, "read_codex", lambda home=None: None)
     monkeypatch.setattr(brain_cli, "identity", lambda w, kind, account, now=None: PEOPLE.get((kind, account), {}))
     monkeypatch.setattr(brain_cli, "login_ok", lambda w, spec: True)
-    for name in ("g-account", "bberry", "spyamine"):
+    for name in ("g-account", "bberry", "sidekick"):
         accounts.add("claude_code", name)
     made = {key: FakeBackend(key) for key in
-            ("claude_code", "claude_code@g-account", "claude_code@bberry", "claude_code@spyamine", "codex")}
+            ("claude_code", "claude_code@g-account", "claude_code@bberry", "claude_code@sidekick", "codex")}
     made["legume"] = FakeLegume()
     seen = []
 
@@ -59,9 +59,9 @@ def test_a_list_with_accounts_becomes_the_chain(team, ws):
 
 
 def test_duplicate_identities_are_left_out_but_unknown_plan_is_allowed(team, ws):
-    text = brain_cli.set_chain(ws, ["claude_code@g-account", "claude_code", "claude_code@spyamine", "codex"])
+    text = brain_cli.set_chain(ws, ["claude_code@g-account", "claude_code", "claude_code@sidekick", "codex"])
     assert "default has the same email as g-account" in text
-    assert keys(ws) == ["claude_code@g-account", "claude_code@spyamine", "codex"]
+    assert keys(ws) == ["claude_code@g-account", "claude_code@sidekick", "codex"]
 
 
 def test_an_ambiguous_bare_name_asks_which_kind(team, ws):
@@ -74,7 +74,7 @@ def test_an_ambiguous_bare_name_asks_which_kind(team, ws):
 def test_a_list_where_nothing_can_answer_is_refused(team, ws, monkeypatch):
     monkeypatch.setattr(brain_cli, "login_ok", lambda ws, spec: False)
     with pytest.raises(ValueError, match="Nothing in that list can answer"):
-        brain_cli.set_chain(ws, ["claude_code@spyamine"])
+        brain_cli.set_chain(ws, ["claude_code@sidekick"])
     assert brains.chain_setting(ws) is None
 
 
@@ -83,10 +83,10 @@ def test_project_account_controls_preserve_the_automatic_chain_and_computer_defa
 
     other = Workspace.create(tmp_path / "other" / ".mishmish", provider="claude_code")
     ws.save_config({"brains": {"mode": "ask"}})
-    brain_cli.set_project_brain(ws, "claude_code@spyamine", True, first=True)
-    assert keys(ws)[:2] == ["claude_code@spyamine", "claude_code"]
+    brain_cli.set_project_brain(ws, "claude_code@sidekick", True, first=True)
+    assert keys(ws)[:2] == ["claude_code@sidekick", "claude_code"]
     assert brains.effective_mode(ws) == "ask" and homestore.consent("claude_code") is None
-    assert "claude_code@spyamine" not in keys(other)
+    assert "claude_code@sidekick" not in keys(other)
     brain_cli.set_project_brain(ws, "claude_code@default", False)
     assert "claude_code" not in keys(ws) and "claude_code" in keys(other)
     brain_cli.block(ws, "claude_code")
@@ -108,16 +108,16 @@ def test_project_enabling_appends_to_a_custom_chain_and_reenabling_keeps_the_ord
 def test_ask_mode_approval_is_for_the_specific_account(team, ws):
     agent, made, _ = team
     ws.save_config({"provider": "codex", "brains": {"mode": "ask"}})
-    for name in ("claude_code@bberry", "claude_code@spyamine"):
+    for name in ("claude_code@bberry", "claude_code@sidekick"):
         brain_cli.set_project_brain(ws, name, True)
     homestore.set_cooldown("codex:default", time.time() + 300, "limit", "out")
     homestore.set_cooldown("claude_code:bberry", time.time() + 300, "limit", "out")
     ws.update_brain_state({"approved_brain": "claude_code@bberry"})
     asked = []
     agent.run("hello", approver=lambda request: asked.append(request) or ALLOW)
-    assert any("Claude Code (spyamine)" in request.detail for request in asked)
-    assert made["claude_code@spyamine"].prompts and not made["claude_code@bberry"].prompts
-    assert ws.read_brain_state()["approved_brain"] == "claude_code@spyamine"
+    assert any("Claude Code (sidekick)" in request.detail for request in asked)
+    assert made["claude_code@sidekick"].prompts and not made["claude_code@bberry"].prompts
+    assert ws.read_brain_state()["approved_brain"] == "claude_code@sidekick"
 
 
 def test_legume_only_when_named(team, ws):
