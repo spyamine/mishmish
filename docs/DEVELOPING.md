@@ -38,7 +38,7 @@ Check it works:
 
 ```bash
 mishmish --help
-pytest                                   # should end with "51 passed" (or more)
+python -m pytest                         # everything should pass (well over a thousand tests)
 ```
 
 The tests use fake brains and fake chat APIs, so they need **no API keys and no internet**.
