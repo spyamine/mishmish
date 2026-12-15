@@ -1,3 +1,4 @@
+import inspect
 import sys
 
 import pytest
@@ -42,3 +43,21 @@ def ws(tmp_path, monkeypatch):
     for var in ("MISHMISH_HOME", "MINION_HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DISCORD_BOT_TOKEN", "DISCORD_WEBHOOK_URL"):
         monkeypatch.delenv(var, raising=False)
     return Workspace.create(tmp_path / ".mishmish")
+
+
+# Fake `codex` and `claude` programs are written as `#!python` scripts, which Windows can't run. Those tests prove
+# the same logic on macOS and Linux, so on Windows they are skipped, loudly, instead of hanging or failing.
+SCRIPT_FIXTURES = {"fake_codex", "fake_claude"}
+
+
+def pytest_collection_modifyitems(config, items):
+    if sys.platform != "win32":
+        return
+    skip = pytest.mark.skip(reason="needs a #! script as a fake program, which Windows can't run")
+    for item in items:
+        try:
+            writes_a_script = "#!" in inspect.getsource(item.function)
+        except (OSError, TypeError, AttributeError):
+            writes_a_script = False
+        if writes_a_script or SCRIPT_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(skip)

@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-timeout>=2.3"]
 
 [project.scripts]
 mishmish = "mishmish.cli:main"
@@ -33,4 +33,5 @@ packages = ["src/mishmish"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+timeout = 120  # a stuck test fails after two minutes instead of hanging the run
 markers = ["real_defaults: run with mishmish's real default settings (careful, Codex sandboxed), not the test suite's older ones"]
