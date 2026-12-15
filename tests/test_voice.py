@@ -100,6 +100,9 @@ def test_setup_makes_a_private_environment_once(monkeypatch):
 
 def test_a_graphics_card_whose_libraries_wont_install_falls_back_to_the_processor(monkeypatch):
     monkeypatch.setattr(voice, "_gpu_cache", [("NVIDIA RTX 4070", 12282)])
+    # Pin the system: on a Mac the card is never used, so the fallback would never run.
+    real_choose = voice.choose
+    monkeypatch.setattr(voice, "choose", lambda conf, gpu, cores, system="Linux": real_choose(conf, gpu, cores, system))
     run, said = FakeInstaller(fail_gpu=True), []
     p = voice.ensure(voice.plan(), said.append, run)
     assert p.device == "cpu" and voice.settings()["gpu_failed"] is True

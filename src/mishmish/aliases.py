@@ -41,7 +41,8 @@ class AliasError(Exception):
 # ----------------------------------------------------------------------------- the name you typed
 def invoked(argv0: str | None = None) -> str:
     """`naima` when started as naima(.exe). `python -m mishmish` and anything odd count as mishmish."""
-    name = Path(argv0 if argv0 is not None else (sys.argv[0] if sys.argv else "")).name.lower()
+    raw = argv0 if argv0 is not None else (sys.argv[0] if sys.argv else "")
+    name = re.split(r"[\\/]", raw)[-1].lower()  # both slash styles, whatever system this runs on
     for suffix in (".exe", "-script.pyw", "-script.py"):
         if name.endswith(suffix):
             name = name[: -len(suffix)]

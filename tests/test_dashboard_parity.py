@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+import shutil
 import time
 from importlib import resources
 from pathlib import Path
@@ -286,6 +287,10 @@ def test_checking_and_drilling_run_as_tasks(app):
 def test_a_local_brain_is_set_up_with_the_same_steps(app, ws, monkeypatch):
     from mishmish import legume
 
+    # Pin the machine: no Ollama installed or running, whatever this computer really has.
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "ollama" else real_which(name, *a, **k))
+    monkeypatch.setattr(legume, "installed_models", lambda ws: None)
     plan = app.route("GET", "/api/brains/local-plan", {"role": ["legume"]}, {})
     assert plan["ollama_running"] is False
     state = wait_for(app, post(app, "/api/brains/add-local", role="legume")["task"])
