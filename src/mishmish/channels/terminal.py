@@ -98,6 +98,16 @@ def _new_line(event) -> None:
     event.current_buffer.insert_text("\n")
 
 
+# Typing "/" in an empty box opens the command list right away, whatever the terminal does with the typing hook.
+@_CHAT_KEYS.add("/", filter=~has_selection)
+def _open_commands(event) -> None:
+    buffer = event.current_buffer
+    first = not buffer.text
+    buffer.insert_text("/")
+    if first and buffer.document.is_cursor_at_the_end:
+        buffer.start_completion(select_first=False)
+
+
 @_CHAT_KEYS.add("escape", filter=has_completions)
 def _dismiss_commands(event) -> None:
     event.current_buffer.cancel_completion()
