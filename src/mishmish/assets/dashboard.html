@@ -507,13 +507,15 @@ function statuslineCard(sl) {
   const cmdIn = el("input", { class: "text", placeholder: "git status -s | wc -l", "aria-label": "Command that prints the text" });
   const add = () => send({ action: "add", name: nameIn.value, command: cmdIn.value }, "Added and approved");
   const waiting = sl.elements.filter((e) => e.custom && !e.approved);
+  const lblName = el("input", { class: "text", placeholder: "name, like focus", maxlength: 20, "aria-label": "Name of the new label" });
+  const lblText = el("input", { class: "text", placeholder: "words to show", maxlength: 30, "aria-label": "Text the label shows" });
   return card("Status line",
     sw("Show it under the chat box", sl.enabled, (v) => send({ action: "enabled", value: v }, v ? "Status line on" : "Status line off")),
     el("p", { class: "small", style: "font-family:monospace;overflow-wrap:anywhere" }, sl.preview),
     el("div", { style: "display:flex;flex-wrap:wrap;gap:2px 14px;margin:6px 0" }, ...picks.map((e) => {
       const box = el("input", { type: "checkbox", "aria-label": e.name }); box.checked = e.on;
       box.addEventListener("change", () => toggle(e.name, box.checked));
-      return el("label", { title: e.what, style: "display:inline-flex;gap:6px;align-items:center;cursor:pointer" }, box, e.custom ? `${e.name} (custom)` : e.name);
+      return el("label", { title: e.what, style: "display:inline-flex;gap:6px;align-items:center;cursor:pointer" }, box, e.custom ? `${e.name} (custom)` : e.label ? `${e.name} (label)` : e.name);
     })),
     hint("Hover an element to see what it shows."),
     ...waiting.map((e) => el("div", { class: "notice warn" }, el("b", {}, `${e.name} wants to run:`), el("code", {}, e.command),
@@ -521,6 +523,9 @@ function statuslineCard(sl) {
         el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, "Remove")))),
     hint(`Your own element: a command that prints one line, run every 15 seconds. Pressing Add approves exactly that command.`),
     el("div", { class: "row" }, nameIn, cmdIn, el("button", { class: "btn small", onclick: add }, "Add")),
+    hint("Or fixed words on the line, like a reminder. Nothing runs, so there is nothing to approve."),
+    el("div", { class: "row" }, lblName, lblText, el("button", { class: "btn small", onclick: () => send({ action: "label", name: lblName.value, text: lblText.value }, "Label added") }, "Add label")),
+    ...sl.elements.filter((e) => e.label).map((e) => el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, `Remove ${e.name}`)),
     ...sl.elements.filter((e) => e.custom && e.approved).map((e) => el("button", { class: "btn small", onclick: () => send({ action: "remove", name: e.name }, "Removed") }, `Remove ${e.name}`)),
     el("button", { class: "btn small", onclick: () => send({ action: "reset" }, "Back to the default") }, "Back to the default"));
 }

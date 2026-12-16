@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-16 · Your own words on the status line
+
+- **Labels.** Put fixed words on the status line, like a reminder: `/statusline label focus ship the release`, or the new "Add label" row on the dashboard's Status line card. A label runs nothing, so there is nothing to approve. Remove it with `/statusline remove focus`.
+- **Four more elements.** `date`, `host` (this computer's name), `modified` (how many files have uncommitted changes) and `elapsed` (how long this chat has been open). Turn them on with `/statusline add the date` or the checkboxes on the dashboard.
+
 ## 2026-12-16 · Usage that stays fresh, and a home brain
 
 - **Usage refreshes itself.** Opening the Brains page re-checks any account whose usage is older than 10 minutes (never more often than that), so the 5-hour and weekly numbers are no longer days old. The "Refresh usage" button still works. From the terminal: `mishmish brain refresh` re-checks every account, `mishmish brain usage` shows what was last read.

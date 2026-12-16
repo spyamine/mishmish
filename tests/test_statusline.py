@@ -609,3 +609,51 @@ def test_describe_dirty_and_the_other_git_commands_stay_out_of_nested_repositori
     assert statusline.run_custom(ws, "git describe --dirty --always") != "–"  # and the useful one really works
     with pytest.raises(statusline.StatuslineError):
         statusline.check_command("git describe --broken")  # not on the safe list either
+
+
+# ----------------------------------------------------------------------------- labels and the newer built-ins
+def test_a_label_is_fixed_text_that_needs_no_approval(ws):
+    statusline.set_label(ws, "Focus", "ship the release")
+    conf = statusline.settings(ws)
+    assert conf["labels"] == {"focus": "ship the release"} and "focus" in conf["items"]
+    bar = statusline.StatusBar(ws, brain=lambda w: None)
+    bar.refresh()
+    assert ("ship the release", "ink") in bar.parts()
+
+
+@pytest.mark.parametrize("name, text", [("time", "x"), ("Bad Name", "x"), ("ok", ""), ("ok", "y" * 31)])
+def test_a_bad_label_is_refused(ws, name, text):
+    with pytest.raises(statusline.StatuslineError):
+        statusline.set_label(ws, name, text)
+
+
+def test_labels_and_commands_cannot_share_a_name(ws):
+    statusline.set_label(ws, "mine", "hello")
+    with pytest.raises(statusline.StatuslineError):
+        statusline.propose(ws, "mine", "date")
+    statusline.propose(ws, "other", "date")
+    with pytest.raises(statusline.StatuslineError):
+        statusline.set_label(ws, "other", "hello")
+
+
+def test_labels_work_from_the_chat_command_and_can_be_removed_and_reset(ws):
+    text, ask = statusline.command(ws, "/statusline label focus ship it")
+    assert "ship it" in text and ask is None
+    assert statusline.command(ws, "/statusline no focus")[0].startswith("Status line:")
+    statusline.command(ws, "/statusline remove focus")
+    assert statusline.settings(ws)["labels"] == {}
+    statusline.set_label(ws, "again", "x")
+    statusline.reset(ws)
+    assert statusline.settings(ws)["labels"] == {} and statusline.settings(ws)["items"] == statusline.DEFAULT_ITEMS
+
+
+def test_the_brain_can_add_a_label(ws):
+    out = statusline._tool(ws, {"labels": [{"name": "note", "text": "call mum"}]})
+    assert "label" in out and statusline.settings(ws)["labels"] == {"note": "call mum"}
+
+
+def test_the_newer_built_ins_show_something(ws):
+    for name in ("date", "host", "elapsed", "modified"):
+        piece = statusline.PIECES[name](ws, None)
+        assert piece is None or piece[0]
+    assert statusline.parse_request("add the date and hostname", ["brain"]) == ["brain", "date", "host"]

@@ -41,6 +41,10 @@ ELEMENTS: dict[str, str] = {
     "next": "the available fallback and whether switching requires approval",
     "safety": "the safety mode (free, careful or strict)",
     "time": "the time",
+    "date": "today's weekday and date",
+    "host": "this computer's name",
+    "modified": "how many files have uncommitted changes (only inside a git project)",
+    "elapsed": "how long this chat has been open",
 }
 DEFAULT_ITEMS = list(DEFAULT_STATUSLINE_ITEMS)
 SEPARATOR = " · "
@@ -58,6 +62,10 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "next": ("next", "fallback", "backup"),
     "safety": ("safety", "approvals"),
     "time": ("time", "clock"),
+    "date": ("date", "day", "today"),
+    "host": ("host", "hostname", "computer", "machine"),
+    "modified": ("modified", "dirty", "uncommitted"),
+    "elapsed": ("elapsed", "uptime", "duration", "session"),
 }
 _WORD_TO_ELEMENT = {word: name for name, words in SYNONYMS.items() for word in words}
 _FILLER = {"show", "me", "the", "a", "an", "and", "only", "just", "also", "my", "i", "want", "to", "see", "please", "with",
@@ -107,11 +115,14 @@ def settings(ws: Workspace) -> dict:
     cfg = ws.config.get("statusline") if isinstance(ws.config.get("statusline"), dict) else {}
     items = [i for i in (cfg.get("items") or []) if isinstance(i, str)]
     custom = {k: v for k, v in (cfg.get("custom") or {}).items() if isinstance(v, dict) and isinstance(v.get("command"), str)}
-    return {"enabled": cfg.get("enabled") is not False, "items": items if items else list(DEFAULT_ITEMS), "custom": custom}
+    labels = {k: v for k, v in (cfg.get("labels") or {}).items() if isinstance(k, str) and isinstance(v, str)}
+    return {"enabled": cfg.get("enabled") is not False, "items": items if items else list(DEFAULT_ITEMS), "custom": custom,
+            "labels": labels}
 
 
 def known(ws: Workspace) -> list[str]:
-    return [*ELEMENTS, *settings(ws)["custom"]]
+    conf = settings(ws)
+    return [*ELEMENTS, *conf["custom"], *conf["labels"]]
 
 
 def check_command(command: str) -> str:
@@ -215,7 +226,8 @@ def _check_flags(program: str, args: list[str]) -> None:
     return command
 
 
-def save(ws: Workspace, enabled: bool | None = None, items: list[str] | None = None, custom: dict | None = None) -> None:
+def save(ws: Workspace, enabled: bool | None = None, items: list[str] | None = None, custom: dict | None = None,
+         labels: dict | None = None) -> None:
     update: dict[str, Any] = {}
     if enabled is not None:
         update["enabled"] = bool(enabled)
@@ -226,20 +238,55 @@ def save(ws: Workspace, enabled: bool | None = None, items: list[str] | None = N
     if custom is not None:  # replaced, not merged, so removals stick
         ws.save_config({"statusline": {"custom": None}})
         ws.save_config({"statusline": {"custom": custom}})
+    if labels is not None:
+        ws.save_config({"statusline": {"labels": None}})
+        ws.save_config({"statusline": {"labels": labels}})
 
 
 def propose(ws: Workspace, name: str, command: str) -> str:
     """Save a custom element as a proposal. It doesn't run until you approve it (approve())."""
-    name = (name or "").strip().lower()
-    if not NAME_RE.match(name):
-        raise StatuslineError("Name it with lowercase letters, digits, - or _ (up to 20 characters), starting with a letter.")
-    if name in ELEMENTS:
-        raise StatuslineError(f"'{name}' is already a built-in element: pick another name.")
+    name = check_name(ws, name)
+    if name in settings(ws)["labels"]:
+        raise StatuslineError(f"'{name}' is already a label: pick another name.")
     command = check_command(command)
     custom = dict(settings(ws)["custom"])
     custom[name] = {"command": command}
     save(ws, custom=custom)
     return command
+
+
+def check_name(ws: Workspace, name: str) -> str:
+    name = (name or "").strip().lower()
+    if not NAME_RE.match(name):
+        raise StatuslineError("Name it with lowercase letters, digits, - or _ (up to 20 characters), starting with a letter.")
+    if name in ELEMENTS:
+        raise StatuslineError(f"'{name}' is already a built-in element: pick another name.")
+    return name
+
+
+def set_label(ws: Workspace, name: str, text: str) -> str:
+    """Add (or change) a label: fixed words you want on the line. It runs nothing, so it needs no approval."""
+    name = check_name(ws, name)
+    if name in settings(ws)["custom"]:
+        raise StatuslineError(f"'{name}' is already a command element: pick another name.")
+    text = " ".join((text or "").split())
+    if not text:
+        raise StatuslineError("A label needs some text to show.")
+    if len(text) > CUSTOM_WIDTH or not text.isprintable():
+        raise StatuslineError(f"A label is plain text of up to {CUSTOM_WIDTH} characters.")
+    conf = settings(ws)
+    save(ws, labels={**conf["labels"], name: text})
+    if name not in conf["items"]:
+        save(ws, items=[*conf["items"], name])
+    return text
+
+
+def remove_label(ws: Workspace, name: str) -> None:
+    conf = settings(ws)
+    if name not in conf["labels"]:
+        raise StatuslineError(f"There's no label called '{name}'.")
+    save(ws, items=[i for i in conf["items"] if i != name] or list(DEFAULT_ITEMS),
+         labels={k: v for k, v in conf["labels"].items() if k != name})
 
 
 def is_approved(item: dict) -> bool:
@@ -307,6 +354,7 @@ def set_items(ws: Workspace, items: list[str]) -> list[str]:
 def reset(ws: Workspace) -> None:
     for name in list(settings(ws)["custom"]):
         remove_custom(ws, name)
+    save(ws, labels={})
     save(ws, enabled=True, items=list(DEFAULT_ITEMS))
 
 
@@ -503,10 +551,43 @@ def piece_time(ws: Workspace, spec) -> Piece:
     return time.strftime("%H:%M"), "ink"
 
 
+def piece_date(ws: Workspace, spec) -> Piece:
+    return time.strftime("%a %d %b"), "ink"
+
+
+def piece_host(ws: Workspace, spec) -> Piece:
+    import socket
+
+    return socket.gethostname().split(".")[0] or "–", "ink"
+
+
+def piece_modified(ws: Workspace, spec) -> Piece | None:
+    try:
+        if git_config_is_risky(ws.project_root):
+            return None
+        done = subprocess.run(["git", "status", "--porcelain", "--ignore-submodules=all"], cwd=ws.project_root, capture_output=True,
+                              text=True, timeout=2, stdin=subprocess.DEVNULL, env=_safe_env(ws.project_root))
+        if done.returncode != 0:
+            return None
+        count = len([ln for ln in done.stdout.splitlines() if ln.strip()])
+        return (f"{count} changed", "marigold") if count else ("clean", "leaf")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+_OPENED = time.monotonic()
+
+
+def piece_elapsed(ws: Workspace, spec) -> Piece:
+    seconds = int(time.monotonic() - _OPENED)
+    hours, rest = divmod(seconds, 3600)
+    return (f"{hours}h{rest // 60:02d}m" if hours else f"{rest // 60}m"), "ink"
+
+
 PIECES: dict[str, Callable[[Workspace, Any], "Piece | None"]] = {
     "brain": piece_brain, "context": piece_context, "usage": piece_usage, "spend": piece_spend, "project": piece_project,
     "git": piece_git, "heartbeat": piece_heartbeat, "channels": piece_channels, "next": piece_next, "safety": piece_safety,
-    "time": piece_time,
+    "time": piece_time, "date": piece_date, "host": piece_host, "modified": piece_modified, "elapsed": piece_elapsed,
 }
 
 
@@ -692,6 +773,8 @@ class StatusBar:
                         gathered[name] = ("–", None)
                 elif name in conf["custom"]:
                     gathered[name] = self._custom_piece(name, conf["custom"][name])
+                elif name in conf["labels"]:
+                    gathered[name] = clean_output(conf["labels"][name]), "ink"
             with self._lock:
                 self._pieces = gathered
         except Exception:  # noqa: BLE001
@@ -775,8 +858,11 @@ def describe(ws: Workspace) -> str:
         state = "✓" if name in conf["items"] and is_approved(item) else " "
         note = "" if is_approved(item) else f"   ← waiting for you: /statusline approve {name}"
         lines.append(f"  {state} {name:<10} custom: {display(item['command'])}{note}")
+    for name, text in conf["labels"].items():
+        lines.append(f"  {'✓' if name in conf['items'] else ' '} {name:<10} label: {ascii(text)[1:-1]}")
     lines += ["", "Change it by describing it:  /statusline brain, context and my git branch",
               "  /statusline add the time     /statusline no usage     /statusline show how many files changed",
+              "  /statusline label NAME some words (fixed text, runs nothing)",
               "  /statusline on | off | reset | approve NAME | remove NAME"]
     return "\n".join(lines)
 
@@ -787,6 +873,7 @@ def agent_request(ws: Workspace, text: str) -> str:
     return (f"My human typed /statusline {text}\n\nThey are changing the status line under the chat box. Use the "
             f"set_statusline tool to make it show what they described. Built-in elements: "
             f"{'; '.join(f'{n} ({d})' for n, d in ELEMENTS.items())}. Showing now: {', '.join(conf['items'])}. "
+            "If they just want fixed words on the line (a reminder, a name), add a label: it runs nothing and needs no approval. "
             "If they want something no built-in element covers, add a custom element: a short name and ONE read-only shell "
             "command whose first output line is the text (for example `git status -s | wc -l`). It only runs after they "
             "type /statusline approve NAME, so tell them that, and show the exact command. Reply in one or two short lines.")
@@ -817,11 +904,17 @@ def command(ws: Workspace, text: str) -> tuple[str, str | None]:
                         f"If that is what you want, type /statusline approve {rest} again."), None
             cmd = approve(ws, rest, command=item["command"])
             return f"Approved. '{rest}' will run `{cmd}` every {int(CUSTOM_REFRESH)} seconds, in the background.", None
+        if word == "label":
+            name, _, text = rest.partition(" ")
+            return f"Label '{name.lower()}' now shows: {set_label(ws, name, text)}", None
+        if word in ("remove", "delete") and rest in settings(ws)["labels"]:
+            remove_label(ws, rest)
+            return f"Removed '{rest}'.", None
         if word in ("remove", "delete") and rest in settings(ws)["custom"]:
             remove_custom(ws, rest)
             return f"Removed '{rest}'.", None
         conf = settings(ws)
-        items = parse_request(body, conf["items"], list(conf["custom"]))
+        items = parse_request(body, conf["items"], [*conf["custom"], *conf["labels"]])
         if items is not None:
             return "Status line: " + ", ".join(set_items(ws, items)), None
         return "", agent_request(ws, body)
@@ -840,6 +933,11 @@ def _tool(ws: Workspace, args: dict) -> str:
             propose(ws, name, str(entry.get("command") or ""))
             notes.append(f"Saved custom element '{name}', but it does NOT run yet: your human must type "
                          f"/statusline approve {name.strip().lower()}. Tell them, and show the exact command.")
+        for entry in args.get("labels") or []:
+            if isinstance(entry, dict):
+                name = str(entry.get("name") or "")
+                set_label(ws, name, str(entry.get("text") or ""))
+                notes.append(f"Added the label '{name.strip().lower()}' (fixed text, nothing runs).")
         items = args.get("items")
         if isinstance(items, list) and items:
             wanted = [str(i) for i in items]
@@ -865,6 +963,8 @@ def tool_list() -> list[Tool]:
             "items": {"type": "array", "items": {"type": "string"}, "description": "ordered element names to show"},
             "custom": {"type": "array", "items": _schema({"name": {"type": "string"}, "command": {"type": "string"}},
                                                          ["name", "command"]), "description": "new custom elements"},
+            "labels": {"type": "array", "items": _schema({"name": {"type": "string"}, "text": {"type": "string"}}, ["name", "text"]),
+                       "description": "fixed text to show (up to 30 characters); runs nothing, no approval needed"},
             "enabled": {"type": "boolean", "description": "turn the status line on or off"},
         }, []),
         _tool,

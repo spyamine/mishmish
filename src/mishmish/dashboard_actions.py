@@ -386,6 +386,8 @@ def statusline_view(ws: Workspace) -> dict:
     rows = [{"name": n, "what": what, "on": n in conf["items"], "custom": False} for n, what in statusline.ELEMENTS.items()]
     rows += [{"name": n, "what": item["command"], "on": n in conf["items"], "custom": True, "command": statusline.display(item["command"]),
               "approved": statusline.is_approved(item)} for n, item in conf["custom"].items()]
+    rows += [{"name": n, "what": f"your label: {text}", "on": n in conf["items"], "custom": False, "label": True, "text": text}
+             for n, text in conf["labels"].items()]
     return {"enabled": conf["enabled"], "elements": rows, "order": conf["items"],
             "preview": statusline.SEPARATOR.join(t for t, _ in bar.parts()) or "nothing to show yet",
             "default": statusline.DEFAULT_ITEMS}
@@ -410,8 +412,11 @@ def statusline_action(ws: Workspace, body: dict) -> dict:
             statusline.approve(ws, name)
         elif action == "approve":
             statusline.approve(ws, str(body.get("name") or ""), command=str(body.get("command") or ""))  # the text on the card
+        elif action == "label":
+            statusline.set_label(ws, str(body.get("name") or ""), str(body.get("text") or ""))
         elif action == "remove":
-            statusline.remove_custom(ws, str(body.get("name") or ""))
+            name = str(body.get("name") or "")
+            (statusline.remove_label if name in statusline.settings(ws)["labels"] else statusline.remove_custom)(ws, name)
         elif action == "reset":
             statusline.reset(ws)
         else:
