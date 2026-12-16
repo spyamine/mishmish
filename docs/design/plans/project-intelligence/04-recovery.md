@@ -6,13 +6,21 @@
 
 Move schema initialization out of Tasks.create. Support the existing unversioned tasks and runs tables. Use a consistent SQLite backup, version checks and transactional migrations. Replace positional inserts with named columns. Add task kind, creation time, origin, verification requirements and attempt metadata. Keep project-local IDs, legacy reports and worktrees. Allow non-Git work without a base commit. Require a verified base for isolated code changes.
 
+Persist the owner reference defined in 02A separately from the originating session. Separate task purpose from execution strategy. Implement isolated Git changes and a read-only folder review first. Existing delegated tasks retain their worktree strategy. Keep credentials, channel links and live grants out of task snapshots. An unavailable strategy must never fall back silently to direct writes.
+
 **Pass** — migrate fresh, populated, failed and already upgraded fixtures. Preserve legacy IDs and completed records. Simulate failure halfway through. Refuse unknown newer schemas. Concurrent launches create one valid schema.
 
 ### 04B · Unify deferred work and transitions
 
 Model queued → running → verifying → completed. Allow waiting for approval, waiting for quota, blocked, paused, interrupted, stopped and failed with explicit reasons and permitted resume paths. Record changes atomically with monotonically ordered events. Keep worker attempts separate from task outcome. Import legume.py queue.jsonl entries with stable import identities including original position. Reconcile counts and preserve ask, auto and off. Retire the old writer only after successful import.
 
+Extract WorkRunner from Agent._run_delegate_task. WorkService authorizes requests and dispatches accepted work. The runner claims attempts, selects the configured execution strategy, invokes a worker and records progress and outcome. Agent and dashboard adapt events for chat and display. Keep one shared durable delivery check for all adapters. A scheduler can submit work without constructing a conversational session.
+
+Route stop, steer and approval responses by project, task and attempt through WorkService. For separate processes, persist control requests and acknowledgements in the project store. Recheck 02B policy before applying them. Deduplicate requests, reject stale attempts and distinguish requested from confirmed stops. For workers without live steering, show that limitation and offer a note for the next safe checkpoint.
+
 **Pass** — duplicate delivery, identical legitimate requests, concurrent claims, interrupted import, stop and restart lose no entries. No imported request runs just because it migrated.
+
+**Control check** — run a read-only review in a non-Git folder without chat. Start a separate terminal task, steer and stop it from a linked private bot, then resume it. An old stop or approval cannot touch the new attempt. Closing the dashboard leaves the worker's recorded state recoverable. No duplicate worker starts on retry.
 
 ### 04C · Checkpoint provider handoffs
 

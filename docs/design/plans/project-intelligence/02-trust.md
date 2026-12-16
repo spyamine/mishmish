@@ -6,13 +6,21 @@
 
 Map permissions.py, safety.py, workspace.py and provider restrictions into a decision function taking project, origin, profile, action, target and provider capabilities. Return allow, ask or deny with a reason and enforceable scope. Build a table-driven characterization suite first. Preserve stricter shared settings, local grants, legacy semantics, remote independence and task-scoped approvals.
 
+Separate the authenticated person from the conversation in WorkRequest. Keep the session key for delivery, routing and locks. Resolve a stable local owner from trusted interface context and explicit private account links. Channel admission alone grants no owner identity. Keep legacy tasks accessible to the local project owner. Show a local review step for ambiguous existing remote accounts and support revocation. Defer team roles.
+
+Define decisions for list, inspect, start, resume, stop, steer and approve. Check project, linked identity, conversation privacy, current channel limits and the original task's authority. A switch of channel must never expand execution permissions. Section 02 defines permission decisions for future controls. Section 04 wires them to live attempts.
+
 **Pass** — compare old and new decisions across profiles × modes × channels × representative actions. Investigate every difference. A stricter setting always wins where restrictions intersect.
+
+**Identity check** — the same owner can inspect a terminal task through an explicitly linked private chat. A second allowed account, a revoked link and a group cannot discover it by ID or list. Test existing projects with one and multiple allowed accounts.
 
 ### 02B · Enforce at execution and explain
 
 Route tools.py, approval_bridge.py, delegate.py, MCP and provider launch through the resolver. Recheck at execution and resume. Bind approvals to immutable project, task, attempt, action and expiry. Reject stale decisions and unsupported isolation instead of claiming guarantees. Add an effective access summary to doctor, permission commands and dashboard. Present Assistant, Developer and Autonomous. Retain legacy parsing and advanced settings.
 
 **Pass** — a permission change while waiting prevents a stale grant. An unattended action requiring approval waits or stops. Local profile changes never expand remote access. Test both native providers and Mishmish tools with doubles.
+
+**Private work check** — apply the same privacy boundary to task files, worktrees, reports, tool output and attached context. For restricted conversations, disable any shell or provider path that cannot enforce it. Place a unique marker in a temporary private report. Verify that it stays out of group responses, file and shell results, provider context and logs visible to other users. Verify a linked owner can still inspect it privately.
 
 ### 02C · Separate personal and portable knowledge
 

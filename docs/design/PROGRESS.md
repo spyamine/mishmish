@@ -104,6 +104,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Compatibility and rollback** — no schema change. `/api/delegate` is unchanged. Reverting the change leaves existing tasks readable by the previous version.
 - **Next exact action** — commit, let CI run on all platforms, record it here and close the gate. Then 02A.
 
+### 2026-12-16 · Architecture review of bbc4785 · Plan amended
+
+- Retain the Section 01 implementation. Its cross-platform validation remains pending. The original demo covers direct group commands only. Tool-mediated privacy and distinct owners still need verification.
+- [02A–B](plans/project-intelligence/02-trust.md) now require explicit owner links, per-action policy and private task isolation across tools.
+- [04A–B](plans/project-intelligence/04-recovery.md) now require a session-independent runner, non-Git review and cross-channel control of a specific attempt.
+- These are acceptance criteria for existing items. No new implementation credit. Next engineering item remains 02A after the Section 01 gate.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

@@ -44,6 +44,17 @@ git diff --check
 
 CI currently covers Python 3.10 and 3.13 on Linux, macOS and Windows. Exercise each platform when changes involve Git, paths, process ownership or SQLite locking. Record any unavailable results as pending.
 
+## Who owns the work?
+
+Mishmish keeps the task and its history in the project. The owner controls it through authorized interfaces. A conversation carries requests and a brain executes an attempt. Closing a conversation or switching brains must preserve the objective, permissions and evidence.
+
+| Decision | Implementation | Demonstration |
+|---|---|---|
+| Who can act | [02A–B](project-intelligence/02-trust.md) | A linked owner and a second allowed user receive different decisions on the same task. |
+| What runs and where | [04A–B](project-intelligence/04-recovery.md) | A runner executes a review without Git or a chat session. A linked owner can stop a terminal task from a private bot. |
+| How work starts | [05A](project-intelligence/05-missions.md) | Preview the recommended strategy, destination and permissions. Require a deliberate choice before changing isolation. |
+| How work scales | [07C](project-intelligence/07-garden.md) and [08C](project-intelligence/08-growth.md) | Garden controls reuse task authorization. Brain selection respects the chosen execution strategy. |
+
 ## Design contracts across sections
 
 - **Identity** — project, owner, channel, session, task, attempt and delivery are different keys. Authenticate at the boundary. Resolve project scope before any lookup. An ephemeral UI job can point to a durable task.
