@@ -949,3 +949,12 @@ def test_a_project_that_is_your_home_still_keeps_the_home_secrets_out(ws, monkey
     allow, deny = reach_rules(ws, project=True)
     home = str(ws.project_root)
     assert f"Read(/{home}/**)" in allow and f"Read(/{home}/.ssh/**)" in deny and "Read(//**/.env)" in deny
+
+
+def test_a_task_worker_stays_in_its_checkout_and_a_home_project_keeps_home_secrets_out_in_careful(ws, monkeypatch):
+    backend = ClaudeCodeBackend(ws)
+    backend.task_mode = True
+    assert "--add-dir" not in backend.build_command("prompt", "telegram", {})  # a delegated task never gets the main project
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: ws.project_root))
+    out = ClaudeBackend_args(ws)  # careful: the project (which is the home folder) is a working folder
+    assert "--add-dir" in out and f"Read(/{ws.project_root}/.ssh/**)" in out[out.index("--disallowed-tools") + 1:]

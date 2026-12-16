@@ -99,7 +99,7 @@ SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/confi
 
 # `home` is a convenience, not a security boundary: a list can't know every secret, and paths can be spelled or linked
 # in ways a pattern misses (case, symlinks). Against a hostile chat, use `project` and list only the folders you want.
-def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
+def reach_rules(ws, project: bool = False, project_open: bool = False) -> tuple[list[str], list[str]]:
     """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable.
     `project`: the brain doesn't already have the project as a working folder (it runs in `.mishmish/`), so reach "project" grants reading it. Inside the project it reads what Claude Code or Codex would: nothing of the project is refused."""
     reach = ws.config["safety"].get("reach")
@@ -110,6 +110,8 @@ def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
     if reach == "project" and project:
         root = Path(ws.project_root)
         allow.append(f"Read(/{str(root).rstrip('/')}/**)")
+    if (project or project_open) and reach == "project":
+        root = Path(ws.project_root)
         if root == Path(home) or root in Path(home).parents:  # a project that holds your whole home: the home secrets are inside it
             deny += secret_places + [f"Read({p})" for p in SECRET_FILES]
     if reach == "everything":
@@ -214,9 +216,10 @@ class ClaudeCodeBackend:
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
                "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state),
                *permission_args(mode)]
-        if mode in ("free", "careful"):  # the companion works on the project like Claude Code would; careful still asks before risky commands
+        project_open = mode in ("free", "careful") and not self.task_mode  # a task worker stays in its own checkout
+        if project_open:  # the companion works on the project like Claude Code would; careful still asks before risky commands
             cmd += ["--add-dir", str(self.ws.project_root)]
-        read_rules, secrets = reach_rules(self.ws, project=mode == "strict")  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        read_rules, secrets = reach_rules(self.ws, project=mode == "strict", project_open=project_open)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
         if secrets:
