@@ -925,6 +925,7 @@ def test_reach_project_lets_a_chat_read_the_project_but_not_its_secret_files(ws)
     assert f"Read(/{root}/**)" in out and "--add-dir" not in out  # readable, not writable
     denied = out[out.index("--disallowed-tools") + 1:]
     assert f"Read(/{root}/**/.env)" in denied and f"Read(/{root}/**/.env.*)" in denied
+    assert f"Read(/{root}/**/.npmrc)" in denied and f"Read(/{root}/**/.git/config)" in denied
     ws.save_config({"safety": {"mode": "free"}})
     free = ClaudeBackend_args(ws)
     assert "--add-dir" in free and f"Read(/{root}/**)" not in free  # free already has the project as a working folder
@@ -941,3 +942,11 @@ def test_the_dashboard_sets_reach_and_refuses_nonsense(ws):
 def test_a_project_cannot_widen_reach(ws):
     (ws.root / "config.json").write_text(json.dumps({"safety": {"reach": "everything"}}), encoding="utf-8")
     assert Workspace.load(ws.root).config["safety"]["reach"] == "project"
+
+
+def test_a_project_that_is_your_home_still_keeps_the_home_secrets_out(ws, monkeypatch):
+    from mishmish.providers.claude_code import reach_rules
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: ws.project_root))
+    allow, deny = reach_rules(ws, project=True)
+    home = str(ws.project_root)
+    assert f"Read(/{home}/**)" in allow and f"Read(/{home}/.ssh/**)" in deny and "Read(//**/.env)" in deny

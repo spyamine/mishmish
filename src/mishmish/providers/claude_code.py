@@ -97,6 +97,9 @@ SECRET_PLACES = ("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.kube", 
 SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/*.key", "//**/*.p12", "//**/*.pfx", "//**/*token*", "//**/*secret*", "//**/*_history", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
 
 
+PROJECT_SECRETS = (".npmrc", ".netrc", ".pypirc", ".git-credentials", ".git/config")  # a project may keep its own tokens
+
+
 # `home` is a convenience, not a security boundary: a list can't know every secret, and paths can be spelled or linked
 # in ways a pattern misses (case, symlinks). Against a hostile chat, use `project` and list only the folders you want.
 def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
@@ -105,17 +108,19 @@ def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
     reach = ws.config["safety"].get("reach")
     allow = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(ws)]
     deny: list[str] = []
+    home = str(Path.home()).rstrip("/")
+    secret_places = [f"Read(/{home}/{p[2:]}/**)" for p in SECRET_PLACES] + [f"Read(/{home}/{p[2:]})" for p in SECRET_PLACES]
     if reach == "project" and project:
-        root = str(ws.project_root).rstrip("/")
-        allow.append(f"Read(/{root}/**)")
-        deny = [f"Read(/{root}/**/{pattern.rsplit('/', 1)[1]})" for pattern in SECRET_FILES]
+        root = Path(ws.project_root)
+        allow.append(f"Read(/{str(root).rstrip('/')}/**)")
+        deny = [f"Read(/{str(root).rstrip('/')}/**/{name})" for name in PROJECT_SECRETS + tuple(p.rsplit("/", 1)[1] for p in SECRET_FILES)]
+        if root == Path(home) or root in Path(home).parents:  # a project that holds your whole home: the home secrets are inside it
+            deny += secret_places + [f"Read({p})" for p in SECRET_FILES]
     if reach == "everything":
         allow.append("Read(//**)")
     elif reach == "home":
-        allow.append(f"Read(/{str(Path.home()).rstrip(chr(47))}/**)")
-        home = str(Path.home()).rstrip("/")
-        places = [f"/{home}/{p[2:]}" for p in SECRET_PLACES]  # absolute, as Claude matches them
-        deny = [f"Read({p}/**)" for p in places] + [f"Read({p})" for p in places] + [f"Read({p})" for p in SECRET_FILES]
+        allow.append(f"Read(/{home}/**)")
+        deny = secret_places + [f"Read({p})" for p in SECRET_FILES]
     return list(dict.fromkeys(allow)), deny
 
 
