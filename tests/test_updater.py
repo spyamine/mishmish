@@ -154,7 +154,7 @@ def test_reinstalls_the_same_way_it_was_installed(tmp_path, monkeypatch):
 
     cmd = updater.upgrade_command(install, run=uv_dir, prefix=str(tools / "mishmish"), which=which)
     assert cmd[:5] == ["/bin/uv", "tool", "install", "--reinstall-package", "mishmish"]
-    assert cmd[-1] == "git+https://github.com/spyamine/Minion-monster-.git@main"
+    assert cmd[-1] == "git+https://github.com/spyamine/mishmish.git@main"  # old repo name is migrated
 
     venv = tmp_path / "venv"
     venv.mkdir()

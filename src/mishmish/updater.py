@@ -35,6 +35,15 @@ PACKAGE = "mishmish"
 LEGACY_PACKAGE = "minion-monster"  # what versions before 0.2.0 were installed as; `mishmish update` moves them over
 REPO = "spyamine/mishmish"
 REPO_URL = f"https://github.com/{REPO}.git"
+# The repo's former name: installs made from it recorded this URL, and GitHub only redirects it.
+LEGACY_REPOS = ("spyamine/minion-monster-",)
+
+
+def current_url(url: str) -> str:
+    """Move an install recorded under the repo's old name to its current address."""
+    if any(f"github.com/{old}" in url.lower() for old in LEGACY_REPOS):
+        return REPO_URL
+    return url
 DEFAULT_REF = "main"
 CHECK_EVERY = 24 * 3600  # seconds between automatic background checks
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -188,7 +197,7 @@ def followed_ref(install: Install, run: Runner = subprocess.run) -> str | None:
     """The ref this install follows. A release install follows the newest release; a branch install follows its branch."""
     if install.ref and RELEASE_TAG.match(install.ref):
         try:
-            return latest_release(install.url or REPO_URL, run) or install.ref
+            return latest_release(current_url(install.url or REPO_URL), run) or install.ref
         except RuntimeError:
             return install.ref  # can't look it up: latest_commit will say why
     return install.ref
@@ -202,7 +211,7 @@ def retarget(install: Install, channel: str | None, run: Runner = subprocess.run
     if channel == "main":
         return replace(install, ref=DEFAULT_REF)
     if channel == "stable":
-        tag = latest_release(install.url or REPO_URL, run)
+        tag = latest_release(current_url(install.url or REPO_URL), run)
         if not tag:
             raise RuntimeError("there is no release yet, so there's nothing stable to follow. Use `mishmish update --main`")
         return replace(install, ref=tag)
@@ -225,7 +234,7 @@ def check(install: Install | None = None, run: Runner = subprocess.run) -> Statu
         return Status(install)
     try:
         ref = followed_ref(install, run)
-        status = Status(install, latest_commit(install.url or REPO_URL, ref, run=run), ref=ref)
+        status = Status(install, latest_commit(current_url(install.url or REPO_URL), ref, run=run), ref=ref)
     except RuntimeError as e:
         return Status(install, error=str(e))
     save_cache(status)
@@ -237,7 +246,7 @@ def spec_for(install: Install) -> str:
     """What to reinstall from: the same place, following the same branch."""
     if install.kind == "git" and install.url:
         ref = install.ref if install.ref and not SHA.match(install.ref) else None
-        return f"git+{install.url}" + (f"@{ref}" if ref else "")
+        return f"git+{current_url(install.url)}" + (f"@{ref}" if ref else "")
     return f"git+{REPO_URL}@{DEFAULT_REF}"
 
 
