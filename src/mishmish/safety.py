@@ -42,10 +42,14 @@ SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")
 
 DEFAULT_SAFE_COMMANDS = [
     "ls", "cat", "head", "tail", "pwd", "echo", "wc", "grep", "rg", "which", "date", "whoami", "uname",
-    "df", "du", "tree", "env", "printenv",
+    "df", "du", "tree", "printenv",
     "git status", "git diff", "git log", "git show", "git branch",
     "pytest", "python -m pytest", "python3 -m pytest", "npm test", "make test",
 ]
+# Claude Code's own shell, reached through the permission prompt, only skips the question for these. Programs that run
+# other programs or project code (env, test runners, git with its configured drivers) always ask; `rg --pre` runs a program.
+PROMPT_SAFE_COMMANDS = ["ls", "cat", "head", "tail", "pwd", "wc", "grep", "which", "date", "whoami", "uname", "df", "du", "tree",
+                        "git status"]
 
 
 # For these programs the second word matters ("git status" vs "git push"), so "always" remembers both.
@@ -211,7 +215,8 @@ def _own_file(ws: Workspace, args: dict, names: tuple[str, ...]) -> bool:
     return any(target == str((ws.root / name).resolve()).casefold() for name in names)
 
 
-def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str | None = None) -> str | None:
+def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str | None = None,
+                   safe: list[str] | None = None) -> str | None:
     """Why this call needs a human OK under `mode`, or None if it can run right away."""
     if mode == "free" or tool in READ_ONLY_TOOLS:
         return None
@@ -235,7 +240,7 @@ def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str
 
     # careful
     if tool == "bash":
-        if is_safe_command(str(args.get("command", "")), safe_commands(ws)):
+        if is_safe_command(str(args.get("command", "")), safe if safe is not None else safe_commands(ws)):
             return None
         return "shell command"
     if tool in FILE_WRITE_TOOLS:
@@ -291,14 +296,14 @@ NOBODY_MESSAGE = (
 
 
 def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None,
-          min_mode: str | None = None) -> str | None:
+          min_mode: str | None = None, safe: list[str] | None = None) -> str | None:
     """Gate one tool call. Returns None to proceed, or a message explaining why it was not run.
 
     `min_mode` is the loosest mode this brain may run in, whatever the user's mode is (a local worker: never `free`)."""
     mode = mode_for(ws, channel)
     if min_mode and MODES.index(min_mode) > MODES.index(mode):
         mode = min_mode
-    reason = needs_approval(ws, tool, args, mode, channel)
+    reason = needs_approval(ws, tool, args, mode, channel, safe)
     if reason is None:
         return None
     request = build_request(ws, tool, args, reason)

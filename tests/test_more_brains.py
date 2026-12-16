@@ -985,3 +985,42 @@ def test_the_approval_tool_asks_your_human_and_only_for_shell_commands(ws):
     assert "Nobody can approve" in server.approve({"tool_name": "Bash", "input": {"command": "make"}})["message"]
     assert server.approve({"tool_name": "WebFetch", "input": {"url": "x"}})["behavior"] == "deny"
     assert any(t["name"] == "approve" for t in server._dispatch("tools/list", {})["tools"])
+
+
+def test_a_chat_approves_a_shell_command_through_the_bridge(ws):
+    from mishmish import approval_bridge
+    from mishmish.mcp_server import MCPServer
+
+    ws.config["safety"]["mode"] = "careful"
+    asked = []
+
+    def approver(request):
+        asked.append(request.detail)
+        return "allow" if "commit" in request.detail else "deny"
+
+    with approval_bridge.Bridge(ws, "telegram", approver) as bridge:
+        server = MCPServer(ws, "telegram")  # the MCP process: no approver of its own
+        import os
+        os.environ.update({k: v for k, v in bridge.env.items()})
+        try:
+            assert server.approve({"tool_name": "Bash", "input": {"command": "git commit -m x"}})["behavior"] == "allow"
+            assert server.approve({"tool_name": "Bash", "input": {"command": "make deploy"}})["behavior"] == "deny"
+            assert "Nobody can approve" in approval_bridge.ask(bridge.path, "wrong-token", "git commit")  # a wrong token is never answered
+        finally:
+            for key in bridge.env:
+                os.environ.pop(key, None)
+    assert asked == ["git commit -m x", "make deploy"]
+    assert "Nobody can approve" in MCPServer(ws, "telegram").approve({"tool_name": "Bash", "input": {"command": "make deploy"}})["message"]
+
+
+def test_the_permission_prompt_never_skips_the_question_for_programs_that_run_programs(ws):
+    from mishmish.mcp_server import MCPServer
+
+    ws.config["safety"]["mode"] = "careful"
+    server = MCPServer(ws, "terminal")
+    asked = []
+    server.approver = lambda request: asked.append(request.detail) or "deny"
+    assert server.approve({"tool_name": "Bash", "input": {"command": "ls -la"}})["behavior"] == "allow"
+    for command in ("env sh -c id", "pytest", "git diff --output=x", "rg --pre sh x", "make test"):
+        assert server.approve({"tool_name": "Bash", "input": {"command": command}})["behavior"] == "deny"
+    assert len(asked) == 5

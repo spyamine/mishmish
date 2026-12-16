@@ -11,7 +11,7 @@ import os
 import sys
 from typing import Any
 
-from . import tools
+from . import approval_bridge, tools
 from . import chat_settings
 from .compat import getenv
 from .tools import ToolBox
@@ -120,7 +120,10 @@ class MCPServer:
         original = args.get("input") if isinstance(args.get("input"), dict) else {}
         if args.get("tool_name") != "Bash" or not str(original.get("command") or "").strip():
             return {"behavior": "deny", "message": f"{args.get('tool_name') or 'This action'} is not allowed in careful mode."}
-        blocked = safety.check(self.ws, "bash", {"command": str(original["command"])}, self.channel, self.approver)
+        if self.approver is None and getenv(approval_bridge.SOCKET_ENV):  # a chat channel: its buttons live in the main process
+            blocked = approval_bridge.ask(getenv(approval_bridge.SOCKET_ENV), getenv(approval_bridge.TOKEN_ENV) or "", str(original["command"]))
+        else:
+            blocked = safety.check(self.ws, "bash", {"command": str(original["command"])}, self.channel, self.approver, safe=safety.PROMPT_SAFE_COMMANDS)
         if blocked:
             return {"behavior": "deny", "message": blocked}
         return {"behavior": "allow", "updatedInput": original}
@@ -159,13 +162,14 @@ def _tty_approver(ws: Workspace):
     from . import safety
 
     def approve(request) -> str:
-        with open("/dev/tty", "r+") as tty:
-            tty.write(f"\n  ✋ {request.headline(ws.name)}\n     {safety.printable(request.detail)}\n")
+        # Two handles: one text file opened "r+" on a terminal fails with "File or stream is not seekable".
+        with open("/dev/tty", "w") as out, open("/dev/tty", "r") as inp:
+            out.write(f"\n  ✋ {request.headline(ws.name)}\n     {safety.printable(request.detail)}\n")
             while True:
-                tty.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
+                out.write(f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
                           else "  Allow? [y]es · [n]o › ")
-                tty.flush()
-                answer = tty.readline().strip().lower()
+                out.flush()
+                answer = inp.readline().strip().lower()
                 if answer in ("y", "yes"):
                     return safety.ALLOW
                 if answer in ("a", "always") and request.offer_always:

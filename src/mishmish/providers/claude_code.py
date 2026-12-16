@@ -189,6 +189,7 @@ class ClaudeCodeBackend:
         self.system_text: Callable[[str], str] | None = None
         self.task_mode = False
         self.task_safety: str | None = None
+        self._bridge_env: dict[str, str] = {}
 
     @property
     def command(self) -> str:
@@ -202,7 +203,7 @@ class ClaudeCodeBackend:
         return env_for("claude_code", self.spec.account) if self.spec is not None else {}
 
     def _mcp_config(self, channel: str, state: dict) -> str:
-        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env}
+        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **self._bridge_env}
         if state.get("session"):
             env["MISHMISH_SESSION"] = str(state["session"])
         return json.dumps({"mcpServers": {"mishmish": {"command": sys.executable, "args": mcp_server_args(self.ws), "env": env}}})
@@ -247,11 +248,28 @@ class ClaudeCodeBackend:
 
     def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
         self._warn_if_unproven(emit)
+        from .. import approval_bridge, tools
+        from ..safety import mode_for
+
+        approver = getattr(tools.RUNTIME, "approver", None)
+        mode = self.task_safety or mode_for(self.ws, channel)
+        bridge = None
+        if approver is not None and mode == "careful" and not self.task_mode and channel != "terminal" and approval_bridge.available():
+            try:
+                bridge = approval_bridge.Bridge(self.ws, channel, approver).__enter__()  # chat buttons live in this process
+            except OSError:
+                bridge = None
+        self._bridge_env = bridge.env if bridge else {}
         try:
-            return self._run(prompt, state, channel, emit)
-        except _StaleThread:
-            state.pop("thread_id", None)  # e.g. the session file is gone: the handoff note covers what's missing
-            return self._run(prompt, state, channel, emit)
+            try:
+                return self._run(prompt, state, channel, emit)
+            except _StaleThread:
+                state.pop("thread_id", None)  # e.g. the session file is gone: the handoff note covers what's missing
+                return self._run(prompt, state, channel, emit)
+        finally:
+            if bridge:
+                bridge.__exit__()
+            self._bridge_env = {}
 
     def _run(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
         system_prompt = (self.system_text or self.ws.system_prompt)(channel)
