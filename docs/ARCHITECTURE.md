@@ -158,7 +158,7 @@ mishmish session, and the mishmish-only tools over MCP. Three things differ, bec
 - **Lockdown:** `--setting-sources "" --strict-mcp-config --disable-slash-commands`. `mishmish brain doctor --prove` runs the real
   program against a malicious fixture. Versions older than the proven one disable this brain, and newer ones warn.
 - **No surprise billing:** `ANTHROPIC_API_KEY` and friends are removed from the child, because they'd beat the subscription.
-- **Permissions:** `strict` is `dontAsk` with read-only tools. `careful` is `acceptEdits`, where unapproved shell commands are refused.
+- **Permissions:** `strict` is `dontAsk` with read-only tools. `careful` is `acceptEdits`; an unapproved shell command goes to mishmish's MCP `approve` tool (`--permission-prompt-tool`), which asks you in the terminal and refuses where nobody can answer (Telegram and Discord don't reach it yet).
   `free` adds shell and web. `--dangerously-skip-permissions` is never used.
 
 Usage comes from its `rate_limit_event`, which is undocumented, so it's parsed as tolerantly as Codex's logs.

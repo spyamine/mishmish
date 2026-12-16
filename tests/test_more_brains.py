@@ -958,3 +958,30 @@ def test_a_task_worker_stays_in_its_checkout_and_a_home_project_keeps_home_secre
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: ws.project_root))
     out = ClaudeBackend_args(ws)  # careful: the project (which is the home folder) is a working folder
     assert "--add-dir" in out and f"Read(/{ws.project_root}/.ssh/**)" in out[out.index("--disallowed-tools") + 1:]
+
+
+def test_careful_asks_mishmish_before_a_shell_command_runs(ws):
+    ws.config["safety"]["mode"] = "careful"
+    args = ClaudeCodeBackend(ws).build_command("prompt", "terminal", {})
+    assert _flag(args, "--permission-prompt-tool") == "mcp__mishmish__approve"
+    ws.config["safety"]["mode"] = "free"
+    assert "--permission-prompt-tool" not in ClaudeCodeBackend(ws).build_command("prompt", "terminal", {})
+    ws.config["safety"]["mode"] = "strict"
+    assert "--permission-prompt-tool" not in ClaudeCodeBackend(ws).build_command("prompt", "terminal", {})
+
+
+def test_the_approval_tool_asks_your_human_and_only_for_shell_commands(ws):
+    from mishmish.mcp_server import MCPServer
+
+    ws.config["safety"]["mode"] = "careful"
+    server = MCPServer(ws, "terminal")
+    asked = []
+    server.approver = lambda request: asked.append(request.detail) or "allow"
+    ok = server.approve({"tool_name": "Bash", "input": {"command": "git commit -m x"}})
+    assert ok == {"behavior": "allow", "updatedInput": {"command": "git commit -m x"}} and asked == ["git commit -m x"]
+    server.approver = lambda request: "deny"
+    assert server.approve({"tool_name": "Bash", "input": {"command": "rm -rf x"}})["behavior"] == "deny"
+    server.approver = None  # nobody to ask (e.g. a chat with no approver): refused, with the reason
+    assert "Nobody can approve" in server.approve({"tool_name": "Bash", "input": {"command": "make"}})["message"]
+    assert server.approve({"tool_name": "WebFetch", "input": {"url": "x"}})["behavior"] == "deny"
+    assert any(t["name"] == "approve" for t in server._dispatch("tools/list", {})["tools"])

@@ -30,6 +30,14 @@ EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "crea
 # skip review: what it learned arrives through its report instead (see delegate.py).
 HELPER_TOOLS = ("use_skill", "recall_lessons")
 DEFAULT_PROTOCOL = "2025-06-18"
+# Claude Code's `--permission-prompt-tool`: in careful mode a `-p` run can't ask anyone, so it asks here instead.
+APPROVE_TOOL = "approve"
+APPROVE_SPEC = {
+    "name": APPROVE_TOOL,
+    "description": "Used by Claude Code itself to ask your human before a shell command runs. Don't call it.",
+    "inputSchema": {"type": "object", "properties": {"tool_name": {"type": "string"}, "input": {"type": "object"}},
+                    "required": ["tool_name", "input"]},
+}
 
 
 def _tty_prompt(prompt: str) -> str:
@@ -92,15 +100,30 @@ class MCPServer:
             return {"tools": [
                 {"name": t.name, "description": t.description, "inputSchema": t.parameters}
                 for t in self.toolbox.specs
-            ]}
+            ] + [APPROVE_SPEC]}
         if method == "tools/call":
             tools.RUNTIME.channel = self.channel
             tools.RUNTIME.session = getenv("SESSION")
             tools.RUNTIME.approver = self.approver
             self.ws.reload()
+            if params["name"] == APPROVE_TOOL:
+                return {"content": [{"type": "text", "text": json.dumps(self.approve(params.get("arguments") or {}))}], "isError": False}
             result = self.toolbox.run(params["name"], params.get("arguments") or {})
             return {"content": [{"type": "text", "text": result.content}], "isError": result.is_error}
         raise _MethodNotFound(method)
+
+    def approve(self, args: dict) -> dict:
+        """Answer Claude Code's permission prompt. Only shell commands can be approved: they go through the same
+        rules, "always allow" list and approver as any other action. Anything else stays refused, as before."""
+        from . import safety
+
+        original = args.get("input") if isinstance(args.get("input"), dict) else {}
+        if args.get("tool_name") != "Bash" or not str(original.get("command") or "").strip():
+            return {"behavior": "deny", "message": f"{args.get('tool_name') or 'This action'} is not allowed in careful mode."}
+        blocked = safety.check(self.ws, "bash", {"command": str(original["command"])}, self.channel, self.approver)
+        if blocked:
+            return {"behavior": "deny", "message": blocked}
+        return {"behavior": "allow", "updatedInput": original}
 
     def serve(self, stdin=None, stdout=None) -> None:
         stdin, stdout = stdin or sys.stdin, stdout or sys.stdout

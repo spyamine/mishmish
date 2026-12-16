@@ -216,6 +216,8 @@ class ClaudeCodeBackend:
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
                "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state),
                *permission_args(mode)]
+        if mode == "careful" and not self.task_mode:  # a `-p` run can't ask anyone: mishmish's own MCP server asks, like for its own tools
+            cmd += ["--permission-prompt-tool", "mcp__mishmish__approve"]
         project_open = mode in ("free", "careful") and not self.task_mode  # a task worker stays in its own checkout
         if project_open:  # the companion works on the project like Claude Code would; careful still asks before risky commands
             cmd += ["--add-dir", str(self.ws.project_root)]

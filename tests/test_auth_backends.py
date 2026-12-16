@@ -143,6 +143,6 @@ def test_mcp_server_over_stdio(ws):
         "notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson", "recall_lessons",
         "share_experience", "propose_delegation", "whats_new", "set_statusline", "new_chat", "recall_chats",
         "transcribe_audio", "manage_voice",
-        "change_settings", "show_settings", "undo_settings_change"}
+        "change_settings", "show_settings", "undo_settings_change", "approve"}  # approve: Claude Code's permission prompt
     assert '"telegram"' in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["error"]["code"] == -32601
