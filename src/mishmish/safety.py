@@ -135,6 +135,11 @@ def mode_for(ws: Workspace, channel: str | None) -> str:
         # checklist a chat can change. All of them stay careful until you choose a mode on this computer.
         if channel in GUARDED_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
             mode = "careful"
+    from .permissions import profile
+
+    level = profile(ws, channel)
+    if level != "legacy":
+        return "strict" if level == "assistant" else "careful"
     return mode if mode in MODES else "careful"  # unknown values fail safe
 
 
@@ -327,17 +332,30 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     mode = mode_for(ws, channel)
     if min_mode and MODES.index(min_mode) > MODES.index(mode):
         mode = min_mode
-    reason = needs_approval(ws, tool, args, mode, channel, safe)
+    from .permissions import review
+
+    decision = review(ws, channel, tool, args)
+    if decision == "deny":
+        return "Blocked by project permissions. Only the owner can change /permissions."
+    if decision == "allow" and min_mode is None:
+        return None
+    reason = ("requires one-time project approval" if decision == "ask" else
+              needs_approval(ws, tool, args, mode, channel, safe))
     if reason is None:
         return None
     request = build_request(ws, tool, args, reason)
+    if decision == "ask":
+        request.offer_always = False
+        if tool == "bash":
+            request.tool = "project_command"
+            request.detail = f"Working directory: {args.get('cwd') or ws.project_root}\n{request.detail}"
     if approver is None:
         return NOBODY_MESSAGE.format(why=f"{mode} mode, no one to ask on '{channel or 'this channel'}'")
     try:
         answer = approver(request)
     except Exception as e:
         return DENIED_MESSAGE.format(why=f" (approval failed: {e})")
-    if answer == ALWAYS:
+    if answer == ALWAYS and request.offer_always:
         add_rule(ws, request.rule)
         return None
     if answer == ALLOW:

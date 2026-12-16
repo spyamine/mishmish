@@ -77,15 +77,34 @@ class CodexBackend:
         self.task_safety: str | None = None
 
     # ---------------------------------------------------------------- command line
+    def working_directory(self, channel: str):
+        """Keep explicit helper checkouts and unattended channels independent of terminal access."""
+        if self.cwd is not None:
+            return self.cwd
+        from ..permissions import profile
+
+        if not self.task_mode and profile(self.ws, channel) != "legacy":
+            return self.ws.project_root
+        if not self.task_mode and channel in ("terminal", "cli"):
+            root = self.ws.config["codex"].get("terminal_root")
+            if root == "project":
+                return self.ws.project_root
+            if root == "workspace":
+                return self.ws.root
+        return self.ws.shell_cwd
+
     def _base_args(self, system_prompt: str, channel: str) -> list[str]:
         cfg = self.ws.config["codex"]
-        args = ["--json", "--skip-git-repo-check", "-C", str(self.cwd or self.ws.shell_cwd)]
+        args = ["--json", "--skip-git-repo-check", "-C", str(self.working_directory(channel))]
         if self.model:
             args += ["-m", self.model]
         from ..safety import mode_for
 
         mode = self.task_safety or mode_for(self.ws, channel)
-        if mode == "strict":
+        from ..permissions import profile
+
+        managed = not self.task_mode and profile(self.ws, channel) != "legacy"
+        if managed or mode == "strict":
             args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
         elif mode == "careful" or self.task_mode:
             args += ["--sandbox", "workspace-write"]  # writes stay inside its working folder
@@ -93,6 +112,8 @@ class CodexBackend:
             args.append("--dangerously-bypass-approvals-and-sandbox")
         else:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]
+        if managed:
+            args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
         if self.task_mode:
             args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
             overrides = {"sandbox_workspace_write.network_access": "false"}
@@ -107,10 +128,12 @@ class CodexBackend:
             overrides["developer_instructions"] = toml_string(system_prompt)
         for key, value in overrides.items():
             args += ["-c", f"{key}={value}"]
-        return args if self.task_mode else args + list(cfg.get("extra_args") or [])
+        return args if self.task_mode or managed else args + list(cfg.get("extra_args") or [])
 
     def _mcp_env(self, channel: str) -> dict:
-        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env}
+        from .. import tools
+
+        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **getattr(tools.RUNTIME, "project_bridge", {})}
         if self._session:
             env["MISHMISH_SESSION"] = self._session
         return env
@@ -124,7 +147,26 @@ class CodexBackend:
 
     # ---------------------------------------------------------------- running
     def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
+        from .. import approval_bridge, tools
+        from ..permissions import profile
+
+        approver = getattr(tools.RUNTIME, "approver", None)
+        if (not self.task_mode and profile(self.ws, channel) in ("developer", "autonomous")
+                and approver and approval_bridge.available()):
+            with approval_bridge.Bridge(self.ws, channel, approver) as bridge:
+                tools.RUNTIME.project_bridge = bridge.env
+                try:
+                    return self._run(prompt, state, channel, emit)
+                finally:
+                    del tools.RUNTIME.project_bridge
+        return self._run(prompt, state, channel, emit)
+
+    def _run(self, prompt, state, channel, emit):
         system_prompt = (self.system_text or self.ws.system_prompt)(channel)
+        from ..permissions import profile
+
+        if not self.task_mode and profile(self.ws, channel) == "legacy" and self.working_directory(channel) != self.ws.shell_cwd:
+            system_prompt += f"\nCodex commands start in {self.working_directory(channel)}. shell_cwd applies to Mishmish tools."
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
         self._session = state.get("session")

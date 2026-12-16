@@ -40,6 +40,13 @@ ECHO_LINES = 12  # what stays in the scrollback of a long message once sent; the
 
 _CHAT_COMMANDS = {
     "/alias": "Manage names for opening mishmish",
+    "/permissions": "Show project permissions",
+    "/permissions assistant": "Read only",
+    "/permissions developer": "Trust project edits, tests, builds and commits",
+    "/permissions autonomous": "Also trust standard dependency installs",
+    "/permissions legacy": "Restore previous provider settings",
+    "/doctor": "Check project permissions and brains",
+    "/brain best": "Select the account with the most allowance",
     "/brain": "Show or change the active brain",
     "/brain refresh": "Refresh subscription quotas",
     "/brain usage": "Show subscription quotas",
@@ -487,7 +494,8 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
         return
     spinner.stop()
     elapsed = time.monotonic() - started
-    if elapsed >= CELEBRATE_AFTER:
+    outcome = getattr(agent, "last_turns", {}).get(SESSION, {})
+    if elapsed >= CELEBRATE_AFTER and not outcome.get("failed") and outcome.get("started", True):
         say(f"  {garden.paint('❁', 'sunflower')} {garden.paint(garden.pun('done'), 'leaf', bold=True)} "
             f"{garden.dim(f'· done in {int(elapsed)}s')}\n")
 
@@ -548,13 +556,18 @@ def run_terminal(agent: Agent) -> None:
         f"heartbeat: {ws.config['heartbeat'].get('every_minutes', 30)} min" if ws.config["heartbeat"].get("enabled") else "",
         "/help",
     ]))
+    from .. import permissions
+
+    access = garden.dim("  " + permissions.report(ws).replace("\n", "\n  "))
     offer_history = not ws.is_bootstrapping
     if ws.is_bootstrapping and not agent.sessions.exists(SESSION):
         print(garden.banner("A new mishmish", details))
+        print(access)
         print()
         _turn(agent, WAKE_UP_MESSAGE, mood="waking")
     else:
         print(garden.banner(ws.name, details))
+        print(access)
         print(garden.dim(f"  {garden.pun('idle')}\n"))
 
     if offer_history and sys.stdin.isatty() and sys.stdout.isatty():
@@ -641,6 +654,12 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if questions and questions.offer(text):  # an "Allow?" question is waiting: this line is the answer
             continue
         if not text:
+            continue
+        from .. import permissions
+
+        result = permissions.command(ws, text, busy=busy())
+        if result is not None:
+            notice(result)
             continue
         if text == "/delegate list" or text.startswith("/delegate status "):
             parts = text.split(None, 2)
@@ -759,6 +778,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                     return 1
 
             choose_legume(ws, text.split(None, 2)[2], live.out if live else print, ask_yes, install=install)
+            continue
+        if text == "/brain best" or text.startswith("/brain best "):
+            start_turn(text)
             continue
         if text == "/brain" or text.startswith("/brain ") or quota_refresh.chat_request(text):
             from ..brain_cli import chat_command

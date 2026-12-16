@@ -205,7 +205,19 @@ def cmd_init(args) -> int:
     hatch = "mishmish chat" + (f" --home {ws.root}" if args.dir else "")
     _git_flow(ws, mode=args.git_mode, interactive=sys.stdin.isatty() and not args.no_auth)
     if sys.stdin.isatty() and not args.no_auth:
-        _choose_safety(ws)
+        from . import gitsetup, permissions
+
+        in_git = gitsetup.git_root(ws.project_root) is not None
+        if in_git and _ask(
+            f"Trust {ws.project_root} for local development? This allows edits, tests, builds and commits. [y/N]"
+        ).lower() in ("y", "yes"):
+            permissions.set_profile(ws, "developer")
+            print("Developer permissions enabled. Switch any time with /permissions.")
+        elif in_git:
+            permissions.set_profile(ws, "assistant")
+            print("Assistant permissions enabled. Project files are read-only.")
+        else:
+            _choose_safety(ws)
         _offer_project_alias(ws)
     if args.no_auth or not sys.stdin.isatty():
         print(f"\nNext: `mishmish auth` to add an API key, then `{hatch}`.")
@@ -792,6 +804,16 @@ REACH_TEXT = {"project": "Chats read the project and the folders listed in safet
               "everything": "⚠️  Chats may read anything on this computer, secrets included. They still can't write outside the project."}
 
 
+def cmd_permissions(args) -> int:
+    from . import permissions
+
+    ws = _load(args)
+    if getattr(args, "profile", None):
+        permissions.set_profile(ws, args.profile)
+    print(permissions.report(ws, "cli" if args.command == "doctor" else "terminal", args.command == "doctor"))
+    return 0
+
+
 def cmd_safety(args) -> int:
     from . import brains, safety
 
@@ -818,6 +840,9 @@ def cmd_safety(args) -> int:
     if getattr(args, "reach", None):
         ws.save_config({"safety": {"reach": args.reach}})  # saved on this computer only: a project can't set it
         print(REACH_TEXT[args.reach] + "\n")
+    if getattr(args, "codex_root", None):
+        ws.save_config({"codex": {"terminal_root": args.codex_root}})
+        print("Restart any open terminal chat to use this directory.")
     if args.codex_full_access:
         on = args.codex_full_access == "on"
         ws.save_config({"codex": {"bypass_sandbox": on}})  # saved on this computer only: a project can't set it
@@ -834,7 +859,16 @@ def cmd_safety(args) -> int:
         print(f"   {channel}: {mode}")
     print(garden.dim(f"   unanswered requests are denied after {int(cfg.get('timeout_seconds') or 600)}s · "
                      f"{len(safety.rules(ws))} 'always allow' rule(s): mishmish rules"))
-    if any(spec.kind == "codex" for spec in brains.resolve_chain(ws)) and safety.mode_for(ws, None) != "free":
+    from .providers.codex_backend import CodexBackend
+
+    print(f"   Codex terminal directory: {CodexBackend(ws).working_directory('terminal')} "
+          "(mish safety --codex-root project|workspace|shell)")
+    from .permissions import profile
+
+    level = profile(ws, "terminal")
+    if level != "legacy":
+        print(f"   Local permissions: {level} · managed actions through Mishmish · mish permissions")
+    elif any(spec.kind == "codex" for spec in brains.resolve_chain(ws)) and safety.mode_for(ws, None) != "free":
         print(garden.dim("   ChatGPT/Codex: careful = Codex's workspace-write sandbox, strict = read-only; "
                          "approval prompts cover the mishmish's own tools."))
     return 0
@@ -1558,6 +1592,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--now", action="store_true", help="run one beat right now")
     s.set_defaults(func=cmd_heartbeat)
 
+    from .permissions import PROFILES
+
+    s = sub.add_parser("permissions", help="show or set local project permissions")
+    s.add_argument("profile", nargs="?", choices=PROFILES)
+    s.set_defaults(func=cmd_permissions)
+    s = sub.add_parser("doctor", help="check project access and brain availability")
+    s.set_defaults(func=cmd_permissions)
     s = sub.add_parser("safety", help="ask before acting: free | careful | strict (optionally per channel)")
     s.add_argument("mode", nargs="?", choices=("free", "careful", "strict", "default"))
     s.add_argument("--channel", choices=("terminal", "telegram", "discord", "dashboard", "heartbeat", "cli", "python-api"),
@@ -1565,6 +1606,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
     s.add_argument("--reach", choices=("project", "home", "everything"),
                    help="how far a chat may read: the project (default), your home folder minus common secret places, or the whole computer")
+    s.add_argument("--codex-root", choices=("project", "workspace", "shell"),
+                   help="Codex directory for local chat and ask only (shell follows shell.cwd)")
     s.add_argument("--codex-full-access", choices=("on", "off"),
                    help="ChatGPT/Codex: off (default) keeps its sandbox; on removes it, but only when safety is free")
     s.set_defaults(func=cmd_safety)

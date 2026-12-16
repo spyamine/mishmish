@@ -85,7 +85,8 @@ def best_brain() -> str:
     return "anthropic"
 
 
-def create(path: str, provider: str | None = None, model: str | None = None, git_mode: str | None = None) -> Workspace:
+def create(path: str, provider: str | None = None, model: str | None = None, git_mode: str | None = None,
+           trust_project: bool | None = None) -> Workspace:
     """`mishmish init` for the page: same workspace and same git choice, minus the questions. It asks those on the page."""
     folder = Path(path or default_folder()).expanduser()
     if _too_broad(folder):
@@ -99,6 +100,10 @@ def create(path: str, provider: str | None = None, model: str | None = None, git
         ws = Workspace.create(folder / WORKSPACE_DIRNAME, provider=provider or best_brain(), model=model or None)
     except OSError as e:
         raise ValueError(f"I can't create a mishmish in {folder}: {e}") from None
+    if trust_project is not None:
+        from .permissions import set_profile
+
+        set_profile(ws, "developer" if trust_project is True else "assistant")
     ws.save_config({"git": {"mode": git_mode if git_mode in ("travel", "local") else "travel"}})
     return ws
 

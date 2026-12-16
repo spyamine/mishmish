@@ -234,3 +234,35 @@ def test_a_read_only_directory_is_still_moved_aside_and_cleaned_up_after(fresh):
     assert path.is_file() and fresh.config["safety"]["mode"] == "careful"
     for moved in fresh.root.glob("config.local.json.tampered-*"):
         moved.chmod(stat.S_IRWXU)  # so pytest can delete it
+
+
+def test_codex_project_root_is_local_and_only_for_interactive_work(fresh, capsys):
+    (fresh.root / "config.json").write_text(json.dumps({"codex": {"terminal_root": "project"}}))
+    backend = CodexBackend(Workspace.load(fresh.root))
+    assert backend.working_directory("terminal") == fresh.root
+    assert cli.main(["--home", str(fresh.root), "safety", "--codex-root", "project"]) == 0
+    assert str(fresh.project_root) in capsys.readouterr().out
+    ws = Workspace.load(fresh.root)
+    backend = CodexBackend(ws)
+    for channel in ("terminal", "cli"):
+        for thread in (None, "existing"):
+            args = backend.build_command("prompt", channel, thread)
+            assert args[args.index("-C") + 1] == str(ws.project_root)
+            assert args[args.index("--sandbox") + 1] == "workspace-write"
+    for channel in ("telegram", "discord", "heartbeat"):
+        assert backend.working_directory(channel) == ws.root
+    ws.save_config({"safety": {"mode": "strict"}})
+    assert "read-only" in backend.build_command("prompt", "terminal", None)
+    backend.task_mode = True
+    assert backend.working_directory("terminal") == ws.root
+    backend.cwd = ws.project_root / "checkout"
+    assert backend.working_directory("terminal") == backend.cwd
+
+
+def test_dashboard_codex_directory_is_independent_of_full_access(fresh):
+    from mishmish.dashboard_actions import settings_updates
+
+    changes = settings_updates(fresh, {"codex_root": "project", "codex_full_access": False})
+    assert changes["codex"] == {"terminal_root": "project", "bypass_sandbox": False}
+    with pytest.raises(ValueError):
+        settings_updates(fresh, {"codex_root": "/tmp"})

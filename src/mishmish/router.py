@@ -54,6 +54,7 @@ class Turn:
     local_only: bool = False
     failure: BrainFailure | None = None
     declined_cross_vendor: bool = False
+    required: str | None = None
     partial: bool = False
     out_account: BrainSpec | None = None  # an account that ran out this turn
 
@@ -159,6 +160,8 @@ class Router:
         """The brain for this turn, or None for the floor."""
         self.ws.reload()
         chain = [s for s in brains.resolve_chain(self.ws) if s.session_key not in turn.tried]
+        if turn.required:
+            chain = [s for s in chain if s.project_entry == turn.required]
         if turn.local_only:  # no network: skip straight to local brains
             chain = [s for s in chain if s.is_local]
         if not chain:

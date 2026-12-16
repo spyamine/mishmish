@@ -283,6 +283,12 @@ class Agent:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
         key = brain.spec.session_key
         state = self.sessions.load_state(session_id, key)
+        from .permissions import profile
+
+        level = profile(self.ws, channel)
+        if state.get("permission_profile", "legacy") != level:
+            state.pop("thread_id", None)  # never resume a provider thread with the old tool grants
+        state["permission_profile"] = level
         state["session"] = session_id  # lets the brain's own tools leave a proposal for this conversation
         guarded = mode_for(self.ws, channel) != "free"  # the terminal too: a sandboxed brain could still edit config.local.json
         protected = self.ws.protected_settings() if guarded else None
@@ -333,7 +339,30 @@ class Agent:
                                   self.ws.system_prompt)
                     reply = self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
                 else:
-                    reply = self._run_routed(user_text, session_id, channel, emit, approver)
+                    from . import brain_cli, permissions
+
+                    self.ws.reload()
+                    request = brain_cli.best_request(user_text) if channel in permissions.LOCAL else None
+                    required = None
+                    message = user_text
+                    if request:
+                        kind, message = request
+                        try:
+                            if message and permissions.profile(self.ws, channel) in ("developer", "autonomous"):
+                                problem = permissions.probe(self.ws)
+                                if problem:
+                                    raise ValueError(f"Project write check failed: {problem}")
+                            spec, left = brain_cli.prefer_best(self.ws, kind)
+                            required = spec.project_entry
+                            notice = f"{required} selected · {left}% left in its tightest quota window."
+                        except (ValueError, OSError) as exc:
+                            notice, message = f"No task started. {exc}", ""
+                        if not message or self._was_cancelled(session_id):
+                            self.last_turns[session_id] = {"brain": required, "started": False}
+                            emit(Event("text", {"text": notice, "final": True}))
+                            return notice
+                        self._say(notice, channel, emit)
+                    reply = self._run_routed(message, session_id, channel, emit, approver, required=required)
                 self._start_requested_chat(session_id, emit)
                 return reply
 
@@ -365,8 +394,10 @@ class Agent:
             except Exception:
                 pass
 
-    def _run_routed(self, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver) -> str:
+    def _run_routed(self, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver,
+                    required: str | None = None) -> str:
         turn = Turn(session_id, channel, approver, lambda text: self._say(text, channel, emit))
+        turn.required = required
         text = self._with_experience(raw_text)
         handoff.append(self.ws, session_id, "user", raw_text, status="pending")
         used: list[str] = []
@@ -382,6 +413,14 @@ class Agent:
             if brain is None:
                 if channel == "terminal":
                     emit(Event("routing", {"spec": None}))
+                if required:
+                    self.last_turns[session_id] = {"brain": required, "failed": True}
+                    reply = f"{required} could not complete the task. No other account was used."
+                    if turn.failure:
+                        reply += f" {turn.failure}"
+                    handoff.append(self.ws, session_id, "assistant", reply, required, used, "failed")
+                    emit(Event("text", {"text": reply, "final": True}))
+                    return reply
                 reply = self._floor(turn, session_id, emit)
                 self._offer_accounts(turn)
                 return reply
@@ -474,6 +513,10 @@ class Agent:
                          on_event: EventHandler | None = None, approver=None, *, private: bool = True,
                          request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
         """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
+        from .permissions import profile
+
+        if action not in ("list", "status") and profile(self.ws, channel) == "assistant":
+            return "Delegation is disabled in the assistant profile."
         if channel == "heartbeat" or delegate.is_helper():
             return "Only a human in an interactive channel can start or inspect a delegate task."
         if action == "once":
@@ -599,6 +642,10 @@ class Agent:
         """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""
         emit = self._watched(session_id, on_event, on_status)
         approver = self._watched_approver(session_id, approver)
+        from .permissions import profile
+
+        if profile(self.ws, channel) == "assistant":
+            return "Delegation is disabled in the assistant profile."
         if channel == "heartbeat":
             return "A check-in can't delegate: nobody is here to ask."
         if delegate.is_helper():
@@ -631,7 +678,9 @@ class Agent:
         """A brain may propose handing a job over. Everything is decided here, in the main process, for one route that
         works from every channel, outlasts tool timeouts and runs outside the calling brain's sandbox."""
         proposal = delegate.take_proposal(self.ws, session_id)
-        if not proposal or not brain.spec.is_real:
+        from .permissions import profile
+
+        if not proposal or not brain.spec.is_real or profile(self.ws, channel) == "assistant":
             return reply
         program, task = str(proposal["program"]), str(proposal["task"])
         if approver is None or channel == "heartbeat":
@@ -747,6 +796,12 @@ class Agent:
         key = brain.spec.session_key
         meta = self.sessions.meta(session_id)
         seen = int((meta.get("seen") or {}).get(key, 0))
+        from .permissions import profile
+
+        state = self.sessions.load_state(session_id, key)
+        if state.get("thread_id") and state.get("permission_profile", "legacy") != profile(self.ws, turn.channel):
+            seen = 0
+            key = ""  # the new provider thread also needs this account's own earlier messages
         words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
         note = handoff.build_note(handoff.entries(self.ws, session_id), seen, key, brain.spec.is_local,
                                   words.get("text") if words.get("brain") != key else None, turn.partial)

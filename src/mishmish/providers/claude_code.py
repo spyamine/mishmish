@@ -211,6 +211,10 @@ class ClaudeCodeBackend:
         from ..safety import mode_for
 
         mode = self.task_safety or mode_for(self.ws, channel)
+        from ..permissions import profile
+
+        if not self.task_mode and profile(self.ws, channel) != "legacy":
+            mode = "strict"  # managed project actions go through Mishmish MCP
         if self.task_mode and mode == "free":
             mode = "careful"
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
@@ -273,7 +277,9 @@ class ClaudeCodeBackend:
         system_prompt = (self.system_text or self.ws.system_prompt)(channel)
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
-        cwd = self.cwd or self.ws.shell_cwd
+        from ..permissions import directory
+
+        cwd = self.cwd or (self.ws.shell_cwd if self.task_mode else directory(self.ws, channel))
         resumed = bool(state.get("thread_id"))
         proc = self.runner(
             self.build_command(system_prompt, channel, state, bridge_env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,

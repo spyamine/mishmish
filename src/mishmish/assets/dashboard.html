@@ -1313,11 +1313,18 @@ async function loadSettings() {
   const timeout = el("input", { class: "text", type: "number", min: 1, value: safety.timeout, "aria-label": "Seconds before an unanswered question counts as no", style: "width:110px" });
   timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
   parts.push(card("Ask before acting", hint("Careful (the default) asks before risky actions. Strict asks before everything but reading. Free never asks."),
+    el("div", { class: "field" }, el("span", { class: "small" }, "Local project permissions"),
+      seg(safety.profile, [["assistant", "Assistant"], ["developer", "Developer"], ["autonomous", "Autonomous"], ["legacy", "Legacy"]],
+        (m) => act(() => api("/api/settings", { profile: m }), "Local permissions saved")()),
+      hint("Effective here: " + safety.effective_profile + ". Developer trusts edits, builds, tests and commits. Autonomous adds installs. Legacy uses provider settings.")),
     seg(safety.mode, safety.modes.map((m) => [m, m]), (m) => act(() => api("/api/settings", { safety: m }), `Safety: ${m}`)()),
     el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "How far chats may read (never write): the project, your home folder minus common secret places (not guaranteed complete), or everything"),
       seg(safety.reach, [["project", "Project"], ["home", "Home"], ["everything", "Everything"]], (m) => act(() => api("/api/settings", { reach: m }), `Chats may read: ${m}`)()),
       hint(safety.read_paths.length ? `Always readable too: ${safety.read_paths.join(", ")} (edit under safety.read_paths below)` : "No extra folders. Add some under safety.read_paths below.")),
-    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "ChatGPT/Codex full access (no sandbox, only when safety is free)"),
+    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "Legacy profile · Codex working directory for local chat and ask"),
+      seg(safety.codex_root, [["shell", "Follow shell"], ["workspace", "Assistant folder"], ["project", "Project"]], (m) => act(() => api("/api/settings", { codex_root: m }), "Restart any open terminal chat to apply this change.")()),
+      hint("Project lets Codex edit source files in careful mode. Strict mode stays read-only.")),
+    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "ChatGPT/Codex full access (legacy settings, only when safety is free)"),
       seg(safety.codex_full_access ? "on" : "off", [["off", "Off"], ["on", "On"]], (m) => act(() => api("/api/settings", { codex_full_access: m === "on" }), `Codex full access: ${m}`)())),
     el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "Seconds before an unanswered question counts as no"), timeout),
     el("details", {}, el("summary", {}, "Per channel"), ...safety.channels.map((c) => el("div", { class: "field" }, el("span", { class: "small" }, `${c.channel}: ${c.effective}`),
@@ -1496,12 +1503,14 @@ function drawWelcome(home) {
   const folder = el("input", { class: "text", id: "welcome-folder", value: home.default_folder, "aria-label": "Folder" });
   const about = el("div", {});
   let gitMode = "travel", blocked = false;
+  const trust = el("input", { type: "checkbox" });
+  folder.addEventListener("input", () => { trust.checked = false; });
   const go = el("button", { class: "btn primary" }, "Create my mishmish");
   go.addEventListener("click", async () => {
     if (blocked) return toast("Choose a smaller folder.");
     const label = go.textContent;
     go.disabled = true; go.textContent = "One moment: looking for a brain you're signed in to…";
-    await opening(() => api("/api/home/create", { path: folder.value, git_mode: gitMode }));
+    await opening(() => api("/api/home/create", { path: folder.value, git_mode: gitMode, trust_project: trust.checked }));
     go.disabled = false; go.textContent = label; // only still here if that failed
   });
   const inspect = async () => {
@@ -1512,13 +1521,15 @@ function drawWelcome(home) {
       about.replaceChildren(...[
         i.too_broad ? el("p", { class: "small", style: "color:var(--poppy)" }, "That folder is too broad: your mishmish could reach everything in it. Choose or make a smaller one.") : null,
         i.has_mishmish ? hint("There's already a mishmish here. It keeps everything it knows.") : !i.too_broad ? hint(i.exists ? "It will work with the files in this folder." : "I'll create this folder for you.") : null,
+        !i.too_broad && !i.has_mishmish ? el("label", { class: "row small" }, trust,
+          "Trust this project for edits, builds, tests and commits. Leave unchecked for read-only Assistant mode.") : null,
         i.in_git && !i.has_mishmish ? el("div", {}, hint("This folder is a git project. Should your mishmish travel with it? Its name, personality and memory are committed with the code, so they come along on another computer. Keys and chats always stay here."),
           seg(gitMode, [["travel", "Travels with the project"], ["local", "Stays on this computer"]], (m) => { gitMode = m; inspect(); })) : null].filter(Boolean));
     } catch (e) { fail(e); }
   };
   folder.addEventListener("change", inspect);
   const choose = home.can_choose ? el("button", { class: "btn", onclick: async () => {
-    try { const r = await api("/api/home/pick-folder", {}); if (r.path) { folder.value = r.path; inspect(); } } catch (e) { fail(e); }
+    try { const r = await api("/api/home/pick-folder", {}); if (r.path) { trust.checked = false; folder.value = r.path; inspect(); } } catch (e) { fail(e); }
   } }, "Choose a folder…") : null;
   inspect();
   $("welcome-body").replaceChildren(...[

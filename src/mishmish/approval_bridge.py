@@ -71,7 +71,14 @@ class Bridge:
                 msg = json.loads(data)
                 if not secrets.compare_digest(str(msg.get("token", "")), self.token):
                     return
-                blocked = safety.check(self.ws, "bash", {"command": str(msg.get("command", ""))}, self.channel, self.approver, safe=safety.PROMPT_SAFE_COMMANDS)
+                if "project_request" in msg:
+                    detail = str(msg["project_request"])
+                    request = safety.ApprovalRequest("project_action", {}, detail[:120], "taking a project action",
+                                                     detail, "one-time approval", "", {}, offer_always=False)
+                    blocked = None if self.approver(request) == safety.ALLOW else "Project action denied."
+                else:
+                    blocked = safety.check(self.ws, "bash", {"command": str(msg.get("command", ""))},
+                                           self.channel, self.approver, safe=safety.PROMPT_SAFE_COMMANDS)
                 reply = {"blocked": blocked}
             except Exception as e:
                 reply = {"blocked": f"Approval failed: {e}"}
@@ -81,14 +88,14 @@ class Bridge:
                 pass
 
 
-def ask(path: str, token: str, command: str) -> str | None:
+def ask(path: str, token: str, command: str, *, project=False) -> str | None:
     """From the MCP process: None = go ahead, text = why the command was refused. No listener = nobody to ask."""
     from .safety import NOBODY_MESSAGE
 
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(path)
-            s.sendall((json.dumps({"token": token, "command": command}) + "\n").encode("utf-8"))
+            s.sendall((json.dumps({"token": token, ("project_request" if project else "command"): command}) + "\n").encode("utf-8"))
             line = s.makefile("r", encoding="utf-8").readline()
         return json.loads(line).get("blocked")
     except (OSError, ValueError, AttributeError):

@@ -310,10 +310,31 @@ flowchart LR
 
 ## 7. Security model
 
-Simple, and in the end **the user's responsibility**:
+### Local project profiles
 
-- Tools run with the user's permissions. Relative paths resolve inside `.mishmish/`, but absolute paths and shell
-  commands can reach anything.
+`permissions.py` resolves the local profile before a provider starts. The assistant folder owns
+identity, memory, sessions and machine settings. Its parent is the working directory for project
+tools in the three named profiles. Legacy retains provider-specific directory settings.
+Only the machine-local safety section can select a profile. Strict and read-only limits take priority.
+
+- The CLI, terminal and dashboard change local permissions without a model call. Changing profiles
+  starts a fresh provider thread with the existing conversation handoff. Remote channels keep their
+  existing rules. Explicit task workers retain their isolated checkout.
+- API providers call `ToolBox.run` directly. Managed Codex and Claude Code runs use read-only native
+  tools and reach the same toolbox over Mishmish MCP. The approval bridge sends one-time requests
+  back to the active chat. A missing approver cannot grant permission.
+- Project tools normalize paths before checking and executing. The profile decides whether to allow,
+  deny or request approval before legacy rules can apply. Developer trusts common build, test and
+  Git commands. Autonomous adds standard installs. These commands execute project code with host
+  privileges, including scripts and hooks. A profile cannot contain arbitrary code.
+- Local account requests go through `brain_cli.prefer_best` before routing. A requested task pins
+  the turn to the selected account, uses the existing handoff log and emits normal progress events.
+  Later turns use the normal failover policy.
+
+### Legacy settings and other tools
+
+- In Legacy, relative paths resolve inside the assistant folder by default. Shell commands run
+  with the user's permissions unless a provider sandbox limits them.
 - **Ask before acting** (`safety.py`) gates every tool call in `ToolBox.run`:
 
   ```mermaid

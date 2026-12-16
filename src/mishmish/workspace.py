@@ -42,7 +42,9 @@ LOCAL_KEYS = (
     ("codex", "extra_args"),
     ("codex", "bypass_sandbox"),
     ("codex", "sandbox"),
+    ("codex", "terminal_root"),
     ("openai", "base_url"),
+    ("safety", "profile"),
     ("safety", "rules"),
     ("safety", "safe_commands"),
     ("safety", "read_paths"),
@@ -120,6 +122,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "command": "codex",
         "bypass_sandbox": False,  # True = full access, no sandbox. Only your own choice on this computer (`mishmish safety --codex-full-access on`), and only in `free` mode
         "sandbox": "workspace-write",
+        "terminal_root": "shell",  # local chat and ask only; shell follows shell.cwd
         "extra_args": [],
     },
     # Ask before acting: "free" (never asks), "careful" (risky actions), "strict" (everything but reading).
@@ -766,11 +769,20 @@ class Workspace:
                 rel = note.relative_to(self.root)
                 parts.append(f'<workspace_file name="{rel}">\n{note.read_text(encoding="utf-8").strip()}\n</workspace_file>')
 
+        from .permissions import directory, profile
+
+        level = profile(self, channel)
+        if level != "legacy":
+            parts.append(f"Permission profile: {level}. Relative file paths start at project_root. "
+                         "Use absolute paths for assistant memory. "
+                         + ("Read only. Do not edit, execute commands or delegate work." if level == "assistant" else
+                            "Native provider tools are read-only. Use Mishmish write_file, edit_file, delete_file and bash "
+                            "for project actions including Git. Never bypass an approval or change your own permissions."))
         parts.append(
             "<runtime>\n"
             f"workspace: {self.root}\n"
             f"project_root: {self.project_root}\n"
-            f"shell_cwd: {self.shell_cwd}\n"
+            f"shell_cwd: {directory(self, channel)}\n"
             f"os: {platform.system()} {platform.release()}\n"
             f"today: {today.isoformat()} ({today.strftime('%A')})\n"
             f"todays_daily_note: memory/{today.isoformat()}.md\n"

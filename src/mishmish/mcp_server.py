@@ -69,6 +69,11 @@ class MCPServer:
     def __init__(self, ws: Workspace, channel: str | None = None):
         self.ws = ws
         exposed = HELPER_TOOLS if getenv("HELPER") else EXPOSED_TOOLS
+        from .permissions import profile, PROJECT_TOOLS
+
+        self.level = profile(ws, channel)
+        if self.level in ("developer", "autonomous") and not getenv("HELPER"):
+            exposed += PROJECT_TOOLS
         if not chat_settings.enabled(ws):
             exposed = tuple(name for name in exposed if name not in chat_settings.TOOL_NAMES)
         self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in exposed])
@@ -105,7 +110,18 @@ class MCPServer:
             tools.RUNTIME.channel = self.channel
             tools.RUNTIME.session = getenv("SESSION")
             tools.RUNTIME.approver = self.approver
+            from . import permissions, safety
+
             self.ws.reload()
+            if params["name"] in permissions.PROJECT_TOOLS and self.level != permissions.profile(self.ws, self.channel):
+                return {"content": [{"type": "text", "text": "Permissions changed. Start a new turn."}], "isError": True}
+            if params["name"] in permissions.PROJECT_TOOLS and getenv(approval_bridge.SOCKET_ENV):
+                def approve(request):
+                    denied = approval_bridge.ask(getenv(approval_bridge.SOCKET_ENV), getenv(approval_bridge.TOKEN_ENV) or "",
+                                                 request.detail, project=True)
+                    return safety.DENY if denied else safety.ALLOW
+
+                tools.RUNTIME.approver = approve
             if params["name"] == APPROVE_TOOL:
                 return {"content": [{"type": "text", "text": json.dumps(self.approve(params.get("arguments") or {}))}], "isError": False}
             result = self.toolbox.run(params["name"], params.get("arguments") or {})

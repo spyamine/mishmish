@@ -23,6 +23,8 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
+  mishmish permissions [assistant|developer|autonomous|legacy]   local project access
+  mishmish doctor                         check project access and brains
   mishmish safety [free|careful|strict]   ask before acting (see: mishmish help safety)
   mishmish rules                 "always allow" rules
   mishmish telegram | discord    run a single channel
@@ -76,6 +78,9 @@ Terminal:
   /resume N       pick saved chat number N up again
   /status         provider, model, channels and heartbeat
   /heartbeat      run one heartbeat check now
+  /permissions [assistant|developer|autonomous|legacy]   inspect or change local project access
+  /doctor         check project permissions and brains
+  /brain best claude_code [TASK]   pick by remaining quota and optionally start work
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   start a tracked coding job with codex or claude_code
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
@@ -232,6 +237,7 @@ Choose how much your mishmish may do on its own:
   mishmish safety default --channel telegram  back to the main mode on that channel
   mishmish safety --timeout 300               deny requests nobody answers within 5 minutes
   mishmish safety --reach home                how far a chat may read: project (default) | home (common secret places excluded) | everything
+  mishmish safety --codex-root project        Work on project files in local Codex chat and ask (restart chat)
   mishmish safety --codex-full-access on      ChatGPT/Codex without its sandbox, in free mode only (off by default)
   mishmish rules                              list "always allow" rules (--remove N, --clear)
 

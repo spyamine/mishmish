@@ -630,7 +630,46 @@ one: a project can't give itself a command. See `mishmish help aliases`.
 **Coming from the old name (minion)?** Nothing breaks. An existing `.minion/` folder is found and used in place, the
 `minion` command still works, `MINION_*` variables are still read, and an existing `~/.minion-hive` keeps being used.
 To switch a project over, run `git mv .minion .mishmish` (the folder's own `.gitignore` comes along).
-Shell commands run inside `.mishmish/` by default; `mishmish config shell.cwd project` makes them run from your project root.
+
+</details>
+
+### Working on a project
+
+Run `mish init` in a repository. When you trust the project to run code on this computer, choose
+**Developer** at the trust prompt. In an existing project, type `/permissions developer` in local
+chat or run `mish permissions developer` in your shell. You can switch again between turns.
+
+| Local chat command | What it allows |
+| --- | --- |
+| `/permissions` | Show the current profile and project directory |
+| `/permissions assistant` | Read project files. Disable Mishmish shell actions, file edits and delegation |
+| `/permissions developer` | Edit project files and run common builds, tests, Git staging and commits |
+| `/permissions autonomous` | Also run standard installs like `npm ci`, `npm install`, `uv sync` and `pip install -r requirements.txt` |
+| `/permissions legacy` | Return to the previous provider settings |
+| `/doctor` | Check local access, Git and brain availability |
+
+Profiles apply to terminal chat, `mish ask` and dashboard chat. You can also change them under Settings.
+Telegram, Discord, heartbeats and isolated task workers keep their own settings. A strict safety
+setting or read-only Codex configuration limits the named profiles to Assistant. Existing projects
+stay on Legacy until you opt in. Settings stay in this project's ignored `config.local.json`.
+
+In Developer and Autonomous, Mishmish asks before pushes, deletes, file operations outside the project
+and unrecognized commands. Without an approver these requests are denied. **Only trust code you are
+comfortable running locally.** Tests, build scripts, package installers and Git hooks run with your
+account's access and can have side effects outside the project. Profiles are not OS isolation.
+
+To hand the conversation to a particular provider and start a task in the same turn, try
+`/brain best claude_code implement the next section` or `/brain best codex run the tests`.
+Mishmish ranks signed-in, enabled accounts by their tightest remaining quota, verifies the project
+preference and uses that account for the requested turn. If none qualifies, the task stays unstarted.
+Without a task the command only selects the account. The preference stays local to the project.
+
+<details>
+<summary>Legacy directory settings</summary>
+
+Shell tools use the assistant folder by default. `mish config shell.cwd project` changes the shared
+shell directory. For local Codex chat and ask only, use `mish safety --codex-root project`,
+`workspace` or `shell` (follow the shell setting). Named profiles use the project root instead.
 
 </details>
 

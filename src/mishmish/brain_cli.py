@@ -965,3 +965,51 @@ def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Call
 
     threading.Thread(target=relay, daemon=True, name="mishmish-login").start()
     return "Starting Codex's own sign-in. I'll send you its link and code here."
+
+
+def best_request(text: str) -> tuple[str, str] | None:
+    """Recognize explicit account requests, never text returned by a model."""
+    text = text.removeprefix("[dashboard] ").strip()
+    match = re.fullmatch(r"/brain best(?:\s+(claude(?:[ _-]code)?|codex))?(?:\s+(.*))?", text, re.I | re.S)
+    if match:
+        if not match[1]:
+            return "", ""
+        return ("codex" if match[1].lower() == "codex" else "claude_code"), (match[2] or "").strip()
+    match = re.fullmatch(
+        r"((?:work on|continue|implement|build|fix|run|finish|start) .+?)\s+(?:using|with) "
+        r"(claude[ _-]code|codex)(?: account)? (?:with|that has|that have) (?:the )?"
+        r"most (?:remaining )?(?:allowance|quota|usage)(?: left)?[.!]?", text, re.I)
+    if match:
+        return ("codex" if match[2].lower() == "codex" else "claude_code"), match[1]
+    return None
+
+
+def prefer_best(ws: Workspace, kind: str) -> tuple[BrainSpec, int]:
+    """Apply the owner's choice to this project only, then verify the resolved account."""
+    from . import quota_refresh
+
+    if kind not in brains.PROGRAMS:
+        raise ValueError("Use /brain best claude_code or /brain best codex, optionally followed by a task.")
+    if quota_refresh.is_stale(ws):
+        quota_refresh.refresh(ws, lambda _: None)
+    now = time.time()
+    candidates = []
+    for spec in brains.project_inventory(ws):
+        if spec.kind != kind or brains.project_disabled(ws, spec) or not brains.health(ws, spec, now).ok:
+            continue
+        reading = homestore.usage(spec.key) or {}
+        if now - (reading.get("checked_at") or 0) > quota_refresh.STALE_AFTER:
+            continue
+        windows = usage.live_windows(reading, now, model=spec.model)
+        left = min((usage.percent_left(w["used_percent"]) for w in windows), default=0)
+        if left > 0:
+            candidates.append((left, spec))
+    for left, spec in sorted(candidates, key=lambda pair: -pair[0]):
+        if login_ok(ws, spec) is not True:
+            continue
+        set_project_brain(ws, spec.project_entry, True, first=True)
+        chain = resolve_chain(ws)
+        if chain and chain[0].key == spec.key:
+            return chain[0], left
+        raise ValueError("Could not verify the selected account. Check /brain before starting.")
+    raise ValueError("No eligible signed-in account has verified remaining quota. Check /brain refresh.")

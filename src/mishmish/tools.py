@@ -243,7 +243,7 @@ def _channel_status(ws: Workspace, args: dict) -> str:
 BUILTIN_TOOLS: list[Tool] = [
     Tool(
         "read_file",
-        "Read a text file. Relative paths are relative to your workspace. Returns numbered lines.",
+        "Read a text file. Relative paths start at the working directory specified in the runtime instructions. Returns numbered lines.",
         _schema(
             {
                 "path": {"type": "string"},
@@ -280,7 +280,7 @@ BUILTIN_TOOLS: list[Tool] = [
     Tool("delete_file", "Delete a file.", _schema({"path": {"type": "string"}}, ["path"]), _delete_file),
     Tool(
         "list_dir",
-        "List a directory (default: your workspace).",
+        "List a directory (default: current directory).",
         _schema({"path": {"type": "string"}}, []),
         _list_dir,
     ),
@@ -378,7 +378,14 @@ class ToolBox:
             return ToolResult(f"Unknown tool: {name}", is_error=True)
         from .safety import check
 
-        blocked = check(self.workspace, name, args or {}, getattr(RUNTIME, "channel", None),
+        from .permissions import prepare
+
+        channel = getattr(RUNTIME, "channel", None)
+        try:
+            args = prepare(self.workspace, channel, name, args or {})
+        except (ValueError, TypeError, OSError) as exc:
+            return ToolResult(str(exc), is_error=True)
+        blocked = check(self.workspace, name, args, channel,
                         getattr(RUNTIME, "approver", None), self.min_mode)
         if blocked:
             return ToolResult(blocked, is_error=True)

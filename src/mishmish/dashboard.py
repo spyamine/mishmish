@@ -69,7 +69,9 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "delegate": {"route": "/api/delegate"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
-    "safety": {"route": "/api/safety", "--channel": "/api/settings", "--timeout": "/api/settings", "--codex-full-access": "/api/settings", "--reach": "/api/settings"},
+    "permissions": {"route": "/api/settings"},
+    "doctor": {"route": "/api/chat"},
+    "safety": {"route": "/api/safety", "--channel": "/api/settings", "--timeout": "/api/settings", "--codex-root": "/api/settings", "--codex-full-access": "/api/settings", "--reach": "/api/settings"},
     "rules": {"route": "/api/safety", "--remove": "/api/rules/remove", "--clear": "/api/rules/remove"},
     "skills": {"route": "/api/skills", "list": "/api/skills", "show": "/api/skill", "new": "/api/skills",
                "install": "/api/skills/install", "share": "/api/skills/share", "remove": "/api/skills/remove",
@@ -92,7 +94,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "listen": "the page doesn't use the microphone: /voice in the terminal chat does"},
 }
 # The chat's slash commands, for the same reason.
-CHAT_COVERAGE = {"/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
+CHAT_COVERAGE = {"/permissions": "/api/settings", "/doctor": "/api/chat", "/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
                  "/legume": "/api/brains/legume", "/alias": "/api/aliases", "/voice": "/api/voice",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
@@ -308,6 +310,8 @@ class DashboardApp:
 
     # ---------------------------------------------------------------- actions
     def settings(self, body: dict) -> dict:
+        if "profile" in body and self._is_running(SESSION_ID):
+            raise ValueError("Wait for the current task to finish before changing permissions.")
         actions.settings_updates(self.ws, body)
         return self.overview()  # it lists each channel's mode, so a tightened pin shows up there
 
@@ -352,6 +356,11 @@ class DashboardApp:
         text = (text or "").strip()
         if not text:
             raise ValueError("Empty message.")
+        from . import permissions
+
+        reply = permissions.command(self.ws, text, CHANNEL, self._is_running(SESSION_ID))
+        if reply is not None:
+            return {"reply": reply}
         quota_action = quota_refresh.chat_request(text)
         if quota_action:
             return {"reply": quota_refresh.chat_reply(self.ws, quota_action)}
@@ -523,7 +532,7 @@ class DashboardApp:
             ("GET", "/api/home"): lambda q, b: self.home(),
             ("GET", "/api/home/inspect"): lambda q, b: projects.inspect(q("path")),
             ("POST", "/api/home/pick-folder"): lambda q, b: {"path": projects.choose_folder()},
-            ("POST", "/api/home/create"): lambda q, b: self.open_project(projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"))),
+            ("POST", "/api/home/create"): lambda q, b: self.open_project(projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"), b.get("trust_project"))),
             ("POST", "/api/home/open"): lambda q, b: self.open_project(projects.open_folder(str(b.get("path") or ""))),
             ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
             ("POST", "/api/quit"): lambda q, b: self.quit(),

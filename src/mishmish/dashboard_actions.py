@@ -505,6 +505,16 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
         updates.setdefault("safety", {})["reach"] = body["reach"]  # saved on this computer only
     if isinstance(body.get("codex_full_access"), bool):  # saved on this computer only; a project's config can't set it
         updates["codex"] = {"bypass_sandbox": body["codex_full_access"]}
+    if "profile" in body:
+        from .permissions import PROFILES
+
+        if body["profile"] not in PROFILES:
+            raise ValueError("Unknown permission profile.")
+        updates.setdefault("safety", {})["profile"] = body["profile"]
+    if "codex_root" in body:
+        if body["codex_root"] not in ("project", "workspace", "shell"):
+            raise ValueError("Choose project, workspace or shell for Codex.")
+        updates.setdefault("codex", {})["terminal_root"] = body["codex_root"]
     beat: dict[str, Any] = {}
     if isinstance(body.get("heartbeat"), bool):
         beat["enabled"] = body["heartbeat"]
@@ -544,7 +554,11 @@ def set_channel_safety(ws: Workspace, channel: str, mode: str) -> None:
 
 def safety_view(ws: Workspace) -> dict:
     cfg = ws.config["safety"]
-    return {"mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
+    from . import permissions
+
+    return {"profile": permissions.selected(ws), "effective_profile": permissions.profile(ws, "dashboard"),
+            "mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
+            "codex_root": ws.config["codex"].get("terminal_root", "shell"),
             "codex_full_access": bool(ws.config["codex"].get("bypass_sandbox")),
             "reach": cfg.get("reach") or "project", "read_paths": list(cfg.get("read_paths") or []),
             "channels": [{"channel": c, "effective": safety.mode_for(ws, c), "own": (cfg.get("channels") or {}).get(c)} for c in SAFETY_CHANNELS],
