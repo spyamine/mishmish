@@ -122,26 +122,29 @@ def rehome_if_exhausted(ws: Workspace) -> str | None:
             return None
         now = time.time()
         home_left = _left(home.kind, home.account, now)
+        if now - ((homestore.usage(home.key) or {}).get("checked_at") or 0) > STALE_AFTER:
+            return None
         if home_left is None or home_left > EXHAUSTED_LEFT:
             return None
-        best: tuple[int, str, str] | None = None
-        for kind in brains.PROGRAMS:
-            if not brains.program_path(ws, kind) or (kind != home.kind and homestore.consent(kind) is not True):
+        eligible = []
+        for spec in brains.project_inventory(ws):
+            if spec.kind not in brains.PROGRAMS or spec.key == home.key or brains.project_disabled(ws, spec):
                 continue
-            for account in accounts.all_accounts(kind):
-                left = _left(kind, account, now)
-                if (kind, account) != (home.kind, home.account) and left is not None and (best is None or left > best[0]):
-                    best = (left, kind, account)
-        if not best or best[0] < home_left + BETTER_BY:
-            return f"{home.label} is out of allowance and nothing else has more left."
-        left, kind, account = best
-        if kind == home.kind:
-            brain_cli.use_account(ws, kind, account, False)
-            first = brains.resolve_chain(ws)[0]
-            if (first.kind, first.account) != (kind, account):  # an account pinned as home ("Make home") outranks the switch
-                brain_cli.set_project_brain(ws, f"{kind}@{account}", True, first=True)
+            if spec.kind != home.kind and homestore.consent(spec.kind) is not True:
+                continue
+            if now - ((homestore.usage(spec.key) or {}).get("checked_at") or 0) > STALE_AFTER:
+                continue
+            left = _left(spec.kind, spec.account, now)
+            if left is not None and left >= home_left + BETTER_BY and brains.health(ws, spec, now).ok:
+                eligible.append((left, spec))
+        for left, spec in sorted(eligible, key=lambda item: -item[0]):
+            if brain_cli.login_ok(ws, spec) is not True:
+                continue
+            selected = brain_cli.select_project_account(ws, spec.project_entry, verify_login=False)
+            kind, account = selected.kind, selected.account
+            break
         else:
-            brain_cli.use(ws, kind)
+            return f"{home.label} is out of allowance and no eligible account has enough quota to switch."
         return (f"{home.label} is out of allowance ({home_left}% left). Switched to "
                 f"{brains.key_label(f'{kind}@{account}', show_default=True)} ({left}% left).")
     except Exception:

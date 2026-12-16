@@ -360,6 +360,7 @@ def test_a_console_without_flowers_does_not_break_the_screen():
 
 
 def test_in_a_terminal_it_stays_at_the_bottom_and_stdout_comes_back(ws, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")  # the fake terminal supports cursor movement even on headless CI
     terminal = FakeTerminal()
     monkeypatch.setattr(sys, "stdout", terminal)
     activity = ActivityLog()

@@ -170,7 +170,8 @@ class Router:
         spec = {"auto": self._pick_auto, "ask": self._pick_ask, "off": self._pick_off}[mode](chain, turn)
         if spec is None:
             return None
-        self._announce(spec, turn)
+        if not turn.required:  # an explicit selection already announced the correct account
+            self._announce(spec, turn)
         self.warn_usage(spec, turn)
         return self.brain(self._choose_model(spec, turn, mode))
 
