@@ -788,7 +788,7 @@ def cmd_heartbeat(args) -> int:
 
 
 REACH_TEXT = {"project": "Chats read the project and the folders listed in safety.read_paths.",
-              "home": "Chats may read your home folder, except keys, tokens and .env files. They still can't write outside the project.",
+              "home": "Chats may read your home folder, except the common places for keys, tokens, passwords and browser data (a list, so not everything). They still can't write outside the project.",
               "everything": "⚠️  Chats may read anything on this computer, secrets included. They still can't write outside the project."}
 
 
@@ -1564,7 +1564,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="set the mode for one channel only ('default' removes it)")
     s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
     s.add_argument("--reach", choices=("project", "home", "everything"),
-                   help="how far a chat may read: the project (default), your home folder minus secrets, or the whole computer")
+                   help="how far a chat may read: the project (default), your home folder minus common secret places, or the whole computer")
     s.add_argument("--codex-full-access", choices=("on", "off"),
                    help="ChatGPT/Codex: off (default) keeps its sandbox; on removes it, but only when safety is free")
     s.set_defaults(func=cmd_safety)

@@ -1309,7 +1309,7 @@ async function loadSettings() {
   timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
   parts.push(card("Ask before acting", hint("Careful (the default) asks before risky actions. Strict asks before everything but reading. Free never asks."),
     seg(safety.mode, safety.modes.map((m) => [m, m]), (m) => act(() => api("/api/settings", { safety: m }), `Safety: ${m}`)()),
-    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "How far chats may read (never write): the project, your home folder without secrets, or everything"),
+    el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "How far chats may read (never write): the project, your home folder minus common secret places (not guaranteed complete), or everything"),
       seg(safety.reach, [["project", "Project"], ["home", "Home"], ["everything", "Everything"]], (m) => act(() => api("/api/settings", { reach: m }), `Chats may read: ${m}`)()),
       hint(safety.read_paths.length ? `Always readable too: ${safety.read_paths.join(", ")} (edit under safety.read_paths below)` : "No extra folders. Add some under safety.read_paths below.")),
     el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "ChatGPT/Codex full access (no sandbox, only when safety is free)"),

@@ -89,8 +89,12 @@ def read_dirs(ws) -> list[str]:
 
 REACHES = ("project", "home", "everything")
 SECRET_PLACES = ("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc", "~/.pypirc",
-                 "~/.claude/.credentials.json", "~/.claude.json", "~/.mishmish", "~/Library/Keychains", "~/Library/Cookies")
-SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
+                 "~/.claude/.credentials.json", "~/.claude.json", "~/.mishmish", "~/Library/Keychains", "~/Library/Cookies",
+                 "~/.git-credentials", "~/.config/gh", "~/.config/hub", "~/.azure", "~/.terraform.d", "~/.cargo/credentials", "~/.cargo/credentials.toml",
+                 "~/.gem/credentials", "~/.vault-token", "~/.config/doctl", "~/.local/share/keyrings", "~/.password-store",
+                 "~/.bash_history", "~/.zsh_history", "~/.mozilla", "~/.config/google-chrome", "~/.config/chromium",
+                 "~/Library/Application Support", "~/Library/Mail", "~/Library/Messages", "~/Library/Safari")
+SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/*.key", "//**/*.p12", "//**/*.pfx", "//**/*token*", "//**/*secret*", "//**/*_history", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
 
 
 def reach_rules(ws) -> tuple[list[str], list[str]]:

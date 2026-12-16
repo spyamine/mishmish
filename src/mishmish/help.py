@@ -231,7 +231,7 @@ Choose how much your mishmish may do on its own:
   mishmish safety strict --channel telegram   a stricter mode for one channel
   mishmish safety default --channel telegram  back to the main mode on that channel
   mishmish safety --timeout 300               deny requests nobody answers within 5 minutes
-  mishmish safety --reach home                how far a chat may read: project (default) | home (no secrets) | everything
+  mishmish safety --reach home                how far a chat may read: project (default) | home (common secret places excluded) | everything
   mishmish safety --codex-full-access on      ChatGPT/Codex without its sandbox, in free mode only (off by default)
   mishmish rules                              list "always allow" rules (--remove N, --clear)
 
