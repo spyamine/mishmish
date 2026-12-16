@@ -840,21 +840,25 @@ function projectBrainCard(d) {
   } }, "Refresh usage");
   return card("Brains for this project",
     el("div", { class: "row" }, refresh,
-      d.usage_refresh_at ? el("span", { class: "brain-meta" }, `Last refresh attempt ${quotaTime(d.usage_refresh_at)}`) : null),
-    ...d.inventory.map((b) => el("div", { class: "project-brain", "data-kind": b.kind },
+      d.usage_refreshing ? el("span", { class: "brain-meta" }, "Checking usage…")
+        : d.usage_refresh_at ? el("span", { class: "brain-meta" }, `Last refresh attempt ${quotaTime(d.usage_refresh_at)}`) : null),
+    el("p", { class: "hint" }, "Home is tried first. Backups follow, the account with the most allowance left first."),
+    ...[...d.inventory].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99)).map((b) => el("div", { class: "project-brain", "data-kind": b.kind },
       el("div", { class: "brain-ident" }, el("span", { class: "brain-glyph", "aria-hidden": "true" },
         ({ claude_code: "C", codex: "X", anthropic: "A", openai: "O", ollama: "L" })[b.kind] || "·"),
         el("div", {}, el("b", {}, b.label),
           b.email ? el("span", { class: "brain-meta" }, b.email) : null,
-          el("span", { class: "brain-meta" }, [b.plan, b.model].filter(Boolean).join(" · ")))),
+          el("span", { class: "brain-meta" }, [b.plan, b.model].filter(Boolean).join(" · ")),
+          b.shares_limits_with ? el("span", { class: "brain-meta" }, `Same sign-in as ${b.shares_limits_with}: it shares that allowance, so it adds nothing. Disable one.`) : null)),
       quotaDetails(b),
       el("div", { class: "brain-controls" },
+        b.enabled && b.role !== "legume" ? el("span", { class: "chip " + (b.rank === 0 ? "ok" : "") }, b.rank === 0 ? "Home" : `Backup ${b.rank}`) : null,
         el("span", { class: "chip " + (b.enabled ? (b.ok ? "ok" : "warn") : "") },
           b.enabled ? (b.ok ? "Enabled" : b.word) : b.disabled ? "Disabled" : b.can_enable ? "Available" : "Setup needed"),
         b.enabled || b.can_enable ? el("button", { class: "btn small", "aria-label": `${b.enabled ? "Disable" : "Enable"} ${b.label} here`,
           onclick: act(() => toggle(b)) }, b.enabled ? "Disable here" : "Enable here") : null,
         b.can_enable && b.role !== "legume" && d.chain[0]?.entry !== b.entry ? el("button", { class: "btn small",
-          "aria-label": `Use ${b.label} first`, onclick: act(() => api("/api/brains/use", { name: b.entry, project: true })) }, "Use first") : null))),
+          "aria-label": `Make ${b.label} home`, onclick: act(() => api("/api/brains/use", { name: b.entry, project: true })) }, "Make home") : null))),
     el("details", { class: "provider-settings" }, el("summary", {}, "Provider settings"),
       ...d.programs.filter((name) => d.inventory.some((b) => b.kind === name)).map((name) => el("div", { class: "row" },
         el("button", { class: "btn small", onclick: act(() => api("/api/brains/block", { name })) }, `Disable all ${brainLabel(name)} accounts here`),
@@ -908,6 +912,8 @@ let brainData = null;
 async function loadBrains() {
   try { brainData = await api("/api/brains"); } catch (e) { return fail(e); }
   const d = brainData;
+  // Readings were stale: the server is re-checking them in the background, so look again shortly.
+  if (d.usage_refreshing) { clearTimeout(loadBrains.t); loadBrains.t = setTimeout(() => { if (current === "brains") loadBrains(); }, 4000); }
   const parts = [brainSummary(d), projectBrainCard(d)];
   if (d.pending_consent.length) parts.push(card("A question for you", ...d.pending_consent.map((p) => el("div", {},
     el("p", {}, `${p.label} is installed on this computer. If your main brain runs out, may it be used as a backup?`),

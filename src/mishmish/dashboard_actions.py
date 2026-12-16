@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, safety, updater, usage, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, quota_refresh, safety, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -80,16 +80,23 @@ def brains_view(ws: Workspace) -> dict:
     for name in ("legume", "worker"):
         known.append({"name": name, "label": brains.LABELS[name], "type": "local", "ollama": local_ok, "in_chain": name in in_chain})
     enabled = {s.project_entry for s in chain}
+    rank = {s.project_entry: i for i, s in enumerate(chain)}  # 0 is home, the rest are backups in the order they are tried
     inventory = []
+    emails: dict[str, str] = {}  # first enabled account seen for each email: later ones share its limits
     for spec in brains.project_inventory(ws):
         row = _brain_row(ws, spec, None, now)
         row["enabled"] = spec.project_entry in enabled
+        row["rank"] = rank.get(spec.project_entry)
         row["disabled"] = brains.project_disabled(ws, spec)
         row["can_enable"] = row["status"] != "missing"
         if spec.kind in brains.PROGRAMS:
             identity = brain_cli.identity(ws, spec.kind, spec.account)
             row["email"], row["plan"] = identity.get("email"), identity.get("plan")
             row["label"] = brains.key_label(spec.project_entry)
+            email = (identity.get("email") or "").lower()
+            if email and row["enabled"]:
+                row["shares_limits_with"] = emails.get(email)
+                emails.setdefault(email, row["label"])
             reading = homestore.usage(spec.key) or {}  # _brain_row refreshes Codex from its logs first
             windows = usage.live_windows(reading, now, model=spec.model)
             block = usage.claude_block(reading, now, model=spec.model)
@@ -106,6 +113,7 @@ def brains_view(ws: Workspace) -> dict:
         "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
         "inventory": inventory,
         "usage_refresh_at": homestore.read().get("usage_refresh_at"),
+        "usage_refreshing": quota_refresh.refresh_if_stale(ws),
         "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
         "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
         "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],
@@ -348,7 +356,7 @@ def set_main_brain(ws: Workspace, body: dict) -> dict:
     chain = resolve_chain(ws)
     message = f"{brains.LABELS[provider]} is now your main brain."
     if chain and chain[0].name != provider:
-        message += f" {chain[0].label} is still used first, because you prefer it. Choose “Use first” to change that."
+        message += f" {chain[0].label} is still used first, because you prefer it. Choose “Make home” to change that."
     return {"message": message, "brains": brains_view(ws)}
 
 

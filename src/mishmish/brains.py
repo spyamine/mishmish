@@ -268,9 +268,31 @@ def resolve_chain(ws: Workspace) -> list[BrainSpec]:
     prefer = cfg.get("prefer")
     if prefer:
         chain.sort(key=lambda s: prefer not in (s.name, s.project_entry))
+    if not (isinstance(project_order, list) and project_order):  # a dragged order is the user's own and stays as it is
+        _sort_backups_by_allowance(chain)
     # The caretaker stays last even when a reorder forgets it: it must never answer while a real brain can.
     chain.sort(key=lambda s: 1 if s.role == "legume" else 0)
     return [s for s in chain if not project_disabled(ws, s)]
+
+
+def allowance_left(spec: BrainSpec, now: float | None = None) -> int:
+    """Percent left of the tightest live window of a subscription brain. Unknown counts as half, so it is neither trusted nor buried."""
+    from . import usage
+
+    windows = usage.live_windows(homestore.usage(spec.key), now, model=spec.model)
+    return min((usage.percent_left(w["used_percent"]) for w in windows), default=50)
+
+
+def _sort_backups_by_allowance(chain: list[BrainSpec]) -> None:
+    """The first brain is home and stays first. The other subscription accounts follow, most allowance left first.
+
+    Only the slots they already hold are reused, so API, worker and legume brains keep their places.
+    """
+    slots = [i for i, s in enumerate(chain) if i > 0 and s.kind in PROGRAMS]
+    now = time.time()
+    ordered = sorted((chain[i] for i in slots), key=lambda s: -allowance_left(s, now))  # stable: ties keep the old order
+    for i, spec in zip(slots, ordered):
+        chain[i] = spec
 
 
 def _owners_chain(ws: Workspace, entries: list[str], cfg: dict) -> list[BrainSpec]:

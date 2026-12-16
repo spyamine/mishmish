@@ -83,6 +83,32 @@ def refresh(ws: Workspace, say: Callable[[str], None]) -> bool:
         _REFRESHING.release()
 
 
+STALE_AFTER = 600  # seconds: older readings are re-checked, and never more often than this
+
+
+def is_stale(ws: Workspace, now: float | None = None) -> bool:
+    """True when some account's reading is missing or old, and no refresh was attempted in the last STALE_AFTER seconds."""
+    now = now or time.time()
+    if now - (homestore.read().get("usage_refresh_at") or 0) < STALE_AFTER:
+        return False
+    return any(now - ((homestore.usage(f"{kind}:{account}") or {}).get("checked_at") or 0) > STALE_AFTER
+               for kind in brains.PROGRAMS if brains.program_path(ws, kind) for account in accounts.all_accounts(kind))
+
+
+def refreshing() -> bool:
+    return _REFRESHING.locked()
+
+
+def refresh_if_stale(ws: Workspace) -> bool:
+    """Start a silent background refresh when readings are stale. Returns whether one is running."""
+    if _REFRESHING.locked():
+        return True
+    if not is_stale(ws):
+        return False
+    threading.Thread(target=refresh, args=(ws, lambda _line: None), daemon=True, name="usage-auto-refresh").start()
+    return True
+
+
 def chat_reply(ws: Workspace, action: str) -> str:
     lines: list[str] = []
     if action == "refresh":

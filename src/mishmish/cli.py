@@ -1366,6 +1366,12 @@ def cmd_brain(args) -> int:
                 print(brain_cli.clear_chain(ws) if [n.lower() for n in names] == ["off"] else brain_cli.set_chain(ws, names))
         elif action == "login":
             return _brain_login(ws, names[0], args.account, args.email) if names else 1
+        elif action in ("usage", "refresh"):
+            from . import quota_refresh
+
+            if action == "refresh":
+                return 0 if quota_refresh.refresh(ws, print) else 1
+            print(quota_refresh.chat_reply(ws, "show"))
         elif action == "doctor":
             for line in brain_cli.doctor_lines(ws):
                 print(line)
@@ -1501,10 +1507,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
 
-    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, chain, login, doctor, drill, queue, legume, resume")
+    s = sub.add_parser("brain", help="the chain of brains: show, mode, use, add, remove, block, order, chain, login, usage, refresh, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "enable", "disable", "order", "chain", "level", "login", "doctor",
-                            "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename"))
+                            "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename", "usage", "refresh"))
     s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")

@@ -44,3 +44,65 @@ def test_claude_usage_response_is_already_in_percent():
     assert reading["windows"][0]["resets_at"] == dt.datetime(2027, 1, 1, 1, tzinfo=dt.timezone.utc).timestamp()
     assert reading["windows"][1]["resets_at"] is None
     assert claude_quota.quota_reading({**result, "rate_limits_available": False}) is None
+
+
+def test_stale_readings_refresh_in_background_but_not_more_than_every_ten_minutes(ws, monkeypatch):
+    from mishmish import quota_refresh
+
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind)
+    calls = []
+    monkeypatch.setattr(quota_refresh, "refresh", lambda ws, say: calls.append(1) or True)
+    monkeypatch.setattr(quota_refresh.threading, "Thread", lambda target, args, **kw: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    now = time.time()
+    assert quota_refresh.is_stale(ws, now)  # nothing was ever checked
+    assert quota_refresh.refresh_if_stale(ws) and calls == [1]
+    homestore.update(lambda data: data.__setitem__("usage_refresh_at", now))
+    assert not quota_refresh.is_stale(ws, now + 60)  # an attempt was just made
+    assert quota_refresh.is_stale(ws, now + quota_refresh.STALE_AFTER + 1)
+
+
+def test_brain_refresh_command_runs_the_local_check(ws, monkeypatch, capsys):
+    from mishmish import cli, quota_refresh
+
+    monkeypatch.setattr(cli, "_load", lambda args: ws)
+    monkeypatch.setattr(quota_refresh, "refresh", lambda ws, say: say("Refreshed 0 of 0 accounts") or True)
+    args = cli.build_parser().parse_args(["brain", "refresh"])
+    assert cli.cmd_brain(args) == 0
+    assert "Refreshed 0 of 0 accounts" in capsys.readouterr().out
+
+
+def test_dashboard_flags_an_account_that_shares_another_ones_sign_in(ws, monkeypatch):
+    from mishmish import dashboard_actions
+
+    accounts.add("claude_code", "twin")
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind)
+    ws.save_config({"brains": {"enabled": ["claude_code@default", "claude_code@twin"]}})
+    monkeypatch.setattr(brain_cli, "identity", lambda ws, kind, account, now=None: {"email": "me@example.com"})
+    monkeypatch.setattr(dashboard_actions.quota_refresh, "refresh_if_stale", lambda ws: False)
+    rows = [r for r in dashboard_actions.brains_view(ws)["inventory"] if r["kind"] == "claude_code" and r["enabled"]]
+    assert rows[0].get("shares_limits_with") is None
+    assert all(r["shares_limits_with"] == rows[0]["label"] for r in rows[1:])
+
+
+def _reading(used: float) -> dict:
+    now = time.time()
+    return {"windows": [{"name": "seven_day", "used_percent": used, "window_minutes": 10080, "resets_at": now + 3600, "checked_at": now}],
+            "checked_at": now, "source": "claude_code"}
+
+
+def test_home_stays_first_and_backups_follow_by_allowance_left(ws, monkeypatch):
+    for name in ("a", "b", "c"):
+        accounts.add("claude_code", name)
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind)
+    homestore.set_consent("claude_code", True)
+    ws.save_config({"brains": {"enabled": ["claude_code@a", "claude_code@b", "claude_code@c"], "prefer": "claude_code@a"}})
+    for name, used in (("a", 95), ("b", 90), ("c", 20)):
+        homestore.save_usage(f"claude_code:{name}", _reading(used))
+    order = [s.account for s in brains.resolve_chain(ws) if s.kind == "claude_code"]
+    assert order[0] == "a"  # home, even though it is nearly empty
+    assert order.index("c") < order.index("b")  # the account with more left comes first among backups
+
+    ws.save_config({"brains": {"project_order": ["claude_code@a", "claude_code@b", "claude_code@c"]}})
+    order = [s.account for s in brains.resolve_chain(ws) if s.kind == "claude_code"]
+    assert order[:3] == ["a", "b", "c"]  # a dragged order is left alone
