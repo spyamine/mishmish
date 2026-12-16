@@ -24,6 +24,11 @@ def _project_choice(ws: Workspace, kind: str) -> str | None:
     return str(chosen) if chosen and (chosen == DEFAULT or valid_name(str(chosen))) else None
 
 
+def project_choice(ws: Workspace, kind: str) -> str | None:
+    """The account this project pins for a kind, or None when it has no pin of its own."""
+    return _project_choice(ws, kind)
+
+
 def computer_choice(kind: str) -> str:
     entry = (homestore.read().get("accounts") or {}).get(kind) or {}
     chosen = str(entry.get("current") or DEFAULT)

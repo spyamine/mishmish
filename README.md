@@ -454,8 +454,16 @@ only used if you add them, each with a monthly cap (`mishmish brain add anthropi
 `config.json` can't choose any of this.
 
 **Several accounts stay signed in at once**, each in its own folder (`mishmish brain add codex --account work`), and each
-project can have its own default. On its own, mishmish never hops between accounts of one kind when one runs out: it moves
+project can have its own default. While it runs, mishmish never hops between accounts of one kind when one runs out: it moves
 on to another kind of brain and offers you the others, with a button each. Your choice stays until you change it.
+
+**Starting with an empty brain.** When you launch `mishmish chat` or `mishmish serve` and the home brain has 5% or less
+left in its tightest window, mishmish first refreshes the usage of every account (when readings are over 10 minutes old),
+then switches to the account with the most left, and says so. It only moves when the other account has at least 10 points
+more, never jumps to an account whose usage is unknown, and never uses another kind of brain you haven't allowed.
+
+`/brain account claude_code NAME` always takes effect: it also clears this project's own default for that kind, and says so.
+Add `project` at the end to pin the account for this project only.
 
 Open **Brains → Brains for this project** in the dashboard to see the configured accounts and local brains, including
 entries this project has disabled. Use **Enable here**, **Disable here**, or **Use first** for a specific account. In the

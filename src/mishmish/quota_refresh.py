@@ -95,6 +95,56 @@ def is_stale(ws: Workspace, now: float | None = None) -> bool:
                for kind in brains.PROGRAMS if brains.program_path(ws, kind) for account in accounts.all_accounts(kind))
 
 
+EXHAUSTED_LEFT = 5  # percent left in the tightest window at or under which the home brain counts as out
+BETTER_BY = 10      # a candidate must have at least this many more points left, so a near tie never causes a switch
+
+
+def _left(kind: str, account: str, now: float) -> int | None:
+    """Percent left in the tightest live window, or None when nothing is known (never jump to a guess)."""
+    windows = usage.live_windows(homestore.usage(f"{kind}:{account}"), now)
+    return min((usage.percent_left(w["used_percent"]) for w in windows), default=None)
+
+
+def rehome_if_exhausted(ws: Workspace) -> str | None:
+    """At launch: if the home brain is out, refresh readings and move to the account with the most allowance left.
+
+    Returns a line to show, or None when nothing changed. It only runs on a stale reading refresh and never raises.
+    """
+    from . import brain_cli
+
+    try:
+        refresh_now = is_stale(ws)
+        if refresh_now:
+            refresh(ws, lambda _line: None)
+        chain = brains.resolve_chain(ws)
+        home = chain[0] if chain else None
+        if not home or home.kind not in brains.PROGRAMS:
+            return None
+        now = time.time()
+        home_left = _left(home.kind, home.account, now)
+        if home_left is None or home_left > EXHAUSTED_LEFT:
+            return None
+        best: tuple[int, str, str] | None = None
+        for kind in brains.PROGRAMS:
+            if not brains.program_path(ws, kind) or (kind != home.kind and homestore.consent(kind) is not True):
+                continue
+            for account in accounts.all_accounts(kind):
+                left = _left(kind, account, now)
+                if (kind, account) != (home.kind, home.account) and left is not None and (best is None or left > best[0]):
+                    best = (left, kind, account)
+        if not best or best[0] < home_left + BETTER_BY:
+            return f"{home.label} is out of allowance and nothing else has more left."
+        left, kind, account = best
+        if kind == home.kind:
+            brain_cli.use_account(ws, kind, account, False)
+        else:
+            brain_cli.use(ws, kind)
+        return (f"{home.label} is out of allowance ({home_left}% left). Switched to "
+                f"{brains.key_label(f'{kind}@{account}', show_default=True)} ({left}% left).")
+    except Exception:
+        return None  # checking usage must never stop mishmish from starting
+
+
 def refreshing() -> bool:
     return _REFRESHING.locked()
 

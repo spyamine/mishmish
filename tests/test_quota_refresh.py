@@ -106,3 +106,36 @@ def test_home_stays_first_and_backups_follow_by_allowance_left(ws, monkeypatch):
     ws.save_config({"brains": {"project_order": ["claude_code@a", "claude_code@b", "claude_code@c"]}})
     order = [s.account for s in brains.resolve_chain(ws) if s.kind == "claude_code"]
     assert order[:3] == ["a", "b", "c"]  # a dragged order is left alone
+
+
+def _reading(used, now=None):
+    now = now or time.time()
+    return {"checked_at": now, "source": "claude_code", "windows": [
+        {"name": "seven_day", "used_percent": used, "resets_at": now + 86400, "window_minutes": 10080}]}
+
+
+def test_switching_account_clears_this_projects_own_pin(ws):
+    accounts.add("claude_code", "bberry")
+    accounts.add("claude_code", "spyamine")
+    brain_cli.chat_command(ws, "/brain account claude_code bberry project")
+    assert accounts.current(ws, "claude_code") == "bberry"
+    reply = brain_cli.chat_command(ws, "/brain account claude_code spyamine")
+    assert "cleared" in reply
+    assert accounts.current(ws, "claude_code") == "spyamine"
+
+
+def test_launch_moves_off_an_exhausted_home_to_the_account_with_most_left(ws, monkeypatch):
+    from mishmish import quota_refresh
+
+    accounts.add("claude_code", "bberry")
+    accounts.add("claude_code", "spyamine")
+    accounts.set_current("claude_code", "bberry")
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind if kind == "claude_code" else None)
+    monkeypatch.setattr(quota_refresh, "is_stale", lambda ws: False)
+    homestore.save_usage("claude_code:bberry", _reading(99))
+    homestore.save_usage("claude_code:spyamine", _reading(34))
+    homestore.save_usage("claude_code:default", _reading(80))
+    brain_cli.use(ws, "claude_code")
+    line = quota_refresh.rehome_if_exhausted(ws)
+    assert "spyamine" in line and accounts.current(ws, "claude_code") == "spyamine"
+    assert quota_refresh.rehome_if_exhausted(ws) is None  # home now has plenty left

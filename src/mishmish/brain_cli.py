@@ -762,6 +762,11 @@ def _use_account(ws: Workspace, kind: str, account: str, project_only: bool) -> 
         ws.save_config({"brains": {"accounts": current}})
         return f"This project now uses {kind} account {account}."
     accounts.set_current(kind, account)
+    pinned = accounts.project_choice(ws, kind)
+    if pinned and pinned != account:  # you asked for this account, so this project's old pin must not quietly win
+        ws.save_config({"brains": {"accounts": {kind: None}}})
+        return (f"This computer now uses {kind} account {account}, and this project's own default ({pinned}) is cleared "
+                f"so the switch takes effect here. Other projects keep theirs.")
     return f"This computer now uses {kind} account {account}, except in projects with their own default."
 
 

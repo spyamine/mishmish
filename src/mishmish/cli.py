@@ -524,11 +524,21 @@ def _start_comeback(agent, show: Callable[[str], None] | None = None):
     return Comeback(agent, notify).start()
 
 
+def _announce_rehome(ws) -> None:
+    """At launch, if the home brain is out of allowance, refresh the readings and move to the account with the most left."""
+    from . import quota_refresh
+
+    line = quota_refresh.rehome_if_exhausted(ws)
+    if line:
+        print(f"  {line}", flush=True)
+
+
 def cmd_chat(args) -> int:
     from .channels.manager import MANAGER
     from .channels.terminal import run_terminal
 
     ws = _load(args)
+    _announce_rehome(ws)
     _consent_flow(ws)
     agent = _agent(ws)
     _start_login_checks(agent)
@@ -562,6 +572,7 @@ def cmd_serve(args) -> int:
     from .heartbeat import Heartbeat, describe
 
     ws = _load(args)
+    _announce_rehome(ws)
     agent = _agent(ws)
     live = is_live_terminal(sys.stdout)  # output going to a file may be kept, so a command's arguments never go there
     activity = ActivityLog(show_commands=lambda: live and ws.shows_commands)
