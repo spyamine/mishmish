@@ -7,6 +7,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **Usage refreshes itself.** Opening the Brains page re-checks any account whose usage is older than 10 minutes (never more often than that), so the 5-hour and weekly numbers are no longer days old. The "Refresh usage" button still works. From the terminal: `mishmish brain refresh` re-checks every account, `mishmish brain usage` shows what was last read.
 - **A home brain, then backups by allowance.** The brain you mark as home is tried first. The other Claude Code and Codex accounts follow with the most allowance left first; Legume mode stays last, and an order you dragged yourself is left alone. On the dashboard, rows show "Home" and "Backup 1, 2…", and "Use first" is now "Make home".
 - **Same sign-in, flagged.** Two accounts signed in as the same email share one allowance; the Brains page now says so on the second one.
+- **Chats can read outside the project.** A plan kept in `~/.claude/plans` can now be read from Telegram or Discord, where nobody can answer a permission prompt. The list is the `safety.read_paths` setting (Settings page); add `/` to let it read anything on this computer. It is read-only, and only this computer can set it. When a read is refused anyway, the reply names the file and the setting to change.
 - **Windows and chat.** Windows fixes for text encoding and paths, a longer `/` command list, and typing `/` in an empty chat box opens it right away.
 
 ## 2026-12-13 · A new package name, and `mish`

@@ -45,6 +45,7 @@ LOCAL_KEYS = (
     ("openai", "base_url"),
     ("safety", "rules"),
     ("safety", "safe_commands"),
+    ("safety", "read_paths"),
     ("experience", "hive"),
     # (safety.mode and safety.channels are special: a shared value may only make things stricter, see _tighten.)
     ("safety", "mode"),
@@ -127,6 +128,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "timeout_seconds": 600,  # no answer in time = no
         "safe_commands": None,  # None = built-in list (ls, cat, git status, pytest…)
         "rules": [],  # "always allow" rules, added from approval prompts
+        # Folders outside the project the brain may READ (never write). "~/.claude/plans" lets a chat run a plan kept there;
+        # "/" lets it read anything on this computer. Only this computer may set it: a project's config can't.
+        "read_paths": ["~/.claude/plans"],
     },
     # How the mishmish lives in git: "travel" (committed with the project, secrets ignored) or "local" (all ignored).
     "git": {"mode": "travel"},

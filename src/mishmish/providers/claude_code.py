@@ -77,6 +77,30 @@ def permission_args(mode: str) -> list[str]:
     return ["--permission-mode", "acceptEdits", "--allowed-tools", f"Bash,WebFetch,WebSearch,{own_tools}"]
 
 
+def read_dirs(ws) -> list[str]:
+    """Extra folders the brain may read (`safety.read_paths`): a chat can't answer a permission prompt, so they are granted up front."""
+    found: list[str] = []
+    for raw in ws.config["safety"].get("read_paths") or []:
+        path = Path(str(raw)).expanduser()
+        if path.is_dir() and str(path) not in found:
+            found.append(str(path))
+    return found
+
+
+def denied_reads_note(final: dict | None) -> str:
+    """When Claude was refused a file outside its reach, say which one and how to allow it, instead of leaving a bare refusal."""
+    paths: list[str] = []
+    for denial in (final or {}).get("permission_denials") or []:
+        info = denial.get("tool_input") if isinstance(denial, dict) else None
+        target = (info or {}).get("file_path") or (info or {}).get("path") if isinstance(info, dict) else None
+        if isinstance(target, str) and target not in paths:
+            paths.append(target)
+    if not paths:
+        return ""
+    shown = ", ".join(f"`{p}`" for p in paths[:3])
+    return f"\n\n(I wasn't allowed to read {shown}. To let me read there, add its folder under Settings → safety.read_paths.)"
+
+
 def usage_from_event(info: object, now: float | None = None) -> dict | None:
     """Read both the SDK's single-window fields and the CLI's bundled windows."""
     if not isinstance(info, dict):
@@ -159,6 +183,9 @@ class ClaudeCodeBackend:
                *permission_args(mode)]
         if mode == "free":
             cmd += ["--add-dir", str(self.ws.project_root)]
+        read_rules = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(self.ws)]  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        if read_rules:
+            cmd += ["--allowed-tools", *read_rules]
         if self.model:
             cmd += ["--model", self.model]
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
@@ -252,7 +279,7 @@ class ClaudeCodeBackend:
                  retry_at: float | None, resumed: bool) -> str:
         partial = bool(replies)
         if final is not None and not final.get("is_error") and str(final.get("subtype", "success")) == "success":
-            return str(final.get("result") or "") or (replies[-1] if replies else "")
+            return (str(final.get("result") or "") or (replies[-1] if replies else "")) + denied_reads_note(final)
         text = _failure_text(final) or "\n".join(stderr.strip().splitlines()[-5:]) or str((final or {}).get("subtype") or "") \
             or f"claude exited with code {code}"
         if resumed and "no conversation found" in text.lower():

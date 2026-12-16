@@ -875,3 +875,28 @@ def test_renaming_an_account_keeps_where_it_is_chosen_and_its_usage(ws):
     for old, new in (("default", "x"), ("nope", "x"), ("home", "bad/name")):
         with pytest.raises(ValueError):
             accounts.rename(ws, "codex", old, new)
+
+
+def test_a_chat_can_read_the_folders_you_listed_and_nothing_becomes_writable(ws, claude, tmp_path):
+    plans = tmp_path / "plans"
+    plans.mkdir()
+    ws.save_config({"safety": {"read_paths": [str(plans), str(tmp_path / "missing"), "/"]}})
+    rules = [r for r in ClaudeBackend_args(ws) if r.startswith("Read(")]
+    assert f"Read(/{plans}/**)" in rules and "Read(//**)" in rules and len(rules) == 2  # a folder that isn't there is skipped
+    assert "--add-dir" not in ClaudeBackend_args(ws)  # a read rule, not a working folder: acceptEdits can't write there
+
+
+def ClaudeBackend_args(ws):
+    return ClaudeCodeBackend(ws).build_command("prompt", "telegram", {})
+
+
+def test_a_project_cannot_widen_what_a_chat_may_read(ws):
+    (ws.root / "config.json").write_text(json.dumps({"safety": {"read_paths": ["/"]}}), encoding="utf-8")
+    assert Workspace.load(ws.root).config["safety"]["read_paths"] == ["~/.claude/plans"]
+
+
+def test_a_refused_read_names_the_file_and_the_way_to_allow_it():
+    from mishmish.providers.claude_code import denied_reads_note
+    final = {"permission_denials": [{"tool_name": "Read", "tool_input": {"file_path": "/x/plan.md"}}]}
+    assert "`/x/plan.md`" in denied_reads_note(final) and "read_paths" in denied_reads_note(final)
+    assert denied_reads_note({"permission_denials": []}) == "" and denied_reads_note(None) == ""
