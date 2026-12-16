@@ -148,6 +148,26 @@ def rehome_if_exhausted(ws: Workspace) -> str | None:
         return None  # checking usage must never stop mishmish from starting
 
 
+AFTER_TURN_MIN_GAP = 45  # seconds: a quota read is free, but a burst of quick turns should not spawn one each
+
+
+def refresh_account_after_turn(ws: Workspace, spec) -> bool:
+    """Re-read the quota of the account that just worked, so the status line follows the work.
+
+    Claude only reports its limits now and then, so without this the number stays where it was. Never raises.
+    """
+    try:
+        if spec is None or spec.kind not in brains.PROGRAMS or spec.is_local:
+            return False
+        key = f"{spec.kind}:{spec.account}"
+        if time.time() - ((homestore.usage(key) or {}).get("checked_at") or 0) < AFTER_TURN_MIN_GAP:
+            return False
+        command = brains.program_path(ws, spec.kind)
+        return bool(command) and _refresh_account(spec.kind, command, spec.account)
+    except Exception:  # noqa: BLE001  (a failed quota read must never disturb a chat)
+        return False
+
+
 def refreshing() -> bool:
     return _REFRESHING.locked()
 

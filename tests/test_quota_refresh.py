@@ -148,3 +148,22 @@ def test_launch_switch_wins_over_an_account_pinned_as_home(ws, monkeypatch):
     homestore.save_usage("claude_code:c", _reading(10))
     assert "Switched" in quota_refresh.rehome_if_exhausted(ws)
     assert brains.resolve_chain(ws)[0].account == "c"
+
+
+def test_account_is_re_read_after_a_turn_but_not_in_a_burst(ws, monkeypatch):
+    from types import SimpleNamespace
+
+    from mishmish import quota_refresh
+
+    spec = SimpleNamespace(kind="claude_code", account="default", is_local=False)
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind)
+    now = time.time()
+    reading = {"windows": [{"name": "five_hour", "used_percent": 40, "window_minutes": 300, "resets_at": now + 3600}],
+               "checked_at": now, "source": "claude_code"}
+    calls = []
+    monkeypatch.setattr(claude_quota, "refresh_quota", lambda command, env: calls.append(1) or reading)
+    homestore.save_usage("claude_code:default", {**reading, "checked_at": now - 300})
+    assert quota_refresh.refresh_account_after_turn(ws, spec) is True
+    assert quota_refresh.refresh_account_after_turn(ws, spec) is False  # just read: a quick second turn skips it
+    assert len(calls) == 1
+    assert quota_refresh.refresh_account_after_turn(ws, None) is False

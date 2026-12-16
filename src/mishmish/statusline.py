@@ -742,8 +742,21 @@ class StatusBar:
         self._stop.set()
         self._wake.set()
 
-    def request_refresh(self) -> None:
+    def request_refresh(self, quota: bool = False) -> None:
+        """Redraw soon. With quota=True (a turn just ended) the active account's usage is re-read first, off-thread."""
+        if quota:
+            threading.Thread(target=self._refresh_quota, daemon=True, name="mishmish-quota").start()
         self._wake.set()
+
+    def _refresh_quota(self) -> None:
+        from . import quota_refresh
+
+        try:
+            spec = self._brain(self.ws)
+        except Exception:  # noqa: BLE001
+            return
+        if quota_refresh.refresh_account_after_turn(self.ws, spec):
+            self._wake.set()
 
     def _loop(self) -> None:
         while not self._stop.is_set():

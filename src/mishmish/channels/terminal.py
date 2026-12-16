@@ -229,7 +229,7 @@ class _Status:
         if self.live.status is self:
             self.live.status = None
             if self.live.bar:
-                self.live.bar.request_refresh()
+                self.live.bar.request_refresh(quota=True)
 
     def set_mood(self, mood: str) -> None:
         self.mood = mood
