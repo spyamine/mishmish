@@ -99,11 +99,16 @@ SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/confi
 
 # `home` is a convenience, not a security boundary: a list can't know every secret, and paths can be spelled or linked
 # in ways a pattern misses (case, symlinks). Against a hostile chat, use `project` and list only the folders you want.
-def reach_rules(ws) -> tuple[list[str], list[str]]:
-    """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable."""
+def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
+    """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable.
+    `project`: the brain doesn't already have the project as a working folder (it runs in `.mishmish/`), so reach "project" grants reading it, minus its own secret files."""
     reach = ws.config["safety"].get("reach")
     allow = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(ws)]
     deny: list[str] = []
+    if reach == "project" and project:
+        root = str(ws.project_root).rstrip("/")
+        allow.append(f"Read(/{root}/**)")
+        deny = [f"Read(/{root}/**/{pattern.rsplit('/', 1)[1]})" for pattern in SECRET_FILES]
     if reach == "everything":
         allow.append("Read(//**)")
     elif reach == "home":
@@ -210,7 +215,7 @@ class ClaudeCodeBackend:
                *permission_args(mode)]
         if mode == "free":
             cmd += ["--add-dir", str(self.ws.project_root)]
-        read_rules, secrets = reach_rules(self.ws)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        read_rules, secrets = reach_rules(self.ws, project=mode != "free")  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
         if secrets:

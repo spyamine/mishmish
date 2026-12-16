@@ -882,8 +882,9 @@ def test_a_chat_can_read_the_folders_you_listed_and_nothing_becomes_writable(ws,
     plans = tmp_path / "plans"
     plans.mkdir()
     ws.save_config({"safety": {"read_paths": [str(plans), str(tmp_path / "missing"), "/"]}})
-    rules = [r for r in ClaudeBackend_args(ws) if r.startswith("Read(")]
-    assert f"Read(/{plans}/**)" in rules and "Read(//**)" in rules and len(rules) == 2  # a folder that isn't there is skipped
+    out = ClaudeBackend_args(ws)
+    rules = [r for r in out[:out.index("--disallowed-tools")] if r.startswith("Read(")]  # the allow rules, not the refused secret files
+    assert f"Read(/{plans}/**)" in rules and "Read(//**)" in rules and f"Read(/{ws.project_root}/**)" in rules and len(rules) == 3  # a folder that isn't there is skipped
     assert "--add-dir" not in ClaudeBackend_args(ws)  # a read rule, not a working folder: acceptEdits can't write there
 
 
@@ -906,7 +907,7 @@ def test_a_refused_read_names_the_file_and_the_way_to_allow_it():
 def test_reach_presets_only_widen_reading(ws, claude):
     def args():
         return ClaudeBackend_args(ws)
-    assert "Read(//**)" not in args() and "--disallowed-tools" not in args()  # project: the default
+    assert "Read(//**)" not in args()  # project: the default
     ws.save_config({"safety": {"reach": "home"}})
     out = args()
     assert any(a.startswith("Read(/") and a.endswith("/**)") and str(Path.home()).lstrip("/") in a for a in out)
@@ -915,6 +916,18 @@ def test_reach_presets_only_widen_reading(ws, claude):
     ws.save_config({"safety": {"reach": "everything"}})
     assert "Read(//**)" in args() and "--disallowed-tools" not in args()
     assert "--add-dir" not in args() and "Edit" not in " ".join(a for a in args() if a.startswith("Read("))
+
+
+def test_reach_project_lets_a_chat_read_the_project_but_not_its_secret_files(ws):
+    """A brain runs in .mishmish/, so the project is outside its working folder: reach "project" must still grant reading it."""
+    out = ClaudeBackend_args(ws)
+    root = str(ws.project_root)
+    assert f"Read(/{root}/**)" in out and "--add-dir" not in out  # readable, not writable
+    denied = out[out.index("--disallowed-tools") + 1:]
+    assert f"Read(/{root}/**/.env)" in denied and f"Read(/{root}/**/.env.*)" in denied
+    ws.save_config({"safety": {"mode": "free"}})
+    free = ClaudeBackend_args(ws)
+    assert "--add-dir" in free and f"Read(/{root}/**)" not in free  # free already has the project as a working folder
 
 
 def test_the_dashboard_sets_reach_and_refuses_nonsense(ws):
