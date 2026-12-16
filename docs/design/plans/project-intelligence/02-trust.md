@@ -1,0 +1,31 @@
+# 02 · Permissions and private state
+
+**Prerequisite** — 01. **Outcome** — the owner can predict what each interface and brain can do and what will travel in Git.
+
+### 02A · Compute one effective policy
+
+Map permissions.py, safety.py, workspace.py and provider restrictions into a decision function taking project, origin, profile, action, target and provider capabilities. Return allow, ask or deny with a reason and enforceable scope. Build a table-driven characterization suite first. Preserve stricter shared settings, local grants, legacy semantics, remote independence and task-scoped approvals.
+
+**Pass** — compare old and new decisions across profiles × modes × channels × representative actions. Investigate every difference. A stricter setting always wins where restrictions intersect.
+
+### 02B · Enforce at execution and explain
+
+Route tools.py, approval_bridge.py, delegate.py, MCP and provider launch through the resolver. Recheck at execution and resume. Bind approvals to immutable project, task, attempt, action and expiry. Reject stale decisions and unsupported isolation instead of claiming guarantees. Add an effective access summary to doctor, permission commands and dashboard. Present Assistant, Developer and Autonomous. Retain legacy parsing and advanced settings.
+
+**Pass** — a permission change while waiting prevents a stale grant. An unattended action requiring approval waits or stops. Local profile changes never expand remote access. Test both native providers and Mishmish tools with doubles.
+
+### 02C · Separate personal and portable knowledge
+
+Inventory USER.md, PREFERENCES.md, daily notes, MEMORY.md, TOOLS.md, lessons and generated state. For new workspaces default personal facts, preferences and daily notes to ignored paths. Keep reviewed project knowledge portable. Update PRIVATE_PATTERNS, templates, workspace context, gitsetup.py, chats.py and learning.py together. Verify the result with git check-ignore and git ls-files.
+
+**Pass** — in a temporary travel project, stage a representative set and inspect the index. Personal, session and runtime fixtures stay local. Approved project facts travel. Local-only mode still ignores the entire folder.
+
+### 02D · Migrate existing workspaces safely
+
+Add a dry-run privacy report distinguishing tracked, ignored and mixed files. Offer owner-selected copies into local storage with backups and conflict detection. Never automatically untrack files, rewrite history or commit. Warn about existing tracked copies. Keep old readers until the owner verifies the result. Update Git help and architecture documentation.
+
+**Pass** — repeat migration twice, simulate a failed copy, restore a backup and compare content. Existing mixed notes remain readable without duplicate prompt injection. A cloned project cannot import the original machine's grants.
+
+**Tests** — test_project_permissions.py, test_safe_defaults.py, test_safety.py, test_account_safety.py, test_gitsetup.py, test_workspace.py and new test_privacy_migration.py.
+
+**Rollback** — keep the stricter restrictions and ignored paths. Restore content from a private backup only after checking for newer edits.

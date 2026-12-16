@@ -2,6 +2,8 @@
 
 # How a mishmish works
 
+For planned changes, see the [product review](design/specs/2026-12-16-project-intelligence.md), [execution plan](design/plans/2026-12-16-project-intelligence.md) and [progress tracker](design/PROGRESS.md).
+
 A tour of the code for the curious and for contributors. The short version: **a folder of Markdown files, an
 agent loop, a few tools, and adapters for each place you can talk to it.**
 
