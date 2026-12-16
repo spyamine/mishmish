@@ -538,3 +538,12 @@ def test_signing_in_another_account_waits_until_the_browser_is_ready(ws, fake_cl
     said = capsys.readouterr().out
     assert "work@example.test" in said and "me@example.test" in said  # which one it must be, and which not
     assert brain_cli.identity(ws, "claude_code", "work") == {}  # the browser never opened
+
+
+def test_brain_use_accepts_an_account_name_and_explains_an_unknown_one(ws, fake_claude):
+    fake_claude()
+    accounts.add("claude_code", "spare")
+    _login(ws, "spare")
+    assert "first" in brain_cli.use(ws, "spare").lower()
+    with pytest.raises(ValueError, match="brain or an account called nobody"):
+        brain_cli.use(ws, "nobody")

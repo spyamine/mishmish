@@ -246,8 +246,8 @@ def use(ws: Workspace, name: str) -> str:
         _to_front(ws, entry)
         return f"{brains.key_label(entry)} is now first in your list."
     known = {s.name for s in resolve_chain(ws)} | set(brains.PROGRAMS) | set(brains.API_KINDS)
-    if name not in known:
-        raise ValueError(f"I don't know a brain called {name}. See `mishmish brain`.")
+    if name not in known:  # not a brain: an account name like "personal" works too, as it does with a list
+        return set_project_brain(ws, _resolve_entry(name), True, first=True)
     if name in brains.PROGRAMS:
         homestore.set_consent(name, True)  # naming it yourself is the consent
     label = brains.LABELS.get(name, name)
