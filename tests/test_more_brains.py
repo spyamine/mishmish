@@ -1013,6 +1013,39 @@ def test_a_chat_approves_a_shell_command_through_the_bridge(ws):
     assert "Nobody can approve" in MCPServer(ws, "telegram").approve({"tool_name": "Bash", "input": {"command": "make deploy"}})["message"]
 
 
+def test_the_terminal_mcp_process_asks_the_chat_box_not_the_terminal(ws, monkeypatch):
+    """`mish chat`'s box owns the terminal, in raw mode, while a turn runs: a second reader there loses your answer."""
+    from mishmish import approval_bridge
+    from mishmish.mcp_server import MCPServer
+
+    ws.config["safety"]["mode"] = "careful"
+    asked = []
+    with approval_bridge.Bridge(ws, "terminal", lambda request: asked.append(request.detail) or ALLOW) as bridge:
+        for key, value in bridge.env.items():
+            monkeypatch.setenv(key, value)
+        server = MCPServer(ws, "terminal")
+        server.approver = lambda request: pytest.fail("the MCP process read the terminal itself")
+        assert server.approve({"tool_name": "Bash", "input": {"command": "git commit -m x"}})["behavior"] == "allow"
+    assert asked == ["git commit -m x"]
+
+
+def test_a_terminal_turn_opens_the_bridge_for_claude_codes_shell_questions(ws, tmp_path, monkeypatch):
+    from mishmish import tools
+
+    _program(tmp_path, monkeypatch, """\
+        sys.stdin.read()
+        from mishmish import approval_bridge  # this fake plays the MCP process Claude Code would start
+        env = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["mishmish"]["env"]
+        blocked = approval_bridge.ask(env.get("MISHMISH_APPROVAL_SOCKET", ""), env.get("MISHMISH_APPROVAL_TOKEN", ""), "git commit -m x")
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": f"blocked={blocked}"}))
+    """)
+    ws.config["safety"]["mode"] = "careful"
+    asked = []
+    monkeypatch.setattr(tools.RUNTIME, "approver", lambda request: asked.append(request.detail) or ALLOW, raising=False)
+    assert ClaudeCodeBackend(ws).run_turn("commit the work", {}, "terminal", lambda k, d: None) == "blocked=None"
+    assert asked == ["git commit -m x"]
+
+
 def test_the_permission_prompt_never_skips_the_question_for_programs_that_run_programs(ws):
     from mishmish.mcp_server import MCPServer
 

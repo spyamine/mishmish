@@ -253,9 +253,9 @@ class ClaudeCodeBackend:
         approver = getattr(tools.RUNTIME, "approver", None)
         mode = self.task_safety or mode_for(self.ws, channel)
         bridge = None
-        if approver is not None and mode == "careful" and not self.task_mode and channel != "terminal" and approval_bridge.available():
+        if approver is not None and mode == "careful" and not self.task_mode and approval_bridge.available():
             try:
-                bridge = approval_bridge.Bridge(self.ws, channel, approver).__enter__()  # chat buttons live in this process
+                bridge = approval_bridge.Bridge(self.ws, channel, approver).__enter__()  # chat buttons and the terminal box live here
             except OSError:
                 bridge = None
         bridge_env = bridge.env if bridge else None  # passed down, never kept on the backend: sessions can run at once

@@ -120,7 +120,9 @@ class MCPServer:
         original = args.get("input") if isinstance(args.get("input"), dict) else {}
         if args.get("tool_name") != "Bash" or not str(original.get("command") or "").strip():
             return {"behavior": "deny", "message": f"{args.get('tool_name') or 'This action'} is not allowed in careful mode."}
-        if self.approver is None and getenv(approval_bridge.SOCKET_ENV):  # a chat channel: its buttons live in the main process
+        # The main process holds the chat buttons, or the terminal box: in raw mode while it runs, so a second reader
+        # there would lose your answer. Ask it whenever it listens; reading /dev/tty here is only for when it doesn't.
+        if getenv(approval_bridge.SOCKET_ENV):
             blocked = approval_bridge.ask(getenv(approval_bridge.SOCKET_ENV), getenv(approval_bridge.TOKEN_ENV) or "", str(original["command"]))
         else:
             blocked = safety.check(self.ws, "bash", {"command": str(original["command"])}, self.channel, self.approver, safe=safety.PROMPT_SAFE_COMMANDS)
