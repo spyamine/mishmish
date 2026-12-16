@@ -2,6 +2,12 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-16 · One list of work, wherever you started it
+
+- **Tracked jobs on the dashboard.** When you hand a job to another program from the dashboard's chat, you can now choose "Tracked". It works in a separate copy of your project, so your folder isn't touched, and the page says where the changes land before you send it. One-off is still what's selected unless you change it.
+- **A Work page.** It lists tracked jobs from the terminal, your private chats and the dashboard, with what the worker reported, which files changed and where they are. Stop one, close everything, come back later and resume it. Nothing is merged into your project for you.
+- **`mishmish work`.** The same list in a terminal. `mishmish work status ID` shows one job and what to do next.
+
 ## 2026-12-16 · Your own words on the status line
 
 - **Labels.** Put fixed words on the status line, like a reminder: `/statusline label focus ship the release`, or the new "Add label" row on the dashboard's Status line card. A label runs nothing, so there is nothing to approve. Remove it with `/statusline remove focus`.

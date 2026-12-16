@@ -132,6 +132,9 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .brain:last-child { border: 0; }
 .brain .rank { color: var(--muted); font-weight: 700; text-align: center; line-height: 24px; border-radius: 6px; background: var(--soft); }
 .brain .acts { grid-column: 2 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.modes { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.modes label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.paths { overflow-wrap: anywhere; white-space: pre-wrap; margin: 4px 0 12px; }
 .brain-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .brain-kpi { --accent: var(--sunflower); border-top: 2px solid var(--accent); }
 .brain-kpi:nth-child(2) { --accent: var(--leaf); }
@@ -211,6 +214,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 <nav><div class="inner" id="tabs">
   <button data-tab="garden" class="on">Garden</button>
   <button data-tab="chat">Chat</button>
+  <button data-tab="work">Work</button>
   <button data-tab="sessions">Conversations</button>
   <button data-tab="memory">Files</button>
   <button data-tab="brains">Brains</button>
@@ -235,6 +239,11 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       <div class="form">
         <select id="delegate-program" aria-label="Which program"><option value="claude_code">Claude Code</option><option value="codex">Codex</option></select>
         <input class="text" id="delegate-task" aria-label="What you want done" placeholder="What you want done, e.g. fix the flaky tests">
+        <fieldset class="modes"><legend class="small muted">How it should work</legend>
+          <label><input type="radio" name="delegate-mode" value="once" checked><span>One-off: directly in your folder</span></label>
+          <label><input type="radio" name="delegate-mode" value="tracked"><span>Tracked: in a separate copy, which you can stop, find and resume later</span></label>
+        </fieldset>
+        <p class="small muted" id="delegate-where" aria-live="polite" style="margin:0"></p>
         <button class="btn" id="delegate-send">Hand it off</button>
       </div>
     </details>
@@ -340,6 +349,14 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       </div>
       <div id="lessons" style="margin-top:6px"></div>
     </div>
+  </div>
+</section>
+
+<section id="work">
+  <div class="split wide">
+    <div class="card"><h3>Work</h3><div class="list" id="work-list"></div>
+      <p class="small muted">Tracked jobs from here, the terminal and your private chats. One-off jobs aren't listed: they work directly in your folder and report back in the chat.</p></div>
+    <div class="card" id="work-detail"></div>
   </div>
 </section>
 
@@ -701,16 +718,91 @@ $("newchat").addEventListener("click", async () => {
   try { const r = await api("/api/chat/new", {}); chatLoaded = false; await loadChat(); toast(r.saved ? "Fresh conversation (old one saved in History)" : "Fresh conversation (memory kept)"); } catch (e) { fail(e); }
 });
 $("openhistory").addEventListener("click", () => show("sessions"));
+const delegateMode = () => document.querySelector('input[name="delegate-mode"]:checked').value;
+// Says where the changes will land before you send it. The mode is yours: it never changes by itself.
+async function drawWhere() {
+  const tracked = delegateMode() === "tracked";
+  let text = "Changes land directly in your folder, next to your own edits.";
+  if (tracked) {
+    try {
+      const w = await api(workUrl("/api/work"));
+      text = w.can_track ? `Changes land in a separate copy of commit ${w.base.slice(0, 8)}. Edits you haven't committed aren't in it, and nothing is merged into ${w.folder} for you.`
+        : "Tracked work needs a Git project with a first commit, and this folder has none yet. Choose one-off to work directly in the folder.";
+    } catch (e) { text = e.message; }
+  }
+  if (tracked === (delegateMode() === "tracked")) $("delegate-where").textContent = text;
+}
+document.querySelectorAll('input[name="delegate-mode"]').forEach((r) => r.addEventListener("change", drawWhere));
+$("delegate-box").addEventListener("toggle", () => { if ($("delegate-box").open) drawWhere(); });
+$("delegate-task").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("delegate-send").click(); } });
 $("delegate-send").addEventListener("click", async () => {
-  const task = $("delegate-task").value.trim(), program = $("delegate-program").value;
+  const task = $("delegate-task").value.trim(), program = $("delegate-program").value, tracked = delegateMode() === "tracked";
   if (!task) return toast("Say what you want done.");
+  $("delegate-send").disabled = true; // until it's answered: a second click must not send it twice
   try {
-    const { job } = await api("/api/delegate", { program, task });
+    const r = tracked ? await deliver(`start ${program} ${task}`, "/api/work", { program, goal: task }) : await api("/api/delegate", { program, task });
     $("delegate-task").value = ""; $("delegate-box").open = false;
+    if (r.duplicate) { toast("That was already sent. Here it is."); openWork = r.task; return show("work"); }
     $("msgs").append(bubble({ role: "user", text: `🤝 ${program}: ${task}` }));
-    follow(job);
-  } catch (e) { fail(e); }
+    follow(r.job);
+  } catch (e) { fail(e); } finally { if (!following) $("delegate-send").disabled = false; }
 });
+
+// ---------------------------------------------------------------- work: tracked jobs, the same ones as /delegate
+let PROJECT = "", openWork = null, workSig = "", runningTask = null;
+const workUrl = (path, more = "") => `${path}?project=${encodeURIComponent(PROJECT)}${more}`;
+// One ID per submission, kept until the answer arrives: pressing the button again after a lost answer can't start it twice.
+const deliveries = {};
+async function deliver(what, path, body) {
+  deliveries[what] = deliveries[what] || Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const r = await api(path, { ...body, project: PROJECT, delivery: deliveries[what] });
+  delete deliveries[what];
+  return r;
+}
+const stateChip = (state) => el("span", { class: `chip ${state === "completed" ? "ok" : state === "running" ? "" : "warn"}` }, state);
+async function loadWork() {
+  try {
+    const w = await api(workUrl("/api/work"));
+    if (!w.tasks.some((t) => t.id === openWork)) openWork = w.tasks.length ? w.tasks[0].id : null;
+    const task = openWork ? await api(workUrl("/api/work/task", `&id=${openWork}`)) : null;
+    const sig = JSON.stringify([w.tasks, task, runningTask]);
+    if (sig === workSig) return; // keeps the keyboard focus where it is
+    workSig = sig;
+    const held = document.activeElement?.dataset?.work;
+    $("work-list").replaceChildren(...(w.tasks.length ? w.tasks.map((t) => el("button", { class: t.id === openWork ? "on" : "", "data-work": t.id, "aria-current": t.id === openWork ? "true" : null,
+      onclick: () => { openWork = t.id; loadWork(); } }, t.goal.slice(0, 90), el("div", { class: "small muted" }, `${t.state} · ${t.id}`))) : [el("div", { class: "muted small" }, "No tracked work yet.")]));
+    if (held) $("work-list").querySelector(`[data-work="${held}"]`)?.focus();
+    drawTask(task);
+  } catch (e) { fail(e); }
+}
+const CHANGES = { "?": "new", A: "new", M: "changed", D: "deleted", T: "changed" }; // git's letters
+const changeWords = (text) => text.split("\n").map((line) => line.replace(/^(\S)\t/, (all, letter) => CHANGES[letter] ? `${CHANGES[letter]}  ` : all)).join("\n");
+function drawTask(t) {
+  if (!t) return $("work-detail").replaceChildren(el("div", { class: "empty" }, "Hand a job over in the Chat page and choose Tracked. It will be here while it runs, and after."));
+  const acts = [];
+  if (t.state === "running") {
+    if (runningTask === t.id) acts.push(el("button", { class: "btn small danger", onclick: act(() => api("/api/chat/stop", {}), "Stopping…") }, "Stop"));
+    else acts.push(hint("It was started somewhere else, so stop it from there."));
+  } else if (t.state !== "completed") {
+    const who = el("select", { "aria-label": "Who continues it", style: "width:auto" }, [["claude_code", "Claude Code"], ["codex", "Codex"]].map(([v, label]) => {
+      const o = el("option", { value: v }, label); o.selected = v === t.program; return o; }));
+    const go = el("button", { class: "btn small primary" }, t.run ? "Resume" : "Start it");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try { await deliver(`resume ${t.id} ${t.run} ${who.value}`, "/api/work/resume", { id: t.id, program: who.value }); toast("🌱 On it"); await poll(); await loadWork(); }
+      catch (e) { fail(e); } finally { go.disabled = false; }
+    });
+    acts.push(who, go);
+  }
+  $("work-detail").replaceChildren(
+    el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state), el("span", { class: "spacer" }), acts),
+    el("p", { class: "help-text", style: "margin:10px 0" }, t.goal),
+    ...(t.report ? [el("h3", {}, t.state === "completed" ? "What the worker reported" : "How far it got"), el("div", { class: "help-text", style: "margin-bottom:12px" }, md(t.report))] : []),
+    el("h3", {}, "Files changed"), el("pre", { class: "paths small" }, changeWords(t.changes)),
+    el("h3", {}, "Where the changes are"), el("p", { class: "paths small" }, t.worktree),
+    hint(`A separate copy of commit ${t.base.slice(0, 8)}${t.program ? `, worked on by ${t.program} (${t.account})` : ""}. Nothing is merged for you: review it there, then bring what you want into your branch.`));
+}
+loaders.work = loadWork;
 
 // ---------------------------------------------------------------- memory & files
 let openFile = null, openVersion = null, fileRows = [];
@@ -1464,6 +1556,12 @@ async function poll() {
   try {
     const l = await api("/api/live");
     if (wasOffline) { wasOffline = false; $("offline").hidden = true; }
+    if (l.project !== PROJECT) { // opened in another tab: nothing on this page is about the project that is open now
+      stopped = true;
+      $("offline").hidden = false;
+      return $("offline").replaceChildren("Another project is open now, so this page is out of date. ", el("button", { class: "btn small", onclick: () => location.reload() }, "Show the open project"));
+    }
+    if (runningTask !== l.task) { runningTask = l.task; if (current === "work") loadWork(); }
     renderApprovals(l.approvals);
     if (l.job && following !== l.job && chatLoaded) follow(l.job, true);
     const changed = lastStamp !== null && l.stamp !== lastStamp;
@@ -1545,6 +1643,7 @@ function drawWelcome(home) {
   let home;
   try { home = await api("/api/home"); } catch (e) { return fail(e); }
   if (!home.project) return drawWelcome(home);
+  PROJECT = home.project.path;
   setInterval(poll, 2500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   let start = "garden";

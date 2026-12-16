@@ -497,7 +497,10 @@ down to the everyday one first, before changing vendor, unless you chose a list 
 
 **It can hand a job to another program.** `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`) starts a
 tracked coding task in the terminal or a paired Telegram or Discord DM. Use the same workspace on the runner and in the bot.
-Mishmish prints the task ID as it starts and delivers the worker's report directly.
+Mishmish prints the task ID as it starts and delivers the worker's report directly. On the dashboard, open "Hand a job to
+another program" in the chat and choose **Tracked**. The **Work** page then lists the same tasks, wherever they started, with
+their report, changed files and worktree, and buttons to stop or resume. In a terminal, `mishmish work` lists them and
+`mishmish work status ID` shows one and what to do next. Neither needs a brain.
 
 ```text
 /delegate list
@@ -512,7 +515,8 @@ The changes stay there until you bring them back into your branch. `/stop` prese
 worker session when the provider, account, model, and safety mode match. A different worker receives the task, changed
 files, and any saved report. Each task accepts one active attempt. The task records and worktrees stay under the local
 workspace's ignored `tasks/` directory. For a one-off job in your current checkout, including projects without a Git commit,
-use `/delegate once codex TASK`. Group chats and approved suggestions use one-off delegation.
+use `/delegate once codex TASK`. Group chats and approved suggestions use one-off delegation. On the dashboard one-off is
+selected until you choose Tracked, and it never changes by itself.
 
 A brain can also propose a delegation when a task is big and usage is low, and it shows the numbers:
 
@@ -732,6 +736,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
+| `mishmish work [list\|status ID]` | tracked coding jobs: what's running, what stopped, and what to do next |
 | `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |
 | `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S] [--codex-full-access on\|off]` | ask before acting |
 | `mishmish rules [--remove N\|--clear]` | "always allow" rules |

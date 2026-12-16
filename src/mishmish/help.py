@@ -22,6 +22,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal, showing what it's doing
   mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
+  mishmish work [list|status ID]   tracked coding jobs, and what to do next with each
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
   mishmish permissions [assistant|developer|autonomous|legacy]   local project access
   mishmish doctor                         check project access and brains
@@ -218,7 +219,8 @@ others with a button each. Your choice stays until you change it.
 
 Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). Use
 `/delegate status ID` to see the worktree and the worker's report, or `/delegate resume ID [NAME]` to continue an
-interrupted task. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
+interrupted task. `mishmish work` lists the same tasks in a terminal, and so does the dashboard's Work page, where you can
+start (choose Tracked in the chat), stop and resume them. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
 the helper's lessons stay private until you check them with `mishmish experience review`.
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has

@@ -81,6 +81,13 @@ def test_the_page_really_calls_every_address(app):
     assert not missing, f"Nothing on the page calls: {missing}"
 
 
+def test_tracked_work_is_a_choice_and_one_off_stays_the_default():
+    box = PAGE[PAGE.index('id="delegate-box"'):PAGE.index('id="input"')]
+    assert re.search(r'value="once" checked', box) and 'value="tracked"' in box and not re.search(r'value="tracked" checked', box)
+    script = PAGE[PAGE.index("<script>"):]
+    assert not re.search(r"delegate-mode[^\n]*\.checked\s*=[^=]", script), "the page must never change the mode by itself"
+
+
 def _leaves(node, prefix=""):
     for key, value in node.items():
         if isinstance(value, dict) and value:

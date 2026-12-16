@@ -1485,6 +1485,26 @@ def cmd_delegate(args) -> int:
     return 0
 
 
+def cmd_work(args) -> int:
+    """Looking needs no brain, so this works signed out too."""
+    from . import tasks
+    from .work_service import WorkRequest, WorkService
+
+    ws = _load(args)
+    request = WorkRequest(args.action, ws.root, "cli", "cli", True, task_id=args.id or "")
+    try:
+        if (args.action == "status") != bool(args.id):
+            raise ValueError("Use: mishmish work list, or mishmish work status ID")
+        result = WorkService(ws).view(request)
+    except ValueError as error:
+        print(f"✗ {error}", file=sys.stderr)
+        return 1
+    print(result.text())
+    if result.task:
+        print(f"Next: {tasks.next_step(result.task)}")
+    return 0
+
+
 def cmd_help(args) -> int:
     print(help_topic(args.topic))
     return 0
@@ -1583,6 +1603,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("program", choices=("codex", "claude_code", "list", "status", "resume", "once"))
     s.add_argument("task", nargs="*", help="task text or task ID, with an optional worker for resume")
     s.set_defaults(func=cmd_delegate)
+
+    s = sub.add_parser("work", help="tracked coding tasks: list, or status ID")
+    s.add_argument("action", nargs="?", default="list", choices=("list", "status"))
+    s.add_argument("id", nargs="?", help="a task ID from the list")
+    s.set_defaults(func=cmd_work)
 
     s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")
     s.add_argument("--on", action="store_true", help="turn the heartbeat on")

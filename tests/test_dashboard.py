@@ -9,8 +9,12 @@ import pytest
 
 from mishmish import experience as xp
 from mishmish.agent import Agent
+from mishmish.failures import BrainFailure
 from mishmish.dashboard import DashboardApp, render_session, serve
 from mishmish.providers.base import Provider, Step, ToolCall
+from mishmish.workspace import Workspace
+
+from test_delegation import _committed_project, world  # noqa: F401  (world is a fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +54,7 @@ class ScriptedProvider(Provider):
 def server(ws):
     app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("touch made-by-mishmish")), token="secret")
     srv = serve(app, "127.0.0.1", 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
     yield app, srv.server_address[1]
     srv.shutdown()
     srv.server_close()
@@ -150,7 +154,7 @@ def test_the_page_is_told_what_is_happening_and_not_the_command(ws):
     ws.save_config({"safety": {"mode": "free"}})
     app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("make --version hunter2 >/dev/null 2>&1 || true")), token="secret")
     srv = serve(app, "127.0.0.1", 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
     try:
         port = srv.server_address[1]
         job = call(port, "POST", "/api/chat", {"text": "build it"})[1]["job"]
@@ -167,7 +171,7 @@ def test_the_page_is_given_the_command_when_you_asked_to_see_them(ws):
     ws.save_config({"safety": {"mode": "free"}, "chat": {"show_commands": True}})
     app = DashboardApp(ws, agent=Agent(ws, provider=ScriptedProvider("make --version hunter2 >/dev/null 2>&1 || true")), token="secret")
     srv = serve(app, "127.0.0.1", 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
     try:
         port = srv.server_address[1]
         job = call(port, "POST", "/api/chat", {"text": "build it"})[1]["job"]
@@ -201,3 +205,236 @@ def test_render_session_handles_both_formats():
     openai = [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read_file"}}]},
               {"role": "tool", "content": "x"}]
     assert render_session(openai) == [{"role": "assistant", "text": "", "tools": ["read_file"]}]
+
+
+# ----------------------------------------------------------------------------- handing a job over, the one-off way
+@pytest.fixture
+def helpers(world, ws):
+    """A dashboard whose agent hands jobs to a fake helper."""
+    agent, main, helper, built = world
+    app = DashboardApp(ws, agent=agent, token="secret")
+    srv = serve(app, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
+    yield app, srv.server_address[1], helper, main
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_delegate_keeps_its_envelope_and_stays_one_off(helpers, ws):
+    _, port, helper, main = helpers
+    _committed_project(ws)
+    status, answer = call(port, "POST", "/api/delegate", {"program": "claude_code", "task": " fix it "})
+    assert status == 200 and list(answer) == ["job"]
+    state = _wait(port, answer["job"], lambda s: s["done"])
+    assert set(state) == {"events", "next", "done", "reply", "error", "approvals"}
+    assert state["reply"] == "reported back" and state["error"] is None and state["next"] == len(state["events"])
+    assert "fix it" in helper.prompts[0] and "Its report follows" in main.prompts[-1]
+    assert not hasattr(helper, "cwd")  # it was never pointed at a worktree: it works in the open checkout
+    assert not (ws.root / "tasks").exists()
+
+
+def test_delegate_refuses_what_it_cannot_run(helpers):
+    _, port, helper, _ = helpers
+    assert call(port, "POST", "/api/delegate", {"program": "legume", "task": "x"})[0] == 400
+    assert call(port, "POST", "/api/delegate", {"program": "codex", "task": "  "})[1] == {"error": "Say what you want done."}
+    assert helper.prompts == []
+
+
+# ----------------------------------------------------------------------------- tracked work, chosen on purpose
+class Worker:
+    """Writes half of its work, says so, and waits until it is let go or stopped."""
+
+    def __init__(self, error=None):
+        self.error, self.started, self.release, self.runs = error, threading.Event(), threading.Event(), 0
+
+    def __call__(self, ws, spec, stop_check):
+        self.stop_check = stop_check
+        return self
+
+    def run_turn(self, prompt, state, channel, emit):
+        self.runs += 1
+        self.cwd.joinpath("half.txt").write_text("half", encoding="utf-8")
+        self.started.set()
+        while not self.release.is_set() and not self.stop_check():
+            time.sleep(0.01)
+        if self.error:
+            raise self.error
+        return "All of it."
+
+
+def _open(ws, agent, worker):
+    """A dashboard, as if this computer had just started it."""
+    agent.helper_factory = worker
+    app = DashboardApp(ws, agent=agent, token="secret")
+    srv = serve(app, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
+    return app, srv
+
+
+@pytest.fixture
+def tracked(world, ws):
+    _committed_project(ws)
+    worker = Worker()
+    app, srv = _open(ws, world[0], worker)
+    yield app, srv.server_address[1], worker
+    worker.release.set()
+    srv.shutdown()
+    srv.server_close()
+
+
+def _begin(port, ws, delivery="delivery-1", **changes):
+    return call(port, "POST", "/api/work", {"project": str(ws.root), "program": "claude_code", "goal": "fix it",
+                                            "delivery": delivery, **changes})
+
+
+def _look(port, ws, task=None):
+    address = f"/api/work/task?project={ws.root}&id={task}" if task else f"/api/work?project={ws.root}"
+    return call(port, "GET", address)[1]
+
+
+def test_tracked_work_can_be_followed_from_the_page_and_the_terminal(tracked, ws):
+    app, port, worker = tracked
+    status, begun = _begin(port, ws)
+    assert status == 200 and begun["job"] != begun["task"]
+    assert worker.started.wait(5)
+    # a page that was just reloaded knows nothing but the project
+    assert [(t["id"], t["state"], t["goal"]) for t in _look(port, ws)["tasks"]] == [(begun["task"], "running", "fix it")]
+    assert "half.txt" in _look(port, ws, begun["task"])["changes"]
+    terminal = Agent(Workspace.load(ws.root))
+    assert f"Task {begun['task']} · running" in terminal.delegate_command("status", begun["task"])
+    assert "already running" in terminal.delegate_command("resume", begun["task"])
+    live = call(port, "GET", "/api/live")[1]
+    assert (live["job"], live["task"], live["project"]) == (begun["job"], begun["task"], str(ws.root))
+    worker.release.set()
+    assert "completed" in _wait(port, begun["job"], lambda s: s["done"])["reply"]
+    assert _look(port, ws, begun["task"])["report"] == "All of it."
+    assert not (ws.project_root / "half.txt").exists()  # nothing is merged by itself
+
+
+def test_sending_the_same_work_twice_starts_it_once(tracked, ws, world):
+    app, port, worker = tracked
+    answers = []
+    both = [threading.Thread(target=lambda: answers.append(_begin(port, ws)[1])) for _ in range(2)]
+    [t.start() for t in both]
+    [t.join(10) for t in both]
+    assert answers[0]["task"] == answers[1]["task"] and answers[0]["job"] == answers[1]["job"]
+    worker.release.set()
+    _wait(port, answers[0]["job"], lambda s: s["done"])
+    app.jobs.clear()  # the dashboard was restarted: only the record on disk is left
+    assert _begin(port, ws)[1] == {"job": None, "task": answers[0]["task"], "duplicate": True}
+    assert worker.runs == 1 and len(_look(port, ws)["tasks"]) == 1
+
+
+def test_stop_restart_and_resume_the_same_work(tracked, ws, world):
+    app, port, worker = tracked
+    begun = _begin(port, ws)[1]
+    assert worker.started.wait(5)
+    assert call(port, "POST", "/api/chat/stop", {})[1] == {"stopped": True}
+    assert "stopped" in _wait(port, begun["job"], lambda s: s["done"])["reply"]
+
+    second = Worker()
+    second.release.set()
+    agent = Agent(Workspace.load(ws.root), router=world[0].router)
+    other, srv = _open(agent.ws, agent, second)
+    try:
+        port = srv.server_address[1]
+        (task,) = _look(port, ws)["tasks"]
+        assert (task["id"], task["state"]) == (begun["task"], "stopped")
+        body = {"project": str(ws.root), "id": task["id"], "delivery": "delivery-2"}
+        resumed = call(port, "POST", "/api/work/resume", body)[1]
+        assert resumed["task"] == begun["task"]
+        assert "All of it." in _wait(port, resumed["job"], lambda s: s["done"])["reply"]
+        assert call(port, "POST", "/api/work/resume", body)[1]["job"] == resumed["job"] and second.runs == 1
+        status, refused = call(port, "POST", "/api/work/resume", {**body, "delivery": "delivery-3"})
+        assert status == 400 and "is complete" in refused["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_page_left_open_on_another_project_cannot_touch_this_one(tracked, ws, tmp_path):
+    _, port, worker = tracked
+    for project in (str(tmp_path / "other" / ".mishmish"), "", None):
+        assert _begin(port, ws, project=project)[0] == 409
+    task = {"id": "0" * 12, "delivery": "delivery-1", "project": str(tmp_path)}
+    assert call(port, "POST", "/api/work/resume", task)[0] == 409
+    assert call(port, "GET", f"/api/work?project={tmp_path}")[0] == 409
+    assert call(port, "GET", "/api/work")[0] == 409
+    assert call(port, "GET", f"/api/work/task?project={tmp_path}&id={'0' * 12}")[0] == 409
+    assert worker.runs == 0 and _look(port, ws)["tasks"] == []
+
+
+def test_the_project_cannot_change_under_running_work(tracked, ws, tmp_path):
+    app, port, worker = tracked
+    begun = _begin(port, ws)[1]
+    assert worker.started.wait(5)
+    Workspace.create(tmp_path / "other" / ".mishmish")
+    for path, body in (("/api/home/switch", {}), ("/api/home/open", {"path": str(tmp_path / "other")}),
+                       ("/api/home/create", {"path": str(tmp_path / "third")})):
+        status, answer = call(port, "POST", path, body)
+        assert status == 400 and "busy" in answer["error"]
+    assert app.ws is ws and not (tmp_path / "third").exists()
+    worker.release.set()
+    assert _wait(port, begun["job"], lambda s: s["done"])["reply"]
+
+
+def test_a_folder_without_a_commit_offers_one_off_and_never_switches(helpers, ws):
+    _, port, helper, main = helpers
+    assert _look(port, ws)["can_track"] is False
+    status, answer = _begin(port, ws)
+    assert status == 400 and "first commit" in answer["error"] and "one-off" in answer["error"]
+    assert helper.prompts == [] and main.prompts == []
+    _committed_project(ws)
+    assert _look(port, ws)["can_track"] is True
+
+
+def test_only_one_thing_runs_at_a_time(tracked, ws):
+    _, port, worker = tracked
+    begun = _begin(port, ws)[1]
+    status, busy = _begin(port, ws, delivery="delivery-2", goal="something else")
+    assert status == 400 and "busy" in busy["error"] and len(_look(port, ws)["tasks"]) == 1
+    assert begun["task"] in call(port, "POST", "/api/chat", {"text": "hello?"})[1]["reply"]  # it can't read notes
+    worker.release.set()
+    _wait(port, begun["job"], lambda s: s["done"])
+
+
+def test_work_that_fails_says_why_and_can_be_resumed(tracked, ws):
+    _, port, worker = tracked
+    worker.error = BrainFailure("limit", "daily limit")
+    worker.release.set()
+    begun = _begin(port, ws)[1]
+    state = _wait(port, begun["job"], lambda s: s["done"])
+    assert state["error"] is None and "waiting for quota" in state["reply"]
+    task = _look(port, ws, begun["task"])
+    assert task["state"] == "waiting for quota" and "daily limit" in task["report"]
+
+
+def test_the_assistant_profile_can_look_at_work_but_not_start_it(tracked, ws):
+    _, port, worker = tracked
+    ws.save_config({"safety": {"profile": "assistant"}})
+    assert _begin(port, ws)[0] == 403 and worker.runs == 0
+    assert _look(port, ws)["tasks"] == []
+
+
+@pytest.mark.parametrize("delivery", ["", None, "short", "x" * 65, "has space in it"])
+def test_work_needs_a_delivery_id(tracked, ws, delivery):
+    _, port, worker = tracked
+    assert _begin(port, ws, delivery=delivery)[0] == 400 and worker.runs == 0
+
+
+def test_dashboard_chores_and_work_are_different_things(tracked, ws):
+    _, port, worker = tracked
+    worker.release.set()
+    begun = _begin(port, ws)[1]
+    _wait(port, begun["job"], lambda s: s["done"])
+    assert call(port, "GET", f"/api/tasks/{begun['task']}")[0] == 404
+    assert call(port, "GET", f"/api/work/task?project={ws.root}&id={begun['job']}")[0] == 400
+
+
+def test_work_can_be_looked_at_while_no_brain_can_think(tracked, ws, monkeypatch):
+    app, port, worker = tracked
+    worker.release.set()
+    begun = _begin(port, ws)[1]
+    _wait(port, begun["job"], lambda s: s["done"])
+    monkeypatch.setattr(DashboardApp, "agent", None)
+    assert _look(port, ws, begun["task"])["state"] == "completed"

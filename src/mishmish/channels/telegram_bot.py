@@ -217,7 +217,7 @@ class TelegramBot:
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
             if program in ("list", "status"):
-                for chunk in split_message(self.agent.delegate_command(program, task, channel="telegram", private=private)):
+                for chunk in split_message(self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", private=private)):
                     self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
             if not task:

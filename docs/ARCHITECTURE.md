@@ -22,6 +22,8 @@ src/mishmish/
 ├── aliases.py         other names to type (mm, or naima = one project from anywhere): launchers next to `mishmish`
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
+├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
+├── tasks.py           the private record of tracked work: tasks, attempts and worktrees
 ├── delegate.py        handing a job to another program, and learning from what it did
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
@@ -202,6 +204,15 @@ flowchart LR
     helper --> learn["save its 'what I learned':<br/>private, no model call"]
     learn --> main["main brain gets the report<br/>as its next turn"]
 ```
+
+**Tracked work** (`/delegate`, `mishmish work`, the dashboard's Work page) goes through one path. Each interface builds a
+`WorkRequest` saying which project, channel and conversation it comes from and whether only the owner can read the answer.
+Those come from the connection, never from what was typed or posted. `WorkService` refuses before it looks anything up, so a
+group learns nothing from a task ID, and returns facts that each interface words its own way. `accept` records the work and
+`Agent.run_accepted` runs it, so the dashboard can answer with a task ID at once. A delivery ID (a bot's message ID, or one the
+page makes per submission) makes a repeated request return the first task. `Tasks.claim` is what guarantees one worker at a
+time, across processes. The dashboard's job IDs only follow progress on the page and are forgotten on restart. Its
+`/api/tasks` are chores like signing in and aren't work. `POST /api/delegate` is still one-off.
 
 `MISHMISH_HELPER` marks the helper's whole process tree: its MCP server only offers read-only tools, and the `mishmish` command
 refuses to do anything but help, so a helper's shell can't delegate, share or change settings.

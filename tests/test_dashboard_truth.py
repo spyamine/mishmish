@@ -132,6 +132,12 @@ def test_every_file_in_the_workspace_is_listed(app, ws):
     assert "credentials.json" not in names and "sessions/terminal.json" not in names
 
 
+def test_task_checkouts_are_on_the_work_page_not_among_the_files(app, ws):
+    (ws.root / "tasks" / "abc").mkdir(parents=True)
+    (ws.root / "tasks" / "abc" / "main.py").write_text("x", encoding="utf-8")
+    assert not [name for name in _names(app) if name.startswith("tasks/")]
+
+
 def test_everything_listed_can_be_opened(app, ws):
     (ws.root / "TODO.md").write_text("- a thing\n", encoding="utf-8")
     (ws.root / "memory").mkdir(exist_ok=True)

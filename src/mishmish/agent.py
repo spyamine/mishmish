@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, tasks, usage
+from . import brains, chats, delegate, handoff, learning, legume, tasks, usage, work_service
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -24,6 +24,7 @@ from .providers import Provider
 from .router import Brain, Router, Turn, one_shot_request
 from .safety import ALLOW, ALWAYS, is_plain, mode_for
 from .tools import ToolBox
+from .work_service import WorkRequest, WorkService
 from .workspace import Workspace
 
 
@@ -513,51 +514,38 @@ class Agent:
                          on_event: EventHandler | None = None, approver=None, *, private: bool = True,
                          request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
         """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
-        from .permissions import profile
-
-        if action not in ("list", "status") and profile(self.ws, channel) == "assistant":
-            return "Delegation is disabled in the assistant profile."
-        if channel == "heartbeat" or delegate.is_helper():
-            return "Only a human in an interactive channel can start or inspect a delegate task."
-        if action == "once":
-            parts = text.split(None, 1)
-            if len(parts) != 2:
-                return "/delegate once codex|claude_code TASK"
-            return self.delegate(*parts, session_id, channel, on_event, approver, on_status=on_status)
-        if not private:
-            if action in tasks.COMMANDS:
-                return "Open the bot in a private chat to manage delegate tasks."
-            return self.delegate(action, text, session_id, channel, on_event, approver, on_status=on_status)
-        store = tasks.Tasks(self.ws)
-        words = text.split()
-        request = f"{session_id}:{request_id}" if request_id else None
+        operation = action if action in (*tasks.COMMANDS, "once") else "start"
+        request = WorkRequest(operation, self.ws.root, channel, session_id, private, delivery=str(request_id or ""))
         try:
-            if action == "list" and not words:
-                return store.list()
-            if action == "status" and len(words) == 1:
-                return store.status(words[0])
-            if action in tasks.COMMANDS and (action != "resume" or len(words) not in (1, 2)):
-                return tasks.HELP
-            with self._lock(session_id):
-                if action == "resume":
-                    task_id = words[0]
-                    _, previous = store.get(task_id)
-                    if len(words) == 1 and not previous:
-                        return f"Choose a worker: /delegate resume {task_id} codex or claude_code."
-                    program = words[1] if len(words) == 2 else previous["program"]
-                else:
-                    program = action
-                spec = delegate.helper_spec(self.ws, program)
-                if action != "resume":
-                    task_id, created = store.create(text, request)
-                    if not created:
-                        return store.status(task_id)
-                return self._watched_turn(session_id, channel,
-                                          lambda: self._run_delegate_task(store, task_id, spec, session_id, channel,
-                                                                          on_event, request, on_status),
-                                          doing=f"delegating task {task_id}")
-        except (tasks.TaskError, delegate.DelegationError) as error:
+            WorkService(self.ws).authorize(request)  # who may ask comes before what they asked
+            return self.do_work(work_service.read_command(request, action, text), on_event, approver, on_status=on_status).text()
+        except (work_service.WorkRefused, tasks.TaskError, delegate.DelegationError) as error:
             return str(error)
+
+    def do_work(self, request: WorkRequest, on_event: EventHandler | None = None, approver=None, *,
+                on_status: EventHandler | None = None) -> work_service.WorkResult:
+        """One work request from any interface, run to its end. What can't be done is raised."""
+        return WorkService(self.ws).handle(
+            request, lock=self._lock(request.actor),
+            tracked=lambda accepted: self._run_accepted(accepted, on_event, on_status),
+            once=lambda job: self.delegate(job.program, job.goal, job.actor, job.origin, on_event, approver, on_status=on_status))
+
+    def run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None = None,
+                     on_status: EventHandler | None = None) -> str:
+        """Run work that was accepted a moment ago, e.g. by a web request that has already been answered."""
+        with self._lock(accepted.request.actor):
+            try:
+                return self._run_accepted(accepted, on_event, on_status)
+            except tasks.TaskError as error:  # e.g. the terminal resumed it first
+                return str(error)
+
+    def _run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None,
+                      on_status: EventHandler | None) -> str:
+        request = accepted.request
+        return self._watched_turn(request.actor, request.origin,
+                                  lambda: self._run_delegate_task(WorkService(self.ws).store, accepted.task_id, accepted.spec,
+                                                                  request.actor, request.origin, on_event, request.key, on_status),
+                                  doing=f"delegating task {accepted.task_id}")
 
     def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
                            on_event: EventHandler | None, request: str | None, on_status: EventHandler | None) -> str:
@@ -597,8 +585,8 @@ class Agent:
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": "running", "task": task_id})
             worktree = store.prepare(task)
-            send("brain", {"text": f"Task {task_id} · {spec.label} · worktree based on {task['base'][:8]}. "
-                                    f"Check progress with /delegate status {task_id}."})
+            where = "Follow it on the Work page." if channel == "dashboard" else f"Check progress with /delegate status {task_id}."
+            send("brain", {"text": f"Task {task_id} · {spec.label} · worktree based on {task['base'][:8]}. {where}"})
             brief = task["goal"]
             if previous:
                 brief += ("\n\nResume this task from the existing checkout. Inspect the changes and any earlier test evidence "

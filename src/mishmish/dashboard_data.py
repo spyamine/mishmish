@@ -21,7 +21,7 @@ EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
 DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")
 # Never shown or changed here, whatever the case of the name (APFS and NTFS don't care about case either).
 SECRET_RE = re.compile(r"(^|/)(credentials(\.[^/]*)?|\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa|dsa))$", re.I)
-ELSEWHERE_DIRS = {"sessions"}  # shown as Conversations, from the same files
+ELSEWHERE_DIRS = {"sessions", "tasks"}  # shown as Conversations and Work, from the same files
 NEVER_DIRS = {".git", "__pycache__"}  # at any depth: an installed skill can bring its own .git, and its remote may hold a token
 NOT_NOTES_DIRS = {"experience", "skills", "skills-quarantine", "inbox"}  # each has its own page, or is read-only evidence
 EDITABLE_SUFFIXES = {".md", ".txt"}

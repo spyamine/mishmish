@@ -2,17 +2,17 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [01A · Capture today's contracts](plans/project-intelligence/01-work.md#01a--capture-todays-contracts).** Start with tests only. No application implementation has started.
+**Next up — run CI on section 01 to close its gate**, then [02A · Compute one effective policy](plans/project-intelligence/02-trust.md#02a--compute-one-effective-policy).
 
-**0 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**4 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Planning documents and baseline checks are complete. Counts track accepted work items, not estimated effort. The local timeout warning is recorded below.
+Section 01 is built and passes locally. Its gate stays pending until Linux and Windows CI have run. Counts track accepted work items, not estimated effort.
 
 ## Section board
 
 | Section | Items done | Gate | Depends on |
 |---|---:|---|---|
-| [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 0/4 | Pending | Ready |
+| [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 0/4 | Pending | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 0/4 | Pending | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 0/4 | Pending | 3 |
@@ -27,10 +27,10 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 01 · Shared work across interfaces
 
-- [ ] [01A · Capture today's contracts](plans/project-intelligence/01-work.md#01a--capture-todays-contracts)
-- [ ] [01B · Separate work operations from rendering](plans/project-intelligence/01-work.md#01b--separate-work-operations-from-rendering)
-- [ ] [01C · Bring the dashboard onto the shared path](plans/project-intelligence/01-work.md#01c--bring-the-dashboard-onto-the-shared-path)
-- [ ] [01D · Finish parity and publish the first slice](plans/project-intelligence/01-work.md#01d--finish-parity-and-publish-the-first-slice)
+- [x] [01A · Capture today's contracts](plans/project-intelligence/01-work.md#01a--capture-todays-contracts)
+- [x] [01B · Separate work operations from rendering](plans/project-intelligence/01-work.md#01b--separate-work-operations-from-rendering)
+- [x] [01C · Bring the dashboard onto the shared path](plans/project-intelligence/01-work.md#01c--bring-the-dashboard-onto-the-shared-path)
+- [x] [01D · Finish parity and publish the first slice](plans/project-intelligence/01-work.md#01d--finish-parity-and-publish-the-first-slice)
 
 ### 02 · Permissions and private state
 
@@ -90,6 +90,19 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - One PytestConfigWarning reported an unknown timeout option. The local interpreter could not find pytest_timeout. Install the dev extra before relying on timeout enforcement. Full suite, platform CI and demos remain pending.
 - Documentation validation passed for all 61 new links and all 32 ordered work item IDs.
 - Next decision point follows 01A. Compare existing behavior with the target and record any unexpected gaps before extracting shared operations.
+
+### 2026-12-16 · Section 01 · 01A to 01D done, gate pending · from 0010ba7, uncommitted
+
+- **01A** — `tests/test_work_contract.py` holds the compatibility matrix and characterizes tracked work; `test_dashboard.py` pins the one-off `/api/delegate` envelope. All passed against unchanged runtime code. The two-claims test was checked by removing the guard in `claim`: it then fails with two workers.
+- **01B** — `work_service.py` (request, authorization, accept, view) and structured `summaries`/`details` in `tasks.py`. `Agent.delegate_command` is a wrapper, and its outputs are unchanged.
+- **01C** — `/api/work`, `/api/work/task`, `/api/work/resume`, a Tracked choice in the hand-off form (one-off stays selected) and a Work page. Requests carry their project and a delivery ID.
+- **01D** — terminal, CLI, Telegram, Discord and dashboard run the same parity cases. `mishmish work list|status`, help, README, architecture and changelog.
+- **Tests** — baseline for the section's files: 210 passed. Full suite at the end, one process per file, macOS, Python 3.10: **1627 passed, 1 skipped**. pytest-timeout isn't installed locally. **CI (Linux, Windows, Python 3.13): not run.**
+- **Demo** — fake worker, temporary Git project, headless browser. Started from the dashboard, reloaded, read with `/delegate status`, second resume refused, dashboard killed with `kill -9`, shown as interrupted, resumed by ID in a new process to completion with its earlier file intact. One task, one worktree, project folder untouched. Also: keyboard selection, no Git, lost answer then retry, Stop, page left open on another project. Group refusal is covered by tests, not by the demo.
+- **Found and fixed** — `/delegate list|status` from Telegram and Discord identified itself as the `terminal` conversation. Opening another project was possible during a run, which lost its approvals and Stop button. The Files page would have listed every file of each worktree.
+- **Left for section 02** — a brain in a group can still reach task records through its shell or file tools, subject to the safety mode. Everyone in `allowed_user_ids` counts as the owner and sees the same tasks.
+- **Compatibility and rollback** — no schema change. `/api/delegate` is unchanged. Reverting the change leaves existing tasks readable by the previous version.
+- **Next exact action** — commit, let CI run on all platforms, record it here and close the gate. Then 02A.
 
 ### Template for the next update
 

@@ -29,6 +29,7 @@ from . import dashboard_data as data
 from . import chats, garden, launcher, projects, quota_refresh
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .narrate import describe, exact_command
+from .work_service import WorkRefused, WorkRequest, WorkService, WrongProject, valid_delivery
 from .workspace import Workspace
 
 SESSION_ID = "dashboard"
@@ -66,7 +67,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear"},
-    "delegate": {"route": "/api/delegate"},
+    "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume"},
+    "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
     "permissions": {"route": "/api/settings"},
@@ -161,6 +163,7 @@ class DashboardApp:
         self.approvals = Approvals(ws)
         self.jobs: dict[str, dict] = {}
         self._jobs_lock = threading.Lock()
+        self._work_lock = threading.RLock()  # work starts in the project it was meant for, once, with nothing else running
         self.current_job: str | None = None
         self.tasks: dict[str, dict] = {}
         self.heartbeat = None
@@ -191,20 +194,33 @@ class DashboardApp:
         return {"project": self._project(), "recent": projects.recent(), "default_folder": str(projects.default_folder()),
                 "can_choose": projects.can_choose()}
 
-    def open_project(self, ws: Workspace) -> dict:
-        self.ws = ws
-        self._agent, self._agent_error = None, None
-        self.approvals = Approvals(ws)
-        self.jobs, self.current_job, self.tasks = {}, None, {}
+    def open_project(self, find: Callable[[], Workspace]) -> dict:
+        with self._work_lock:
+            self._refuse_if_busy()  # first: its questions and its Stop button would be lost with the project it belongs to
+            ws = find()
+            self.ws = ws
+            self._agent, self._agent_error = None, None
+            self.approvals = Approvals(ws)
+            self.jobs, self.current_job, self.tasks = {}, None, {}
         projects.remember(ws)
         return {"project": self._project()}
 
+    def _running_job(self) -> dict | None:
+        job = self.jobs.get(self.current_job or "")
+        return job if job and not job["done"] else None
+
+    def _refuse_if_busy(self) -> None:
+        if self._running_job() or self._is_running(SESSION_ID):
+            raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
+
     def switch_project(self) -> dict:
+        with self._work_lock:
+            return self._switch_project()
+
+    def _switch_project(self) -> dict:
         from .channels.manager import CHANNELS, MANAGER
 
-        job = self.jobs.get(self.current_job or "")
-        if job and not job["done"]:
-            raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
+        self._refuse_if_busy()
         running = [name for name in CHANNELS if MANAGER.is_running(name)]
         if running:  # a running bot belongs to this project, and can't all be stopped from here
             raise ValueError(f"{', '.join(running)} is running for this project. Quit the dashboard, then open the other project.")
@@ -255,9 +271,9 @@ class DashboardApp:
 
     def live(self) -> dict:
         """What the page polls: small, and enough to know when anything needs another look."""
-        job = self.jobs.get(self.current_job or "")
-        return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(),
-                "job": self.current_job if job and not job["done"] else None}
+        job = self._running_job()
+        return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(), "project": str(self.ws.root),
+                "job": self.current_job if job else None, "task": job.get("task") if job else None}
 
     def files(self) -> list[dict]:
         return data.list_files(self.ws)
@@ -315,9 +331,9 @@ class DashboardApp:
         actions.settings_updates(self.ws, body)
         return self.overview()  # it lists each channel's mode, so a tightened pin shows up there
 
-    def _start_job(self, work: Callable[[Callable], str]) -> str:
+    def _start_job(self, work: Callable[[Callable], str], **about: str) -> str:
         job_id = uuid.uuid4().hex[:12]
-        job = {"events": [], "done": False, "reply": None, "error": None}
+        job = {"events": [], "done": False, "reply": None, "error": None, **about}
         with self._jobs_lock:
             for old in [key for key, value in self.jobs.items() if value["done"]][:-KEPT_JOBS]:
                 del self.jobs[old]
@@ -364,6 +380,9 @@ class DashboardApp:
         quota_action = quota_refresh.chat_request(text)
         if quota_action:
             return {"reply": quota_refresh.chat_reply(self.ws, quota_action)}
+        job = self._running_job()
+        if job and job.get("task"):  # a tracked worker can't read notes, and the next message would silently wait for it
+            return {"reply": f"Task {job['task']} is running. Follow it on the Work page, or press Stop."}
         agent = self._thinking_agent()
         if agent.steer(SESSION_ID, text):  # it's working: it reads this at its next step, as in the terminal
             return {"job": self.current_job, "steered": True}
@@ -382,6 +401,60 @@ class DashboardApp:
             raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
         return {"job": self._start_job(lambda on_event: agent.delegate(
             program, task.strip(), SESSION_ID, CHANNEL, on_event, self.approvals.approver))}
+
+    # ---------------------------------------------------------------- tracked work (the same tasks as /delegate)
+    def _work_request(self, operation: str, body: dict) -> WorkRequest:
+        """Who is asking is fixed here: whoever has this page's secret link is the owner, in private."""
+        project = str(body.get("project") or "")
+        if not project:
+            raise Conflict("Say which project this is for.")
+        return WorkRequest(operation, Path(project), CHANNEL, SESSION_ID, True, task_id=str(body.get("id") or ""),
+                           goal=str(body.get("goal") or "").strip(), program=str(body.get("program") or ""),
+                           delivery=str(body.get("delivery") or ""))
+
+    @staticmethod
+    def _work(ask: Callable[[], Any]) -> Any:
+        try:
+            return ask()
+        except WrongProject as error:
+            raise Conflict(str(error)) from None
+        except WorkRefused as error:
+            raise PermissionError(str(error)) from None
+
+    def work(self, body: dict) -> dict:
+        service = WorkService(self.ws)
+        found = self._work(lambda: service.view(self._work_request("list", body))).tasks
+        base = service.trackable()
+        return {"tasks": found, "can_track": base is not None, "base": base, "folder": str(self.ws.project_root)}
+
+    def work_task(self, body: dict) -> dict:
+        return self._work(lambda: WorkService(self.ws).view(self._work_request("status", body))).task
+
+    def start_work(self, operation: str, body: dict) -> dict:
+        """Answers as soon as the work is on record, so a lost answer or a closed page never loses it."""
+        with self._work_lock:
+            request = self._work_request(operation, body)
+            service = WorkService(self.ws)
+            self._work(lambda: service.authorize(request))
+            if not valid_delivery(request.delivery):
+                raise ValueError("This request has no delivery ID, so it could run twice. Reload the page and try again.")
+            for job_id, job in self.jobs.items():
+                if job.get("delivery") == request.delivery:
+                    return {"job": job_id, "task": job["task"], "duplicate": True}
+            self._refuse_if_busy()
+            if operation == "start":
+                if not request.goal:
+                    raise ValueError("Say what you want done.")
+                if service.trackable() is None:
+                    raise ValueError("Tracked work needs a Git project with a first commit. You can choose one-off instead: "
+                                     "it works directly in this folder.")
+            agent = self._thinking_agent()
+            accepted = self._work(lambda: service.accept(request))
+            if accepted.duplicate:
+                return {"job": None, "task": accepted.task_id, "duplicate": True}
+            job_id = self._start_job(lambda on_event: agent.run_accepted(accepted, on_event),
+                                     task=accepted.task_id, delivery=request.delivery)
+            return {"job": job_id, "task": accepted.task_id, "duplicate": False}
 
     def finish_queue(self) -> dict:
         """Finish what legume mode saved, as a chat message: you approve the list on the page before anything runs."""
@@ -532,8 +605,8 @@ class DashboardApp:
             ("GET", "/api/home"): lambda q, b: self.home(),
             ("GET", "/api/home/inspect"): lambda q, b: projects.inspect(q("path")),
             ("POST", "/api/home/pick-folder"): lambda q, b: {"path": projects.choose_folder()},
-            ("POST", "/api/home/create"): lambda q, b: self.open_project(projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"), b.get("trust_project"))),
-            ("POST", "/api/home/open"): lambda q, b: self.open_project(projects.open_folder(str(b.get("path") or ""))),
+            ("POST", "/api/home/create"): lambda q, b: self.open_project(lambda: projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"), b.get("trust_project"))),
+            ("POST", "/api/home/open"): lambda q, b: self.open_project(lambda: projects.open_folder(str(b.get("path") or ""))),
             ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
             ("POST", "/api/quit"): lambda q, b: self.quit(),
             ("GET", "/api/launcher"): lambda q, b: launcher.view(),
@@ -581,6 +654,10 @@ class DashboardApp:
             ("POST", "/api/chat/new"): lambda q, b: new_chat(b),
             ("POST", "/api/chat/stop"): lambda q, b: self.stop_chat(),
             ("POST", "/api/delegate"): lambda q, b: self.delegate(str(b.get("program", "")), str(b.get("task", ""))),
+            ("GET", "/api/work"): lambda q, b: self.work({"project": q("project")}),
+            ("GET", "/api/work/task"): lambda q, b: self.work_task({"project": q("project"), "id": q("id")}),
+            ("POST", "/api/work"): lambda q, b: self.start_work("start", b),
+            ("POST", "/api/work/resume"): lambda q, b: self.start_work("resume", b),
             ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
             ("POST", "/api/reset"): lambda q, b: self.reset(b),
             ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},
