@@ -560,6 +560,8 @@ A new mishmish starts in `careful` mode: it asks before risky actions. `mishmish
 
 - **In the terminal** you answer y / n / a. **On Telegram and Discord** you tap ✅ Allow · ❌ Deny · ♾️ Always
   (only you can tap them). Nobody answering within 10 minutes means **no**.
+- **For shell commands in the terminal or on Telegram**, reply `ok` to a command prompt to allow shell commands for
+  the rest of the current task. The next task asks again.
 - **"Always"** saves a rule (`commands starting with "pytest"`, `files matching src/*`), so it asks less over time.
   Chained commands (`;`, `&&`, `|`, `>`) always ask again. `mishmish rules` lists and removes rules.
 - **Heartbeats** have nobody to ask, so risky steps are skipped and mentioned in the alert.

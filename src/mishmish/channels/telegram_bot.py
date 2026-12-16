@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .. import garden, quota_refresh
+from .. import garden, quota_refresh, safety
 from ..compat import getenv
 from ..agent import Agent, Event
 from ..help import chat_help
@@ -59,7 +59,7 @@ class TelegramBot:
         self.me: dict = {}
         self.stop_event = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mishmish-telegram")
-        self._approvals: dict[str, dict] = {}  # request id -> {"event", "answer", "chat_id", "user_id"}
+        self._approvals: dict[str, dict] = {}
         self._approvals_lock = threading.Lock()
         self.pairing = Pairing("telegram")
         self._hinted: dict[int, float] = {}  # user id -> when they last got "I'm waiting to be paired"
@@ -174,6 +174,8 @@ class TelegramBot:
         username = self.me.get("username")
         if username:
             text = re.sub(rf"@{re.escape(username)}\b", "", text, flags=re.I).strip()
+        if msg.get("text") and text.lower() in safety.SHELL_OK_WORDS and self._approve_shell_turn(msg):
+            return
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
         if command == "/help":
             self.api.call("sendMessage", chat_id=chat_id, text=chat_help(self.ws.name, self.ws.emoji))
@@ -296,17 +298,32 @@ class TelegramBot:
             self.api.call("sendMessage", chat_id=chat_id, text=chunk)
 
     # ---------------------------------------------------------------- ask before acting
+    def _approve_shell_turn(self, msg: dict) -> bool:
+        reply_id = (msg.get("reply_to_message") or {}).get("message_id")
+        with self._approvals_lock:
+            pending_shell = [pending for pending in self._approvals.values()
+                             if pending["shell"] and not pending["event"].is_set()
+                             and pending["chat_id"] == msg["chat"]["id"]
+                             and pending["user_id"] == (msg.get("from") or {}).get("id")
+                             and (reply_id is None or reply_id == pending.get("message_id"))]
+            if len(pending_shell) != 1:
+                return False
+            pending = pending_shell[0]
+            pending["answer"] = safety.ALLOW_SHELL_TURN
+            pending["event"].set()
+            return True
+
     def approver_for(self, chat_id: int, user_id: int):
-        """Approval requests become a message with ✅ / ❌ / ♾️ buttons in this chat."""
+        """Ask with buttons, or accept a typed 'ok' for the turn's shell commands."""
 
         def approve(request) -> str:
-            from .. import safety
-
             timeout = float(self.ws.config["safety"].get("timeout_seconds") or 600)
-            pending = {"event": threading.Event(), "answer": None, "chat_id": chat_id, "user_id": user_id}
-            with self._approvals_lock:
-                self._approvals[request.id] = pending
+            shell = request.tool == "bash"
+            pending = {"event": threading.Event(), "answer": None, "chat_id": chat_id, "user_id": user_id,
+                       "shell": shell, "choices": request.choices}
             text = f"✋ {request.headline(self.ws.name)}:\n\n{request.detail}\n\nAllow?"
+            if shell:
+                text += " Reply ok to allow shell commands for this task."
             rows = [[
                 {"text": "✅ Allow", "callback_data": f"ok:{request.id}"},
                 {"text": "❌ Deny", "callback_data": f"no:{request.id}"},
@@ -319,24 +336,28 @@ class TelegramBot:
             elif request.offer_always:
                 rows.append([{"text": f"♾️ Always: {request.always_label}"[:60], "callback_data": f"always:{request.id}"}])
             keyboard = {"inline_keyboard": rows}
-            pending["choices"] = request.choices
+            with self._approvals_lock:
+                self._approvals[request.id] = pending
             try:
                 sent = self.api.call("sendMessage", chat_id=chat_id, text=text, reply_markup=keyboard)
-                answered = pending["event"].wait(timeout)
-                if not answered:
-                    self.api.call("editMessageText", chat_id=chat_id, message_id=sent["message_id"],
-                                  text=f"{text}\n\n⏰ No answer, so I didn't do it.")
-                    return "timed out"
-                return pending["answer"] or safety.DENY
+                with self._approvals_lock:
+                    pending["message_id"] = sent["message_id"]
+                pending["event"].wait(timeout)
             finally:
                 with self._approvals_lock:
                     self._approvals.pop(request.id, None)
+            answer = pending["answer"]
+            if answer in (None, safety.ALLOW_SHELL_TURN):
+                label = "✅ Shell allowed for this task" if answer else "⏰ No answer, so I didn't do it."
+                try:
+                    self.api.call("editMessageText", chat_id=chat_id, message_id=sent["message_id"], text=f"{text}\n\n{label}")
+                except (OSError, RuntimeError) as e:
+                    print(f"[telegram] error updating an approval: {type(e).__name__}: {e}")
+            return answer or "timed out"
 
-        return approve
+        return safety.shell_approval_for_turn(approve)
 
     def handle_callback(self, cq: dict) -> None:
-        from .. import safety
-
         action, _, request_id = (cq.get("data") or "").partition(":")
         user_id = int((cq.get("from") or {}).get("id", 0))
         with self._approvals_lock:
@@ -353,8 +374,14 @@ class TelegramBot:
         choices = pending.get("choices") or []
         if choices and action.startswith("pick") and action[4:].isdigit() and int(action[4:]) < len(choices):
             answer, label = choices[int(action[4:])][0], f"✅ {choices[int(action[4:])][1]}"
-        pending["answer"] = answer
-        pending["event"].set()
+        with self._approvals_lock:
+            available = request_id in self._approvals and not pending["event"].is_set()
+            if available:
+                pending["answer"] = answer
+                pending["event"].set()
+        if not available:
+            self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired.")
+            return
         self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text=label)
         message = cq.get("message") or {}
         if message.get("message_id"):

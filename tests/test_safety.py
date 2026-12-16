@@ -167,6 +167,26 @@ def test_terminal_approver(ws, capsys):
     assert "make deploy" in out and "Please answer y, n or a." in out
 
 
+def test_terminal_ok_allows_shell_for_only_one_turn(ws):
+    from mishmish.channels.terminal import terminal_approver
+    from mishmish.garden import Spinner
+
+    answers = iter(["y", "OK", "n", "n"])
+    agent = SimpleNamespace(ws=ws)
+    ask = lambda prompt: next(answers)
+    approve = terminal_approver(agent, Spinner(), ask=ask)
+    add = safety.build_request(ws, "bash", {"command": "git add file"}, "shell command")
+    commit = safety.build_request(ws, "bash", {"command": "git commit -m work"}, "shell command")
+    push = safety.build_request(ws, "bash", {"command": "git push"}, "shell command")
+    delete = safety.build_request(ws, "delete_file", {"path": "file"}, "deletes a file")
+    assert approve(add) == safety.ALLOW  # 'y' approves just the first command
+    assert approve(commit) == safety.ALLOW  # 'ok' approves the remaining shell commands
+    assert approve(push) == safety.ALLOW
+    assert approve(delete) == safety.DENY
+    assert terminal_approver(agent, Spinner(), ask=ask)(push) == safety.DENY
+    assert safety.rules(ws) == []
+
+
 def test_telegram_buttons(ws):
     import threading
 
@@ -218,6 +238,39 @@ def test_telegram_timeout(ws):
     request = safety.build_request(ws, "bash", {"command": "git push"}, "shell command")
     assert bot.approver_for(42, 42)(request) == "timed out"
     assert bot._approvals == {}
+
+
+def test_telegram_ok_allows_shell_only_in_the_requesting_turn(ws):
+    import threading
+
+    from mishmish.channels.telegram_bot import TelegramBot
+
+    sent = threading.Event()
+
+    class API:
+        def call(self, method, **params):
+            if method == "sendMessage":
+                assert "Reply ok" in params["text"]
+                sent.set()
+                return {"message_id": 7}
+            return True
+
+    ws.save_config({"telegram": {"allowed_user_ids": [42]}, "safety": {"timeout_seconds": 0.5}})
+    bot = TelegramBot(SimpleNamespace(ws=ws), "tok", api=API())
+    request = safety.build_request(ws, "bash", {"command": "git add file"}, "shell command")
+    approve = bot.approver_for(42, 42)
+    answers = []
+    worker = threading.Thread(target=lambda: answers.append(approve(request)))
+    worker.start()
+    assert sent.wait(1)
+    assert not bot._approve_shell_turn({"chat": {"id": 42}, "from": {"id": 7}})
+    assert not bot._approve_shell_turn({"chat": {"id": 7}, "from": {"id": 42}})
+    bot.handle({"chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "text": "Ok"})
+    worker.join(1)
+    assert answers == [safety.ALLOW]
+    assert approve(safety.build_request(ws, "bash", {"command": "git commit -m work"}, "shell command")) == safety.ALLOW
+    assert bot.approver_for(42, 42)(request) == "timed out"
+    assert safety.rules(ws) == []
 
 
 def test_codex_sandbox_follows_mode(ws):

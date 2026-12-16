@@ -25,7 +25,7 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
-from .. import garden, quota_refresh, tools
+from .. import garden, quota_refresh, safety, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
 from ..narrate import describe, exact_command
@@ -33,7 +33,7 @@ from ..statusline import StatusBar, fit_cells
 
 WAKE_UP_MESSAGE = "(You have just been brought to life for the first time. Follow BOOTSTRAP.md.)"
 SESSION = "terminal"
-ANSWERS = {"", "y", "yes", "n", "no", "a", "always", *map(str, range(1, 10))}  # what an "Allow?" question understands
+ANSWERS = {"", "y", "yes", "n", "no", "a", "always", *safety.SHELL_OK_WORDS, *map(str, range(1, 10))}
 CELEBRATE_AFTER = 8.0  # seconds: longer turns end with a little "in full bloom" line
 BOX_LINES = 10  # the writing area grows to this and then scrolls, so a long paste can't hide what's running
 ECHO_LINES = 12  # what stays in the scrollback of a long message once sent; the brain gets all of it
@@ -397,8 +397,7 @@ def listen(ws, live: "_Live | None", read=None, say=None) -> str | None:
 
 
 def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
-    """Ask before acting, in the terminal: y / n / a(lways). The terminal waits for you (no timeout)."""
-    from .. import safety
+    """Ask before acting in the terminal and accept 'ok' for this turn's shell commands."""
 
     def approve(request: "safety.ApprovalRequest") -> str:
         with spinner.paused():
@@ -406,13 +405,18 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
             print(f"     {garden.bold(safety.printable(request.detail))}")
             if request.choices:
                 return _pick(request, ask)
-            question = (f"  Allow? [y]es · [n]o · [a]lways allow {request.always_label} › " if request.offer_always
-                        else "  Allow? [y]es · [n]o › ")
+            question = "  Allow? [y]es · [n]o"
+            if request.tool == "bash":
+                question += " · [ok] shell for this task"
+            if request.offer_always:
+                question += f" · [a]lways allow {request.always_label}"
             while True:
                 try:
-                    answer = (ask or input)(question).strip().lower()
+                    answer = (ask or input)(f"{question} › ").strip().lower()
                 except (EOFError, KeyboardInterrupt):
                     answer = "n"
+                if request.tool == "bash" and answer in safety.SHELL_OK_WORDS:
+                    return safety.ALLOW_SHELL_TURN
                 if answer in ("y", "yes"):
                     return safety.ALLOW
                 if answer in ("a", "always") and request.offer_always:
@@ -423,7 +427,7 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
                     return safety.DENY
                 print(garden.dim("  Please answer y, n or a."))
 
-    return approve
+    return safety.shell_approval_for_turn(approve)
 
 
 def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,

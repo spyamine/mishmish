@@ -15,6 +15,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import shlex
+import threading
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
@@ -32,6 +33,8 @@ CONTROL_FILES = ("config.json", "config.local.json", "credentials.json")
 STEERING_FILES = ("HEARTBEAT.md", "AGENTS.md")
 
 ALLOW, DENY, ALWAYS = "allow", "deny", "always"
+ALLOW_SHELL_TURN = "allow_shell_turn"
+SHELL_OK_WORDS = {"ok", "okay"}
 
 READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons", "whats_new", "queue_request",
                    "propose_delegation", "recall_chats", "show_settings"}  # these two only write a note: the real decision is asked for separately
@@ -77,6 +80,27 @@ class ApprovalRequest:
 
 
 Approver = Callable[[ApprovalRequest], str]  # returns ALLOW | DENY | ALWAYS
+
+
+def shell_approval_for_turn(ask: Approver) -> Approver:
+    """Remember explicit shell consent in this turn's approver, without saving a rule."""
+    allowed = False
+    lock = threading.Lock()
+
+    def approve(request: ApprovalRequest) -> str:
+        nonlocal allowed
+        if request.tool != "bash":
+            return ask(request)
+        with lock:
+            if allowed:
+                return ALLOW
+            answer = ask(request)
+            if answer == ALLOW_SHELL_TURN:
+                allowed = True
+                return ALLOW
+            return answer
+
+    return approve
 
 
 # ----------------------------------------------------------------------------- what you approve must be visible
