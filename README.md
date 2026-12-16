@@ -466,7 +466,7 @@ more, never jumps to an account whose usage is unknown, and never uses another k
 Add `project` at the end to pin the account for this project only.
 
 Open **Brains → Brains for this project** in the dashboard to see the configured accounts and local brains, including
-entries this project has disabled. Use **Enable here**, **Disable here**, or **Use first** for a specific account. In the
+entries this project has disabled. Use **Enable here**, **Disable here**, or **Make home** for a specific account. In the
 terminal, `mishmish brain list` shows the same choices and `mishmish brain enable claude_code@work` adds that account here.
 The corresponding `disable` and `use` commands take the same account name. These choices are saved in the project's local
 settings and leave computer-wide backup consent alone.

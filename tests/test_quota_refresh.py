@@ -85,12 +85,6 @@ def test_dashboard_flags_an_account_that_shares_another_ones_sign_in(ws, monkeyp
     assert all(r["shares_limits_with"] == rows[0]["label"] for r in rows[1:])
 
 
-def _reading(used: float) -> dict:
-    now = time.time()
-    return {"windows": [{"name": "seven_day", "used_percent": used, "window_minutes": 10080, "resets_at": now + 3600, "checked_at": now}],
-            "checked_at": now, "source": "claude_code"}
-
-
 def test_home_stays_first_and_backups_follow_by_allowance_left(ws, monkeypatch):
     for name in ("a", "b", "c"):
         accounts.add("claude_code", name)
@@ -139,3 +133,18 @@ def test_launch_moves_off_an_exhausted_home_to_the_account_with_most_left(ws, mo
     line = quota_refresh.rehome_if_exhausted(ws)
     assert "spyamine" in line and accounts.current(ws, "claude_code") == "spyamine"
     assert quota_refresh.rehome_if_exhausted(ws) is None  # home now has plenty left
+
+
+def test_launch_switch_wins_over_an_account_pinned_as_home(ws, monkeypatch):
+    from mishmish import quota_refresh
+
+    for name in ("a", "c"):
+        accounts.add("claude_code", name)
+    monkeypatch.setattr(brains, "program_path", lambda ws, kind: kind if kind == "claude_code" else None)
+    monkeypatch.setattr(quota_refresh, "is_stale", lambda ws: False)
+    homestore.set_consent("claude_code", True)
+    ws.save_config({"brains": {"enabled": ["claude_code@a", "claude_code@c"], "prefer": "claude_code@a"}})
+    homestore.save_usage("claude_code:a", _reading(98))
+    homestore.save_usage("claude_code:c", _reading(10))
+    assert "Switched" in quota_refresh.rehome_if_exhausted(ws)
+    assert brains.resolve_chain(ws)[0].account == "c"

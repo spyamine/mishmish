@@ -108,7 +108,7 @@ def _left(kind: str, account: str, now: float) -> int | None:
 def rehome_if_exhausted(ws: Workspace) -> str | None:
     """At launch: if the home brain is out, refresh readings and move to the account with the most allowance left.
 
-    Returns a line to show, or None when nothing changed. It only runs on a stale reading refresh and never raises.
+    Returns a line to show, or None when nothing changed. It never raises.
     """
     from . import brain_cli
 
@@ -137,6 +137,9 @@ def rehome_if_exhausted(ws: Workspace) -> str | None:
         left, kind, account = best
         if kind == home.kind:
             brain_cli.use_account(ws, kind, account, False)
+            first = brains.resolve_chain(ws)[0]
+            if (first.kind, first.account) != (kind, account):  # an account pinned as home ("Make home") outranks the switch
+                brain_cli.set_project_brain(ws, f"{kind}@{account}", True, first=True)
         else:
             brain_cli.use(ws, kind)
         return (f"{home.label} is out of allowance ({home_left}% left). Switched to "
