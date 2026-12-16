@@ -93,10 +93,12 @@ SECRET_PLACES = ("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.kube", 
                  "~/.git-credentials", "~/.config/gh", "~/.config/hub", "~/.azure", "~/.terraform.d", "~/.cargo/credentials", "~/.cargo/credentials.toml",
                  "~/.gem/credentials", "~/.vault-token", "~/.config/doctl", "~/.local/share/keyrings", "~/.password-store",
                  "~/.bash_history", "~/.zsh_history", "~/.mozilla", "~/.config/google-chrome", "~/.config/chromium",
-                 "~/Library/Application Support", "~/Library/Mail", "~/Library/Messages", "~/Library/Safari")
+                 "~/.codex", "~/.config/op", "~/Library/Mobile Documents", "~/Library/Application Support", "~/Library/Mail", "~/Library/Messages", "~/Library/Safari")
 SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/*.key", "//**/*.p12", "//**/*.pfx", "//**/*token*", "//**/*secret*", "//**/*_history", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
 
 
+# `home` is a convenience, not a security boundary: a list can't know every secret, and paths can be spelled or linked
+# in ways a pattern misses (case, symlinks). Against a hostile chat, use `project` and list only the folders you want.
 def reach_rules(ws) -> tuple[list[str], list[str]]:
     """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable."""
     reach = ws.config["safety"].get("reach")
