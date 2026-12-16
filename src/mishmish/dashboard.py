@@ -69,7 +69,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "delegate": {"route": "/api/delegate"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
-    "safety": {"route": "/api/safety", "--channel": "/api/settings", "--timeout": "/api/settings", "--codex-full-access": "/api/settings"},
+    "safety": {"route": "/api/safety", "--channel": "/api/settings", "--timeout": "/api/settings", "--codex-full-access": "/api/settings", "--reach": "/api/settings"},
     "rules": {"route": "/api/safety", "--remove": "/api/rules/remove", "--clear": "/api/rules/remove"},
     "skills": {"route": "/api/skills", "list": "/api/skills", "show": "/api/skill", "new": "/api/skills",
                "install": "/api/skills/install", "share": "/api/skills/share", "remove": "/api/skills/remove",

@@ -1,6 +1,7 @@
 """Release 2: the Claude Code brain (fake CLI), multiple accounts and per-brain models."""
 
 import json
+from pathlib import Path
 import os
 import stat
 import sys
@@ -900,3 +901,30 @@ def test_a_refused_read_names_the_file_and_the_way_to_allow_it():
     final = {"permission_denials": [{"tool_name": "Read", "tool_input": {"file_path": "/x/plan.md"}}]}
     assert "`/x/plan.md`" in denied_reads_note(final) and "read_paths" in denied_reads_note(final)
     assert denied_reads_note({"permission_denials": []}) == "" and denied_reads_note(None) == ""
+
+
+def test_reach_presets_only_widen_reading(ws, claude):
+    def args():
+        return ClaudeBackend_args(ws)
+    assert "Read(//**)" not in args() and "--disallowed-tools" not in args()  # project: the default
+    ws.save_config({"safety": {"reach": "home"}})
+    out = args()
+    assert any(a.startswith("Read(/") and a.endswith("/**)") and str(Path.home()).lstrip("/") in a for a in out)
+    denied = out[out.index("--disallowed-tools") + 1:]
+    assert f"Read(/{Path.home()}/.ssh/**)" in denied and "Read(//**/.env)" in denied  # secrets stay out of "home"
+    ws.save_config({"safety": {"reach": "everything"}})
+    assert "Read(//**)" in args() and "--disallowed-tools" not in args()
+    assert "--add-dir" not in args() and "Edit" not in " ".join(a for a in args() if a.startswith("Read("))
+
+
+def test_the_dashboard_sets_reach_and_refuses_nonsense(ws):
+    from mishmish import dashboard_actions
+    dashboard_actions.settings_updates(ws, {"reach": "home"})
+    assert dashboard_actions.safety_view(ws)["reach"] == "home"
+    with pytest.raises(ValueError):
+        dashboard_actions.settings_updates(ws, {"reach": "all"})
+
+
+def test_a_project_cannot_widen_reach(ws):
+    (ws.root / "config.json").write_text(json.dumps({"safety": {"reach": "everything"}}), encoding="utf-8")
+    assert Workspace.load(ws.root).config["safety"]["reach"] == "project"

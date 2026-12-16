@@ -87,6 +87,27 @@ def read_dirs(ws) -> list[str]:
     return found
 
 
+REACHES = ("project", "home", "everything")
+SECRET_PLACES = ("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.kube", "~/.docker", "~/.netrc", "~/.npmrc", "~/.pypirc",
+                 "~/.claude/.credentials.json", "~/.claude.json", "~/.mishmish", "~/Library/Keychains", "~/Library/Cookies")
+SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
+
+
+def reach_rules(ws) -> tuple[list[str], list[str]]:
+    """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable."""
+    reach = ws.config["safety"].get("reach")
+    allow = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(ws)]
+    deny: list[str] = []
+    if reach == "everything":
+        allow.append("Read(//**)")
+    elif reach == "home":
+        allow.append(f"Read(/{str(Path.home()).rstrip(chr(47))}/**)")
+        home = str(Path.home()).rstrip("/")
+        places = [f"/{home}/{p[2:]}" for p in SECRET_PLACES]  # absolute, as Claude matches them
+        deny = [f"Read({p}/**)" for p in places] + [f"Read({p})" for p in places] + [f"Read({p})" for p in SECRET_FILES]
+    return list(dict.fromkeys(allow)), deny
+
+
 def denied_reads_note(final: dict | None) -> str:
     """When Claude was refused a file outside its reach, say which one and how to allow it, instead of leaving a bare refusal."""
     paths: list[str] = []
@@ -98,7 +119,7 @@ def denied_reads_note(final: dict | None) -> str:
     if not paths:
         return ""
     shown = ", ".join(f"`{p}`" for p in paths[:3])
-    return f"\n\n(I wasn't allowed to read {shown}. To let me read there, add its folder under Settings → safety.read_paths.)"
+    return f"\n\n(I wasn't allowed to read {shown}. To let me read there, add its folder under Settings → safety.read_paths, or widen safety.reach.)"
 
 
 def usage_from_event(info: object, now: float | None = None) -> dict | None:
@@ -183,9 +204,11 @@ class ClaudeCodeBackend:
                *permission_args(mode)]
         if mode == "free":
             cmd += ["--add-dir", str(self.ws.project_root)]
-        read_rules = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(self.ws)]  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        read_rules, secrets = reach_rules(self.ws)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
+        if secrets:
+            cmd += ["--disallowed-tools", *secrets]
         if self.model:
             cmd += ["--model", self.model]
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:

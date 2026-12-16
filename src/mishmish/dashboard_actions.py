@@ -494,6 +494,10 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
         if body["safety_timeout"] < 1:
             raise ValueError("Give at least one second.")
         updates.setdefault("safety", {})["timeout_seconds"] = body["safety_timeout"]
+    if body.get("reach") is not None:
+        if body["reach"] not in ("project", "home", "everything"):
+            raise ValueError("Choose one of: project, home, everything.")
+        updates.setdefault("safety", {})["reach"] = body["reach"]  # saved on this computer only
     if isinstance(body.get("codex_full_access"), bool):  # saved on this computer only; a project's config can't set it
         updates["codex"] = {"bypass_sandbox": body["codex_full_access"]}
     beat: dict[str, Any] = {}
@@ -537,6 +541,7 @@ def safety_view(ws: Workspace) -> dict:
     cfg = ws.config["safety"]
     return {"mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
             "codex_full_access": bool(ws.config["codex"].get("bypass_sandbox")),
+            "reach": cfg.get("reach") or "project", "read_paths": list(cfg.get("read_paths") or []),
             "channels": [{"channel": c, "effective": safety.mode_for(ws, c), "own": (cfg.get("channels") or {}).get(c)} for c in SAFETY_CHANNELS],
             "rules": [safety.describe_rule(rule) for rule in safety.rules(ws)]}
 

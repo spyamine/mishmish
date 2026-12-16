@@ -787,6 +787,11 @@ def cmd_heartbeat(args) -> int:
     return 0
 
 
+REACH_TEXT = {"project": "Chats read the project and the folders listed in safety.read_paths.",
+              "home": "Chats may read your home folder, except keys, tokens and .env files. They still can't write outside the project.",
+              "everything": "⚠️  Chats may read anything on this computer, secrets included. They still can't write outside the project."}
+
+
 def cmd_safety(args) -> int:
     from . import brains, safety
 
@@ -810,6 +815,9 @@ def cmd_safety(args) -> int:
                       f"(Want one channel looser? mishmish safety free --channel {changed[0]})\n")
     if args.timeout is not None:
         ws.save_config({"safety": {"timeout_seconds": args.timeout}})
+    if getattr(args, "reach", None):
+        ws.save_config({"safety": {"reach": args.reach}})  # saved on this computer only: a project can't set it
+        print(REACH_TEXT[args.reach] + "\n")
     if args.codex_full_access:
         on = args.codex_full_access == "on"
         ws.save_config({"codex": {"bypass_sandbox": on}})  # saved on this computer only: a project can't set it
@@ -817,6 +825,8 @@ def cmd_safety(args) -> int:
                if on else "Codex keeps its sandbox.") + "\n")
 
     cfg = ws.config["safety"]
+    print(garden.dim(f"   chats may read: {cfg.get('reach') or 'project'}"
+                     + (f" + {', '.join(cfg.get('read_paths') or [])}" if cfg.get("read_paths") else "")))
     icons = {"free": "🌿", "careful": "🌼", "strict": "🛡️"}
     print(f"{icons[safety.mode_for(ws, None)]} safety: {safety.mode_for(ws, None)}"
           f"  {garden.dim('(free = never asks · careful = asks before risky actions, the default · strict = asks before everything but reading)')}")
@@ -1553,6 +1563,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--channel", choices=("terminal", "telegram", "discord", "dashboard", "heartbeat", "cli", "python-api"),
                    help="set the mode for one channel only ('default' removes it)")
     s.add_argument("--timeout", type=int, metavar="SECONDS", help="deny unanswered requests after this long")
+    s.add_argument("--reach", choices=("project", "home", "everything"),
+                   help="how far a chat may read: the project (default), your home folder minus secrets, or the whole computer")
     s.add_argument("--codex-full-access", choices=("on", "off"),
                    help="ChatGPT/Codex: off (default) keeps its sandbox; on removes it, but only when safety is free")
     s.set_defaults(func=cmd_safety)

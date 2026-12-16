@@ -46,6 +46,7 @@ LOCAL_KEYS = (
     ("safety", "rules"),
     ("safety", "safe_commands"),
     ("safety", "read_paths"),
+    ("safety", "reach"),
     ("experience", "hive"),
     # (safety.mode and safety.channels are special: a shared value may only make things stricter, see _tighten.)
     ("safety", "mode"),
@@ -131,6 +132,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Folders outside the project the brain may READ (never write). "~/.claude/plans" lets a chat run a plan kept there;
         # "/" lets it read anything on this computer. Only this computer may set it: a project's config can't.
         "read_paths": ["~/.claude/plans"],
+        # How far a chat may READ: "project" (the project and read_paths), "home" (your home folder, minus keys and secrets)
+        # or "everything" (the whole computer, secrets included). Never lets a chat write outside the project.
+        "reach": "project",
     },
     # How the mishmish lives in git: "travel" (committed with the project, secrets ignored) or "local" (all ignored).
     "git": {"mode": "travel"},
