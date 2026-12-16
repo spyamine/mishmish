@@ -97,14 +97,11 @@ SECRET_PLACES = ("~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.kube", 
 SECRET_FILES = ("//**/.env", "//**/.env.*", "//**/credentials.json", "//**/config.local.json", "//**/*.pem", "//**/*.key", "//**/*.p12", "//**/*.pfx", "//**/*token*", "//**/*secret*", "//**/*_history", "//**/id_rsa*", "//**/id_ed25519*")  # "//" anchors a pattern to the whole disk; a bare "**/" matched nothing
 
 
-PROJECT_SECRETS = (".npmrc", ".netrc", ".pypirc", ".git-credentials", ".git/config")  # a project may keep its own tokens
-
-
 # `home` is a convenience, not a security boundary: a list can't know every secret, and paths can be spelled or linked
 # in ways a pattern misses (case, symlinks). Against a hostile chat, use `project` and list only the folders you want.
 def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
     """(read rules to allow, secret places to refuse) for `safety.reach` plus `safety.read_paths`. Reading only: a read rule never makes anything writable.
-    `project`: the brain doesn't already have the project as a working folder (it runs in `.mishmish/`), so reach "project" grants reading it, minus its own secret files."""
+    `project`: the brain doesn't already have the project as a working folder (it runs in `.mishmish/`), so reach "project" grants reading it. Inside the project it reads what Claude Code or Codex would: nothing of the project is refused."""
     reach = ws.config["safety"].get("reach")
     allow = [f"Read(/{folder.rstrip(chr(47))}/**)" for folder in read_dirs(ws)]
     deny: list[str] = []
@@ -113,7 +110,6 @@ def reach_rules(ws, project: bool = False) -> tuple[list[str], list[str]]:
     if reach == "project" and project:
         root = Path(ws.project_root)
         allow.append(f"Read(/{str(root).rstrip('/')}/**)")
-        deny = [f"Read(/{str(root).rstrip('/')}/**/{name})" for name in PROJECT_SECRETS + tuple(p.rsplit("/", 1)[1] for p in SECRET_FILES)]
         if root == Path(home) or root in Path(home).parents:  # a project that holds your whole home: the home secrets are inside it
             deny += secret_places + [f"Read({p})" for p in SECRET_FILES]
     if reach == "everything":
@@ -218,9 +214,9 @@ class ClaudeCodeBackend:
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
                "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state),
                *permission_args(mode)]
-        if mode == "free":
+        if mode in ("free", "careful"):  # the companion works on the project like Claude Code would; careful still asks before risky commands
             cmd += ["--add-dir", str(self.ws.project_root)]
-        read_rules, secrets = reach_rules(self.ws, project=mode != "free")  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        read_rules, secrets = reach_rules(self.ws, project=mode == "strict")  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
         if secrets:

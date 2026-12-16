@@ -9,6 +9,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **Same sign-in, flagged.** Two accounts signed in as the same email share one allowance; the Brains page now says so on the second one.
 - **Chats can read outside the project.** A plan kept in `~/.claude/plans` can now be read from Telegram or Discord, where nobody can answer a permission prompt. The list is the `safety.read_paths` setting (Settings page); add `/` to let it read anything on this computer. It is read-only, and only this computer can set it. When a read is refused anyway, the reply names the file and the setting to change.
 - **How far chats may read.** One switch on the Settings page (or `mishmish safety --reach project|home|everything`): the project (default), your home folder minus the common places for keys, tokens, passwords and browser data (a list, so it is a convenience, not a security boundary: keep `project` for a chat you don't fully trust), or the whole computer. All of it is read-only, and only this computer can set it.
+- **The companion can work in your project.** In Telegram, Discord and the terminal it now reads and edits your project's files like Claude Code or Codex would, even in the default careful mode (before, only free mode could). Nothing in the project is hidden from it. It still asks before risky commands, and strict stays read-only.
 - **Windows and chat.** Windows fixes for text encoding and paths, a longer `/` command list, and typing `/` in an empty chat box opens it right away.
 
 ## 2026-12-13 · A new package name, and `mish`
