@@ -1021,6 +1021,6 @@ def test_the_permission_prompt_never_skips_the_question_for_programs_that_run_pr
     asked = []
     server.approver = lambda request: asked.append(request.detail) or "deny"
     assert server.approve({"tool_name": "Bash", "input": {"command": "ls -la"}})["behavior"] == "allow"
-    for command in ("env sh -c id", "pytest", "git diff --output=x", "rg --pre sh x", "make test"):
+    for command in ("env sh -c id", "tree -o x", "pytest", "git diff --output=x", "rg --pre sh x", "make test"):
         assert server.approve({"tool_name": "Bash", "input": {"command": command}})["behavior"] == "deny"
-    assert len(asked) == 5
+    assert len(asked) == 6

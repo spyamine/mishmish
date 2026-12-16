@@ -48,8 +48,8 @@ DEFAULT_SAFE_COMMANDS = [
 ]
 # Claude Code's own shell, reached through the permission prompt, only skips the question for these. Programs that run
 # other programs or project code (env, test runners, git with its configured drivers) always ask; `rg --pre` runs a program.
-PROMPT_SAFE_COMMANDS = ["ls", "cat", "head", "tail", "pwd", "wc", "grep", "which", "date", "whoami", "uname", "df", "du", "tree",
-                        "git status"]
+PROMPT_SAFE_COMMANDS = ["ls", "cat", "head", "tail", "pwd", "wc", "grep", "which", "date", "whoami", "uname", "df", "du",
+                        "git status"]  # no `tree` (-o writes a file)
 
 
 # For these programs the second word matters ("git status" vs "git push"), so "always" remembers both.

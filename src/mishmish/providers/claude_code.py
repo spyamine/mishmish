@@ -189,7 +189,6 @@ class ClaudeCodeBackend:
         self.system_text: Callable[[str], str] | None = None
         self.task_mode = False
         self.task_safety: str | None = None
-        self._bridge_env: dict[str, str] = {}
 
     @property
     def command(self) -> str:
@@ -202,20 +201,20 @@ class ClaudeCodeBackend:
 
         return env_for("claude_code", self.spec.account) if self.spec is not None else {}
 
-    def _mcp_config(self, channel: str, state: dict) -> str:
-        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **self._bridge_env}
+    def _mcp_config(self, channel: str, state: dict, bridge_env: dict | None = None) -> str:
+        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **(bridge_env or {})}
         if state.get("session"):
             env["MISHMISH_SESSION"] = str(state["session"])
         return json.dumps({"mcpServers": {"mishmish": {"command": sys.executable, "args": mcp_server_args(self.ws), "env": env}}})
 
-    def build_command(self, system_prompt: str, channel: str, state: dict) -> list[str]:
+    def build_command(self, system_prompt: str, channel: str, state: dict, bridge_env: dict | None = None) -> list[str]:
         from ..safety import mode_for
 
         mode = self.task_safety or mode_for(self.ws, channel)
         if self.task_mode and mode == "free":
             mode = "careful"
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
-               "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state),
+               "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state, bridge_env),
                *permission_args(mode)]
         if mode == "careful" and not self.task_mode:  # a `-p` run can't ask anyone: mishmish's own MCP server asks, like for its own tools
             cmd += ["--permission-prompt-tool", "mcp__mishmish__approve"]
@@ -259,26 +258,25 @@ class ClaudeCodeBackend:
                 bridge = approval_bridge.Bridge(self.ws, channel, approver).__enter__()  # chat buttons live in this process
             except OSError:
                 bridge = None
-        self._bridge_env = bridge.env if bridge else {}
+        bridge_env = bridge.env if bridge else None  # passed down, never kept on the backend: sessions can run at once
         try:
             try:
-                return self._run(prompt, state, channel, emit)
+                return self._run(prompt, state, channel, emit, bridge_env)
             except _StaleThread:
                 state.pop("thread_id", None)  # e.g. the session file is gone: the handoff note covers what's missing
-                return self._run(prompt, state, channel, emit)
+                return self._run(prompt, state, channel, emit, bridge_env)
         finally:
             if bridge:
                 bridge.__exit__()
-            self._bridge_env = {}
 
-    def _run(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
+    def _run(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None], bridge_env: dict | None = None) -> str:
         system_prompt = (self.system_text or self.ws.system_prompt)(channel)
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
         cwd = self.cwd or self.ws.shell_cwd
         resumed = bool(state.get("thread_id"))
         proc = self.runner(
-            self.build_command(system_prompt, channel, state), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.build_command(system_prompt, channel, state, bridge_env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
             env=claude_env({**self._account_env(), **self.extra_mcp_env}),
         )
