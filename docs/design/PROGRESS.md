@@ -288,6 +288,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - A brain's shell could attach a check, or accept or re-check a result as the owner. A stop from an earlier round swallowed a new one during a re-check. A check that rewrote files still vouched for earlier passes. A chat unlinked during a re-check was sent the report. All four fixed, each with a test that failed first. Affected files (29): all passed. Full suite and CI: not run.
 - A second review asked for the same guard on `approve`, `steer` and a reviewed resume (from 04B and 04C). Added where the answer comes in, so a worker can still use a genuine approval. Plain `resume` and `start` from a brain's shell are unchanged.
 
+### 2026-12-17 · Section 04 · Architecture review of c5cd373
+
+- [Full review](reviews/2026-12-17-section-04.md). The section's outcome is met, but work is durable without being one first-class model.
+- **Gap against the plan** — tracked approvals reach only the conversation that started the task, not every linked private chat.
+- **Before 05A** — one work model (legume requests become tasks), one table of permitted transitions, a scheduled origin without a conversation, and a work-engine notification port that reaches linked private chats.
+- No new item and no change to the 04 checkboxes. Gate 04 stays pending.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.
