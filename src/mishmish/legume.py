@@ -60,7 +60,7 @@ HTTP_TIMEOUT = 2
 LABEL = "🌱 Legume mode (small local brain: no shell, no project edits): "
 QUEUE_FILE = "queue.jsonl"
 
-SECRET_NAMES = re.compile(r"^(credentials\.json|config\.local\.json|\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|dsa|ecdsa|ed25519)"
+SECRET_NAMES = re.compile(r"^(credentials\.json|config\.local\.json|\.env(\..*)?|\.envrc|.*\.pem|.*\.key|id_(rsa|dsa|ecdsa|ed25519)"
                           r"(\.pub)?|\.netrc|\.npmrc|\.pypirc|auth\.json|\.git-credentials)$", re.I)
 SECRET_FOLDERS = {".ssh", ".aws", ".gnupg", ".codex", ".claude", ".git", ".mishmish-brains", ".kube", ".docker"}
 

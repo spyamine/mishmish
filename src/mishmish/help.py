@@ -274,7 +274,7 @@ computer shows, or when you say so here. Being allowed to chat is not enough.
 
 Your own account, in its private chat, works like before: shell commands (asking first), your tracked work, your notes.
 Everywhere else, so in groups and for anybody else you allow, the mishmish can chat and work on project files, and can't:
-  use the shell · open files outside the project, or keys in it · see tracked work, reports, conversations, USER.md, daily notes
+  use the shell · open files outside the project, or keys in it · open pages on your own network · see tracked work, reports, conversations, USER.md, daily notes
   or private lessons · change settings, its own files, lessons or skills · use custom tools · save an "always allow" rule
 If who can read a chat changes, it starts over, and the old one stays in your History.
 Brains answer there only if their own tools can be switched off: Claude Code, Codex 0.177.4 or newer, and API or local brains."""),

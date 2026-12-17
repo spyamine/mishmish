@@ -156,6 +156,16 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
   - Durable approvals, approvals without a Grant, and stop or steer from another process remain for 04B.
 - **Next exact action** — commit the Section 02 fixes and this follow-up, run the full suite and CI on all platforms, record them and close gates 01 and 02. Then 03A.
 
+### 2026-12-17 · Section 02 · Security review of 8ce0e24 · Fixed
+
+- An automated review found four ways around the limits on guests. All were real, and all are fixed.
+- **Files that teach preferences** — a guest could write `.cursorrules`, `GEMINI.md` and similar, which learning reads as your preferences. The refused files now come from the learner's own list, plus `.github`, `.husky` and `.vscode`.
+- **Your own network** — `web_fetch` from a shared conversation could open pages on this computer and its network. It now reaches public addresses only, checked on every connection and redirect, without a proxy.
+- **`.envrc`** could be read there. It now counts as a key file, in Legume mode too.
+- **Old chat-app records** that don't say who could read them were still learned from. They are skipped now.
+- **Tests** — all new cases failed first. The same 36 files, eight at a time, macOS, Python 3.10: **1562 passed, 1 skipped**. One public page was fetched for real. Full suite and CI: not run.
+- **Remaining risks** — `web_fetch` in a group doesn't work on a computer that needs a proxy. A guest can still edit ordinary docs such as `README.md`: learning takes only lessons from those, and they wait for review. Preferences learned from agent files written by anyone else with access to the project are still saved without review (03C).
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

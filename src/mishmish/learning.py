@@ -331,12 +331,11 @@ def history(ws: Workspace) -> list[tuple[str, list[dict]]]:
     """Old conversations, newest last, in windows of a few messages each, for a catch-up. Not those guests wrote in: what they
     said isn't about you."""
     from . import chats
-    from .policy import SHARED
 
     windows: list[tuple[str, list[dict]]] = []
     for path in sorted(ws.sessions_dir.glob("*.log.jsonl")):
         name = path.name[: -len(".log.jsonl")]
-        if chats.access(ws, name) == SHARED:
+        if chats.by_guests(name, chats.access(ws, name)):
             continue
         items = [i for i in handoff.entries(ws, name) if i.get("role") in ("user", "assistant")]
         chunk: list[dict] = []

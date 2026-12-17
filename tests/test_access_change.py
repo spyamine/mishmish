@@ -312,6 +312,17 @@ def test_learning_never_mixes_the_two(world, ws):
     assert SECRET in json.dumps(history_review.windows(ws))
 
 
+def test_chat_app_records_that_do_not_say_who_wrote_them_teach_nothing(ws):
+    for session in ("telegram--100", "discord-5", "terminal"):
+        for archived in (True, False):
+            handoff.append(ws, session, "user", f"I prefer {session}")
+            handoff.append(ws, session, "assistant", "ok", "codex")
+            if archived:
+                (chats.archive_dir(ws) / chats.archive(ws, session) / "meta.json").unlink()
+    for windows in (learning.history(ws), history_review.windows(ws)):
+        assert "telegram--100" not in json.dumps(windows) and "discord-5" not in json.dumps(windows) and "prefer terminal" in json.dumps(windows)
+
+
 def test_a_look_back_that_ends_after_revoking_says_nothing(world, ws):
     agent, _, _, _ = world
     handoff.append(ws, CHAT, "user", "I prefer short answers")

@@ -40,8 +40,9 @@ OWNER_ONLY = {"bash": "run shell commands", "setup_channel": "connect a chat cha
               "record_lesson": "teach lessons that other conversations read", "create_skill": "teach skills that other conversations read",
               "write_note": "write in the owner's notes"}  # how to say it
 # In the project, what programs run or follow by themselves. In the mishmish's own folder everything steers it.
-STEERING_FOLDERS = {".git", ".claude", ".codex"}
-STEERING_FILES = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", ".mcp.json", ".envrc"}
+# `_steers` adds what learning.py takes your preferences from.
+STEERING_FOLDERS = {".git", ".claude", ".codex", ".github", ".husky", ".vscode"}
+STEERING_FILES = {"agents.override.md", ".mcp.json", ".envrc"}
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,16 @@ def _holds_secrets(ws: Workspace, path: Path) -> bool:
                 or SECRET_FOLDERS & {part.casefold() for part in parts})
 
 
+def _steers(ws: Workspace, path: Path) -> bool:
+    """Would programs or brains on this computer run or follow what is written there?"""
+    from .learning import AGENT_FILES, AGENT_GLOBS
+
+    folders = STEERING_FOLDERS | {pattern.split("/")[0].casefold() for pattern in AGENT_GLOBS}
+    files = STEERING_FILES | {name.split("/")[-1].casefold() for name in AGENT_FILES}
+    parts = path.relative_to(ws.project_root).parts if path.is_relative_to(ws.project_root) else path.parts
+    return bool(folders & {part.casefold() for part in parts}) or path.name.casefold() in files
+
+
 def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -> str | None:
     """Why a shared conversation can't do this, whatever anyone there answers."""
     if tool not in SHARED_TOOLS:
@@ -211,9 +222,8 @@ def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -
         if _holds_secrets(ws, path) or _holds_secrets(ws, named):
             return f"can't open {raw!r}: it can hold keys or passwords"
         if tool in WRITES:
-            parts = {p.casefold() for p in path.relative_to(ws.project_root).parts}
             own = any(_same(base, ws.root) for base in (path, *path.parents))
-            if own or parts & STEERING_FOLDERS or path.name.casefold() in STEERING_FILES:
+            if own or _steers(ws, path) or _steers(ws, named):
                 return f"can't change {raw!r}: it steers what runs on this computer"
     return None
 

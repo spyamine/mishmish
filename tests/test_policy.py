@@ -8,6 +8,7 @@ import json
 import os
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -556,7 +557,8 @@ def test_a_group_has_a_short_list_of_tools_and_everything_else_is_refused(ws):
 
 @pytest.mark.parametrize("path", ["SOUL.md", "IDENTITY.md", "TOOLS.md", "MEMORY.md", "BOOTSTRAP.md", "skills/x/SKILL.md", "experience/x.md",
                                   "skills", "new.md", "inbox/telegram--100/x.md", "../AGENTS.md", "../sub/claude.md", "../.claude/settings.json",
-                                  "../.codex/config.toml", "../.mcp.json", "../.git/config"])
+                                  "../.codex/config.toml", "../.mcp.json", "../.git/config", "../.github/workflows/ci.yml",
+                                  "../.husky/pre-commit", "../.vscode/tasks.json"])
 def test_a_group_cannot_write_anything_later_turns_follow(ws, path):
     group(ws)
     for name in policy.WRITES:
@@ -564,7 +566,7 @@ def test_a_group_cannot_write_anything_later_turns_follow(ws, path):
     assert policy.tool(ws, "write_file", {"path": str(ws.project_root / "src" / "app.py"), "content": "x"}, "telegram").effect != policy.DENY
 
 
-@pytest.mark.parametrize("path", [".env", ".env.local", "deploy/server.pem", "id_ed25519", ".npmrc", "cert.p12", ".git/config", "auth.json"])
+@pytest.mark.parametrize("path", [".env", ".env.local", "deploy/server.pem", "id_ed25519", ".npmrc", "cert.p12", ".git/config", "auth.json", ".envrc"])
 def test_a_group_cannot_read_keys_lying_around_in_the_project(ws, path):
     target = ws.project_root / path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -646,3 +648,68 @@ def test_chat_commands_change_nothing_for_a_guest(ws, person, kind):
     bot.handle({"message_id": 1, "chat": {"id": -5, "type": kind}, "from": {"id": person}, "text": "/brain" if kind == "private" else "@bot /brain"})
     assert said and "Only the owner" not in said[-1] and "@" not in said[-1]  # how the brains are doing, and no account names
     assert before == ((ws.root / "config.local.json").read_text(encoding="utf-8"), (ws.root / "config.json").read_text(encoding="utf-8"))
+
+
+def test_a_group_cannot_write_any_file_that_teaches_preferences(ws):
+    """The learner's own list, so a kind of file added there is covered here too."""
+    from mishmish import learning
+
+    group(ws)
+    paths = [*learning.AGENT_FILES, *(pattern.replace("*", "x") for pattern in learning.AGENT_GLOBS), "packages/api/CLAUDE.md"]
+    for path in (*paths, *(p.upper() for p in paths)):
+        assert policy.tool(ws, "write_file", {"path": str(ws.project_root / path), "content": "x"}, "telegram").effect == policy.DENY, path
+    if os.name == "posix":  # nor through a link with such a name
+        (ws.project_root / "notes.md").write_text("x", encoding="utf-8")
+        (ws.project_root / ".cursorrules").symlink_to(ws.project_root / "notes.md")
+        assert policy.tool(ws, "write_file", {"path": str(ws.project_root / ".cursorrules"), "content": "x"}, "telegram").effect == policy.DENY
+
+
+@pytest.fixture
+def local_page():
+    """A page only this computer should be able to open, and one that sends you to it."""
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(MARKER.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1]
+    server.shutdown()
+
+
+def test_a_group_cannot_fetch_from_your_own_network(ws, local_page):
+    box = tools.ToolBox(ws)
+    for host in ("127.0.0.1", "localhost", "[::ffff:127.0.0.1]"):
+        group(ws)
+        result = box.run("web_fetch", {"url": f"http://{host}:{local_page}/"})
+        assert result.is_error and MARKER not in result.content and "own network" in result.content, (host, result)
+    tools.set_turn("terminal")
+    assert MARKER in box.run("web_fetch", {"url": f"http://127.0.0.1:{local_page}/"}).content  # you can, as before
+
+
+@pytest.mark.parametrize("address,public", [("127.0.0.1", False), ("10.0.0.5", False), ("192.168.1.1", False), ("169.254.169.254", False),
+    ("100.64.0.1", False), ("0.0.0.0", False), ("224.0.0.1", False), ("::1", False), ("fe80::1", False), ("fd00::1", False), ("::ffff:10.0.0.5", False),
+    ("64:ff9b::7f00:1", False), ("2002:7f00:1::", False), ("93.184.216.34", True), ("2606:2800:220:1:248:1893:25c8:1946", True)])
+def test_which_addresses_are_public(address, public):
+    from mishmish import net
+
+    assert net.is_public(address) is public
+
+
+def test_every_address_of_a_name_is_checked_and_only_a_checked_one_is_used(monkeypatch):
+    """Redirects open a new connection, so they come through here too, and a name can't change its answer in between."""
+    from mishmish import net
+
+    used = []
+    monkeypatch.setattr(net.socket, "create_connection", lambda address, *a, **k: used.append(address[0]) or "socket")
+    answers = {"good.example": ["93.184.216.34"], "mixed.example": ["93.184.216.34", "10.0.0.5"]}
+    monkeypatch.setattr(net.socket, "getaddrinfo", lambda host, port, *a, **k: [(2, 1, 6, "", (ip, port)) for ip in answers[host]])
+    assert net.connect_public(("good.example", 443)) == "socket" and used == ["93.184.216.34"]
+    with pytest.raises(OSError):
+        net.connect_public(("mixed.example", 443))
+    assert used == ["93.184.216.34"]

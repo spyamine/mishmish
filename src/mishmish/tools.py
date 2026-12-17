@@ -173,7 +173,11 @@ def _web_fetch(ws: Workspace, args: dict) -> str:
     if not re.match(r"(?i)https?://", str(args["url"])):  # file:// would read this computer, past every file rule
         raise ValueError("Only http:// and https:// addresses can be fetched.")
     req = urllib.request.Request(args["url"], headers={"User-Agent": "mishmish/0.1"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    from .net import open_public
+    from .policy import shared_now
+
+    guests = shared_now(ws, getattr(RUNTIME, "channel", None))  # they mustn't look around your network through this computer
+    with (open_public if guests else urllib.request.urlopen)(req, timeout=30) as resp:
         raw = resp.read(5_000_000)
         ctype = resp.headers.get("Content-Type", "")
         charset = resp.headers.get_content_charset() or "utf-8"

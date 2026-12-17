@@ -92,6 +92,13 @@ def access(ws: Workspace, session_id: str) -> str | None:
     return _live_meta(_json_path(ws, session_id)).get("access")
 
 
+def by_guests(session_id: str, access: str | None) -> bool:
+    """May others than you have written it? In a chat app, yes, unless the record says it was only you."""
+    from .policy import CHATS, OWNER
+
+    return access != OWNER if str(session_id).split("-")[0] in CHATS else access not in (None, OWNER)
+
+
 def recorded(ws: Workspace, session_id: str) -> bool:
     return _json_path(ws, session_id).is_file() or handoff.log_path(ws, session_id).is_file()
 
