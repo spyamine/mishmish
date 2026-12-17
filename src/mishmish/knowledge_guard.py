@@ -12,8 +12,8 @@ from pathlib import Path
 
 from . import gitsetup, privacy
 from .knowledge_catalog import (DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, TURNS, UNDO, Item,
-                                KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, blocks, note_origin,
-                                text_items)
+                                KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, birth_identity_path, blocks,
+                                identity_path, note_origin, text_items)
 from .workspace import PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
 
 def _alive_elsewhere(ws: Workspace) -> bool:
@@ -144,13 +144,16 @@ def refuse_records(ws: Workspace, path: Path) -> None:
             raise KnowledgeError(f"{name} holds your human's own decisions. Only they can change them.")
 
 
-def _propose_identity(ws: Workspace, name: str, text: str) -> Item:
-    from .knowledge_catalog import find
-
-    path = ws.root / PROPOSED / name
+def _write_identity(ws: Workspace, path: Path, text: str) -> None:
     privacy.keep_here(ws, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def _propose_identity(ws: Workspace, name: str, text: str) -> Item:
+    from .knowledge_catalog import find
+
+    _write_identity(ws, ws.root / PROPOSED / name, text)
     return find(ws, f"proposed-identity:{name}")
 
 
@@ -162,7 +165,9 @@ def identity_held(ws: Workspace, path: Path) -> bool:
 
 def draft_text(ws: Workspace, path: Path) -> str:
     draft = ws.root / PROPOSED / path.name
-    return _text(draft) if identity_held(ws, path) and draft.is_file() else path.read_text(encoding="utf-8")
+    if identity_held(ws, path) and draft.is_file():
+        return _text(draft)
+    return identity_path(ws, path).read_text(encoding="utf-8")
 
 
 def hold_write(ws: Workspace, path: Path, text: str) -> str | None:
@@ -174,7 +179,10 @@ def hold_write(ws: Workspace, path: Path, text: str) -> str | None:
     before = _text(ws.root / name)
     if name in IDENTITY_FILES:
         if not identity_held(ws, path):
-            return None
+            if name == "BOOTSTRAP.md":
+                return None
+            _write_identity(ws, birth_identity_path(ws, name, _bytes(ws.root / name)), text)
+            return f"Wrote {name} for your human. It stays private until they promote it."
         if name == "BOOTSTRAP.md":
             raise KnowledgeError("Only your human can start the birth again.")
         _propose_identity(ws, name, text)
@@ -248,7 +256,7 @@ class Guard(privacy.Watch):
         return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
                 "ledger": base64.b64encode(self.ledger).decode("ascii") if self.ledger is not None else None,
                 "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
-                "birth": self.birth, "modes": self.modes}
+                "birth": self.birth, "modes": self.modes, "staged_changes": sorted(self.staged_changes)}
 
     def _load_snapshot(self, saved: dict) -> None:
         ws = self.ws
@@ -259,6 +267,14 @@ class Guard(privacy.Watch):
         self.stage = saved["stage"] if saved else self._index()
         self.moves = saved["moves"] if saved else len(self._head_moves())
         self.committed = saved["committed"] if saved else self._committed(*self.before)
+        if saved:
+            self.staged_changes = set(saved.get("staged_changes", self.stage))
+        elif self.root:
+            changed = self._run_git("diff", "--cached", "--name-only", "--no-renames", "-z", "--", self.base or ".")
+            self.staged_changes = {name for path in changed.split(b"\0") if path
+                                   and self._watched(name := os.fsdecode(path).removeprefix(self.base))}
+        else:
+            self.staged_changes = set()
         self.birth = saved["birth"] if saved else ws.is_bootstrapping
         self.modes = saved.get("modes", {}) if saved else {
             name: "100755" if (ws.root / name).stat().st_mode & 0o111 else "100644" for name in self.before}
@@ -302,17 +318,26 @@ class Guard(privacy.Watch):
             return []
         current = self._index()
         repairs, said = [], []
-        for name, entries in current.items():
-            if entries == self.stage.get(name) or self.birth and name in IDENTITY_FILES:
+        for name in dict.fromkeys((*current, *self.stage)):
+            entries, original = current.get(name, []), self.stage.get(name, [])
+            if entries == original:
                 continue
-            if not self._private(name) and all(self._owner_blob(name, *entry.split()) for entry in entries):
+            if (name == "BOOTSTRAP.md" and name not in self.staged_changes and not entries
+                    and not (self.ws.root / name).exists()):
+                continue  # staging the completed ritual's removal
+            owner_blob = not self._private(name) and len(entries) == 1 and self._owner_blob(name, *entries[0].split())
+            if owner_blob and name not in self.staged_changes:
                 continue
-            if (not self._private(name) and len(self._head_moves()) != self.moves and not self._committed_here(name)
-                    and len(entries) == 1 and entries[0].split()[1] == self._committed(name).get(name)):
-                continue  # a checkout or pull
-            repairs.append((name, len(entries[0].split()[1])))
+            if (name not in self.staged_changes and not self._private(name)
+                    and len(self._head_moves()) != self.moves and not self._committed_here(name)):
+                committed = self._committed(name).get(name)
+                if (not entries and committed is None) or (len(entries) == 1 and entries[0].split()[1] == committed):
+                    continue  # a checkout or pull
+            repairs.append((name, len((entries or original)[0].split()[1])))
+            if not entries or owner_blob:
+                continue
             mode, oid, stage = entries[0].split()
-            if self._private(name) or mode not in ("100644", "100755") or stage != "0":
+            if self._private(name) or mode not in ("100644", "100755") or stage != "0" or oid == self.committed.get(name):
                 continue
             # Prefer any later working-tree edit when both versions are present.
             data = self._run_git("cat-file", "blob", oid)
@@ -323,7 +348,11 @@ class Guard(privacy.Watch):
                 if _propose_text(self.ws, name, previous.decode("utf-8", "replace"), data.decode("utf-8", "replace")):
                     said.append(f"staged additions to {name}")
             elif name in IDENTITY_FILES:
-                _propose_identity(self.ws, name, data.decode("utf-8", "replace"))
+                text = data.decode("utf-8", "replace")
+                if self.birth and name in IDENTITY_FILES[:3]:
+                    _write_identity(self.ws, birth_identity_path(self.ws, name, self.before.get(name)), text)
+                else:
+                    _propose_identity(self.ws, name, text)
                 said.append(f"staged changes to {name}")
             elif name.startswith("skills/") and len(Path(name).parts) > 2:
                 _, skill, rest = name.split("/", 2)
@@ -366,9 +395,10 @@ class Guard(privacy.Watch):
             for facts, path in zip(fields[::2], fields[1::2]):
                 name = os.fsdecode(path).removeprefix(self.base)
                 _, mode, _, oid, action = facts.decode("ascii").split()
-                if not self._watched(name) or action == "D" or self.birth and name in IDENTITY_FILES:
+                if not self._watched(name) or action == "D":
                     continue
-                if f"{mode} {oid} 0" not in self.stage.get(name, []) and not self._owner_blob(name, mode, oid):
+                if (f"{mode} {oid} 0" not in self.stage.get(name, [])
+                        and (name in self.staged_changes or not self._owner_blob(name, mode, oid))):
                     gone.add(name)
         if gone:
             raise privacy.NotPrivate(f"a commit made just now has what nobody reviewed in {', '.join(sorted(gone))}. Take it out before you push.")
@@ -428,13 +458,19 @@ class Guard(privacy.Watch):
         for name in IDENTITY_FILES:
             path = self.ws.root / name
             data = now.pop(name, None)
-            if self.birth or (data == self.before.get(name) and not path.is_symlink()):
+            if data == self.before.get(name) and not path.is_symlink():
+                continue
+            if self.birth and name == "BOOTSTRAP.md" and not path.exists() and not path.is_symlink():
                 continue
             if len(self._head_moves()) != self.moves and not self._committed_here(name) and not self._changed("HEAD", name=name):
                 continue
             if data is not None:
-                _propose_identity(self.ws, name, data.decode("utf-8", "replace"))
-                said.append(f"changes to {name}")
+                text = data.decode("utf-8", "replace")
+                if self.birth and name in IDENTITY_FILES[:3]:
+                    _write_identity(self.ws, birth_identity_path(self.ws, name, self.before.get(name)), text)
+                else:
+                    _propose_identity(self.ws, name, text)
+                    said.append(f"changes to {name}")
             self._put_back(name, self.before.get(name))
         for name, data in now.items():
             if data == self.before.get(name):

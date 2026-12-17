@@ -15,7 +15,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from . import brains, handoff
-from .knowledge import DISCOVERY, FORGOTTEN, LEDGER, ORIGINS, PROPOSED
+from .knowledge import DISCOVERY, FORGOTTEN, LEDGER, ORIGINS, PROPOSED, identity_path
 from .workspace import ADDED_DIR, CONTEXT_FILES, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
 
 RECORDS = (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY)  # your own decisions (see knowledge.py)
@@ -135,7 +135,7 @@ def file_path(ws: Workspace, name: str, writing: bool = False) -> Path:
     if not parts or name.startswith("/") or "\\" in name or "\0" in name or ".." in parts:
         raise PermissionError(f"{name!r} can't be opened from the dashboard.")
     rel = PurePosixPath(*parts).as_posix()
-    path = ws.personal_path(rel)  # a personal file you moved to private/ keeps its name on the page
+    path = identity_path(ws, ws.personal_path(rel))  # private files keep their names on the page
     if rel in PERSONAL_FILES or rel.startswith("memory/"):
         from . import privacy
 
@@ -197,7 +197,7 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
     raw = content.encode("utf-8")
     from . import knowledge
 
-    was_shared = name in knowledge.IDENTITY_FILES and any(
+    was_shared = path.parent == ws.root and name in knowledge.IDENTITY_FILES and any(
         item.title == name and item.visibility == knowledge.PROJECT for item in knowledge.load(ws, "identity"))
     if was_shared:
         knowledge.refuse_while_busy(ws)

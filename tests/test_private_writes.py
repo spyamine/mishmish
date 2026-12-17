@@ -257,6 +257,8 @@ def test_a_clone_gets_the_old_text_and_none_of_the_new(old, tmp_path):
 
 def test_text_a_brain_wrote_and_staged_is_not_taken_for_gits(world, old):
     agent, main, _, _ = world
+    path = (old.root / "USER.md").relative_to(old.project_root).as_posix()
+    entry = git(old.project_root, "ls-files", "--stage", "--", path)
 
     def stages(prompt, state, channel, emit):
         with (old.root / "USER.md").open("a", encoding="utf-8") as handle:
@@ -265,10 +267,9 @@ def test_text_a_brain_wrote_and_staged_is_not_taken_for_gits(world, old):
         return "ok"
 
     main.run_turn = stages
-    events = []
-    agent.run("hi", on_event=events.append)
+    agent.run("hi")
     assert MARK not in (old.root / "USER.md").read_text(encoding="utf-8") and f"{MARK}-tea" in old.system_prompt("terminal")
-    assert any("git restore --staged" in str(e.data.get("text")) for e in events)  # the index is yours: it says what to do
+    assert git(old.project_root, "ls-files", "--stage", "--", path) == entry
 
 
 def test_only_files_about_you_have_a_second_part(old):

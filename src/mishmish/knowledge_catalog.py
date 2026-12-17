@@ -308,11 +308,30 @@ def shipped(name: str) -> str:
 _shipped: dict[str, str] = {}
 
 
+def birth_identity_path(ws: Workspace, name: str, baseline: bytes | None) -> Path:
+    """Use the birth draft alongside the original version. An owner's later file edit takes precedence."""
+    version = hashlib.sha256(baseline).hexdigest() if baseline is not None else "absent"
+    return ws.root / PROPOSED / "birth" / version / name
+
+
+def identity_path(ws: Workspace, path: Path) -> Path:
+    if path.parent == ws.root and path.name in IDENTITY_FILES[:3]:
+        birth = birth_identity_path(ws, path.name, _bytes(path))
+        if birth.is_file() and not birth.is_symlink():
+            return birth
+    return path
+
+
 def _identity(ws: Workspace) -> list[Item]:
     """Each file is one item, with everything in it: a heading or a comment there is an instruction too."""
     found = [Item(f"identity:{name}", "identity", "identity", name, _text(ws.root / name), name, travels=True,
                   why="you haven't said others may read it, so they get the one that comes with mishmish")
              for name in IDENTITY_FILES if (ws.root / name).is_file()]
+    for name in IDENTITY_FILES[:3]:
+        path = identity_path(ws, ws.root / name)
+        if path.parent != ws.root:
+            found.append(Item(f"birth-identity:{name}", "identity", "identity", name, _text(path), _rel(ws, path),
+                              trust=UNREVIEWED, author="mishmish", why="your mishmish wrote it during birth"))
     return found + [Item(f"proposed-identity:{name}", "identity", "identity", name, _text(ws.root / PROPOSED / name), f"{PROPOSED}/{name}",
                          trust=UNREVIEWED, author="mishmish", why="your mishmish proposed it")
                     for name in IDENTITY_FILES if (ws.root / PROPOSED / name).is_file()]
@@ -328,6 +347,8 @@ def who_it_is(ws: Workspace, mine: bool, book: Ledger | None = None) -> list[Ite
             continue
         if mine and draft and draft.trust == REVIEWED:
             found.append(replace(draft, source=name))
+        elif mine and (birth := known.get(f"birth-identity:{name}")):
+            found.append(replace(birth, source=name))
         elif item and (mine or item.visibility == PROJECT):
             found.append(item)
         elif item and name != "IDENTITY.md":  # the shipped one only says that there is no name yet

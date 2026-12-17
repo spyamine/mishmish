@@ -32,7 +32,7 @@ from .knowledge_catalog import (  # noqa: F401
     REVIEWED, SOURCES, TURNS, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
     _cut, _digest, _insert, _lock, _read, _rel, _skill_files, _template, _text, _write, blocks, catalog, find, judged_skill, lesson_item,
     lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable, strictest,
-    called, for_others, shipped, text_items, who_it_is)
+    called, for_others, identity_path, shipped, text_items, who_it_is)
 from .knowledge_guard import (  # noqa: F401
     Guard, _guards, _keep_skill, hold_write, owner_wrote, refuse_records, refuse_while_busy)
 from .workspace import PRIVATE_DIR, Workspace
@@ -474,9 +474,12 @@ def _ids(ws: Workspace, ids: list[str]) -> list[str]:
     found = []
     for item_id in ids:
         if item_id == "identity":
-            found.extend(i.id for i in load(ws, "identity") if i.title != "BOOTSTRAP.md")
+            items = load(ws, "identity")
+            birth = {i.title for i in items if i.id.startswith("birth-identity:")}
+            found.extend(i.id for i in items if i.title != "BOOTSTRAP.md" and not (i.travels and i.title in birth))
         elif item_id in IDENTITY_FILES:
-            found.append(f"identity:{item_id}")
+            prefix = "birth-identity" if identity_path(ws, ws.root / item_id).parent != ws.root else "identity"
+            found.append(f"{prefix}:{item_id}")
         else:
             found += [i.id for i in load(ws, item_id)] if item_id in PORTABLE_FILES else [item_id]
     return list(dict.fromkeys(found))

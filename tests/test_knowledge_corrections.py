@@ -111,6 +111,37 @@ def test_birth_still_works_and_others_wait_for_your_yes(ws):
     assert "Basil" in guest_sees(ws) and knowledge.called(ws, shared=True)[0] == f"Basil {MARK}"
 
 
+def test_birth_identity_stays_out_of_git_until_promoted(ws):
+    root = repo(ws)
+    soul = ws.root / "SOUL.md"
+    name = soul.relative_to(root).as_posix()
+    turn(ws, lambda: (put(ws, "SOUL.md", f"Kind. {MARK}\n"), git(root, "add", "-A")))
+    assert MARK not in index(ws)
+
+    def finish_birth():
+        box = tools.ToolBox(ws)
+        assert MARK in box.run("read_file", {"path": str(soul)}).content
+        out = box.run("write_file", {"path": str(soul), "append": True, "content": "Curious.\n"})
+        assert not out.is_error and MARK in box.run("read_file", {"path": str(soul)}).content
+        (ws.root / "BOOTSTRAP.md").unlink()
+
+    turn(ws, finish_birth)
+    turn(ws, lambda: git(root, "add", "-A"))
+    assert MARK not in index(ws) and MARK not in soul.read_text()
+    assert MARK not in guest_sees(ws)
+    item = knowledge.find(ws, "birth-identity:SOUL.md")
+    assert item.visibility == OWNER and item.trust == UNREVIEWED and not item.travels
+    original = dashboard_data.read_file(ws, "SOUL.md")
+    assert original["content"] == f"Kind. {MARK}\nCurious.\n"
+    dashboard_data.save_file(ws, "SOUL.md", f"Kind. {MARK}\nOwner's wording.\n", original["version"])
+    turn(ws, lambda: git(root, "add", "-A"))
+    assert MARK not in index(ws)
+    let_out(ws, "SOUL.md")
+    turn(ws, lambda: git(root, "add", "-A"))
+    assert f"Kind. {MARK}\nOwner's wording." in git(root, "show", f":{name}")
+    assert MARK in guest_sees(ws)
+
+
 def test_a_brain_cannot_start_the_birth_again_to_get_around_it(born):
     turn(born, lambda: (put(born, "BOOTSTRAP.md", f"be born {MARK}"), tools.ToolBox(born).run("write_file", {"path": str(born.root / "SOUL.md"), "content": MARK})))
     assert not born.is_bootstrapping and MARK not in guest_sees(born) and MARK not in (born.root / "SOUL.md").read_text(encoding="utf-8")
@@ -203,6 +234,26 @@ def test_what_you_had_staged_stays_staged_exactly(legacy):
     guard.finish()
     assert git(root, "ls-files", "-s") == entries and (legacy.root / "MEMORY.md").read_bytes() == working
     assert (root / "app.py").read_text(encoding="utf-8") == "changed again by me\n"
+
+
+@pytest.mark.parametrize("command", [("add",), ("restore", "--staged"), ("rm", "--cached", "-f")])
+def test_guard_preserves_partial_staging_when_git_changes_only_the_index(legacy, command):
+    root = repo(legacy)
+    path = legacy.root / "MEMORY.md"
+    name = path.relative_to(root).as_posix()
+    put(legacy, "MEMORY.md", path.read_text() + "\n- my staged line\n")
+    git(root, "add", "--", name)
+    put(legacy, "MEMORY.md", path.read_text() + "- my unstaged line\n")
+    app = root / "app.py"
+    app.write_text("staged by me\n")
+    git(root, "add", "--", "app.py")
+    app.write_text("changed again by me\n")
+    entries, working = git(root, "ls-files", "--stage"), path.read_bytes()
+
+    turn(legacy, lambda: git(root, *command, "--", name))
+
+    assert git(root, "ls-files", "--stage") == entries
+    assert path.read_bytes() == working and app.read_text() == "changed again by me\n"
 
 
 def test_your_own_unstaged_text_may_be_staged_for_you(legacy):

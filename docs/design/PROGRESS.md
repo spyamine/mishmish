@@ -213,6 +213,12 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Verification** — macOS, Python 3.10. Targeted regressions passed (411 tests, including 86 Section 03 correction cases), along with five Claude Code tests. The Linux and Windows CI gates are pending.
 - **Next action** — run CI for sections 01 through 03 and record the gate results.
 
+### 2026-12-17 · Section 03 birth privacy and staging · from 773c603
+
+- Birth-generated identity stays in private proposals until explicit promotion. The owner can use and personalize it throughout onboarding.
+- The turn guard restores pre-existing staged versions of protected files when a command stages more content, unstages changes, or removes an index entry. Regression tests also check that unrelated staged and unstaged edits survive.
+- **Verification** — 449 tests passed across the targeted runs on macOS with Python 3.10. The private-write test now verifies the restored index entry directly. Full suite and platform CI remain pending.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

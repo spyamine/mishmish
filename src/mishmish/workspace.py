@@ -735,11 +735,12 @@ class Workspace:
 
     def _called(self) -> tuple[str, str]:
         """For you. What others may know it by is knowledge.called."""
-        if (self.root / PRIVATE_DIR / "proposed" / "IDENTITY.md").is_file():  # maybe one you trusted for yourself
-            from .knowledge import called
+        from .knowledge import called, identity_path
 
+        path = self.root / "IDENTITY.md"
+        if identity_path(self, path) != path or (self.root / PRIVATE_DIR / "proposed" / path.name).is_file():
             return called(self)
-        return name_in(self._read("IDENTITY.md") or "")
+        return name_in(self._read(path.name) or "")
 
     # ---------------------------------------------------------------- prompt
     def _read(self, name: str) -> str | None:

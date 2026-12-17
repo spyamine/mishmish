@@ -80,11 +80,12 @@ def _schema(properties: dict, required: list[str]) -> dict:
 # ----------------------------------------------------------------------------- handlers
 def _read_file(ws: Workspace, args: dict) -> str:
     path = ws.resolve(args["path"])
+    from .knowledge import identity_path
     from .policy import readable_text
 
     text = readable_text(ws, path)
     if text is None:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = identity_path(ws, path).read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     offset = max(int(args.get("offset") or 1), 1)
     limit = int(args.get("limit") or 2000)
@@ -104,7 +105,7 @@ def _write_file(ws: Workspace, args: dict) -> str:
     privacy.refuse_old_place(ws, path)
     from .knowledge_guard import draft_text
 
-    before = draft_text(ws, path) if args.get("append") and path.is_file() else ""
+    before = draft_text(ws, path) if args.get("append") and knowledge.identity_path(ws, path).is_file() else ""
     held = knowledge.hold_write(ws, path, before + args["content"])
     if held:
         return held
