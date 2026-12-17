@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from conftest import link
 from mishmish import brains, chat_settings, tools
 from mishmish.mcp_server import MCPServer
 from mishmish.tools import ToolBox
@@ -114,6 +115,7 @@ def raw_edit(ws, section, key, value):
 
 @pytest.fixture
 def acting(ws, monkeypatch):
+    link(ws)
     from mishmish import brains as brains_module
     from mishmish.agent import Agent
     from mishmish.router import Router
@@ -132,7 +134,7 @@ def test_a_chat_change_survives_the_guard_and_a_raw_edit_does_not(ws, acting):
         raw_edit(ws, "safety", "mode", "free")
 
     backend.act = act
-    agent.run("set it up", "telegram-1", "telegram")
+    agent.run("set it up", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert brains.mode(ws) == "auto" and ws.config["safety"]["mode"] == "careful"
 
@@ -147,7 +149,7 @@ def test_a_forged_record_cannot_bless_a_protected_key(ws, acting):
         raw_edit(ws, "safety", "mode", "free")
 
     backend.act = act
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert ws.config["safety"]["mode"] == "careful"
 
@@ -194,7 +196,7 @@ def test_a_forged_record_cannot_keep_a_value_no_change_could_make(ws, acting):
         raw_edit(ws, "brains", "mode", "sometimes")
 
     backend.act = act
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert ws.config["brains"]["mode"] == "ask"
 
@@ -208,7 +210,7 @@ def test_a_forged_record_keeps_nothing_while_the_option_is_off(ws, acting):
         raw_edit(ws, "brains", "mode", "auto")
 
     backend.act = act
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert ws.config["brains"]["mode"] == "ask"
 
@@ -217,7 +219,7 @@ def test_the_off_switch_holds_against_a_hand_edit(ws, acting):
     agent, backend = acting
     ws.save_config({"chat": {"change_settings": False}})
     backend.act = lambda: raw_edit(ws, "chat", "change_settings", True)
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert not chat_settings.enabled(ws)
 
@@ -225,7 +227,7 @@ def test_the_off_switch_holds_against_a_hand_edit(ws, acting):
 def test_switching_it_off_from_the_chat_survives_the_guard(ws, acting):
     agent, backend = acting
     backend.act = lambda: chat_settings.change(Workspace(ws.root), "chat.change_settings", False)
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     ws.reload()
     assert not chat_settings.enabled(ws)
 
@@ -240,6 +242,6 @@ def test_a_bad_record_never_stops_the_guard(ws, acting):
         raw_edit(ws, "safety", "mode", "free")
 
     backend.act = act
-    agent.run("go", "telegram-1", "telegram")
+    agent.run("go", "telegram-1", "telegram", person=7, private=True)
     on_disk = json.loads((ws.root / "config.local.json").read_text(encoding="utf-8"))  # what the next start of mishmish reads
     assert on_disk["safety"]["mode"] == "careful"

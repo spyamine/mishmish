@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import as_owner
 from mishmish import tools
 from mishmish.channels import manager as mgr
 from mishmish.channels.telegram_bot import TelegramBot
@@ -18,8 +19,8 @@ class FakeAgent:
         self.runs = []
         self.resets = []
 
-    def run(self, text, session_id, channel, on_event=None, approver=None):
-        self.approver = approver
+    def run(self, text, session_id, channel, on_event=None, approver=None, person="", private=False):
+        self.approver, self.asked_by = approver, (person, private)
         self.runs.append((text, session_id, channel))
         return self.reply
 
@@ -81,7 +82,7 @@ def test_telegram_pairing_then_lockout(bot, ws):
     assert bot.agent.runs == []  # the code itself is not a question for the brain
 
     bot.handle(_msg("hello"))
-    assert bot.agent.runs[-1][1:] == ("telegram-42", "telegram")
+    assert bot.agent.runs[-1][1:] == ("telegram-42", "telegram") and bot.agent.asked_by == (42, True)
     assert "hello from mishmish" in bot.api.sent()
 
     bot.handle(_msg("let me in", user_id=7, chat_id=7))  # stranger is ignored
@@ -100,7 +101,7 @@ def test_telegram_group_requires_mention(bot, ws):
     assert bot.agent.runs == []
     bot.handle(_msg("@mishmish_bot what's up", chat_id=-100, chat_type="group"))
     assert bot.agent.runs[-1][0].endswith(": what's up")
-    assert bot.agent.runs[-1][1] == "telegram--100"
+    assert bot.agent.runs[-1][1] == "telegram--100" and bot.agent.asked_by == (42, False)
 
 
 def test_telegram_new_command_and_long_reply(bot, ws):
@@ -144,7 +145,7 @@ def test_setup_channel_bad_token(ws, monkeypatch):
 
     monkeypatch.setitem(mgr.VALIDATORS, "telegram", bad)
     ws.save_config({"safety": {"channels": {"telegram": "free"}}})  # this test is about the token, not the approval
-    tools.RUNTIME.channel = "telegram"
+    as_owner(ws)
     out = ToolBox(ws).run("setup_channel", {"channel": "telegram", "token": "x"}).content
     assert "rejected" in out and not ws.credential("telegram_bot_token")
 

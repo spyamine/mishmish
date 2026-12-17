@@ -219,7 +219,7 @@ class Watched:
         spec = brains.BrainSpec("codex", "codex")
         self.router = types.SimpleNamespace(expected=lambda: spec if ready else None)
 
-    def run(self, text, session_id, channel, approver):
+    def run(self, text, session_id, channel, approver, person="", private=False):
         self.runs.append((text, session_id, channel, approver))
         return "done"
 

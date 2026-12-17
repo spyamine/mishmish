@@ -47,8 +47,7 @@ def test_travel_mode_commits_the_soul_not_the_secrets(project):
     report = gitsetup.check(ws, "travel")
     assert report.ok, report  # a fresh mishmish is already right in a fresh repo
     added = would_add(project)
-    assert {".mishmish/SOUL.md", ".mishmish/MEMORY.md", ".mishmish/HEARTBEAT.md", ".mishmish/config.json",
-            ".mishmish/memory/2026-10-31.md"} <= added
+    assert {".mishmish/SOUL.md", ".mishmish/MEMORY.md", ".mishmish/HEARTBEAT.md", ".mishmish/config.json"} <= added
     assert not {p for p in added if "credentials" in p or "sessions" in p or "inbox" in p or "local" in p}
 
     shared = json.loads((ws.root / "config.json").read_text(encoding="utf-8"))

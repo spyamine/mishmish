@@ -16,6 +16,7 @@ import fnmatch
 import re
 import shlex
 import threading
+import time
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
@@ -73,6 +74,7 @@ class ApprovalRequest:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     offer_always: bool = True  # False: a one-time decision, so no "always" answer is offered or accepted
     choices: list[tuple[str, str]] = field(default_factory=list)  # (value, label): pick one instead of allow/deny
+    grant: Any = None  # exactly what a yes is good for, and until when (policy.Grant)
 
     def headline(self, name: str) -> str:
         """e.g. "Mishmish asks before digging in the soil (shell command)"."""
@@ -324,41 +326,49 @@ NOBODY_MESSAGE = (
 )
 
 
+ANSWER_GRACE = 30  # seconds: an answer given just in time still has to travel
+
+
 def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: Approver | None,
           min_mode: str | None = None, safe: list[str] | None = None) -> str | None:
     """Gate one tool call. Returns None to proceed, or a message explaining why it was not run.
 
-    `min_mode` is the loosest mode this brain may run in, whatever the user's mode is (a local worker: never `free`)."""
-    mode = mode_for(ws, channel)
-    if min_mode and MODES.index(min_mode) > MODES.index(mode):
-        mode = min_mode
-    from .permissions import review
+    What may happen is decided in policy.py. This asks when it has to, and then decides again: a yes is only good while the
+    settings it was given under still hold. `min_mode` is the loosest mode this brain may run in (a local worker)."""
+    from . import policy
 
-    decision = review(ws, channel, tool, args)
-    if decision == "deny":
-        return "Blocked by project permissions. Only the owner can change /permissions."
-    if decision == "allow" and min_mode is None:
+    def decide(place: Workspace):
+        return policy.tool(place, tool, args, channel, min_mode=min_mode, safe=safe)
+
+    decision = decide(ws)
+    if decision.effect == policy.DENY:
+        return decision.reason
+    if decision.allowed:
         return None
-    reason = ("requires one-time project approval" if decision == "ask" else
-              needs_approval(ws, tool, args, mode, channel, safe))
-    if reason is None:
-        return None
-    request = build_request(ws, tool, args, reason)
-    if decision == "ask":
+    request = build_request(ws, tool, args, decision.reason)
+    if decision.once:
         request.offer_always = False
         if tool == "bash":
             request.tool = "project_command"
             request.detail = f"Working directory: {args.get('cwd') or ws.project_root}\n{request.detail}"
     if approver is None:
-        return NOBODY_MESSAGE.format(why=f"{mode} mode, no one to ask on '{channel or 'this channel'}'")
-    try:
+        return NOBODY_MESSAGE.format(why=f"{decision.scope.mode} mode, no one to ask on '{channel or 'this channel'}'")
+    until = time.time() + float(ws.config["safety"].get("timeout_seconds") or 600) + ANSWER_GRACE
+    grant = request.grant = policy.grant(ws, tool, args, until)
+    try:  # the file too: while a turn runs, `ws` deliberately doesn't see what was written to it from elsewhere
+        saved = decide(Workspace(ws.root))
         answer = approver(request)
     except Exception as e:
         return DENIED_MESSAGE.format(why=f" (approval failed: {e})")
-    if answer == ALWAYS and request.offer_always:
+    if answer != ALLOW and not (answer == ALWAYS and request.offer_always):
+        return DENIED_MESSAGE.format(why="" if answer == DENY else f" ({answer})")
+    try:
+        stale = (policy.stale(grant, decision, decide(ws), policy.grant(ws, tool, args, until))
+                 or policy.stale(grant, saved, decide(Workspace(ws.root)), grant))
+    except Exception as e:
+        stale = f"Your settings couldn't be read again after the answer, so nothing was done ({e})."
+    if stale:
+        return stale
+    if answer == ALWAYS:
         add_rule(ws, request.rule)
-        return None
-    if answer == ALLOW:
-        return None
-    return DENIED_MESSAGE.format(why="" if answer == DENY else f" ({answer})")
-
+    return None

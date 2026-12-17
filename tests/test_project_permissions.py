@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from conftest import as_owner
 from mishmish import (accounts, approval_bridge, brain_cli, brains, cli, homestore,
                       permissions, quota_refresh, safety, tools)
 from mishmish.agent import Agent
@@ -47,7 +48,7 @@ def test_dashboard_switch_is_a_command_not_a_model_turn(ws):
         app.settings({"profile": "everything"})
 
 
-def test_project_toolbox_and_provider_controls(ws):
+def test_project_toolbox_and_provider_controls(ws, monkeypatch):
     tools.RUNTIME.channel = "terminal"
     box = tools.ToolBox(ws)
     permissions.command(ws, "/permissions developer")
@@ -59,7 +60,11 @@ def test_project_toolbox_and_provider_controls(ws):
     assert args[args.index("-C") + 1] == str(ws.project_root)
     assert "read-only" in args
     assert "Read,Glob,Grep" in ClaudeCodeBackend(ws).build_command("p", "terminal", {})
+    as_owner(ws)
+    monkeypatch.setenv("MISHMISH_PERSON", "7")
+    monkeypatch.setenv("MISHMISH_PRIVATE", "1")
     assert "write_file" not in MCPServer(ws, "telegram").toolbox.tools
+    tools.set_turn("terminal")
     permissions.command(ws, "/permissions assistant")
     tools.RUNTIME.approver = lambda r: safety.ALLOW
     assert not box.run("read_file", {"path": "src/example"}).is_error

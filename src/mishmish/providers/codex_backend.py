@@ -10,8 +10,11 @@ Codex runs its own agent loop with its own shell and file tools. Each message be
 
 from __future__ import annotations
 
+import functools
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,6 +29,31 @@ _MCP_BOOT = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.
              "from mishmish.cli import main; sys.exit(main())")
 MAX_INLINE_INSTRUCTIONS = 100_000  # stay below the per-argument limit on Linux (128 KiB)
 TOOL_TIMEOUT = 600  # seconds Codex waits for one of the mishmish's own tools (tool_timeout_sec)
+
+
+# In a shared conversation Codex keeps no tools of its own: its read-only sandbox can still read the whole disk. Checked
+# against the program itself on this version (the shell, code mode, images and patches all refuse). An older one may ignore
+# part of this, so it doesn't answer there. A flag a later version doesn't know ends the turn, it isn't skipped.
+CONFINED_VERSION = "0.177.4"
+OWN_TOOLS = ("shell_tool", "unified_exec", "view_image", "multi_agent", "multi_agent_v2", "apps", "plugins", "hooks",
+             "image_generation", "browser_use", "computer_use", "in_app_browser", "goals", "memories")
+
+
+@functools.lru_cache(maxsize=8)
+def _version_of(path: str, changed: float) -> tuple[int, ...]:
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    match = re.search(r"\d+(?:\.\d+)+", out or "")
+    return tuple(int(part) for part in match.group(0).split(".")) if match else ()
+
+
+def can_confine(command: str) -> bool:
+    path = shutil.which(command)
+    if not path:
+        return False
+    return _version_of(path, os.path.getmtime(path)) >= tuple(int(n) for n in CONFINED_VERSION.split("."))
 
 
 def toml_string(value: str) -> str:
@@ -76,6 +104,11 @@ class CodexBackend:
         self.task_mode = False
         self.task_safety: str | None = None
 
+    @property
+    def confines(self) -> bool:
+        """Can it be left with nothing but the mishmish's own tools? See policy.brain."""
+        return can_confine(self.ws.config["codex"].get("command") or "codex")
+
     # ---------------------------------------------------------------- command line
     def working_directory(self, channel: str):
         """Keep explicit helper checkouts and unattended channels independent of terminal access."""
@@ -101,9 +134,11 @@ class CodexBackend:
         from ..safety import mode_for
 
         mode = self.task_safety or mode_for(self.ws, channel)
+        from .. import policy
         from ..permissions import profile
 
-        managed = not self.task_mode and profile(self.ws, channel) != "legacy"
+        shared = policy.shared_now(self.ws, channel)
+        managed = shared or (not self.task_mode and profile(self.ws, channel) != "legacy")  # shared: whatever kind of run it is
         if managed or mode == "strict":
             args += ["--sandbox", "read-only"]  # Codex can't approve mid-run: strict = it may only read
         elif mode == "careful" or self.task_mode:
@@ -113,9 +148,11 @@ class CodexBackend:
         else:
             args += ["--sandbox", cfg.get("sandbox") or "workspace-write"]
         if managed:
-            args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
+            off = OWN_TOOLS if shared else ("hooks", "plugins")
+            args += ["--ignore-user-config", *(part for name in off for part in ("--disable", name))]
         if self.task_mode:
-            args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
+            if not managed:
+                args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
             overrides = {"sandbox_workspace_write.network_access": "false"}
         else:
             overrides = {
@@ -133,7 +170,8 @@ class CodexBackend:
     def _mcp_env(self, channel: str) -> dict:
         from .. import tools
 
-        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **getattr(tools.RUNTIME, "project_bridge", {})}
+        env = {"MISHMISH_CHANNEL": channel, **tools.turn_env(channel), **self.extra_mcp_env,
+               **getattr(tools.RUNTIME, "project_bridge", {})}
         if self._session:
             env["MISHMISH_SESSION"] = self._session
         return env
@@ -147,11 +185,14 @@ class CodexBackend:
 
     # ---------------------------------------------------------------- running
     def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
-        from .. import approval_bridge, tools
+        from .. import approval_bridge, policy, tools
         from ..permissions import profile
 
         approver = getattr(tools.RUNTIME, "approver", None)
-        if (not self.task_mode and profile(self.ws, channel) in ("developer", "autonomous")
+        allowed = policy.brain(self.ws, self, channel, "Codex")
+        if not allowed.allowed:
+            raise BrainFailure("model_missing", allowed.reason)
+        if (not self.task_mode and (profile(self.ws, channel) in ("developer", "autonomous") or policy.shared_now(self.ws, channel))
                 and approver and approval_bridge.available()):
             with approval_bridge.Bridge(self.ws, channel, approver) as bridge:
                 tools.RUNTIME.project_bridge = bridge.env

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, tasks, usage, work_service
+from . import brains, chats, delegate, handoff, learning, legume, policy, tasks, usage, work_service
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -284,9 +284,7 @@ class Agent:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
         key = brain.spec.session_key
         state = self.sessions.load_state(session_id, key)
-        from .permissions import profile
-
-        level = profile(self.ws, channel)
+        level = policy.grants(self.ws, channel)
         if state.get("permission_profile", "legacy") != level:
             state.pop("thread_id", None)  # never resume a provider thread with the old tool grants
         state["permission_profile"] = level
@@ -319,17 +317,19 @@ class Agent:
         approver=None,
         *,
         on_status: EventHandler | None = None,
+        person: object = "",
+        private: bool = False,
     ) -> str:
         """Run one user turn to completion and return the mishmish's final reply.
 
         `approver` answers "ask before acting" requests for this turn (see safety.py); None = nobody to ask.
+        `person` is the chat account that wrote, and `private` whether only they can read the answer. On a chat channel,
+        not saying means the conversation is shared (see policy.py).
         """
         emit = self._watched(session_id, on_event, on_status)
         approver = self._watched_approver(session_id, approver)
         with self._lock(session_id):
-            tools.RUNTIME.channel = channel
-            tools.RUNTIME.approver = approver
-            tools.RUNTIME.session = session_id
+            tools.set_turn(channel, session_id, approver, person, private)
             with self._steer_guard:
                 self._running.add(session_id)
                 self._cancelled.discard(session_id)
@@ -463,6 +463,8 @@ class Agent:
         The reply has already been written, and nothing here can hold it up or break it."""
         try:
             spec = brain.spec
+            if policy.shared_now(self.ws, channel):
+                return  # what a guest says isn't who you are, and what is learned is announced here
             if (channel == "heartbeat" or not spec.is_real or spec.kind not in PROGRAMS or delegate.is_helper()
                     or self.ws.is_bootstrapping or learning.mode(self.ws) == "off"):
                 return
@@ -511,11 +513,12 @@ class Agent:
 
     # ---------------------------------------------------------------- handing a job to another program
     def delegate_command(self, action: str, text: str, session_id: str = "terminal", channel: str = "terminal",
-                         on_event: EventHandler | None = None, approver=None, *, private: bool = True,
+                         on_event: EventHandler | None = None, approver=None, *, private: bool = True, person: object = "",
                          request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
         """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
         operation = action if action in (*tasks.COMMANDS, "once") else "start"
-        request = WorkRequest(operation, self.ws.root, channel, session_id, private, delivery=str(request_id or ""))
+        request = WorkRequest(operation, self.ws.root, channel, session_id, private, delivery=str(request_id or ""),
+                              person=str(person or ""))
         try:
             WorkService(self.ws).authorize(request)  # who may ask comes before what they asked
             return self.do_work(work_service.read_command(request, action, text), on_event, approver, on_status=on_status).text()
@@ -528,20 +531,24 @@ class Agent:
         return WorkService(self.ws).handle(
             request, lock=self._lock(request.actor),
             tracked=lambda accepted: self._run_accepted(accepted, on_event, on_status),
-            once=lambda job: self.delegate(job.program, job.goal, job.actor, job.origin, on_event, approver, on_status=on_status))
+            once=lambda job: self.delegate(job.program, job.goal, job.actor, job.origin, on_event, approver, on_status=on_status,
+                                           person=job.person, private=job.private))
 
     def run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None = None,
                      on_status: EventHandler | None = None) -> str:
         """Run work that was accepted a moment ago, e.g. by a web request that has already been answered."""
         with self._lock(accepted.request.actor):
             try:
+                self.ws.reload()
+                WorkService(self.ws).authorize(accepted.request)  # what was allowed then may not be now
                 return self._run_accepted(accepted, on_event, on_status)
-            except tasks.TaskError as error:  # e.g. the terminal resumed it first
+            except (tasks.TaskError, work_service.WorkRefused) as error:  # e.g. the terminal resumed it first
                 return str(error)
 
     def _run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None,
                       on_status: EventHandler | None) -> str:
         request = accepted.request
+        tools.set_turn(request.origin, request.actor, None, request.person, request.private)
         return self._watched_turn(request.actor, request.origin,
                                   lambda: self._run_delegate_task(WorkService(self.ws).store, accepted.task_id, accepted.spec,
                                                                   request.actor, request.origin, on_event, request.key, on_status),
@@ -549,8 +556,8 @@ class Agent:
 
     def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
                            on_event: EventHandler | None, request: str | None, on_status: EventHandler | None) -> str:
-        task, _ = store.get(task_id)
-        mode = "strict" if mode_for(self.ws, channel) == "strict" else "careful"
+        task, latest = store.get(task_id)
+        mode = policy.attempt_mode(self.ws, channel, latest["mode"] if latest else None)
         number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request)
         if number is None:
             return store.status(task_id)
@@ -626,7 +633,8 @@ class Agent:
         return store.status(task_id)
 
     def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
-                 on_event: EventHandler | None = None, approver=None, *, on_status: EventHandler | None = None) -> str:
+                 on_event: EventHandler | None = None, approver=None, *, on_status: EventHandler | None = None,
+                 person: object = "", private: bool = False) -> str:
         """`/delegate`: the owner asked, so there's no second question. The result goes to the main brain as its next turn."""
         emit = self._watched(session_id, on_event, on_status)
         approver = self._watched_approver(session_id, approver)
@@ -639,9 +647,7 @@ class Agent:
         if delegate.is_helper():
             return "A helper can't delegate."
         with self._lock(session_id):
-            tools.RUNTIME.channel = channel
-            tools.RUNTIME.approver = approver
-            tools.RUNTIME.session = session_id
+            tools.set_turn(channel, session_id, approver, person, private)
             with self._steer_guard:
                 self._cancelled.discard(session_id)
 
@@ -784,10 +790,8 @@ class Agent:
         key = brain.spec.session_key
         meta = self.sessions.meta(session_id)
         seen = int((meta.get("seen") or {}).get(key, 0))
-        from .permissions import profile
-
         state = self.sessions.load_state(session_id, key)
-        if state.get("thread_id") and state.get("permission_profile", "legacy") != profile(self.ws, turn.channel):
+        if state.get("thread_id") and state.get("permission_profile", "legacy") != policy.grants(self.ws, turn.channel):
             seen = 0
             key = ""  # the new provider thread also needs this account's own earlier messages
         words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
@@ -801,7 +805,7 @@ class Agent:
         """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
         if not brain.spec.is_real:
             return text
-        items = legume.queued(self.ws)
+        items = legume.queued_here(self.ws)  # a group never hears what was asked elsewhere
         if not items:
             return text
         state = self.ws.read_brain_state()
@@ -819,7 +823,7 @@ class Agent:
             return text
         if answer not in (ALLOW, ALWAYS):
             return text
-        legume.clear_queue(self.ws)
+        legume.clear_queue(self.ws, items)
         self.ws.update_brain_state({"queue_asked": 0})
         return f"[Your human approved these requests, queued earlier. Handle them too:]\n{listing}\n\n{text}"
 

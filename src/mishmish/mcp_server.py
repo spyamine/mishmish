@@ -68,17 +68,24 @@ def _read_hidden(tty, prompt: str) -> str:
 class MCPServer:
     def __init__(self, ws: Workspace, channel: str | None = None):
         self.ws = ws
+        self.channel = channel
         exposed = HELPER_TOOLS if getenv("HELPER") else EXPOSED_TOOLS
+        from . import policy
         from .permissions import profile, PROJECT_TOOLS
 
-        self.level = profile(ws, channel)
-        if self.level in ("developer", "autonomous") and not getenv("HELPER"):
+        self._set_turn(None)
+        self.level = policy.grants(ws, channel)
+        if policy.shared_now(ws, channel):  # the brain was started without tools of its own: these are all it has for files
+            exposed = tuple(name for name in exposed if name not in policy.OWNER_ONLY_TOOLS) + policy.FILE_TOOLS
+        elif profile(ws, channel) in ("developer", "autonomous") and not getenv("HELPER"):
             exposed += PROJECT_TOOLS
         if not chat_settings.enabled(ws):
             exposed = tuple(name for name in exposed if name not in chat_settings.TOOL_NAMES)
         self.toolbox = ToolBox(ws, [t for t in tools.BUILTIN_TOOLS if t.name in exposed])
-        self.channel = channel
         self.approver = None  # set by run_mcp when a terminal is attached
+
+    def _set_turn(self, approver) -> None:
+        tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
 
     def handle(self, msg: dict) -> dict | None:
         method, msg_id = msg.get("method"), msg.get("id")
@@ -107,19 +114,17 @@ class MCPServer:
                 for t in self.toolbox.specs
             ] + [APPROVE_SPEC]}
         if method == "tools/call":
-            tools.RUNTIME.channel = self.channel
-            tools.RUNTIME.session = getenv("SESSION")
-            tools.RUNTIME.approver = self.approver
-            from . import permissions, safety
+            self._set_turn(self.approver)
+            from . import permissions, policy, safety
 
             self.ws.reload()
-            if params["name"] in permissions.PROJECT_TOOLS and self.level != permissions.profile(self.ws, self.channel):
+            if params["name"] in permissions.PROJECT_TOOLS and self.level != policy.grants(self.ws, self.channel):
                 return {"content": [{"type": "text", "text": "Permissions changed. Start a new turn."}], "isError": True}
             if params["name"] in permissions.PROJECT_TOOLS and getenv(approval_bridge.SOCKET_ENV):
-                def approve(request):
+                def approve(request):  # the main process decides for itself too, and asks you about this exact action
                     denied = approval_bridge.ask(getenv(approval_bridge.SOCKET_ENV), getenv(approval_bridge.TOKEN_ENV) or "",
-                                                 request.detail, project=True)
-                    return safety.DENY if denied else safety.ALLOW
+                                                 tool=params["name"], args=request.args)
+                    return denied or safety.ALLOW
 
                 tools.RUNTIME.approver = approve
             if params["name"] == APPROVE_TOOL:

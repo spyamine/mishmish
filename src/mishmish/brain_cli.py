@@ -631,8 +631,9 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain drill              test the backups (uses a little allowance)")
 
 
-def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print) -> str:
-    """Handles `/brain ...` in the terminal, Telegram and Discord. Those channels only reach here for their paired owner."""
+def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print, *, shared: bool = False) -> str:
+    """Handles `/brain ...` in the terminal, Telegram and Discord, for people those channels let in. `shared`: others than
+    the owner can read the answer, so what was asked in other conversations isn't shown."""
     from . import quota_refresh
 
     quota_action = quota_refresh.chat_request(text)
@@ -680,11 +681,13 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return block(ws, args[0], False)
         if action == "doctor":
             return "\n".join(doctor_lines(ws)) or "No brains."
-        if action == "queue" and args[:1] == ["run"]:
+        if action == "queue" and args[:1] == ["run"] and not shared:
             if not legume.queued(ws):
                 return "Nothing is queued."
             ws.update_brain_state({"queue_asked": 0})  # so the next message asks again
             return "Send me any message (for example “go on”) and I'll ask before finishing what's queued."
+        if action == "queue" and shared:
+            return "What is queued can come from other conversations. The owner can see it in their private chat or on their computer."
         if action == "queue":
             return queue_text(ws, args[:1] == ["clear"])
         if action == "legume" and args:

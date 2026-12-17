@@ -57,8 +57,10 @@ folder**, and the code is just the runtime that brings it to life:
 | `BOOTSTRAP.md` | template | The birth ritual. While it exists the mishmish is "being born"; it deletes the file when done. |
 | `AGENTS.md` | template, then the mishmish | Operating manual: memory habits, channels, how to use its tools. |
 | `SOUL.md` · `IDENTITY.md` | the mishmish, with you | Personality, values, name, emoji. |
-| `USER.md` | the mishmish | Who you are and how you like to work. |
-| `MEMORY.md` · `memory/DATE.md` | the mishmish | Curated long-term memory and daily notes. |
+| `USER.md` · `PREFERENCES.md` | the mishmish | Who you are and how you like to work. Ignored by git. |
+| `MEMORY.md` | the mishmish | Curated long-term memory about the project. Travels. |
+| `memory/DATE.md` | the mishmish | Daily notes. Ignored by git. |
+| `private/` | `mishmish privacy` | Personal files an older mishmish had in git, with backups. Ignored by git. |
 | `TOOLS.md` | the mishmish | Notes about your machine and project. |
 | `HEARTBEAT.md` | you or the mishmish | Checklist for scheduled check-ins (see §5). |
 | `config.json` | you (`mishmish config`) | Brain, model, safety, heartbeat. Travels with the project. |
@@ -75,6 +77,24 @@ everything else to `config.json`, and reads merge defaults → `config.json` →
 with `git check-ignore --no-index` (so every rule counts, global excludes included), finds project `.gitignore` lines
 that hide the folder, explains other blocking rules (`git check-ignore -v`), flags secrets that were already committed
 (`git ls-files`), and applies fixes only after the user agrees. It never commits.
+
+**Personal files.** `PRIVATE_PATTERNS` is ignored in every workspace and added to older ones when they load.
+`PERSONAL_PATTERNS` (`USER.md`, `PREFERENCES.md`, `memory/`) is ignored only in new ones: an older workspace may have them in
+git, and ignoring a tracked file does nothing. `privacy.py` reports them, copies what the owner picks to `private/` (checked,
+all or nothing, with a backup), and switches over only on a second command. `private/moved.json` records it, and
+`Workspace.personal_path()` is the one place that says which copy is read and written, so a note is never read twice. It never
+edits the old file or runs a git command that changes anything.
+
+### Who may do what (`policy.py`, `owner.py`)
+
+`policy.tool()` answers allow, ask or deny for one tool call and `policy.work()` for one operation on tracked work (list,
+status, start, resume, stop, steer, approve). Both combine the project profile, the safety mode, the channel and who is asking.
+`safety.check()`, the approval bridge and `WorkService` all go through them, and a yes is decided on again before it's used:
+`policy.Grant` ties it to one project, task, attempt, action and time.
+
+A chat account is the owner only once linked on this computer (`owner.accounts` in `config.local.json`): by the pairing code or
+`mishmish owner`. Any other conversation is *shared*: no shell, nothing outside the project, no private places, nothing
+personal in the prompt, and only brains whose own tools can be switched off (`policy.brain`). Local interfaces are the owner.
 
 ### Prompt assembly
 

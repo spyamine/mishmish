@@ -1,8 +1,9 @@
 """Make the mishmish travel with the project (or stay private), and check git agrees.
 
 Two choices, stored in config `git.mode`:
-- "travel" (recommended): .mishmish/ is committed with the project (identity, soul, memory, heartbeat checklist,
-  shared settings), while keys, chats and this computer's settings stay ignored (.mishmish/.gitignore).
+- "travel" (recommended): .mishmish/ is committed with the project (identity, soul, project memory, heartbeat checklist,
+  shared settings), while keys, chats, this computer's settings and what is about you stay ignored (.mishmish/.gitignore).
+  Older mishmishes may have personal files in git: that is only noted here, and you decide in privacy.py.
 - "local": the whole .mishmish/ folder is ignored by the project's .gitignore.
 
 The checks ask git itself (`git check-ignore`), so every .gitignore rule, global excludes included, is respected.
@@ -19,10 +20,11 @@ from .workspace import CREDENTIALS_FILE, LOCAL_CONFIG_FILE, Workspace, write_pri
 MODES = ("travel", "local")
 
 # Must never be committed, in either mode. Paths inside .mishmish/ (sample file names for folders).
-SECRETS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/terminal.json", "inbox/photo.jpg"]
-SECRET_PATHS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions", "inbox"]  # for "already committed?" checks
+SECRETS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/terminal.json", "inbox/photo.jpg", "tasks/tasks.sqlite3",
+           "private/USER.md", "experience/private/lesson.md"]
+SECRET_PATHS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions", "inbox", "tasks", "private", "experience/private"]  # for "already committed?" checks
 # Must be committed in travel mode.
-TRAVELERS = ["SOUL.md", "IDENTITY.md", "MEMORY.md", "HEARTBEAT.md", "config.json", "memory/2026-01-01.md"]
+TRAVELERS = ["SOUL.md", "IDENTITY.md", "MEMORY.md", "TOOLS.md", "HEARTBEAT.md", "config.json"]
 # Lines in the project's .gitignore that hide the whole mishmish folder.
 FOLDER_PATTERNS = {".mishmish", ".mishmish/", "/.mishmish", "/.mishmish/", ".mishmish/*", ".mishmish/**", "/.mishmish/*", "/.mishmish/**"}
 
@@ -36,6 +38,7 @@ class GitReport:
     problems: list[str] = field(default_factory=list)
     fixes: list[str] = field(default_factory=list)  # human-readable, offered before applying
     tracked_secrets: list[str] = field(default_factory=list)
+    personal: list[str] = field(default_factory=list)  # about you and in git, or about to be. Yours to decide, so not a problem
     folder_lines: list[str] = field(default_factory=list)  # project .gitignore lines hiding .mishmish/
     blocking_rules: dict[str, str] = field(default_factory=dict)  # traveler -> "file:line:pattern"
 
@@ -125,6 +128,10 @@ def check(ws: Workspace, mode: str | None = None) -> GitReport:
             "already committed to git (anyone with the repo can read them): " + ", ".join(report.tracked_secrets)
         )
 
+    if mode == "travel":
+        from . import privacy
+
+        report.personal = [row["name"] for row in privacy.exposed(ws)]
     report.ok = not report.problems and not report.fixes
     return report
 

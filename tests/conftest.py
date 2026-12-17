@@ -44,8 +44,19 @@ def isolated_computer(tmp_path_factory, monkeypatch, no_ollama_here):
     (bin_dir / ("mishmish.exe" if sys.platform == "win32" else "mishmish")).write_text("the mishmish launcher", encoding="utf-8")
     monkeypatch.setenv("MISHMISH_ALIAS_DIR", str(bin_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    tools.RUNTIME.channel = None  # thread-local: a channel test must not leak into the next test
-    tools.RUNTIME.approver = None
+    tools.set_turn(None)  # thread-local: a channel test must not leak into the next test
+
+
+def link(ws, channel="telegram", person=7):
+    """This chat account is the owner's, as if they had paired it."""
+    allowed = {*ws.config[channel]["allowed_user_ids"], person}
+    ws.save_config({channel: {"allowed_user_ids": sorted(allowed)}, "owner": {"accounts": {channel: {str(person): "you"}}}})
+
+
+def as_owner(ws, channel="telegram", person=7, session=None, approver=None):
+    """From here on, this thread works for the owner writing from their own linked private chat."""
+    link(ws, channel, person)
+    tools.set_turn(channel, session, approver, person, private=True)
 
 
 @pytest.fixture(autouse=True)

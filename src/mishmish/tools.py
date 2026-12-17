@@ -10,6 +10,7 @@ import signal
 import subprocess
 import threading
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -22,8 +23,24 @@ RUNTIME = threading.local()
 RUNTIME.channel = None
 RUNTIME.session = None
 RUNTIME.approver = None  # safety.Approver for this turn (set by the channel), None = nobody to ask
+RUNTIME.person = ""  # the chat account asking, and whether only they can read the answer (see policy.shared_now)
+RUNTIME.private = False
+RUNTIME.attempt = ""  # which turn this is: an approval is never good for another one
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
+
+
+def set_turn(channel: str | None, session: str | None = None, approver=None, person: object = "", private: bool = False) -> None:
+    """Who and what the tools of this thread are working for. It comes from the connection, never from what was typed."""
+    RUNTIME.channel, RUNTIME.session, RUNTIME.approver = channel, session, approver
+    RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
+
+
+def turn_env(channel: str | None) -> dict[str, str]:
+    """The same facts, for the mishmish's own tools running inside a brain's program."""
+    if RUNTIME.__dict__.get("channel") != channel:
+        return {}
+    return {"MISHMISH_PERSON": str(getattr(RUNTIME, "person", "")), "MISHMISH_PRIVATE": "1" if getattr(RUNTIME, "private", False) else ""}
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -148,6 +165,8 @@ def _strip_html(text: str) -> str:
 
 
 def _web_fetch(ws: Workspace, args: dict) -> str:
+    if not re.match(r"(?i)https?://", str(args["url"])):  # file:// would read this computer, past every file rule
+        raise ValueError("Only http:// and https:// addresses can be fetched.")
     req = urllib.request.Request(args["url"], headers={"User-Agent": "mishmish/0.1"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw = resp.read(5_000_000)

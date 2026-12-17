@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, quota_refresh, safety, updater, usage, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, privacy, quota_refresh, safety, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -557,6 +557,7 @@ def safety_view(ws: Workspace) -> dict:
     from . import permissions
 
     return {"profile": permissions.selected(ws), "effective_profile": permissions.profile(ws, "dashboard"),
+            "access": policy.summary(ws),
             "mode": safety.mode_for(ws, None), "modes": list(safety.MODES), "timeout": int(cfg.get("timeout_seconds") or 600),
             "codex_root": ws.config["codex"].get("terminal_root", "shell"),
             "codex_full_access": bool(ws.config["codex"].get("bypass_sandbox")),
@@ -596,7 +597,15 @@ def channels_view(ws: Workspace) -> dict:
         st["pairing_code"] = channels.MANAGER.pairing_code(name) if st["waiting_for_pairing"] else None
         st["guide"] = CHANNEL_GUIDES[name]
         st["link"] = CHANNEL_GUIDES_LINKS[name]
+        st["accounts"] = [account for account in owner.accounts(ws) if account["channel"] == name]
     return status
+
+
+def review_account(ws: Workspace, body: dict) -> dict:
+    if not isinstance(body.get("you"), bool):
+        raise ValueError("Say whether this account is you.")
+    said = (owner.link if body["you"] else owner.unlink)(ws, str(body.get("channel") or ""), body.get("id"))
+    return {"message": said, "channels": channels_view(ws)}
 
 
 def setup_channel(ws: Workspace, body: dict) -> dict:
@@ -678,8 +687,25 @@ def reset_conversations(ws: Workspace, rebirth: bool) -> dict:
 def git_view(ws: Workspace, mode: str | None = None) -> dict:
     report = gitsetup.check(ws, mode)
     return {"in_git": report.in_git, "mode": report.mode, "ok": report.ok, "problems": report.problems, "fixes": report.fixes,
-            "tracked_secrets": report.tracked_secrets, "commit_hint": gitsetup.commit_hint(ws, report) if report.in_git else None,
+            "tracked_secrets": report.tracked_secrets, "personal": report.personal, "commit_hint": gitsetup.commit_hint(ws, report) if report.in_git else None,
             "imports": [{"name": name, "values": ws.reviewed_channel_import(name)} for name in ws.pending_channel_import()]}
+
+
+def privacy_view(ws: Workspace) -> dict:
+    return {"rows": [{**row, "hint": privacy.untrack_hint(ws, row["name"]) if row["state"] == privacy.IN_USE and row["tracked"] else None}
+                     for row in privacy.report(ws)], "exposed": [row["name"] for row in privacy.exposed(ws)]}
+
+
+def privacy_action(ws: Workspace, body: dict) -> dict:
+    steps = {"copy": privacy.copy, "use": privacy.use,
+             "restore": lambda w, name: privacy.restore(w, name, set_aside_newer=body.get("set_aside") is True)}
+    if body.get("action") not in steps:
+        raise ValueError("Choose copy, use or restore.")
+    try:
+        said = steps[body["action"]](ws, body.get("name"))
+    except OSError as e:
+        raise ValueError(f"Nothing was changed: {e}") from None
+    return {"message": said, **privacy_view(ws)}
 
 
 def git_action(ws: Workspace, body: dict) -> dict:
@@ -824,13 +850,18 @@ def attention(ws: Workspace) -> list[dict]:
     waiting = [l for l in experience.own_lessons(ws) if experience.unreviewed(l)]
     if waiting:
         add(f"{len(waiting)} lesson(s) from helpers need checking before they're trusted.", "experience")
+    if owner.notice(ws):
+        add("Some chat accounts were never reviewed. Say which ones are you.", "channels")
     for name in ws.pending_channel_import():
         add(f"{name} settings came with this project, and {name} is locked until you review them.", "settings")
     for ignored in ws.ignored_shared_settings():
         add(f"The project tried to set {ignored.split(' (')[0]}, which is ignored: only this computer may set it.", "settings")
     try:
-        if gitsetup.check(ws).fixes:
+        git = gitsetup.check(ws)
+        if git.fixes:
             add("Git needs a small change to match how this mishmish travels.", "settings")
+        if git.personal:
+            add(f"Notes about you are in git, or about to be: {', '.join(git.personal)}.", "settings")
     except Exception:
         pass
     try:

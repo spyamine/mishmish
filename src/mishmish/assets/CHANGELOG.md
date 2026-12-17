@@ -2,6 +2,14 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-16 · Your private things stay yours
+
+- **Say which chat accounts are you.** Being allowed to chat no longer means being the owner. An account you paired with the code is yours by itself; for one you already had, run `mishmish owner` once, or press "This is me" on the Channels page. Until then it can chat, but not use the shell or see your work. You can take it back at any time, and it counts at once.
+- **Groups can't look into your private files.** In a group, or with anybody else you allow, the mishmish can chat and work on project files. It can't use the shell, leave the project, or open your tracked work, reports, conversations, notes or private lessons. Codex needs version 0.177.4 or newer to answer there.
+- **A yes is for one thing, once.** If your settings changed while you were being asked, or the answer came too late, nothing runs and you are asked again.
+- **Notes about you stay on this computer.** In a new mishmish, `USER.md`, `PREFERENCES.md` and daily notes no longer go into git with the project. An older one may already have them there: `mishmish privacy`, or Personal files on the Settings page, shows it and lets you keep them here, one file at a time, with a backup. It never changes your git history; it tells you the command if you want to stop tracking them.
+- **Who may do what.** `mishmish permissions`, `mishmish doctor` and the Settings page list it for every place you can talk from. The three choices are Assistant, Developer and Autonomous; older settings keep working.
+
 ## 2026-12-16 · One list of work, wherever you started it
 
 - **Tracked jobs on the dashboard.** When you hand a job to another program from the dashboard's chat, you can now choose "Tracked". It works in a separate copy of your project, so your folder isn't touched, and the page says where the changes land before you send it. One-off is still what's selected unless you change it.

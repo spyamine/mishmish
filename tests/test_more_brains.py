@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from mishmish import accounts, auth, brain_cli, brains, homestore, legume, statusline, usage
+from conftest import as_owner
+from mishmish import accounts, approval_bridge, auth, brain_cli, brains, homestore, legume, statusline, usage
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.providers import claude_code, make_provider
@@ -20,6 +21,8 @@ from mishmish.safety import ALLOW, DENY
 from mishmish.workspace import Workspace, WorkspaceError
 
 from test_brain_survival import FakeBackend, FakeLegume, out_of_usage, reading
+
+NEEDS_A_BRIDGE = pytest.mark.skipif(not approval_bridge.available(), reason="approvals from another process need Unix sockets")
 
 FAKE_CLAUDE = textwrap.dedent('''\
     #!{python}
@@ -889,6 +892,7 @@ def test_a_chat_can_read_the_folders_you_listed_and_nothing_becomes_writable(ws,
 
 
 def ClaudeBackend_args(ws):
+    as_owner(ws)
     return ClaudeCodeBackend(ws).build_command("prompt", "telegram", {})
 
 
@@ -987,7 +991,8 @@ def test_the_approval_tool_asks_your_human_and_only_for_shell_commands(ws):
     assert any(t["name"] == "approve" for t in server._dispatch("tools/list", {})["tools"])
 
 
-def test_a_chat_approves_a_shell_command_through_the_bridge(ws):
+@NEEDS_A_BRIDGE
+def test_a_chat_approves_a_shell_command_through_the_bridge(ws, monkeypatch):
     from mishmish import approval_bridge
     from mishmish.mcp_server import MCPServer
 
@@ -998,6 +1003,10 @@ def test_a_chat_approves_a_shell_command_through_the_bridge(ws):
         asked.append(request.detail)
         return "allow" if "commit" in request.detail else "deny"
 
+    as_owner(ws)
+    ws.config["safety"]["mode"] = "careful"
+    monkeypatch.setenv("MISHMISH_PERSON", "7")
+    monkeypatch.setenv("MISHMISH_PRIVATE", "1")
     with approval_bridge.Bridge(ws, "telegram", approver) as bridge:
         server = MCPServer(ws, "telegram")  # the MCP process: no approver of its own
         import os
@@ -1013,6 +1022,7 @@ def test_a_chat_approves_a_shell_command_through_the_bridge(ws):
     assert "Nobody can approve" in MCPServer(ws, "telegram").approve({"tool_name": "Bash", "input": {"command": "make deploy"}})["message"]
 
 
+@NEEDS_A_BRIDGE
 def test_the_terminal_mcp_process_asks_the_chat_box_not_the_terminal(ws, monkeypatch):
     """`mish chat`'s box owns the terminal, in raw mode, while a turn runs: a second reader there loses your answer."""
     from mishmish import approval_bridge

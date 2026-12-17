@@ -221,7 +221,7 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
         _append(ws.root / "MEMORY.md", "\n".join([heading, *(f"- {m}" for m in memory)]))
         saved.append(f"{len(memory)} fact(s) in MEMORY.md")
     if about_human:
-        _append(ws.root / "USER.md", "\n".join([heading, *(f"- {m}" for m in about_human)]))
+        _append(ws.personal_path("USER.md"), "\n".join([heading, *(f"- {m}" for m in about_human)]))
         saved.append(f"{len(about_human)} note(s) about your human in USER.md")
 
     from . import experience
@@ -257,9 +257,21 @@ def _new_chat(ws: Workspace, args: dict) -> str:
             "this reply, so end with a short goodbye and don't start new work.")
 
 
+def _history_here(ws: Workspace) -> list[dict]:
+    """A shared conversation can look back on itself, never on the owner's other chats."""
+    from .policy import shared_now
+
+    if not shared_now(ws, getattr(tools.RUNTIME, "channel", None)):
+        return history(ws)
+    session = getattr(tools.RUNTIME, "session", None)
+    return [m for m in history(ws) if session and m.get("session") == session]
+
+
 def _recall_chats(ws: Workspace, args: dict) -> str:
     """Look through saved chats: a list (optionally matching `query`), or one chat read in full with `id`."""
     wanted = str(args.get("id") or "").strip()
+    if wanted and wanted not in {m["id"] for m in _history_here(ws)}:
+        return "That saved chat is gone, or it belongs to another conversation."
     if wanted:
         try:
             shown = view(ws, wanted)
@@ -275,7 +287,7 @@ def _recall_chats(ws: Workspace, args: dict) -> str:
     query = str(args.get("query") or "").strip().lower()
     words = query.split()
     found = []
-    for meta in history(ws):
+    for meta in _history_here(ws):
         hay = " ".join(str(meta.get(k, "")) for k in ("title", "summary", "preview")).lower()
         if words and not all(w in hay for w in words):
             try:  # a word may only appear deeper in the conversation

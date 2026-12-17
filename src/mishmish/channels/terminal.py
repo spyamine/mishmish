@@ -558,7 +558,7 @@ def run_terminal(agent: Agent) -> None:
     ]))
     from .. import permissions
 
-    access = garden.dim("  " + permissions.report(ws).replace("\n", "\n  "))
+    access = garden.dim("  " + permissions.report(ws, brief=True).replace("\n", "\n  "))
     offer_history = not ws.is_bootstrapping
     if ws.is_bootstrapping and not agent.sessions.exists(SESSION):
         print(garden.banner("A new mishmish", details))

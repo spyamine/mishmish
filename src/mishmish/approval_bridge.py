@@ -17,8 +17,11 @@ import tempfile
 import threading
 from typing import Any
 
+from .permissions import PROJECT_TOOLS
+from .tools import RUNTIME
+
 SOCKET_ENV, TOKEN_ENV = "APPROVAL_SOCKET", "APPROVAL_TOKEN"
-MAX_REQUEST = 64_000
+MAX_REQUEST = 8_000_000  # a whole file can be in it
 
 
 def available() -> bool:
@@ -30,6 +33,7 @@ class Bridge:
 
     def __init__(self, ws, channel: str | None, approver):
         self.ws, self.channel, self.approver = ws, channel, approver
+        self.turn = {name: getattr(RUNTIME, name, "") for name in ("session", "person", "private", "attempt")}
         self.token = secrets.token_hex(16)
         self._dir = tempfile.mkdtemp(prefix="mm-")  # mkdtemp is 0700
         self.path = os.path.join(self._dir, "a.sock")
@@ -67,15 +71,17 @@ class Bridge:
 
         with conn:
             try:
+                RUNTIME.channel, RUNTIME.approver = self.channel, self.approver  # this thread acts for that turn
+                for name, value in self.turn.items():
+                    setattr(RUNTIME, name, value)
                 data = conn.makefile("r", encoding="utf-8").readline(MAX_REQUEST)
                 msg = json.loads(data)
                 if not secrets.compare_digest(str(msg.get("token", "")), self.token):
                     return
-                if "project_request" in msg:
-                    detail = str(msg["project_request"])
-                    request = safety.ApprovalRequest("project_action", {}, detail[:120], "taking a project action",
-                                                     detail, "one-time approval", "", {}, offer_always=False)
-                    blocked = None if self.approver(request) == safety.ALLOW else "Project action denied."
+                if "tool" in msg:  # decided again here, whatever the other process thought: only then are you asked
+                    if msg["tool"] not in PROJECT_TOOLS or not isinstance(msg.get("args"), dict):
+                        return
+                    blocked = safety.check(self.ws, msg["tool"], msg["args"], self.channel, self.approver)
                 else:
                     blocked = safety.check(self.ws, "bash", {"command": str(msg.get("command", ""))},
                                            self.channel, self.approver, safe=safety.PROMPT_SAFE_COMMANDS)
@@ -88,14 +94,14 @@ class Bridge:
                 pass
 
 
-def ask(path: str, token: str, command: str, *, project=False) -> str | None:
-    """From the MCP process: None = go ahead, text = why the command was refused. No listener = nobody to ask."""
+def ask(path: str, token: str, command: str = "", *, tool: str = "", args: dict | None = None) -> str | None:
+    """From the MCP process: None = go ahead, text = why it was refused. No listener = nobody to ask."""
     from .safety import NOBODY_MESSAGE
 
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(path)
-            s.sendall((json.dumps({"token": token, ("project_request" if project else "command"): command}) + "\n").encode("utf-8"))
+            s.sendall((json.dumps({"token": token, **({"tool": tool, "args": args} if tool else {"command": command})}) + "\n").encode("utf-8"))
             line = s.makefile("r", encoding="utf-8").readline()
         return json.loads(line).get("blocked")
     except (OSError, ValueError, AttributeError):

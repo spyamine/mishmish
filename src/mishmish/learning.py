@@ -101,7 +101,7 @@ class Preference:
 
 
 def preferences_path(ws: Workspace) -> Path:
-    return ws.root / PREFERENCES_FILE
+    return ws.personal_path(PREFERENCES_FILE)
 
 
 def preferences(ws: Workspace) -> list[Preference]:

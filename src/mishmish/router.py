@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from . import accounts, brains, handoff, homestore, legume, usage
+from . import accounts, brains, handoff, homestore, legume, policy, usage
 from .brains import BrainSpec, Health
 from .failures import BrainFailure
 from .safety import ALLOW, ALWAYS, ApprovalRequest
@@ -164,15 +164,35 @@ class Router:
             chain = [s for s in chain if s.project_entry == turn.required]
         if turn.local_only:  # no network: skip straight to local brains
             chain = [s for s in chain if s.is_local]
+        mode = brains.effective_mode(self.ws)
+        if chain and policy.shared_now(self.ws, turn.channel):
+            chain = self._confined(chain, turn, mode)
         if not chain:
             return None
-        mode = brains.effective_mode(self.ws)
         spec = {"auto": self._pick_auto, "ask": self._pick_ask, "off": self._pick_off}[mode](chain, turn)
         if spec is None:
             return None
         self._announce(spec, turn)
         self.warn_usage(spec, turn)
         return self.brain(self._choose_model(spec, turn, mode))
+
+    def _confined(self, chain: list[BrainSpec], turn: Turn, mode: str) -> list[BrainSpec]:
+        """Other people can read this conversation, so only brains that can be kept to the mishmish's checked tools answer."""
+        kept = []
+        for spec in chain:
+            try:
+                decision = policy.brain(self.ws, self._provider(spec), turn.channel, spec.label)
+            except Exception:
+                kept.append(spec)  # it can't be built: choosing finds out, and says why
+                continue
+            if decision.allowed:
+                kept.append(spec)
+                continue
+            if turn.failure is None:
+                turn.failure = BrainFailure("model_missing", decision.reason)
+            if mode != "auto" and spec == chain[0]:
+                return []  # your main brain is out of the question here, and changing brains by itself wasn't your choice
+        return kept
 
     def _choose_model(self, spec: BrainSpec, turn: Turn, mode: str) -> BrainSpec:
         """Check-ins use the everyday model. When usage runs low on the strong model, step down before changing vendor."""

@@ -17,6 +17,8 @@ from mishmish.workspace import Workspace
 class FakeBackend:
     """A turn-based brain (like Codex). `script` holds replies, or exceptions to raise, one per turn."""
 
+    confines = True  # like the real ones, it can be left without tools of its own (policy.brain)
+
     def __init__(self, name, script=None, default="ok"):
         self.name, self.script, self.default, self.prompts = name, list(script or []), default, []
 

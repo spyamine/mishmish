@@ -2,18 +2,18 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — run CI on section 01 to close its gate**, then [02A · Compute one effective policy](plans/project-intelligence/02-trust.md#02a--compute-one-effective-policy).
+**Next up — commit, then run CI on sections 01 and 02 to close their gates**, then [03A · Catalog existing sources](plans/project-intelligence/03-knowledge.md#03a--catalog-existing-sources).
 
-**4 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**8 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Section 01 is built and passes locally. Its gate stays pending until Linux and Windows CI have run. Counts track accepted work items, not estimated effort.
+Sections 01 and 02 are built and pass locally. Their gates stay pending until Linux and Windows CI have run. Section 02 also still needs a full-suite run: only the files it affects were run. Counts track accepted work items, not estimated effort.
 
 ## Section board
 
 | Section | Items done | Gate | Depends on |
 |---|---:|---|---|
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
-| [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 0/4 | Pending | 1 |
+| [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (targeted tests passed, full suite and CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 0/4 | Pending | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 0/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
@@ -34,10 +34,10 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 02 · Permissions and private state
 
-- [ ] [02A · Compute one effective policy](plans/project-intelligence/02-trust.md#02a--compute-one-effective-policy)
-- [ ] [02B · Enforce at execution and explain](plans/project-intelligence/02-trust.md#02b--enforce-at-execution-and-explain)
-- [ ] [02C · Separate personal and portable knowledge](plans/project-intelligence/02-trust.md#02c--separate-personal-and-portable-knowledge)
-- [ ] [02D · Migrate existing workspaces safely](plans/project-intelligence/02-trust.md#02d--migrate-existing-workspaces-safely)
+- [x] [02A · Compute one effective policy](plans/project-intelligence/02-trust.md#02a--compute-one-effective-policy)
+- [x] [02B · Enforce at execution and explain](plans/project-intelligence/02-trust.md#02b--enforce-at-execution-and-explain)
+- [x] [02C · Separate personal and portable knowledge](plans/project-intelligence/02-trust.md#02c--separate-personal-and-portable-knowledge)
+- [x] [02D · Migrate existing workspaces safely](plans/project-intelligence/02-trust.md#02d--migrate-existing-workspaces-safely)
 
 ### 03 · Knowledge and project understanding
 
@@ -110,6 +110,23 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - [02A–B](plans/project-intelligence/02-trust.md) now require explicit owner links, per-action policy and private task isolation across tools.
 - [04A–B](plans/project-intelligence/04-recovery.md) now require a session-independent runner, non-Git review and cross-channel control of a specific attempt.
 - These are acceptance criteria for existing items. No new implementation credit. Next engineering item remains 02A after the Section 01 gate.
+
+### 2026-12-17 · Section 02 · 02A to 02D done, gate pending · from 9adf28d, uncommitted
+
+- **02A** — `policy.py` answers allow, ask or deny for a tool call (`tool`) and for list, status, start, resume, stop, steer and approve (`work`). `owner.py` says which chat accounts are the owner; `WorkRequest` carries the person apart from the conversation. `tests/policy_matrix.json` was recorded from unchanged 9adf28d code: 336 rows × 22 actions.
+- **Differences found** — for the owner, at this computer or in a linked private chat: none. For everyone else on Telegram and Discord: 11 actions became stricter, none looser (reading or writing outside the project, writing settings, checklists or `.git`, every shell command, connecting a channel).
+- **02B** — `safety.check`, the approval bridge, the MCP server, delegation and both native providers go through the policy. A yes is tied to one project, task, attempt, action and time, and decided on again before use. In shared conversations Claude Code and Codex run without tools of their own; a brain that can't do that is refused. Effective access is in `/permissions`, `/doctor` and Settings.
+- **02C** — new workspaces ignore `USER.md`, `PREFERENCES.md` and `memory/`. Private lessons moved to the ignored `experience/private/`. `MEMORY.md`, `TOOLS.md` and other lessons travel.
+- **02D** — `privacy.py`, `mishmish privacy`, Settings → Personal files: report, copy with backup, use, restore. No git command that changes anything.
+- **Tests** — baseline before the change: 657 passed, 1 skipped (18 files). At the end, 34 files in six parallel groups: **1320 passed, 1 skipped**, then one more test added for the last fix, its file again: 22 passed. macOS, Python 3.10. New: `test_policy_matrix.py`, `test_policy.py`, `test_privacy_migration.py`. **Full suite: not run. CI: not run.**
+- **Tests that changed** — chat tests now say whose account they use. The seven settings-guard tests in `test_chat_settings.py` had stopped reaching the fake brain; they were linked to the owner so they test the guard again.
+- **Demo** — temporary project, real commands, headless browser. Staged inventory held no personal text; an older tracked `USER.md` was copied, used and restored; one account linked and one refused; both new cards used without console errors. The marker, revocation, group and second-account checks are covered by tests with fakes, not by the demo.
+- **Follow-up to an automated security review** — it flagged one-off work started from a group as a way around the limits. Tested with the real launch code: Claude Code and Codex helpers start there without tools of their own, or not at all. Found next to it and fixed: a Codex task worker in a shared conversation was refused earlier, but its own launch flags didn't hold it back too.
+- **Isolation checks** — against a fake model server: Codex 0.177.4 with its tools disabled can't read a marker file, and Claude Code 2.1.350 sends no tools. Not proven: that Claude Code leaves out `CLAUDE.md` in a shared conversation. No such text arrived, but the control run didn't load the file either.
+- **Compatibility** — command names, settings and HTTP shapes are kept, `legacy` still works. Accounts already allowed must be confirmed once (`mishmish owner`) to keep shell and tracked work in chat.
+- **Rollback** — ignored paths and links are additions. Before going back to 9adf28d, run `mishmish privacy restore` for anything in use from `private/`, since the older version doesn't read it. Private lessons in `experience/private/` would also need moving back.
+- **Remaining risks** — a group can still edit project files and `MEMORY.md` within the safety mode. Plugin tools always ask, and what they do is up to their author. Check-ins and `notify` deliver where the owner set them up. Live stop, steer and approve from another process is 04B.
+- **Next exact action** — commit, run the full suite and CI on all platforms, record them here and close gates 01 and 02. Then 03A.
 
 ### Template for the next update
 

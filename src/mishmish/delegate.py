@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import brains, experience, homestore, skills, tools, usage
+from . import brains, experience, homestore, policy, skills, tools, usage
 from .brains import BrainSpec
 from .compat import getenv
 from .failures import classify
@@ -183,7 +183,7 @@ QUARANTINE_DIR = "skills-quarantine"
 
 def _steering_files(ws: Workspace) -> dict[Path, bytes]:
     found = [ws.root / name for name in STEERING_FILES]
-    found += sorted((ws.root / "experience").glob("*.md"))
+    found += sorted((ws.root / "experience").glob("*.md")) + sorted(experience.private_dir(ws).glob("*.md"))
     skills_dir = ws.root / "skills"
     if skills_dir.is_dir():
         found += [p for p in sorted(skills_dir.rglob("*")) if p.is_file()]
@@ -212,7 +212,7 @@ def undo_steering_changes(ws: Workspace, before: dict[Path, bytes]) -> list[str]
             else:
                 lesson.private, lesson.source = True, f"{experience.HELPER_SOURCE}unknown"
                 lesson.tags = sorted({*lesson.tags, experience.HELPER_TAG})
-                path.write_text(lesson.to_markdown(), encoding="utf-8")
+                experience._store(ws, lesson)
         else:
             target = ws.root / QUARANTINE_DIR / relative.relative_to("skills")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -331,6 +331,13 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
 
     try:
         backend = (factory or make_helper)(ws, spec, stop_check)
+        shared = policy.shared_now(ws, channel)
+        allowed = policy.brain(ws, backend, channel, spec.label)
+        if not allowed.allowed or (shared and worktree is not None):
+            raise DelegationError(allowed.reason or "Tracked work stays between you and your owner's private conversations.")
+        if shared:
+            backend.system_text = lambda _: (HELPER_SYSTEM + " You have no shell here. Read and change project files with "
+                                             "Mishmish's read_file, list_dir, write_file and edit_file.")
         if worktree is not None:
             backend.cwd = worktree
             backend.task_mode = True

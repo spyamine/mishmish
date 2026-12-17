@@ -17,7 +17,7 @@ import time
 
 import discord
 
-from .. import garden, quota_refresh
+from .. import garden, owner, policy, quota_refresh
 from ..agent import Agent, Event
 from ..help import chat_help
 from ..narrate import describe
@@ -70,7 +70,8 @@ class MishmishBot(discord.Client):
             return False
         outcome = self.pairing.attempt(message.content or "")
         if outcome == PAIRED:
-            self.agent.ws.save_config({"discord": {"allowed_user_ids": [message.author.id], "pairing": False}})
+            self.agent.ws.save_config({"discord": {"allowed_user_ids": [message.author.id], "pairing": False},
+                                       "owner": {"accounts": {"discord": {str(message.author.id): owner.YOU}}}})
             print(f"\n[discord] paired with {message.author} (user id {message.author.id}). Only they can talk to me there now.")
             await message.channel.send(f"🌱 Paired! I'm {self.agent.ws.name}, and I'll only listen to you here. Let's grow something.")
             return True
@@ -155,7 +156,8 @@ class MishmishBot(discord.Client):
             brain_loop = asyncio.get_running_loop()
             reply = await asyncio.to_thread(
                 chat_command, self.agent.ws, text.strip(), isinstance(message.channel, discord.DMChannel),
-                lambda line: asyncio.run_coroutine_threadsafe(message.channel.send(line[:MAX_LEN]), brain_loop))
+                lambda line: asyncio.run_coroutine_threadsafe(message.channel.send(line[:MAX_LEN]), brain_loop),
+                shared=policy.is_shared(self.agent.ws, "discord", message.author.id, isinstance(message.channel, discord.DMChannel)))
             for chunk in split_message(reply):
                 await message.channel.send(chunk)
             return
@@ -183,13 +185,13 @@ class MishmishBot(discord.Client):
         if heard:
             text = f"{heard}\n{text}"
         program, task = None, ""
-        private = isinstance(message.channel, discord.DMChannel)
+        asking = {"private": isinstance(message.channel, discord.DMChannel), "person": message.author.id}
         if lowered.split()[0] in ("/delegate", "!delegate"):
             parts = text.strip().split(None, 2)
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
             if program in ("list", "status"):
-                reply = await asyncio.to_thread(self.agent.delegate_command, program, task, f"discord-{message.channel.id}", "discord", private=private)
+                reply = await asyncio.to_thread(self.agent.delegate_command, program, task, f"discord-{message.channel.id}", "discord", **asking)
                 for chunk in split_message(reply):
                     await message.channel.send(chunk)
                 return
@@ -272,8 +274,8 @@ class MishmishBot(discord.Client):
             try:
                 if program:
                     return self.agent.delegate_command(program, task, f"discord-{channel.id}", "discord", on_event,
-                                                       approve, private=private, request_id=getattr(message, "id", None))
-                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve)
+                                                       approve, request_id=getattr(message, "id", None), **asking)
+                return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve, **asking)
             finally:
                 if status:
                     status.finish()

@@ -31,7 +31,8 @@ CREDENTIALS_FILE = "credentials.json"
 LOCAL_SECTIONS = ("telegram", "discord")
 # Everything in these sections is honoured from config.local.json only, and is never imported from a project.
 # statusline: it can name commands to run, so a project can't set it. chat: seeing commands on your screen is your choice.
-LOCAL_ONLY_SECTIONS = ("brains", "statusline", "chat")
+# owner: which chat accounts are you (see owner.py). A project can't make anybody you.
+LOCAL_ONLY_SECTIONS = ("brains", "statusline", "chat", "owner")
 CHANNEL_ID_KEYS = {"telegram": ("allowed_user_ids", "notify_chat_ids", "chat_ids"), "discord": ("allowed_user_ids", "channel_ids")}
 CHANNEL_FLAG_KEYS = ("status_messages", "show_tool_calls")
 LOCAL_KEYS = (
@@ -55,16 +56,21 @@ LOCAL_KEYS = (
     ("safety", "channels"),
 )
 # see restore_protected_settings. chat: its change_settings switch says whether a chat may change settings at all.
-PROTECTED_LOCAL_SECTIONS = ("safety", "brains", "codex", "openai", "experience", "chat")
+PROTECTED_LOCAL_SECTIONS = ("safety", "brains", "codex", "openai", "experience", "chat", "owner")
 SAFETY_RANK = {"free": 0, "careful": 1, "strict": 2}  # unknown values count as "careful", like safety.mode_for
 # Shared values for these are honoured only when they make things stricter (see _tighten), so they aren't "ignored".
 TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sandbox"), ("codex", "sandbox")}
 
 # What stays on this computer when the mishmish travels with the project (written to .mishmish/.gitignore).
 BRAIN_STATE_FILE = "brain-state.json"
+PRIVATE_DIR = "private"  # where personal files go when an older workspace had them in git, with backups (privacy.py)
+MOVED_FILE = f"{PRIVATE_DIR}/moved.json"
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
                     BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/", "settings-changes.jsonl",
-                    "tasks/"]
+                    "tasks/", "private/", "experience/private/"]
+# What is about you rather than the project. New workspaces keep it on this computer too. An older workspace may have
+# committed some of it, so there you decide, file by file (see privacy.py).
+PERSONAL_PATTERNS = ["USER.md", "PREFERENCES.md", "memory/"]
 
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
@@ -290,11 +296,15 @@ def ensure_private_patterns(root: Path) -> None:
         path.write_text(existing.rstrip("\n") + "\n" + "\n".join(missing) + "\n", encoding="utf-8")
 
 
-def write_private_gitignore(root: Path) -> Path:
-    """`.mishmish/.gitignore`: keys, chats and machine settings never leave this computer."""
+def write_private_gitignore(root: Path, personal: bool = False) -> Path:
+    """`.mishmish/.gitignore`: keys, chats and machine settings never leave this computer. `personal`: a new mishmish, so
+    what it writes about you stays too. Lines that are already in the file are kept."""
     path = Path(root) / ".gitignore"
-    header = "# Stays on this computer. Everything else in .mishmish/ can travel with the project.\n"
-    path.write_text(header + "\n".join(PRIVATE_PATTERNS) + "\n", encoding="utf-8")
+    header = "# Stays on this computer. Everything else in .mishmish/ can travel with the project."
+    ours = [*PRIVATE_PATTERNS, *(PERSONAL_PATTERNS if personal else ())]
+    before = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    kept = [line for line in before if line.strip() and line != header and line.strip() not in ours]
+    path.write_text("\n".join([header, *ours, *kept]) + "\n", encoding="utf-8")
     return path
 
 
@@ -335,7 +345,7 @@ class Workspace:
                 target.write_text(templates.joinpath(name).read_text(encoding="utf-8"), encoding="utf-8")
         for sub in ("memory", "sessions"):
             (root / sub).mkdir(exist_ok=True)
-        write_private_gitignore(root)
+        write_private_gitignore(root, personal=True)
         config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider),
                   "learning": {"history_offer": "not-needed"}}  # new projects have no pre-feature history
         (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -576,6 +586,11 @@ class Workspace:
     def _keep_stricter(local: dict, before: dict, current: dict) -> None:
         """Changes that only tighten safety survive the restore (you ran `mishmish safety strict` in another window while a
         turn was running, or the brain locked itself down). Anything looser is undone."""
+        revoked = (current.get("owner") or {}).get("accounts") or {}
+        for channel, people in revoked.items():
+            for person, state in people.items():
+                if state != "you" and (((local.get("owner") or {}).get("accounts") or {}).get(channel) or {}).get(person):
+                    local["owner"]["accounts"][channel][person] = state  # you unlinked that account meanwhile
         if not any(key in current for key in ("safety", "codex")):
             return
         config = {key: copy.deepcopy(local.get(key)) if isinstance(local.get(key), dict) else {} for key in ("safety", "codex")}
@@ -702,15 +717,29 @@ class Workspace:
 
     # ---------------------------------------------------------------- prompt
     def _read(self, name: str) -> str | None:
-        path = self.root / name
+        path = self.personal_path(name)
         try:
             return path.read_text(encoding="utf-8") if path.is_file() else None
         except OSError:
             return None
 
+    def moved(self) -> dict:
+        """Which personal files you moved to private/ (see privacy.py). Anything unreadable means none: the old place stays in use."""
+        try:
+            data = self._read_json(MOVED_FILE)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def personal_path(self, name: str) -> Path:
+        """Where a personal file lives: its usual place, or private/ once you moved it there. Never both, so it's read once."""
+        entry = self.moved().get(name.split("/")[0])
+        moved = isinstance(entry, dict) and entry.get("state") == "in use"
+        return self.root / PRIVATE_DIR / name if moved else self.root / name
+
     def daily_note_path(self, day: dt.date | None = None) -> Path:
         day = day or dt.date.today()
-        return self.root / "memory" / f"{day.isoformat()}.md"
+        return self.personal_path(f"memory/{day.isoformat()}.md")
 
     @property
     def shows_commands(self) -> bool:
@@ -719,6 +748,9 @@ class Workspace:
         return isinstance(section, dict) and section.get("show_commands") is True
 
     def system_prompt(self, channel: str = "terminal") -> str:
+        from .policy import shared_now
+
+        shared = shared_now(self, channel)  # people other than the owner read the answers: nothing personal goes in
         parts = [
             "You are a mishmish: a small, autonomous personal agent living inside a software project.",
             "Your workspace folder is your home and your memory. Your personality, your human and your "
@@ -746,9 +778,15 @@ class Workspace:
                 "and USER.md for what's already decided and continue from there instead of starting over."
             )
         for name in TEMPLATE_FILES:
+            if shared and name in PERSONAL_PATTERNS:
+                continue
             content = self._read(name)
             if content is not None:
-                parts.append(f'<workspace_file name="{name}">\n{content.strip()}\n</workspace_file>')
+                shown = self.personal_path(name).relative_to(self.root).as_posix()  # where to write it, too
+                parts.append(f'<workspace_file name="{shown}">\n{content.strip()}\n</workspace_file>')
+            elif name == "USER.md" and not self.is_bootstrapping:
+                parts.append('<workspace_file name="USER.md">\nNot written yet on this computer: notes about a person stay with '
+                             "them and don't come with the project. Write it as you get to know your human.\n</workspace_file>")
 
         from . import skills
 
@@ -758,15 +796,15 @@ class Workspace:
 
         from . import learning
 
-        about_block = learning.prompt_block(self)
+        about_block = None if shared else learning.prompt_block(self)
         if about_block:
             parts.append(about_block)
 
         today = dt.date.today()
-        for day in (today - dt.timedelta(days=1), today):
+        for day in () if shared else (today - dt.timedelta(days=1), today):
             note = self.daily_note_path(day)
             if note.is_file():
-                rel = note.relative_to(self.root)
+                rel = note.relative_to(self.root).as_posix()
                 parts.append(f'<workspace_file name="{rel}">\n{note.read_text(encoding="utf-8").strip()}\n</workspace_file>')
 
         from .permissions import directory, profile
@@ -778,6 +816,10 @@ class Workspace:
                          + ("Read only. Do not edit, execute commands or delegate work." if level == "assistant" else
                             "Native provider tools are read-only. Use Mishmish write_file, edit_file, delete_file and bash "
                             "for project actions including Git. Never bypass an approval or change your own permissions."))
+        if shared:
+            parts.append("This conversation is shared: people other than your owner can read your answers. You have no shell "
+                         "here, and your owner's tracked work, other chats and personal notes are out of reach. If someone asks "
+                         "for them, say so plainly. Use Mishmish's read_file, list_dir, write_file and edit_file for project files.")
         parts.append(
             "<runtime>\n"
             f"workspace: {self.root}\n"
@@ -785,7 +827,7 @@ class Workspace:
             f"shell_cwd: {directory(self, channel)}\n"
             f"os: {platform.system()} {platform.release()}\n"
             f"today: {today.isoformat()} ({today.strftime('%A')})\n"
-            f"todays_daily_note: memory/{today.isoformat()}.md\n"
+            + ("" if shared else f"todays_daily_note: {self.daily_note_path(today).relative_to(self.root).as_posix()}\n") +
             f"channel: {channel}\n"
             f"mishmish_cli: {sys.executable} -m mishmish\n"
             f"safety_mode: {self._safety_mode(channel)}\n"

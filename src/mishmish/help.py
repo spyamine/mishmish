@@ -24,7 +24,9 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
   mishmish work [list|status ID]   tracked coding jobs, and what to do next with each
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
-  mishmish permissions [assistant|developer|autonomous|legacy]   local project access
+  mishmish permissions [assistant|developer|autonomous]   local project access, and who may do what
+  mishmish privacy [copy|use|restore NAME]   what is about you, and whether git has it (see: mishmish help git)
+  mishmish owner [link|unlink CHANNEL ID]   which chat accounts are you (see: mishmish help owner)
   mishmish doctor                         check project access and brains
   mishmish safety [free|careful|strict]   ask before acting (see: mishmish help safety)
   mishmish rules                 "always allow" rules
@@ -152,15 +154,25 @@ Check what's active: mishmish status"""),
 A mishmish can travel with your project: commit .mishmish/ with the code, and it comes along
 when the repo is cloned on another computer or shared with a teammate.
 
-  travels (committed)      IDENTITY · SOUL · USER · AGENTS · TOOLS · MEMORY · HEARTBEAT,
-                           daily notes, config.json (brain, safety, rules, heartbeat)
-  stays here (ignored)     credentials.json, sessions/, inbox/,
+  travels (committed)      IDENTITY · SOUL · AGENTS · TOOLS · MEMORY · HEARTBEAT,
+                           config.json (brain, safety, rules, heartbeat), lessons about the project
+  stays here (ignored)     USER.md, PREFERENCES.md, daily notes, private lessons,
+                           credentials.json, sessions/, inbox/, tracked work,
                            config.local.json (this computer: Codex path, Telegram/Discord pairing)
 
   mishmish git                 check that git agrees, and offer fixes (asks first, never commits)
   mishmish git --travel        the mishmish travels with the project (recommended)
   mishmish git --local         the whole mishmish stays on this computer
   mishmish init --travel|--local   choose up front
+
+An older mishmish may have notes about you in git. Nothing is moved unless you say so:
+
+  mishmish privacy                  what is about you, and whether git has it (changes nothing)
+  mishmish privacy copy USER.md     copy it to .mishmish/private/, with a backup. The old one stays in use
+  mishmish privacy use USER.md      you looked at the copy: use it from now on
+  mishmish privacy restore USER.md  go back (--set-aside keeps newer text as a backup)
+
+The old file is never changed, and git keeps what it already has until you untrack it yourself (the command is shown).
 
 On a new computer after cloning: run `mishmish auth` (keys never travel), then `mishmish chat`.
 The mishmish never writes secrets into its files, because they're committed."""),
@@ -251,6 +263,19 @@ How you answer:
 "Always" saves a rule, e.g. commands starting with "pytest" or files matching src/*.
 Chained commands (;, &&, |, >) always ask again.
 With ChatGPT sign-in (Codex): careful = Codex's workspace-write sandbox, strict = read-only."""),
+
+    "owner": ("Which chat accounts are you", """\
+You, at this computer, are the owner. A Telegram or Discord account becomes yours when you pair it with the code this
+computer shows, or when you say so here. Being allowed to chat is not enough.
+
+  mishmish owner                          review the accounts that can chat
+  mishmish owner link telegram 12345      this account is me
+  mishmish owner unlink telegram 12345    it isn't (counts at once, even for a running turn)
+
+Your own account, in its private chat, works like before: shell commands (asking first), your tracked work, your notes.
+Everywhere else, so in groups and for anybody else you allow, the mishmish can chat and work on project files, and can't:
+  use the shell · open files outside the project · see tracked work, reports, conversations, USER.md, daily notes or private lessons
+Brains answer there only if their own tools can be switched off: Claude Code, Codex 0.177.4 or newer, and API or local brains."""),
 
     "heartbeat": ("Heartbeat: scheduled check-ins", """\
 The mishmish wakes up on its own every few minutes, reads HEARTBEAT.md, does the checks
@@ -433,8 +458,9 @@ ALIASES = {
     "cli": "commands", "login": "auth", "oauth": "auth", "signin": "auth", "chatgpt": "auth",
     "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
     "files": "memory", "workspace": "memory", "settings": "config",
+    "accounts": "owner", "link": "owner", "identity": "owner", "group": "owner", "groups": "owner",
     "approval": "safety", "approve": "safety", "ask": "safety", "permissions": "safety", "rules": "safety",
-    "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
+    "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "privacy": "git", "personal": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
     "skill": "skills", "lessons": "experience", "lesson": "experience", "hive": "experience", "xp": "experience",
     "level": "experience", "growth": "experience", "web": "dashboard", "ui": "dashboard",
     "alias": "aliases", "names": "aliases", "name": "aliases", "minion": "aliases",

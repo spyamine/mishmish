@@ -135,7 +135,10 @@ checks your `.gitignore` with git itself, and offers fixes (it asks first and ne
 
 | Travels with the code (committed) | Stays on this computer (ignored) |
 |---|---|
-| name, personality, memory, daily notes, heartbeat checklist, shared settings (`config.json`) | keys (`credentials.json`), chats (`sessions/`), files you sent (`inbox/`), this machine's settings (`config.local.json`) |
+| name, personality, project memory, lessons, heartbeat checklist, shared settings (`config.json`) | who you are (`USER.md`, `PREFERENCES.md`), daily notes, private lessons, tracked work, keys (`credentials.json`), chats (`sessions/`), files you sent (`inbox/`), this machine's settings (`config.local.json`) |
+
+A mishmish made before December 2026 may have your notes in git. `mishmish privacy` (or Settings → Personal files on the
+dashboard) shows it and helps you keep them here. It copies only what you pick, keeps a backup, and never touches git.
 
 Clone the project on another computer, or share it with a teammate, and the **same mishmish** shows up. Run
 `mishmish auth` there (keys never travel), then `mishmish chat`. When someone new talks to it, it asks who they are.
@@ -745,6 +748,8 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish setup telegram\|discord` | connect a channel by hand |
 | `mishmish auth` | sign in again or switch brain |
 | `mishmish git [--travel\|--local] [--yes]` | check and fix how git treats the mishmish |
+| `mishmish privacy [copy\|use\|restore NAME]` | what is about you, whether git has it, and keeping it on this computer |
+| `mishmish owner [link\|unlink CHANNEL ID]` | which chat accounts are you. Only yours, in a private chat, can use the shell and see your work |
 | `mishmish status` | identity, brain, channels, sessions |
 | `mishmish config [key] [value]` | show or change settings |
 | `mishmish skills [show\|new\|install\|share\|remove]` | skills the mishmish knows |

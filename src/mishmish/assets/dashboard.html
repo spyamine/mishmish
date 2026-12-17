@@ -808,7 +808,7 @@ loaders.work = loadWork;
 let openFile = null, openVersion = null, fileRows = [];
 const FILE_HINTS = {
   "SOUL.md": "Personality, values and boundaries.", "IDENTITY.md": "Name, emoji, vibe, purpose.",
-  "USER.md": "Who you are. Travels with the project when it's committed, so keep it professional.",
+  "USER.md": "Who you are. New mishmishes keep it on this computer; Settings → Personal files says whether git has it.",
   "MEMORY.md": "Curated long-term memory.", "TOOLS.md": "Notes about this machine and project.",
   "HEARTBEAT.md": "Checklist for scheduled check-ins, one check per line.", "AGENTS.md": "How your mishmish operates.",
 };
@@ -1171,6 +1171,11 @@ async function loadChannels() {
       const webhook = name === "discord" ? el("input", { class: "text", type: "password", autocomplete: "off", placeholder: "Webhook for notifications (optional)", "aria-label": "Discord webhook" }) : null;
       return card(name, el("div", {}, el("span", { class: "dot " + dot }), word),
         (st.paired_user_ids || []).length ? hint(`Only answers: ${st.paired_user_ids.join(", ")}`) : st.waiting_for_pairing && st.enabled ? (st.pairing_code ? hint(`Pairing code: ${st.pairing_code.code}. Send it to the bot in a private message (it works once and expires in ${Math.ceil(st.pairing_code.seconds_left / 60)} min).`) : hint("Pairing is on. Start the bot here: it shows a one-time code to send it in a private message.")) : null,
+        st.accounts.length ? el("div", { class: "field" }, el("b", { class: "small" }, "Which accounts are you?"),
+          hint("Only your own account, in its private chat, can use the shell, see your work and read your private files. Anyone else here can just chat."),
+          ...st.accounts.map((a) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { style: "flex:1" }, `${a.id} · ${a.state}`),
+            a.state !== "you" ? el("button", { class: "btn small", onclick: act(() => api("/api/owner", { channel: name, id: a.id, you: true })) }, "This is me") : null,
+            a.state !== "someone else" ? el("button", { class: "btn small", onclick: act(() => api("/api/owner", { channel: name, id: a.id, you: false })) }, "Not me") : null))) : null,
         st.token_set ? sw("On", st.enabled, (v) => act(() => api("/api/channels/toggle", { channel: name, enabled: v }), v ? `${name} on` : `${name} off`)()) : null,
         el("div", { class: "row", style: "margin-top:8px" },
           st.token_set && st.enabled && !st.running ? el("button", { class: "btn primary small", onclick: act(() => api("/api/channels/start", { channel: name })) }, "Start it here") : null,
@@ -1399,16 +1404,17 @@ function configField(row) {
   return el("div", { class: "field" }, el("span", { class: "key small" }, row.key), input);
 }
 async function loadSettings() {
-  let safety, cfg, git, update;
-  try { [safety, cfg, git, update] = await Promise.all([api("/api/safety"), api("/api/config"), api("/api/git"), api("/api/update")]); } catch (e) { return fail(e); }
+  let safety, cfg, git, update, personal;
+  try { [safety, cfg, git, update, personal] = await Promise.all([api("/api/safety"), api("/api/config"), api("/api/git"), api("/api/update"), api("/api/privacy")]); } catch (e) { return fail(e); }
   const parts = [];
   const timeout = el("input", { class: "text", type: "number", min: 1, value: safety.timeout, "aria-label": "Seconds before an unanswered question counts as no", style: "width:110px" });
   timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
   parts.push(card("Ask before acting", hint("Careful (the default) asks before risky actions. Strict asks before everything but reading. Free never asks."),
     el("div", { class: "field" }, el("span", { class: "small" }, "Local project permissions"),
-      seg(safety.profile, [["assistant", "Assistant"], ["developer", "Developer"], ["autonomous", "Autonomous"], ["legacy", "Legacy"]],
+      seg(safety.profile, [["assistant", "Assistant"], ["developer", "Developer"], ["autonomous", "Autonomous"], ...(safety.profile === "legacy" ? [["legacy", "Older settings"]] : [])],
         (m) => act(() => api("/api/settings", { profile: m }), "Local permissions saved")()),
-      hint("Effective here: " + safety.effective_profile + ". Developer trusts edits, builds, tests and commits. Autonomous adds installs. Legacy uses provider settings.")),
+      hint("Effective here: " + safety.effective_profile + ". Assistant only reads. Developer trusts edits, builds, tests and commits. Autonomous adds installs."),
+      el("details", {}, el("summary", {}, "Who may do what right now"), el("ul", { class: "small" }, safety.access.map((line) => el("li", {}, line))))),
     seg(safety.mode, safety.modes.map((m) => [m, m]), (m) => act(() => api("/api/settings", { safety: m }), `Safety: ${m}`)()),
     el("div", { class: "field", style: "margin-top:8px" }, el("span", { class: "small" }, "How far chats may read (never write): the project, your home folder minus common secret places (not guaranteed complete), or everything"),
       seg(safety.reach, [["project", "Project"], ["home", "Home"], ["everything", "Everything"]], (m) => act(() => api("/api/settings", { reach: m }), `Chats may read: ${m}`)()),
@@ -1435,6 +1441,17 @@ async function loadSettings() {
       el("p", { class: "small" }, `Until you decide, ${im.name} is locked: nobody can talk to it. Only import if you recognise every value:`),
       el("pre", { class: "small" }, JSON.stringify(im.values, null, 2)),
       Object.keys(im.values).length ? el("button", { class: "btn small", onclick: () => gitAct({ action: "import", name: im.name, mode: git.mode }) }, "Import them") : hint(`Nothing safe to import. Connect ${im.name} yourself on the Channels page.`)))));
+  // personal files
+  const move = (action, name, set_aside) => act(() => api("/api/privacy/action", { action, name, set_aside }));
+  parts.push(card("Personal files", hint("What is about you, and whether git has it. Copying changes nothing else: look at the copy, then use it. The old file is never changed, and nothing is committed or untracked for you."),
+    ...personal.rows.map((r) => el("div", { class: "row small", style: "padding:4px 0;flex-wrap:wrap" },
+      el("span", { style: "flex:1;min-width:200px" }, el("b", {}, r.name), ` · about ${r.about} · ${r.git}` + (r.git === "mixed" ? ` (${r.tracked} of ${r.files} in git)` : "") + (r.state === "in use" ? " · private copy in use" : r.state === "copied" ? ` · copied to .mishmish/private/${r.name}, not in use yet` : "")),
+      personal.exposed.includes(r.name) && !r.state ? el("button", { class: "btn small", onclick: move("copy", r.name) }, "Copy to this computer only") : null,
+      r.state === "copied" ? el("button", { class: "btn small primary", onclick: move("use", r.name) }, "I checked it, use it") : null,
+      r.state === "copied" ? el("button", { class: "btn small", onclick: move("copy", r.name) }, "Copy again") : null,
+      r.state ? el("button", { class: "btn small", onclick: move("restore", r.name) }, "Go back") : null,
+      r.state ? el("button", { class: "btn small", onclick: () => confirm("Go back to the old file even if the private one has newer text? The private one is kept as a backup.") && move("restore", r.name, true)() }, "Go back, keep newer text as a backup") : null,
+      r.problem || r.hint ? el("p", { class: "small", style: "color:var(--poppy);flex-basis:100%" }, `⚠ ${r.problem || r.hint}`) : null))));
   // update
   const updateBody = el("div", {}, hint(update.kind === "git" ? `Version ${update.commit}${update.ref ? ` (${update.ref})` : ""}.` : update.kind === "editable" ? `This mishmish runs from the source code in ${update.source || "your checkout"}.` : "I can't tell which version this is."));
   parts.push(card("Updates", updateBody, el("div", { class: "row" },

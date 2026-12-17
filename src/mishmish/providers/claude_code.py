@@ -70,6 +70,8 @@ def newest_proven() -> str:
 def permission_args(mode: str) -> list[str]:
     """Each mode is at least as strict as Codex's: strict may only read, careful can't run unapproved shell commands."""
     own_tools = "mcp__mishmish"
+    if mode == "shared":  # other people read this conversation: no tools of its own at all, only the mishmish's checked ones
+        return ["--permission-mode", "dontAsk", "--tools", "", "--allowed-tools", own_tools]
     if mode == "strict":
         return ["--permission-mode", "dontAsk", "--tools", "Read,Glob,Grep", "--allowed-tools", own_tools]
     if mode == "careful":
@@ -175,6 +177,7 @@ class ClaudeCodeBackend:
     """Turn-based backend: the whole tool loop happens inside Claude Code."""
 
     name = "claude_code"
+    confines = True  # `--tools ""` leaves it nothing but the mishmish's own tools. See policy.brain.
 
     def __init__(self, ws: Workspace, spec=None, runner: Callable[..., Any] | None = None, cwd: Path | None = None,
                  extra_mcp_env: dict | None = None):
@@ -202,7 +205,9 @@ class ClaudeCodeBackend:
         return env_for("claude_code", self.spec.account) if self.spec is not None else {}
 
     def _mcp_config(self, channel: str, state: dict, bridge_env: dict | None = None) -> str:
-        env = {"MISHMISH_CHANNEL": channel, **self.extra_mcp_env, **(bridge_env or {})}
+        from ..tools import turn_env
+
+        env = {"MISHMISH_CHANNEL": channel, **turn_env(channel), **self.extra_mcp_env, **(bridge_env or {})}
         if state.get("session"):
             env["MISHMISH_SESSION"] = str(state["session"])
         return json.dumps({"mcpServers": {"mishmish": {"command": sys.executable, "args": mcp_server_args(self.ws), "env": env}}})
@@ -217,6 +222,11 @@ class ClaudeCodeBackend:
             mode = "strict"  # managed project actions go through Mishmish MCP
         if self.task_mode and mode == "free":
             mode = "careful"
+        from ..policy import shared_now
+
+        shared = shared_now(self.ws, channel)
+        if shared:
+            mode = "shared"
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
                "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state, bridge_env),
                *permission_args(mode)]
@@ -225,7 +235,7 @@ class ClaudeCodeBackend:
         project_open = mode in ("free", "careful") and not self.task_mode  # a task worker stays in its own checkout
         if project_open:  # the companion works on the project like Claude Code would; careful still asks before risky commands
             cmd += ["--add-dir", str(self.ws.project_root)]
-        read_rules, secrets = reach_rules(self.ws, project=mode == "strict", project_open=project_open)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
+        read_rules, secrets = ([], []) if shared else reach_rules(self.ws, project=mode == "strict", project_open=project_open)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
         if secrets:
@@ -252,12 +262,13 @@ class ClaudeCodeBackend:
     def run_turn(self, prompt: str, state: dict, channel: str, emit: Callable[[str, dict], None]) -> str:
         self._warn_if_unproven(emit)
         from .. import approval_bridge, tools
+        from ..policy import shared_now
         from ..safety import mode_for
 
         approver = getattr(tools.RUNTIME, "approver", None)
         mode = self.task_safety or mode_for(self.ws, channel)
         bridge = None
-        if approver is not None and mode == "careful" and not self.task_mode and approval_bridge.available():
+        if approver is not None and (mode == "careful" or shared_now(self.ws, channel)) and not self.task_mode and approval_bridge.available():
             try:
                 bridge = approval_bridge.Bridge(self.ws, channel, approver).__enter__()  # chat buttons and the terminal box live here
             except OSError:
@@ -281,10 +292,13 @@ class ClaudeCodeBackend:
 
         cwd = self.cwd or (self.ws.shell_cwd if self.task_mode else directory(self.ws, channel))
         resumed = bool(state.get("thread_id"))
+        from ..policy import shared_now
+
+        private_off = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if shared_now(self.ws, channel) else {}  # its notes on your own sessions
         proc = self.runner(
             self.build_command(system_prompt, channel, state, bridge_env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
-            env=claude_env({**self._account_env(), **self.extra_mcp_env}),
+            env=claude_env({**self._account_env(), **self.extra_mcp_env, **private_off}),
         )
         proc.stdin.write(prompt)
         proc.stdin.close()

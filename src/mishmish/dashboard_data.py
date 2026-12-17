@@ -15,7 +15,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from . import brains, handoff
-from .workspace import CONTEXT_FILES, Workspace
+from .workspace import CONTEXT_FILES, PRIVATE_DIR, Workspace
 
 EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
 DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")
@@ -93,8 +93,13 @@ def list_files(ws: Workspace) -> list[dict]:
             stat = path.stat()
         except OSError:
             continue
-        rows[rel] = {"name": rel, "exists": True, "group": _group(rel), "editable": _can_edit(rel),
-                     "size": stat.st_size, "modified": stat.st_mtime}
+        if ws.personal_path(rel) != path:
+            continue  # the old copy of something you moved: `mishmish privacy` shows it, so it isn't edited by mistake
+        shown = rel.removeprefix(f"{PRIVATE_DIR}/")
+        if shown != rel and ws.personal_path(shown) != path:
+            continue  # copied but not in use yet, or a backup: the Personal files card shows those
+        rows[shown] = {"name": shown, "exists": True, "group": _group(shown), "editable": _can_edit(shown),
+                       "size": stat.st_size, "modified": stat.st_mtime}
     return sorted(rows.values(), key=lambda r: (r["group"] != "mind", r["group"], _note_order(r["name"])))
 
 
@@ -113,8 +118,8 @@ def file_path(ws: Workspace, name: str, writing: bool = False) -> Path:
     parts = PurePosixPath(name).parts
     if not parts or name.startswith("/") or "\\" in name or "\0" in name or ".." in parts:
         raise PermissionError(f"{name!r} can't be opened from the dashboard.")
-    path = ws.root.joinpath(*parts)
     rel = PurePosixPath(*parts).as_posix()
+    path = ws.personal_path(rel)  # a personal file you moved to private/ keeps its name on the page
     if _is_elsewhere(rel) or _is_secret(rel) or not _reachable(ws, path):
         raise PermissionError(f"{name!r} can't be opened from the dashboard.")
     if writing:

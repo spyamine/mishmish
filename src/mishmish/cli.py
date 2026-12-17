@@ -421,6 +421,9 @@ def _git_flow(ws: Workspace, mode: str | None = None, interactive: bool = True, 
 
     for problem in report.problems:
         print(f"  {garden.paint('⚠', 'poppy')} {problem}")
+    if report.personal:
+        print(f"  {garden.paint('⚠', 'poppy')} About you, and in git or about to be: {', '.join(report.personal)}. "
+              "To keep it on this computer: mishmish privacy")
     if report.ok:
         where = ("travels with the project; keys, chats and machine settings stay here" if mode == "travel"
                  else "stays on this computer (ignored by git)")
@@ -445,6 +448,44 @@ def _review_channel_imports(ws: Workspace, interactive: bool) -> None:
         elif _yes(f"Import these {name} settings? Only if you recognise every id", default=False):
             ws.move_local_settings([name])
             print(f"  {garden.paint('✓', 'leaf')} imported {name} settings into this computer's settings.")
+            _review_accounts(ws)
+
+
+def _review_accounts(ws: Workspace) -> None:
+    """Accounts that can already chat but were never said to be the owner's. Each one is its own question."""
+    from . import owner
+
+    for account in owner.unreviewed(ws):
+        name = f"{account['channel']} account {account['id']}"
+        print(f"\n{name} can chat with this mishmish. If it's you, its private chat can also use the shell, see your work "
+              "and read your private files.")
+        yes = _yes(f"Is {name} you?", default=False)
+        print(f"  {garden.paint('✓', 'leaf')} {(owner.link if yes else owner.unlink)(ws, account['channel'], account['id'])}")
+
+
+def cmd_owner(args) -> int:
+    from . import owner
+
+    ws = _load(args)
+    if args.action in ("link", "unlink"):
+        if not args.channel or not args.id:
+            print(f"Use: mishmish owner {args.action} telegram|discord ID")
+            return 1
+        try:
+            print((owner.link if args.action == "link" else owner.unlink)(ws, args.channel, args.id))
+        except ValueError as e:
+            print(f"  {garden.paint('✗', 'poppy')} {e}")
+            return 1
+        return 0
+    if args.action is None and sys.stdin.isatty():
+        _review_accounts(ws)
+    print("You, at this computer, are the owner. Chat accounts that may talk to this mishmish:")
+    for account in owner.accounts(ws):
+        print(f"  {account['channel']} {account['id']} · {account['state']}")
+    if not owner.accounts(ws):
+        print("  none yet (mishmish setup telegram, or discord)")
+    print(garden.dim("Change one: mishmish owner link|unlink telegram|discord ID"))
+    return 0
 
 
 def cmd_git(args) -> int:
@@ -455,6 +496,29 @@ def cmd_git(args) -> int:
         mode = ws.config["git"].get("mode") or "travel"  # keep the earlier choice; pass --travel/--local to change
     ok = _git_flow(ws, mode=mode, interactive=sys.stdin.isatty(), assume_yes=args.yes)
     return 0 if ok else 1
+
+
+def cmd_privacy(args) -> int:
+    from . import privacy
+
+    ws = _load(args)
+    if args.action in (None, "report"):
+        print("What this mishmish keeps, whom it's about, and whether git has it. Nothing is changed by looking.")
+        print(privacy.text(ws))
+        waiting = [row["name"] for row in privacy.exposed(ws) if row["state"] is None]
+        if waiting:
+            print(garden.dim(f"Keep one on this computer: mishmish privacy copy {waiting[0]}  (then look, then: use)"))
+        print(garden.dim("MEMORY.md, TOOLS.md and lessons travel with the project. Move personal lines out of them into USER.md."))
+        return 0
+    try:
+        if args.action == "restore":
+            print(privacy.restore(ws, args.name, set_aside_newer=args.set_aside))
+        else:
+            print((privacy.copy if args.action == "copy" else privacy.use)(ws, args.name))
+    except (ValueError, OSError) as e:
+        print(f"  {garden.paint('✗', 'poppy')} {e}")
+        return 1
+    return 0
 
 
 def _load(args) -> Workspace:
@@ -1616,6 +1680,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--hours", metavar="HH:MM-HH:MM", help="active hours, local time ('all' for all day)")
     s.add_argument("--now", action="store_true", help="run one beat right now")
     s.set_defaults(func=cmd_heartbeat)
+
+    s = sub.add_parser("privacy", help="what is about you and whether git has it; keep it here: copy, use, restore NAME")
+    s.add_argument("action", nargs="?", choices=("report", "copy", "use", "restore"))
+    s.add_argument("name", nargs="?", help="USER.md, PREFERENCES.md or memory")
+    s.add_argument("--set-aside", action="store_true", help="restore even if there is newer text; it is kept as a backup")
+    s.set_defaults(func=cmd_privacy)
+
+    s = sub.add_parser("owner", help="which chat accounts are you: review them, or link/unlink CHANNEL ID")
+    s.add_argument("action", nargs="?", choices=("list", "link", "unlink"))
+    s.add_argument("channel", nargs="?", choices=("telegram", "discord"))
+    s.add_argument("id", nargs="?", help="the account's number, from the list")
+    s.set_defaults(func=cmd_owner)
 
     from .permissions import PROFILES
 

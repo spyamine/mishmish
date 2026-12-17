@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from conftest import as_owner
 from mishmish import cli, safety
 from mishmish.providers.codex_backend import CodexBackend
 from mishmish.workspace import Workspace
@@ -27,6 +28,7 @@ def test_a_new_mishmish_asks_before_risky_things_everywhere(fresh):
 
 def test_codex_keeps_its_sandbox_by_default(fresh):
     assert fresh.config["codex"]["bypass_sandbox"] is False
+    as_owner(fresh)
     for channel in ("terminal", "telegram"):
         args = CodexBackend(fresh).build_command("prompt", channel, None)
         assert "--dangerously-bypass-approvals-and-sandbox" not in args

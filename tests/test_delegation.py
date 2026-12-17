@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from conftest import link
 from mishmish import brains, cli, delegate, experience, homestore, legume, skills, tasks, tools, usage
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
@@ -627,7 +628,8 @@ def test_approval_works_on_telegram_with_codex_as_main(world, ws):
             return {"message_id": 1}
 
     api = Api()
-    ws.save_config({"telegram": {"allowed_user_ids": [7], "status_messages": False}})
+    link(ws)
+    ws.save_config({"telegram": {"status_messages": False}})
     bot = TelegramBot(agent, "token", api=api)
     message = {"chat": {"id": 5, "type": "private"}, "from": {"id": 7, "first_name": "Sam"}, "text": "refactor billing"}
     worker = threading.Thread(target=bot.handle, args=(message,))
@@ -655,7 +657,8 @@ def test_telegram_commands(world, ws):
             return {"message_id": 1}
 
     api = Api()
-    ws.save_config({"telegram": {"allowed_user_ids": [7], "status_messages": False}})
+    link(ws)
+    ws.save_config({"telegram": {"status_messages": False}})
     bot = TelegramBot(agent, "token", api=api)
 
     def say(text, user=7):
@@ -694,6 +697,7 @@ def _committed_project(ws):
 def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
     agent, main, _, _ = world
     _committed_project(ws)
+    link(ws)
     (ws.project_root / "tracked.txt").write_text("human edit\n", encoding="utf-8")
 
     class StartsWork:
@@ -704,7 +708,7 @@ def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
             emit("tool_result", {"name": "shell", "is_error": True, "content": "checkout test failed"})
             active = tasks.Tasks(ws).list().split()[0]
             assert agent.running_delegate_task("terminal") == active and not agent.steer("terminal", "another task")
-            assert "already running" in agent.delegate_command("resume", f"{active} claude_code", "other", "telegram")
+            assert "already running" in agent.delegate_command("resume", f"{active} claude_code", "other", "telegram", person=7)
             raise BrainFailure("limit", "daily limit")
 
     agent.helper_factory = lambda *_: StartsWork()
@@ -730,11 +734,11 @@ def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
 
     restarted = Agent(Workspace.load(ws.root))
     restarted.helper_factory = lambda *_: FinishesWork()
-    assert "waiting for quota" in restarted.delegate_command("status", task_id, "telegram-5", "telegram")
-    assert "private chat" in restarted.delegate_command("status", task_id, "telegram-9", "telegram", private=False)
-    result = restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", request_id="msg-2")
+    assert "waiting for quota" in restarted.delegate_command("status", task_id, "telegram-5", "telegram", person=7)
+    assert "private chat" in restarted.delegate_command("status", task_id, "telegram-9", "telegram", person=7, private=False)
+    result = restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", person=7, request_id="msg-2")
     assert "completed" in result and "Checked the file" in result and not main.prompts
-    assert restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", request_id="msg-2") == result
+    assert restarted.delegate_command("resume", f"{task_id} claude_code", "telegram-5", "telegram", person=7, request_id="msg-2") == result
     assert (tasks.Tasks(ws).worktree(task_id) / "tracked.txt").read_text(encoding="utf-8") == "finished edit\n"
     assert "is complete" in restarted.delegate_command("resume", task_id)
 

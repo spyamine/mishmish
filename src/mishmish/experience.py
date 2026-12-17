@@ -6,6 +6,7 @@ short lesson. Before similar work, relevant lessons come back to it automaticall
 
     .mishmish/experience/
     ├── 2026-11-01-run-tests-through-uv-3f2a.md   ← one lesson per file (frontmatter + a few lines)
+    ├── private/                                  ← lessons about you, or not reviewed yet (stays on this computer)
     └── stats.json                                ← how often each lesson helped (stays on this computer)
 
 **The hive** is a folder shared by every mishmish on this computer (default `~/.mishmish-hive`, or `experience.hive`
@@ -146,8 +147,31 @@ def _load(folder: Path, where: str) -> list[Lesson]:
     return [l for l in (_parse(p, where) for p in sorted(folder.glob("*.md"))) if l]
 
 
+def private_dir(ws: Workspace) -> Path:
+    """Private lessons never travel: this folder is ignored by git. (Older ones may still sit beside the shareable ones.)"""
+    return own_dir(ws) / "private"
+
+
+def is_private_file(path: Path) -> bool:
+    lesson = _parse(path, "own")
+    return lesson is not None and lesson.private
+
+
 def own_lessons(ws: Workspace) -> list[Lesson]:
-    return _load(own_dir(ws), "own")
+    return sorted(_load(own_dir(ws), "own") + _load(private_dir(ws), "own"), key=lambda lesson: lesson.path.name)
+
+
+def _store(ws: Workspace, lesson: Lesson) -> Lesson:
+    """Write a lesson where its privacy says. Becoming private, or being reviewed, moves the file."""
+    folder = private_dir(ws) if lesson.private else own_dir(ws)
+    folder.mkdir(parents=True, exist_ok=True)
+    if lesson.private:
+        ws.ensure_private_patterns()
+    before, lesson.path = lesson.path, folder / f"{lesson.id}.md"
+    lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
+    if before is not None and before != lesson.path:
+        before.unlink(missing_ok=True)
+    return lesson
 
 
 def hive_lessons(ws: Workspace) -> list[Lesson]:
@@ -235,15 +259,9 @@ def record(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[s
         if existing.title.lower() == title.lower():
             existing.body, existing.kind, existing.tags = body, kind, tags or existing.tags
             existing.private = private or existing.private
-            existing.path.write_text(existing.to_markdown(), encoding="utf-8")
-            return existing
+            return _store(ws, existing)
     day = dt.date.today().isoformat()
-    lesson = Lesson(_make_id(title, day), title, body, kind, tags, ws.name, day, private)
-    folder = own_dir(ws)
-    folder.mkdir(parents=True, exist_ok=True)
-    lesson.path = folder / f"{lesson.id}.md"
-    lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
-    return lesson
+    return _store(ws, Lesson(_make_id(title, day), title, body, kind, tags, ws.name, day, private))
 
 
 def unreviewed(lesson: Lesson) -> bool:
@@ -262,13 +280,8 @@ def record_from_helper(ws: Workspace, program: str, title: str, body: str, kind:
     if any(existing.title.lower() == title.lower() for existing in own_lessons(ws)):
         return None
     day = dt.date.today().isoformat()
-    lesson = Lesson(_make_id(title, day), title, body, kind if kind in KINDS else "tip", [HELPER_TAG],
-                    f"{HELPER_SOURCE}{program}", day, True)
-    folder = own_dir(ws)
-    folder.mkdir(parents=True, exist_ok=True)
-    lesson.path = folder / f"{lesson.id}.md"
-    lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
-    return lesson
+    return _store(ws, Lesson(_make_id(title, day), title, body, kind if kind in KINDS else "tip", [HELPER_TAG],
+                             f"{HELPER_SOURCE}{program}", day, True))
 
 
 def review(ws: Workspace, lesson_id: str) -> Lesson:
@@ -277,8 +290,7 @@ def review(ws: Workspace, lesson_id: str) -> Lesson:
     if lesson.where != "own" or not unreviewed(lesson):
         raise ExperienceError(f"{lesson_id} isn't waiting for review.")
     lesson.private = False
-    lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
-    return lesson
+    return _store(ws, lesson)
 
 
 def forget(ws: Workspace, lesson_id: str) -> None:
@@ -293,13 +305,21 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9][a-z0-9.+#-]{2,}", text.lower()) if w not in STOPWORDS}
 
 
+def _readable_here(ws: Workspace, lessons: list[Lesson]) -> list[Lesson]:
+    """Private lessons stay out of conversations other people can read."""
+    from .policy import shared_now
+    from .tools import RUNTIME
+
+    return [l for l in lessons if not l.private] if shared_now(ws, getattr(RUNTIME, "channel", None)) else lessons
+
+
 def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True) -> list[tuple[float, Lesson]]:
     words = _words(query)
     if not words:
         return []
     uses = stats(ws)["uses"]
     scored = []
-    for lesson in all_lessons(ws, include_hive):
+    for lesson in _readable_here(ws, all_lessons(ws, include_hive)):
         title, tags, body = _words(lesson.title), set(lesson.tags), _words(lesson.body)
         score = 3 * len(words & title) + 2 * len(words & tags) + len(words & body)
         if score:

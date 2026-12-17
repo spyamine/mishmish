@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .. import garden, quota_refresh, safety
+from .. import garden, owner, policy, quota_refresh, safety
 from ..compat import getenv
 from ..agent import Agent, Event
 from ..help import chat_help
@@ -98,7 +98,8 @@ class TelegramBot:
                 "allowed_user_ids": [int(user["id"])],
                 "notify_chat_ids": sorted({*self.cfg.get("notify_chat_ids", []), int(chat["id"])}),
                 "pairing": False,
-            }
+            },
+            "owner": {"accounts": {"telegram": {str(int(user["id"])): owner.YOU}}},  # they had the code this computer showed
         })
         name = user.get("first_name") or user.get("username") or user["id"]
         print(f"\n[telegram] paired with {name} (user id {user['id']}). Only they can talk to me there now.")
@@ -114,6 +115,9 @@ class TelegramBot:
         return (username and f"@{username}".lower() in text.lower()) or reply_to.get("id") == self.me.get("id")
 
     # ---------------------------------------------------------------- message handling
+    def _shared(self, msg: dict) -> bool:
+        return policy.is_shared(self.ws, "telegram", (msg.get("from") or {}).get("id"), msg["chat"]["type"] == "private")
+
     def _save_attachments(self, msg: dict) -> list[str]:
         return [shown for shown, _, _ in self._download_attachments(msg)]
 
@@ -137,12 +141,14 @@ class TelegramBot:
             found.append((note["file_id"], f"videonote_{note['file_unique_id']}.mp4", True))
         saved = []
         inbox = self.ws.root / "inbox"
+        if self._shared(msg):  # a shared chat's files get a folder of their own, the only one its turns may open
+            inbox = inbox / policy.inbox_name(f"telegram-{msg['chat']['id']}")
         for file_id, name, speech in found:
             try:
-                inbox.mkdir(exist_ok=True)
+                inbox.mkdir(parents=True, exist_ok=True)
                 path = inbox / re.sub(r"[^A-Za-z0-9_.-]", "_", name)
                 path.write_bytes(self.api.download(file_id))
-                saved.append((str(path.relative_to(self.ws.root)), path, speech))
+                saved.append((path.relative_to(self.ws.root).as_posix(), path, speech))
             except Exception as e:
                 saved.append((f"(failed to download {name}: {e})", None, False))
         return saved
@@ -188,7 +194,8 @@ class TelegramBot:
             from ..brain_cli import chat_command
 
             reply = chat_command(self.ws, text, private=msg["chat"]["type"] == "private",
-                                 send=lambda line: self.api.call("sendMessage", chat_id=chat_id, text=line))
+                                 send=lambda line: self.api.call("sendMessage", chat_id=chat_id, text=line),
+                                 shared=self._shared(msg))
             for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
@@ -212,12 +219,13 @@ class TelegramBot:
             return
         program, task = None, ""
         private = msg["chat"]["type"] == "private"
+        asking = {"private": private, "person": (msg.get("from") or {}).get("id")}
         if command == "/delegate":
             parts = text.split(None, 2)
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
             if program in ("list", "status"):
-                for chunk in split_message(self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", private=private)):
+                for chunk in split_message(self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", **asking)):
                     self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
             if not task:
@@ -285,9 +293,9 @@ class TelegramBot:
             approver = self.approver_for(chat_id, int(user.get("id", 0)))
             if program:
                 reply = self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", on_event,
-                                                    approver, private=private, request_id=msg.get("message_id"))
+                                                    approver, request_id=msg.get("message_id"), **asking)
             else:
-                reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event, approver=approver)
+                reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event, approver=approver, **asking)
         except Exception as e:
             reply = f"🥀 {garden.pun('oops')} {type(e).__name__}: {e}"
         finally:
@@ -366,7 +374,8 @@ class TelegramBot:
             self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="This request has expired.")
             return
         allowed = {pending["user_id"], *map(int, self.cfg.get("allowed_user_ids") or [])}
-        if user_id not in allowed:
+        asked_in, here = pending["chat_id"], ((cq.get("message") or {}).get("chat") or {}).get("id", pending["chat_id"])
+        if user_id not in allowed or here != asked_in:
             self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="This isn't yours to approve.")
             return
         answer, label = {"ok": (safety.ALLOW, "✅ Allowed"), "always": (safety.ALWAYS, "♾️ Always allowed"),

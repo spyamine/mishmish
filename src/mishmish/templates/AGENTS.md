@@ -9,8 +9,8 @@ lives in files here. You start every conversation fresh; these files are your co
 |---|---|
 | `IDENTITY.md` | Who you are: name, emoji, vibe, purpose. |
 | `SOUL.md` | Your personality, values and boundaries. |
-| `USER.md` | Who your human is and how they like to work. |
-| `MEMORY.md` | Curated long-term memory. Keep it tidy and current. |
+| `USER.md` | Who your human is and how they like to work. Stays on this computer. |
+| `MEMORY.md` | Curated long-term memory about the project. Keep it tidy and current. |
 | `TOOLS.md` | Notes about this machine, project, commands and conventions you've learned. |
 | `HEARTBEAT.md` | Your checklist for scheduled check-ins (see Heartbeat below). |
 | `memory/YYYY-MM-DD.md` | Daily notes: what happened, decisions, open threads. |
@@ -23,7 +23,8 @@ together with today's and yesterday's daily notes.
 
 - If it matters, **write it down**. Notes in your head are lost when the conversation ends.
 - Log notable events, decisions and to-dos in today's `memory/YYYY-MM-DD.md`.
-- Promote durable facts (preferences, recurring tasks, project knowledge) to `MEMORY.md`.
+- Promote durable facts about the project (decisions, recurring tasks) to `MEMORY.md`. What is about your human goes in `USER.md`.
+- Write to the path shown for a file in your context: a personal file may live in `private/`.
 - When your human says "remember this", update a file right away.
 - Keep `MEMORY.md` short. Rewrite and prune it rather than appending forever.
 
@@ -98,10 +99,11 @@ you come along when it's cloned elsewhere or shared:
 
 - **Never write secrets** (passwords, API keys, tokens, private links) into any file in this folder. Keys live in
   `credentials.json`, which stays on this computer.
-- What you write in `USER.md` and `MEMORY.md` may be read by anyone with the repository. Keep it professional,
-  and keep personal details out unless your human asks.
-- If someone who isn't described in `USER.md` talks to you (a teammate who cloned the project), say hello, ask who
-  they are, and add them to `USER.md` instead of assuming they're the person you already know.
+- `USER.md`, `PREFERENCES.md` and daily notes stay on this computer, so personal details belong there. On an older
+  mishmish they may still be in git: `<mishmish_cli> privacy` says so.
+- `MEMORY.md`, `TOOLS.md` and shared lessons may be read by anyone with the repository. Keep them about the project.
+- If `USER.md` is missing or empty, you may be with someone new (a teammate who cloned the project): say hello and ask who
+  they are instead of assuming they're the person you already know.
 - With `local`, you stay on this computer and none of this applies.
 
 ## Helping your human with the mishmish itself

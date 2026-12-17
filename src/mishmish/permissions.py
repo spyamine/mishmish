@@ -50,7 +50,7 @@ def probe(ws):
     return None
 
 
-def report(ws, channel="terminal", doctor=False):
+def report(ws, channel="terminal", doctor=False, brief=False):
     from . import safety
     from .providers.codex_backend import CodexBackend
 
@@ -61,7 +61,7 @@ def report(ws, channel="terminal", doctor=False):
         lines.append(f"Shell · {ws.shell_cwd}")
         if doctor or CodexBackend(ws).working_directory(channel) != ws.shell_cwd:
             lines.append(f"Codex directory · {CodexBackend(ws).working_directory(channel)}")
-        lines.append("Existing provider settings apply. Trust this project with /permissions developer.")
+        lines.append("Older settings apply (mishmish safety). Choose /permissions assistant, developer or autonomous to make it simpler.")
     elif name == "assistant":
         lines.append("Project files read-only · Mishmish shell disabled")
     else:
@@ -69,6 +69,12 @@ def report(ws, channel="terminal", doctor=False):
         lines.append(f"Project write failed · {error}" if error else "Project writes verified · tests, builds and Git commits enabled")
         lines.append("Dependency installs " + ("allowed" if name == "autonomous" else "ask") +
                      " · pushes, deletes and other commands ask")
+    from . import owner, policy
+
+    if not brief:
+        lines += ["Who may do what:", *(f"  {line}" for line in policy.summary(ws))]
+    if owner.notice(ws):
+        lines.append(owner.notice(ws))
     if doctor:
         from . import brains, gitsetup
 
@@ -93,13 +99,13 @@ def command(ws, text, channel="terminal", busy=False):
         return None
     if len(parts) > 1:
         if len(parts) != 2 or parts[0] != "/permissions" or parts[1] not in PROFILES:
-            return "Usage: /permissions [assistant|developer|autonomous|legacy] or /doctor"
+            return "Usage: /permissions [assistant|developer|autonomous] or /doctor"
         if channel not in LOCAL or busy:
             return "Change permissions from an idle local chat."
         set_profile(ws, parts[1])
     result = report(ws, channel, parts[0] == "/doctor")
     if parts == ["/permissions"]:
-        result += "\nSwitch with /permissions assistant | developer | autonomous | legacy"
+        result += "\nSwitch with /permissions assistant | developer | autonomous"
     return result
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import link
 from mishmish import safety, skills, voice, voice_worker
 from mishmish.channels import terminal
 from mishmish.channels.telegram_bot import TelegramBot
@@ -377,7 +378,8 @@ def test_codex_tells_the_channel_when_voice_setup_is_slow(ws, monkeypatch):
 # ----------------------------------------------------------------------------- Telegram
 @pytest.fixture
 def bot(ws):
-    ws.save_config({"telegram": {"allowed_user_ids": [42], "pairing": False}})
+    link(ws, person=42)
+    ws.save_config({"telegram": {"pairing": False}})
     b = TelegramBot(FakeAgent(ws), "tok", api=FakeTelegramAPI())
     b.me = {"id": 999, "username": "mishmish_bot"}
     b.api.download = lambda file_id: b"OggS-voice"

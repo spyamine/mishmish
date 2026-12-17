@@ -1,6 +1,6 @@
 """What "a piece of work" means, whichever interface you use. Fake workers and temporary projects only.
 
-| Request                    | Private (terminal, CLI, DM)       | Group chat            | Assistant profile | Check-in or helper |
+| Request                    | Private (terminal, CLI, linked DM)| Group chat            | Assistant profile | Check-in or helper |
 |----------------------------|-----------------------------------|-----------------------|-------------------|--------------------|
 | start (codex, claude_code) | tracked                           | one-off               | refused           | refused            |
 | once                       | one-off                           | one-off               | refused           | refused            |
@@ -31,6 +31,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from conftest import link
 from mishmish import cli, tasks
 from mishmish.agent import Agent
 from mishmish.dashboard import CHANNEL, SESSION_ID, DashboardApp
@@ -114,7 +115,8 @@ def test_the_same_message_twice_is_one_task(world, repo):
     again.helper_factory = agent.helper_factory
     assert again.delegate_command("claude_code", "fix the file", request_id="1") == first
     assert len(worker.runs) == 1 and len(rows(repo, "SELECT id FROM tasks")) == 1
-    agent.delegate_command("claude_code", "fix the file", "telegram-5", "telegram", request_id="1")  # another chat's message 1
+    link(repo)
+    agent.delegate_command("claude_code", "fix the file", "telegram-5", "telegram", person=7, request_id="1")  # another chat's message 1
     assert len(rows(repo, "SELECT id FROM tasks")) == 2
 
 
@@ -166,6 +168,7 @@ def test_two_claims_at_once_start_one_worker(world, repo):
     agent, _, _, _ = world
     use(agent, Writes(error=BrainFailure("limit", "daily limit")))
     task_id = agent.delegate_command("claude_code", "fix the file").split()[1]
+    link(repo)
     started, release, together, replies = [], threading.Event(), threading.Barrier(2), []
 
     class Slow(Writes):
@@ -178,7 +181,7 @@ def test_two_claims_at_once_start_one_worker(world, repo):
         mine = Agent(Workspace.load(repo.root))
         use(mine, Slow())
         together.wait(10)
-        reply = mine.delegate_command("resume", task_id, session, "telegram")
+        reply = mine.delegate_command("resume", task_id, session, "telegram", person=7)
         replies.append(reply)
         release.set()  # the one that was refused comes back first, and lets the other finish
 
@@ -334,6 +337,8 @@ class Places:
         self.agent, self.ws, self.capsys, self.messages, self.asked = agent, ws, capsys, 0, []
         ws.save_config({"telegram": {"allowed_user_ids": [7], "status_messages": False},
                         "discord": {"allowed_user_ids": [7], "status_messages": False}})
+        link(ws, "telegram")
+        link(ws, "discord")
         monkeypatch.setattr(cli, "_agent", lambda _: agent)
         self.app = DashboardApp(ws, agent=agent, token="secret")
 

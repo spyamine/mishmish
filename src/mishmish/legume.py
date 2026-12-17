@@ -127,7 +127,7 @@ def _status(ws: Workspace, args: dict) -> str:
 
 
 def _show_queue(ws: Workspace, args: dict) -> str:
-    items = queued(ws)
+    items = queued_here(ws)
     return "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1)) or "Nothing is queued."
 
 
@@ -178,8 +178,13 @@ class CaretakerToolBox(ToolBox):
 def system_prompt(ws: Workspace, channel: str) -> str:
     """Short on purpose: a small local model has little room."""
     keep = []
+    from .policy import shared_now
+
+    shared = shared_now(ws, channel)
     for name, limit in (("IDENTITY.md", 600), ("SOUL.md", 800), ("USER.md", 800), ("MEMORY.md", 1500)):
-        path = ws.root / name
+        if shared and name == "USER.md":
+            continue
+        path = ws.personal_path(name)
         try:
             text = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
         except OSError:
@@ -223,6 +228,8 @@ def add_to_queue(ws: Workspace, request: str, session: str | None = None, channe
         item["session"] = str(session)
     if channel:
         item["channel"] = str(channel)
+    if getattr(tools_module.RUNTIME, "channel", None) == channel:  # so it's finished with the rights it was asked with, no more
+        item["person"], item["private"] = getattr(tools_module.RUNTIME, "person", ""), bool(getattr(tools_module.RUNTIME, "private", False))
     with _queue_path(ws).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(item, ensure_ascii=False) + "\n")
 
@@ -241,8 +248,24 @@ def queued(ws: Workspace) -> list[dict]:
     return items
 
 
-def clear_queue(ws: Workspace) -> None:
-    _queue_path(ws).unlink(missing_ok=True)
+def queued_here(ws: Workspace) -> list[dict]:
+    """What this conversation may see of the queue: its own requests when it is shared, else everything."""
+    from .policy import shared_now
+
+    items = queued(ws)
+    if not shared_now(ws, getattr(tools_module.RUNTIME, "channel", None)):
+        return items
+    session = getattr(tools_module.RUNTIME, "session", None)
+    return [item for item in items if session and item.get("session") == session]
+
+
+def clear_queue(ws: Workspace, items: list[dict] | None = None) -> None:
+    """Empty the queue, or take only these requests off it."""
+    left = [] if items is None else [item for item in queued(ws) if item not in items]
+    if not left:
+        _queue_path(ws).unlink(missing_ok=True)
+        return
+    _queue_path(ws).write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in left), encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- Ollama
@@ -598,16 +621,18 @@ def finish_queue(agent, notify: Callable[[str], None]) -> int:
         return 0
     clear_queue(ws)
     ws.update_brain_state({"queue_asked": 0})
-    groups: dict[tuple[str, str], list[dict]] = {}
+    groups: dict[tuple, list[dict]] = {}
     for item in items:
-        groups.setdefault((item.get("session") or "terminal", item.get("channel") or "terminal"), []).append(item)
-    for (session, channel), group in groups.items():
+        groups.setdefault((item.get("session") or "terminal", item.get("channel") or "terminal", item.get("person") or "",
+                           bool(item.get("private"))), []).append(item)
+    for (session, channel, person, private), group in groups.items():
         listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(group, 1))
         text = ("[A real brain is back. Your human asked for these while none could do them, and they were saved. "
                 f"Finish them now and say briefly what you did:]\n{listing}")
         try:
-            reply = agent.run(text, session_id=session, channel=channel, approver=None)
+            reply = agent.run(text, session_id=session, channel=channel, approver=None, person=person, private=private)
         except Exception as e:  # put them back: nothing is lost
+            tools_module.set_turn(channel, session, None, person, private)
             for item in group:
                 add_to_queue(ws, item["request"], item.get("session"), item.get("channel"))
             notify(f"Couldn't finish the queued work yet: {str(e)[:200]}")

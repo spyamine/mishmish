@@ -1,8 +1,8 @@
 """Starting, finding and resuming work, the same way from every interface.
 
 An interface (terminal, CLI, bots, dashboard) says who is asking in a WorkRequest, and gets facts back. How they are shown,
-and how a worker is run, stay with the caller. Who is asking (`origin`, `actor`, `private`) comes from the connection
-itself, never from what someone typed.
+and how a worker is run, stay with the caller. Who is asking (`origin`, `person`, `private`) comes from the connection
+itself, never from what someone typed. What they may do is decided in policy.py.
 """
 
 from __future__ import annotations
@@ -13,12 +13,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from . import delegate, tasks
+from . import delegate, policy, tasks
 from .brains import BrainSpec
 from .workspace import Workspace
 
-READS = ("list", "status")
-OPERATIONS = (*READS, "start", "resume", "once")
+READS = policy.READS
+OPERATIONS = (*READS, "start", "resume", "once")  # policy.WORK also decides stop, steer and approve, which nothing offers yet
 
 
 class WorkRefused(ValueError):
@@ -34,12 +34,13 @@ class WorkRequest:
     operation: str
     project: Path  # the workspace it is meant for
     origin: str  # the channel it came through
-    actor: str  # the conversation it came from
+    actor: str  # the conversation it came from: for routing, locks and repeated messages, never for who may do what
     private: bool  # only the owner can read the answer
     task_id: str = ""
     goal: str = ""
     program: str = ""
     delivery: str = ""  # the same for a repeated message, so it isn't done twice
+    person: str = ""  # the chat account that asked (this computer's own interfaces are always the owner)
 
     @property
     def key(self) -> str | None:
@@ -96,18 +97,12 @@ class WorkService:
 
     def authorize(self, request: WorkRequest) -> None:
         """Before any lookup, so a refusal says nothing about what exists."""
-        from .permissions import profile
-
         if request.operation not in OPERATIONS:
             raise WorkRefused(f"Choose one of: {', '.join(OPERATIONS)}.")
-        if Path(request.project).resolve() != self.ws.root.resolve():
-            raise WrongProject("This was meant for another project. Open that project, or reload this page.")
-        if request.operation not in READS and profile(self.ws, request.origin) == "assistant":
-            raise WorkRefused("Delegation is disabled in the assistant profile.")
-        if request.origin == "heartbeat" or delegate.is_helper():
-            raise WorkRefused("Only a human in an interactive channel can start or inspect a delegate task.")
-        if not request.private and request.operation in tasks.COMMANDS:
-            raise WorkRefused("Open the bot in a private chat to manage delegate tasks.")
+        decision = policy.work(self.ws, request.operation, project=request.project, origin=request.origin, person=request.person,
+                               private=request.private, helper=delegate.is_helper())
+        if decision.effect == policy.DENY:
+            raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
 
     def view(self, request: WorkRequest) -> WorkResult:
         self.authorize(request)

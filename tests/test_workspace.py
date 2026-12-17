@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from conftest import as_owner
 from mishmish.workspace import Workspace, WorkspaceError, find_workspace
 
 
@@ -35,6 +36,7 @@ def test_identity_name_parsed(ws):
 
 def test_system_prompt_contains_files_and_runtime(ws):
     ws.daily_note_path().write_text("did a thing today", encoding="utf-8")
+    as_owner(ws, "discord")
     prompt = ws.system_prompt("discord")
     assert '<workspace_file name="SOUL.md">' in prompt
     assert '<workspace_file name="BOOTSTRAP.md">' in prompt
