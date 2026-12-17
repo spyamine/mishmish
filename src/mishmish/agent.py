@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, policy, tasks, usage, work_service
+from . import brains, chats, delegate, execution, handoff, learning, legume, policy, tasks, usage, work_service
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -657,20 +657,21 @@ class Agent:
         request = accepted.request
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
         tools.RUNTIME.access = policy.access(self.ws, request.origin)
-        work = lambda: self._run_delegate_task(WorkService(self.ws).store, accepted.task_id, accepted.spec,  # noqa: E731
-                                               request.actor, request.origin, on_event, request.key, on_status)
+        work = lambda: self._run_delegate_task(WorkService(self.ws).store, accepted, on_event, on_status)  # noqa: E731
         return self._watched_turn(request.actor, request.origin,
                                   lambda: self._for_its_readers(request.origin, self._watched(request.actor, on_event), work),
                                   doing=f"delegating task {accepted.task_id}")
 
-    def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
-                           on_event: EventHandler | None, request: str | None, on_status: EventHandler | None) -> str:
+    def _run_delegate_task(self, store: tasks.Tasks, accepted: work_service.Accepted, on_event: EventHandler | None,
+                           on_status: EventHandler | None) -> str:
+        request, task_id, spec = accepted.request, accepted.task_id, accepted.spec
+        session_id, channel = request.actor, request.origin
+        access, limit = policy.access(self.ws, channel), getattr(tools.RUNTIME, "limit", None)
         task, latest = store.get(task_id)
         mode = policy.attempt_mode(self.ws, channel, latest["mode"] if latest else None)
-        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request)
+        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel)
         if number is None:
             return store.status(task_id)
-        tools.RUNTIME.task, tools.RUNTIME.attempt = task_id, str(number)  # what a yes is good for from here on
         state = {}
         if previous and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
             spec.kind, spec.account, spec.model, mode
@@ -688,7 +689,7 @@ class Agent:
             if kind == "tool_result" and data.get("is_error"):
                 last_failed_check = str(data.get("content") or "")[:500]
             try:
-                emit(Event(kind, data))
+                emit(Event(kind, {**data, "task": task_id, "attempt": str(number)}))
             except Exception:
                 pass  # a disconnected chat must not stop an otherwise healthy worker
 
@@ -701,24 +702,34 @@ class Agent:
         try:
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": "running", "task": task_id})
-            worktree = store.prepare(task)
+            folder = store.prepare(task)
+            attempt = execution.ExecutionContext(
+                project=str(self.ws.root.resolve()), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
+                access=access, channel=channel, task=task_id, attempt=str(number), strategy=task["strategy"], folder=str(folder),
+                ceiling=mode, rights=tuple(sorted(limit.rights)) if limit else None)
+            review = attempt.strategy == execution.REVIEW
             where = "Follow it on the Work page." if channel == "dashboard" else f"Check progress with /delegate status {task_id}."
-            send("brain", {"text": f"Task {task_id} · {spec.label} · worktree based on {task['base'][:8]}. {where}"})
+            send("brain", {"text": f"Task {task_id} · {spec.label} · "
+                                   f"{'reading only' if review else 'worktree based on ' + task['base'][:8]}. {where}"})
             brief = task["goal"]
-            if previous:
+            if previous and review:
+                brief += ("\n\nCarry on with this review. Only read.\n"
+                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
+            elif previous:
                 brief += ("\n\nResume this task from the existing checkout. Inspect the changes and any earlier test evidence "
                           "before repeating work. Check for actions already taken.\n"
                           f"Files already changed relative to the task base:\n{store.changes(task)}\n"
                           f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
-            result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
-                                         lambda: self._was_cancelled(session_id),
-                                         self.router.read_usage if self.router else None, self.helper_factory,
-                                         worktree=worktree, state=state, on_spawn=lambda pid: store.child_started(number, pid),
-                                         spec=spec, task_safety=mode, on_thread=lambda thread: store.thread_started(number, thread))
+            with execution.working_for(attempt):  # what a yes is good for, and what every launch and tool call answers to
+                result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
+                                             lambda: self._was_cancelled(session_id),
+                                             self.router.read_usage if self.router else None, self.helper_factory,
+                                             attempt=attempt, state=state, on_spawn=lambda pid: store.child_started(number, pid),
+                                             spec=spec, on_thread=lambda thread: store.thread_started(number, thread))
             if state.get("thread_id"):
                 store.thread_started(number, state["thread_id"])
             if result.stopped:
-                outcome, report = "stopped", "Stopped by the user. Partial changes are in the worktree."
+                outcome, report = "stopped", "Stopped by the user." + ("" if review else " Partial changes are in the worktree.")
             elif result.ok:
                 outcome, report = "completed", delegate._strip_section(result.reply) or "The worker returned no report."
             else:
@@ -729,7 +740,7 @@ class Agent:
                     report += f"\nLast worker update (unverified)\n{last_worker_text}"
                 if last_failed_check:
                     report += f"\nLast tool error\n{last_failed_check}"
-        except tasks.TaskError as error:
+        except (tasks.TaskError, execution.ExecutionError) as error:
             report = str(error)
         finally:
             with self._steer_guard:
@@ -738,7 +749,6 @@ class Agent:
                 self._cancelled.discard(session_id)
                 self._steering.pop(session_id, None)
             store.finish(number, outcome, report)
-            tools.RUNTIME.task = ""
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": outcome, "task": task_id})
         return store.status(task_id)

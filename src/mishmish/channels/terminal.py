@@ -759,7 +759,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if text == "/delegate" or text.startswith("/delegate "):
             parts = text.split(None, 2)
             if len(parts) < 3:
-                notice("  /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
+                notice("  /delegate codex|claude_code TASK · /delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 continue
             start_turn(parts[2], program=parts[1])
             continue

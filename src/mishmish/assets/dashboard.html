@@ -243,6 +243,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
         <fieldset class="modes"><legend class="small muted">How it should work</legend>
           <label><input type="radio" name="delegate-mode" value="once" checked><span>One-off: directly in your folder</span></label>
           <label><input type="radio" name="delegate-mode" value="tracked"><span>Tracked: in a separate copy, which you can stop, find and resume later</span></label>
+          <label><input type="radio" name="delegate-mode" value="review"><span>Read only: looks at your folder and reports, changes nothing</span></label>
         </fieldset>
         <p class="small muted" id="delegate-where" aria-live="polite" style="margin:0"></p>
         <button class="btn" id="delegate-send">Hand it off</button>
@@ -746,8 +747,8 @@ $("openhistory").addEventListener("click", () => show("sessions"));
 const delegateMode = () => document.querySelector('input[name="delegate-mode"]:checked').value;
 // Says where the changes will land before you send it. The mode is yours: it never changes by itself.
 async function drawWhere() {
-  const tracked = delegateMode() === "tracked";
-  let text = "Changes land directly in your folder, next to your own edits.";
+  const mode = delegateMode(), tracked = mode === "tracked";
+  let text = mode === "review" ? "It reads your folder as it is now, with edits you haven't committed. It changes nothing, and works without Git." : "Changes land directly in your folder, next to your own edits.";
   if (tracked) {
     try {
       const w = await api(workUrl("/api/work"));
@@ -755,17 +756,17 @@ async function drawWhere() {
         : "Tracked work needs a Git project with a first commit, and this folder has none yet. Choose one-off to work directly in the folder.";
     } catch (e) { text = e.message; }
   }
-  if (tracked === (delegateMode() === "tracked")) $("delegate-where").textContent = text;
+  if (mode === delegateMode()) $("delegate-where").textContent = text;
 }
 document.querySelectorAll('input[name="delegate-mode"]').forEach((r) => r.addEventListener("change", drawWhere));
 $("delegate-box").addEventListener("toggle", () => { if ($("delegate-box").open) drawWhere(); });
 $("delegate-task").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("delegate-send").click(); } });
 $("delegate-send").addEventListener("click", async () => {
-  const task = $("delegate-task").value.trim(), program = $("delegate-program").value, tracked = delegateMode() === "tracked";
+  const task = $("delegate-task").value.trim(), program = $("delegate-program").value, mode = delegateMode();
   if (!task) return toast("Say what you want done.");
   $("delegate-send").disabled = true; // until it's answered: a second click must not send it twice
   try {
-    const r = tracked ? await deliver(`start ${program} ${task}`, "/api/work", { program, goal: task }) : await api("/api/delegate", { program, task });
+    const r = mode !== "once" ? await deliver(`${mode} ${program} ${task}`, mode === "review" ? "/api/work/review" : "/api/work", { program, goal: task }) : await api("/api/delegate", { program, task });
     $("delegate-task").value = ""; $("delegate-box").open = false;
     if (r.duplicate) { toast("That was already sent. Here it is."); openWork = r.task; return show("work"); }
     $("msgs").append(bubble({ role: "user", text: `🤝 ${program}: ${task}` }));
@@ -823,9 +824,10 @@ function drawTask(t) {
     el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state), el("span", { class: "spacer" }), acts),
     el("p", { class: "help-text", style: "margin:10px 0" }, t.goal),
     ...(t.report ? [el("h3", {}, t.state === "completed" ? "What the worker reported" : "How far it got"), el("div", { class: "help-text", style: "margin-bottom:12px" }, md(t.report))] : []),
+    ...(t.strategy === "review" ? [hint(`It only reads your folder${t.program ? `, worked on by ${t.program} (${t.account})` : ""}. Nothing is changed.`)] : [
     el("h3", {}, "Files changed"), el("pre", { class: "paths small" }, changeWords(t.changes)),
     el("h3", {}, "Where the changes are"), el("p", { class: "paths small" }, t.worktree),
-    hint(`A separate copy of commit ${t.base.slice(0, 8)}${t.program ? `, worked on by ${t.program} (${t.account})` : ""}. Nothing is merged for you: review it there, then bring what you want into your branch.`));
+    hint(`A separate copy of commit ${t.base.slice(0, 8)}${t.program ? `, worked on by ${t.program} (${t.account})` : ""}. Nothing is merged for you: review it there, then bring what you want into your branch.`)]));
 }
 loaders.work = loadWork;
 

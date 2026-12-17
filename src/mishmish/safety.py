@@ -339,7 +339,16 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     What may happen is decided in policy.py. This asks when it has to, and then decides again: a yes is only good while the
     settings it was given under still hold. `min_mode` is the loosest mode this brain may run in (a local worker)."""
     from . import policy
+    from .tools import RUNTIME
 
+    if "channel" not in RUNTIME.__dict__:  # a new thread that nobody said what it works for (see tools.set_turn)
+        return "This thread has no turn or task to act for, so nothing was done."
+    attempt = getattr(RUNTIME, "execution", None)
+    if attempt:
+        refused = attempt.refusal(ws, tool, channel)
+        if refused:
+            return refused
+        min_mode = attempt.ceiling if min_mode is None else MODES[max(MODES.index(min_mode), MODES.index(attempt.ceiling))]
     ended = policy.stopped(ws, channel)
     if ended:
         return ended

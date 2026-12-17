@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — run CI on sections 01 to 03 to close their gates**, then [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store).
+**Next up — run CI on sections 01 to 03 to close their gates**, then [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions).
 
-**12 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**13 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pending until Linux and Windows CI have run. The full suite last ran with Section 02; Section 03 ran the related test files only. Counts track accepted work items, not estimated effort.
+Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pending until Linux and Windows CI have run. The full suite last ran with 04A: two failures, both from Section 03 (see the log). Counts track accepted work items, not estimated effort.
 
 ## Section board
 
@@ -15,7 +15,7 @@ Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pen
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
-| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 0/4 | Pending | 3 |
+| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 1/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
@@ -48,7 +48,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 04 · Durable work and verified recovery
 
-- [ ] [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store)
+- [x] [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store)
 - [ ] [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions)
 - [ ] [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs)
 - [ ] [04D · Verify completion](plans/project-intelligence/04-recovery.md#04d--verify-completion)
@@ -218,6 +218,15 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - Birth-generated identity stays in private proposals until explicit promotion. The owner can use and personalize it throughout onboarding.
 - The turn guard restores pre-existing staged versions of protected files when a command stages more content, unstages changes, or removes an index entry. Regression tests also check that unrelated staged and unstaged edits survive.
 - **Verification** — 449 tests passed across the targeted runs on macOS with Python 3.10. The private-write test now verifies the restored index entry directly. Full suite and platform CI remain pending.
+
+### 2026-12-17 · 04A done · from 7cefdb2
+
+- **Delivered** — `tasks.py`: schema version 1, migrated in one transaction, with a SQLite backup beside it (`tasks.sqlite3.v0.bak`) when there was something to keep. New: kind, strategy, owner, creation time, origin, session, verification requirements, and times and origin per attempt. `execution.py`: one immutable context per attempt, passed to the worker's launch, its processes (`MISHMISH_EXECUTION`) and the approval bridge. `/delegate review NAME TASK`: a tracked, read-only review of any folder, also in `mishmish delegate` and on the dashboard.
+- **Tests** — new `test_work_migrations.py`. Full suite, macOS, Python 3.10: 2129 passed, 1 skipped, 2 failed. The two fail the same way at 7cefdb2: `test_aliases.py::test_every_command_is_known_to_the_hints` (`knowledge` is missing from the hints) and `test_voice.py::test_every_mishmish_knows_the_voice_skill` (calls `prompt_block` the old way). Fake workers only: not tried with real Codex or Claude Code. CI not run.
+- **Rulings** — The owner is saved as `local`; the chat account that asked is never saved as a field. A thread that was never given a turn can't use tools. An attempt that is over can't either. Each tracked event names its task and attempt. `MISHMISH_TASK` and `MISHMISH_ATTEMPT` are gone.
+- **Remaining** — Requirements are stored but nothing sets or checks them before 04D. A review relies on each program's own read-only mode.
+- **Rollback** — 7cefdb2 can list and resume tasks in an upgraded store, but can't start one. Put the backup back only if nothing was added since.
+- **Next exact action** — 04B.
 
 ### Template for the next update
 

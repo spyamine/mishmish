@@ -11,7 +11,9 @@ import os
 import sys
 from typing import Any
 
-from . import approval_bridge, tools
+from pathlib import Path
+
+from . import approval_bridge, execution, tools
 from . import chat_settings
 from .compat import getenv
 from .tools import ToolBox
@@ -85,14 +87,17 @@ class MCPServer:
         self.approver = None  # set by run_mcp when a terminal is attached
 
     def _set_turn(self, approver) -> None:
+        tracked = execution.from_env()  # raises when a tracked worker has no valid context: it then gets no tools at all
+        if tracked:
+            if tracked.channel != self.channel or Path(tracked.project).resolve() != self.ws.root.resolve():
+                raise execution.ExecutionError("The task's context is for another project or channel, so nothing was done.")
+            return execution.enter(tracked, approver)
         tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
         tools.RUNTIME.access = getenv("ACCESS") or ""
         if getenv("LIMIT"):  # work that was asked for earlier, with the rights it was asked with
             from .policy import Limit
 
             tools.RUNTIME.limit = Limit(frozenset(json.loads(getenv("LIMIT"))))
-        if getenv("TASK"):  # the attempt the main process started, so a yes given here is only good for that one
-            tools.RUNTIME.task, tools.RUNTIME.attempt = getenv("TASK"), getenv("ATTEMPT") or ""
 
     def handle(self, msg: dict) -> dict | None:
         method, msg_id = msg.get("method"), msg.get("id")

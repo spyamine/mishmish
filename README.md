@@ -519,7 +519,9 @@ their report, changed files and worktree, and buttons to stop or resume. In a te
 /delegate resume ID codex
 ```
 
-Tracked tasks start from the current Git commit in a detached worktree. Commit any local edits you want the worker to see
+To have a worker only read your folder and report, use `/delegate review codex TASK`. It changes nothing and needs no Git.
+
+Other tracked tasks start from the current Git commit in a detached worktree. Commit any local edits you want the worker to see
 before starting the task. The task's status shows the base commit, changed files, and worktree path for reviewing the patch.
 The changes stay there until you bring them back into your branch. `/stop` preserves partial work. Resume uses the prior
 worker session when the provider, account, model, and safety mode match. A different worker receives the task, changed

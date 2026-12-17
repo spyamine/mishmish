@@ -207,7 +207,7 @@ class MishmishBot(discord.Client):
                     await message.channel.send(chunk)
                 return
             if not task:
-                await message.channel.send("Usage: /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
+                await message.channel.send("Usage: /delegate codex|claude_code TASK · /delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 return
 
         loop = asyncio.get_running_loop()

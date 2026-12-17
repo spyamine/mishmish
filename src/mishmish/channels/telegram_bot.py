@@ -238,7 +238,7 @@ class TelegramBot:
                     self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
             if not task:
-                self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
+                self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code TASK · /delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"

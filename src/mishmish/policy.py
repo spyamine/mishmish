@@ -27,7 +27,7 @@ ALLOW, ASK, DENY = "allow", "ask", "deny"
 CHATS = tuple(CHANNEL_ID_KEYS)  # telegram, discord
 
 READS = ("list", "status")
-WORK = (*READS, "start", "resume", "once", "stop", "steer", "approve")
+WORK = (*READS, "start", "review", "resume", "once", "stop", "steer", "approve")
 
 FILE_TOOLS = ("read_file", "list_dir", "write_file", "edit_file", "delete_file")
 WRITES = ("write_file", "edit_file", "delete_file")
@@ -388,17 +388,19 @@ def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant
     return Grant(str(ws.root), str(getattr(RUNTIME, "task", "")), str(getattr(RUNTIME, "attempt", "")), action, expires_at)
 
 
-def attempt_over(ws: Workspace, given: Grant) -> str | None:
-    """Why a yes for tracked work no longer counts: its attempt ended, or another one took over, while you were asked."""
-    if not given.task:
-        return None
+def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:
     from .tasks import Tasks
 
     try:
-        run = Tasks(ws).get(given.task)[1]
+        run = Tasks(ws).get(task)[1]
     except Exception:  # a task that can't be found or read has no attempt to allow anything for
-        run = None
-    if run is not None and str(run["number"]) == given.attempt and run["state"] == "running":
+        return False
+    return run is not None and str(run["number"]) == attempt and run["state"] == "running"
+
+
+def attempt_over(ws: Workspace, given: Grant) -> str | None:
+    """Why a yes for tracked work no longer counts: its attempt ended, or another one took over, while you were asked."""
+    if not given.task or attempt_running(ws, given.task, given.attempt):
         return None
     return "The attempt that asked for this is over, so nothing was done. Resume the task and it can ask again."
 

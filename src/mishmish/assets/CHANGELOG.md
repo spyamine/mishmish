@@ -2,6 +2,11 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-17 · Have a job done by only reading
+
+- **A read-only review.** `/delegate review codex look for bugs`, or "Read only" on the dashboard. The worker reads your folder as it is, reports, and changes nothing. It works without Git, and you can find and resume it like other tracked work.
+- **Your saved tasks are upgraded once.** They keep their IDs, reports and separate copies, and the old record is kept next to the new one. An older mishmish can't start tasks in an upgraded project.
+
 ## 2026-12-17 · Ask what it knows, and decide who can read it
 
 - **A Knowledge page, and `/knowledge`.** See every fact, preference, lesson and skill, the file it's in, who wrote it and who can read it. Correct it, forget it, or undo. It works the same in the terminal, in your private chats and on the dashboard.

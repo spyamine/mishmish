@@ -13,12 +13,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from . import delegate, policy, tasks
+from . import delegate, execution, policy, tasks
 from .brains import BrainSpec
 from .workspace import Workspace
 
 READS = policy.READS
-OPERATIONS = (*READS, "start", "resume", "once")  # policy.WORK also decides stop, steer and approve, which nothing offers yet
+STARTS = ("start", "review")  # change a separate copy, or only read the folder
+OPERATIONS = (*READS, *STARTS, "resume", "once")  # policy.WORK also decides stop, steer and approve, which nothing offers yet
 
 
 class WorkRefused(ValueError):
@@ -71,10 +72,10 @@ class WorkResult:
 def read_command(request: WorkRequest, action: str, text: str) -> WorkRequest:
     """`/delegate ACTION TEXT` as a request. Raises WorkRefused with the usage when it doesn't make sense."""
     words = text.split()
-    if request.operation == "once":
+    if request.operation in ("once", "review"):
         parts = text.split(None, 1)
         if len(parts) != 2:
-            raise WorkRefused("/delegate once codex|claude_code TASK")
+            raise WorkRefused(f"/delegate {request.operation} codex|claude_code TASK")
         return replace(request, program=parts[0], goal=parts[1])
     if request.operation == "start":
         return replace(request, program=action, goal=text)
@@ -113,13 +114,17 @@ class WorkService:
     def accept(self, request: WorkRequest) -> Accepted:
         """Check and record tracked work, without running it. What is wrong with it is raised here, not found out later."""
         self.authorize(request)
-        if not request.private or request.operation not in ("start", "resume"):
+        if not request.private or request.operation not in (*STARTS, "resume"):
             raise WorkRefused("Only work started in private can be tracked.")
-        if request.operation == "start":
+        if request.operation in STARTS:
             spec = delegate.helper_spec(self.ws, request.program)
-            task_id, created = self.store.create(request.goal, request.key)
+            review = request.operation == "review"
+            task_id, created = self.store.create(
+                request.goal, request.key, kind="review" if review else delegate.task_kind(request.goal),
+                strategy=execution.REVIEW if review else execution.WORKTREE, origin=request.origin, session=request.actor)
             return Accepted(request, task_id, spec, duplicate=not created)
-        _, previous = self.store.get(request.task_id)
+        task, previous = self.store.get(request.task_id)
+        self.store.check_strategy(task["strategy"])
         if request.key and self.store.attempted(request.key):
             return Accepted(request, request.task_id, duplicate=True)
         if not request.program and not previous:

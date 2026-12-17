@@ -10,7 +10,7 @@ import types
 import pytest
 
 from conftest import as_owner, link
-from mishmish import approval_bridge, chats, delegate, experience, handoff, history_review, learning, legume, owner, policy, safety, tasks, tools
+from mishmish import approval_bridge, chats, delegate, execution, experience, handoff, history_review, learning, legume, owner, policy, safety, tasks, tools
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
@@ -393,7 +393,8 @@ def test_a_yes_names_the_task_and_attempt_that_asked(world, ws):
     task_id = attempt(agent, ws, during)
     run = tasks.Tasks(ws).get(task_id)[1]
     assert (grants[0].task, grants[0].attempt) == (task_id, str(run["number"]))
-    assert (env[0]["MISHMISH_TASK"], env[0]["MISHMISH_ATTEMPT"]) == (task_id, str(run["number"]))
+    sent = json.loads(env[0]["MISHMISH_EXECUTION"])
+    assert (sent["task"], sent["attempt"]) == (task_id, str(run["number"]))
     assert tools.RUNTIME.task == ""  # and nothing after it is taken for that task
 
 
@@ -431,8 +432,8 @@ def test_the_bridge_keeps_the_task_and_attempt(ws, monkeypatch):
     store = tasks.Tasks(ws)
     task_id, _ = store.create("x")
     number, _, _ = store.claim(task_id, "codex", "default", None, "careful")
-    tools.set_turn("terminal", "terminal")
-    tools.RUNTIME.task, tools.RUNTIME.attempt = task_id, str(number)
+    execution.enter(execution.ExecutionContext(
+        str(ws.root), "local", "", "terminal", "owner", "terminal", task_id, str(number), "worktree", str(ws.root), "careful"))
     with approval_bridge.Bridge(ws, "terminal", lambda r: grants.append(r.grant) or safety.ALLOW) as bridge:
         assert approval_bridge.ask(bridge.path, bridge.token, "git push") is None
     assert (grants[0].task, grants[0].attempt) == (task_id, str(number))

@@ -29,7 +29,7 @@ from . import dashboard_data as data
 from . import chats, garden, launcher, projects, quota_refresh
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .narrate import describe, exact_command
-from .work_service import WorkRefused, WorkRequest, WorkService, WrongProject, valid_delivery
+from .work_service import STARTS, WorkRefused, WorkRequest, WorkService, WrongProject, valid_delivery
 from .workspace import Workspace
 
 SESSION_ID = "dashboard"
@@ -67,7 +67,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear", "adopt": "/api/brains/queue-adopt"},
-    "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume"},
+    "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume", "review": "/api/work/review"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
@@ -450,11 +450,11 @@ class DashboardApp:
                 if job.get("delivery") == request.delivery:
                     return {"job": job_id, "task": job["task"], "duplicate": True}
             self._refuse_if_busy()
-            if operation == "start":
+            if operation in STARTS:
                 if not request.goal:
                     raise ValueError("Say what you want done.")
-                if service.trackable() is None:
-                    raise ValueError("Tracked work needs a Git project with a first commit. You can choose one-off instead: "
+                if operation == "start" and service.trackable() is None:
+                    raise ValueError("Tracked work needs a Git project with a first commit. You can choose to only read it, or one-off: "
                                      "it works directly in this folder.")
             agent = self._thinking_agent()
             accepted = self._work(lambda: service.accept(request))
@@ -678,6 +678,7 @@ class DashboardApp:
             ("GET", "/api/work"): lambda q, b: self.work({"project": q("project")}),
             ("GET", "/api/work/task"): lambda q, b: self.work_task({"project": q("project"), "id": q("id")}),
             ("POST", "/api/work"): lambda q, b: self.start_work("start", b),
+            ("POST", "/api/work/review"): lambda q, b: self.start_work("review", b),
             ("POST", "/api/work/resume"): lambda q, b: self.start_work("resume", b),
             ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
             ("POST", "/api/reset"): lambda q, b: self.reset(b),

@@ -1,24 +1,91 @@
-"""Private, persistent delegate tasks. Each task has one worktree and one active attempt."""
+"""Private, persistent delegate tasks. Each task has one way of working (its strategy) and one active attempt."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
 import subprocess
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from .execution import OWNER_REF, REVIEW, STRATEGIES, WORKTREE
 from .safety import printable
 from .workspace import Workspace
 
-COMMANDS = ("list", "status", "resume")
-HELP = "/delegate list · /delegate status ID · /delegate resume ID [codex|claude_code]"
+COMMANDS = ("list", "status", "resume", "review")
+HELP = "/delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [codex|claude_code]"
+
+
+SCHEMA = 1  # 0 is the store from before it had a version
+BASE_TABLES = (
+    "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
+    """CREATE TABLE IF NOT EXISTS runs (
+        number INTEGER PRIMARY KEY, task TEXT, program TEXT, account TEXT, model TEXT, mode TEXT,
+        state TEXT, owner INTEGER, child INTEGER, thread TEXT, report TEXT, request TEXT UNIQUE)""",
+    "CREATE INDEX IF NOT EXISTS runs_by_task ON runs (task, number)",
+)
+# What version 1 adds. Old tasks were all isolated Git changes, and nobody wrote down when or from where they were asked.
+# `owner` in runs is the process that runs the attempt. In tasks it is whose work it is, whatever conversation it came from.
+ADDED = {
+    "tasks": (("kind", "TEXT NOT NULL DEFAULT 'coding'"), ("strategy", f"TEXT NOT NULL DEFAULT '{WORKTREE}'"),
+              ("owner", f"TEXT NOT NULL DEFAULT '{OWNER_REF}'"), ("created_at", "REAL"), ("origin", "TEXT"), ("session", "TEXT"),
+              ("requirements", "TEXT NOT NULL DEFAULT '[]'")),
+    "runs": (("origin", "TEXT"), ("started_at", "REAL"), ("ended_at", "REAL")),
+}
 
 
 class TaskError(ValueError):
     pass
+
+
+def _version(db) -> int:
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _columns(db, table: str) -> set[str]:
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate(path: Path) -> None:
+    """Bring the store to this version: all of it, or nothing. A store with tasks in it is copied first."""
+    with closing(sqlite3.connect(path, timeout=30, isolation_level=None)) as db:
+        if _version(db) == SCHEMA:
+            return
+        db.execute("BEGIN IMMEDIATE")  # others wait here, then see that it is done
+        try:
+            version = _version(db)
+            if version > SCHEMA:
+                raise TaskError("These tasks were saved by a newer Mishmish. Update this one to use them. Nothing was changed.")
+            if version < SCHEMA:
+                if _columns(db, "tasks"):
+                    _backup(path, version)
+                for statement in BASE_TABLES:
+                    db.execute(statement)
+                for table, columns in ADDED.items():
+                    there = _columns(db, table)
+                    for name, kind in columns:
+                        if name not in there:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                db.execute(f"PRAGMA user_version = {SCHEMA}")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+
+def _backup(path: Path, version: int) -> None:
+    """Called while holding the write lock, so it is the store exactly as it was. Through SQLite, so a journal is included."""
+    target = path.with_name(f"{path.name}.v{version}.bak")
+    part = target.with_name(f"{target.name}.part")
+    part.unlink(missing_ok=True)
+    part.touch(mode=0o600)
+    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(part)) as copy:
+        source.backup(copy)
+    os.replace(part, target)
 
 
 def _alive(pid: int | None) -> bool:
@@ -68,7 +135,11 @@ class Tasks:
 
     @contextmanager
     def _db(self):
-        with closing(sqlite3.connect(self.path)) as db, db:
+        try:
+            migrate(self.path)
+        except sqlite3.Error as error:
+            raise TaskError(f"The saved tasks couldn't be opened ({error}). Nothing was changed.") from error
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
             db.row_factory = sqlite3.Row
             yield db
 
@@ -76,30 +147,35 @@ class Tasks:
         """The commit a new task would start from."""
         return _git(self.ws.project_root, "rev-parse", "--verify", "HEAD^{commit}").strip()
 
-    def create(self, goal: str, request: str | None = None) -> tuple[str, bool]:
+    def create(self, goal: str, request: str | None = None, *, kind: str = "coding", strategy: str = WORKTREE,
+               origin: str | None = None, session: str | None = None, requirements: list | None = None) -> tuple[str, bool]:
+        """`kind` is what the task is for, `strategy` how it is carried out, `requirements` what must be checked at the end."""
         if not goal.strip():
             raise TaskError("Tell the delegate what to do.")
-        try:
-            base = self.head()
-        except TaskError as error:
-            raise TaskError("Tracked delegation needs a Git project with a first commit. For a one-off job, use /delegate once.") from error
+        self.check_strategy(strategy)
+        base = None
+        if strategy == WORKTREE:
+            try:
+                base = self.head()
+            except TaskError as error:
+                raise TaskError("Tracked delegation needs a Git project with a first commit. To only read this folder, use "
+                                "/delegate review. For a one-off job, use /delegate once.") from error
         self.ws.ensure_private_patterns()
         self.root.mkdir(mode=0o700, exist_ok=True)
         task_id = uuid4().hex[:12]
         with self._db() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE);
-                CREATE TABLE IF NOT EXISTS runs (
-                    number INTEGER PRIMARY KEY, task TEXT, program TEXT, account TEXT, model TEXT, mode TEXT,
-                    state TEXT, owner INTEGER, child INTEGER, thread TEXT, report TEXT, request TEXT UNIQUE
-                );
-                CREATE INDEX IF NOT EXISTS runs_by_task ON runs (task, number);
-            """)
-            created = db.execute("INSERT INTO tasks VALUES (?, ?, ?, ?) ON CONFLICT(request) DO NOTHING",
-                                 (task_id, goal, base, request)).rowcount
+            created = db.execute("""INSERT INTO tasks (id, goal, base, request, kind, strategy, owner, created_at, origin, session, requirements)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request) DO NOTHING""",
+                                 (task_id, goal, base, request, kind, strategy, OWNER_REF, time.time(), origin, session,
+                                  json.dumps(requirements or []))).rowcount
             if not created:
                 task_id = db.execute("SELECT id FROM tasks WHERE request = ?", (request,)).fetchone()["id"]
         return task_id, bool(created)
+
+    @staticmethod
+    def check_strategy(strategy: str) -> None:
+        if strategy not in STRATEGIES:
+            raise TaskError(f"This Mishmish can't work the way this task needs ({printable(str(strategy))[:40]}), so it wasn't started.")
 
     def _get(self, db, task_id: str):
         row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -157,9 +233,12 @@ class Tasks:
         if state == "completed":
             raise TaskError(f"Task {task_id} is complete. Use /delegate status {task_id} to review it.")
 
-    def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None):
+    def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None,
+              origin: str | None = None):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            strategy = self._get(db, task_id)["strategy"]
+            self.check_strategy(strategy)
             previous = self._latest(db, task_id)
             if request and db.execute("SELECT 1 FROM runs WHERE request = ?", (request,)).fetchone():
                 return None, previous, mode
@@ -167,11 +246,11 @@ class Tasks:
             self._refuse(task_id, state)
             if state == "interrupted":
                 db.execute("UPDATE runs SET state = 'interrupted' WHERE number = ?", (previous["number"],))
-            if previous and previous["mode"] == "strict":
+            if strategy == REVIEW or previous and previous["mode"] == "strict":
                 mode = "strict"
-            row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request)
-                                VALUES (?, ?, ?, ?, ?, 'running', ?, ?)""",
-                             (task_id, program, account, model, mode, os.getpid(), request))
+            row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request, origin, started_at)
+                                VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)""",
+                             (task_id, program, account, model, mode, os.getpid(), request, origin, time.time()))
             return row.lastrowid, previous, mode
 
     def child_started(self, number: int, pid: int) -> None:
@@ -186,13 +265,22 @@ class Tasks:
         with self._db() as db:
             run = db.execute("SELECT child FROM runs WHERE number = ?", (number,)).fetchone()
             child = run["child"] if run and _alive(run["child"]) else None
-            db.execute("UPDATE runs SET state = ?, report = ?, child = ? WHERE number = ?",
-                       (state, printable(report)[:4000], child, number))
+            db.execute("UPDATE runs SET state = ?, report = ?, child = ?, ended_at = ? WHERE number = ?",
+                       (state, printable(report)[:4000], child, time.time(), number))
 
     def worktree(self, task_id: str) -> Path:
         return self.root / task_id
 
     def prepare(self, task) -> Path:
+        """The folder the worker works in. Only the task's own strategy: there is no falling back to another."""
+        self.check_strategy(task["strategy"])
+        if task["strategy"] == REVIEW:
+            folder = self.ws.project_root.resolve()
+            if not folder.is_dir():
+                raise TaskError("The folder to review is missing.")
+            return folder
+        if not task["base"]:
+            raise TaskError("This task has no verified commit to start from, so nothing was changed.")
         worktree = self.worktree(task["id"])
         if not worktree.exists():
             _git(self.ws.project_root, "worktree", "add", "--detach", str(worktree), task["base"])
@@ -208,6 +296,8 @@ class Tasks:
         return working_dir
 
     def changes(self, task) -> str:
+        if task["strategy"] != WORKTREE:
+            return "This task only reads, so it changes nothing."
         worktree = self.worktree(task["id"])
         if not (worktree / ".git").is_file():
             return "No task worktree yet."
@@ -223,7 +313,8 @@ class Tasks:
         """Everything worth showing about one task, as facts. `status_text` turns them into words."""
         task, run = self.get(task_id)
         return {"id": task_id, "state": self._state(run), "goal": printable(task["goal"]), "base": task["base"],
-                "worktree": str(self.worktree(task_id)), "changes": self.changes(task),
+                "kind": task["kind"], "strategy": task["strategy"], "created_at": task["created_at"],
+                "worktree": str(self.worktree(task_id)) if task["strategy"] == WORKTREE else None, "changes": self.changes(task),
                 "run": run["number"] if run else None, "program": run["program"] if run else None,
                 "account": run["account"] if run else None, "report": (run["report"] if run else None) or ""}
 
@@ -240,7 +331,7 @@ def next_step(task: dict, command: str = "mishmish delegate resume") -> str:
     if task["state"] == "running":
         return "It is still working."
     if task["state"] == "completed":
-        return "Review the changes in the worktree, then bring what you want into your branch."
+        return "Read the report. Nothing was changed." if task["strategy"] == REVIEW else "Review the changes in the worktree, then bring what you want into your branch."
     return f"Resume it: {command} {task['id']}" + ("" if task["run"] else " codex|claude_code")
 
 
@@ -250,5 +341,9 @@ def status_text(task: dict) -> str:
         lines.append(f"Run {task['run']} · {task['program']} · {task['account']}")
         if task["report"]:
             lines.append(("Worker report:\n" if task["state"] == "completed" else "") + task["report"])
-    lines.extend((f"Base: {task['base'][:12]}", f"Worktree: {task['worktree']}", task["changes"]))
+    if task["base"]:
+        lines.append(f"Base: {task['base'][:12]}")
+    if task["worktree"]:
+        lines.append(f"Worktree: {task['worktree']}")
+    lines.append(task["changes"])
     return "\n".join(lines)

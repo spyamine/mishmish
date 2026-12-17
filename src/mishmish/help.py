@@ -86,6 +86,7 @@ Terminal:
   /brain best claude_code [TASK]   pick by remaining quota and optionally start work
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   start a tracked coding job with codex or claude_code
+  /delegate review NAME TASK   have it read this folder and report, changing nothing (no Git needed)
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
@@ -235,8 +236,9 @@ others with a button each. Your choice stays until you change it.
 
 Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). Use
 `/delegate status ID` to see the worktree and the worker's report, or `/delegate resume ID [NAME]` to continue an
-interrupted task. `mishmish work` lists the same tasks in a terminal, and so does the dashboard's Work page, where you can
-start (choose Tracked in the chat), stop and resume them. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
+interrupted task. `/delegate review claude_code look for bugs` only reads your folder and reports, and needs no Git.
+`mishmish work` lists the same tasks in a terminal, and so does the dashboard's Work page, where you can
+start (choose Tracked or Read only in the chat), stop and resume them. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
 the helper's lessons stay private until you check them with `mishmish experience review`.
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has

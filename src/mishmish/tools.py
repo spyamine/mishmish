@@ -29,6 +29,7 @@ RUNTIME.task = ""  # the tracked task being worked on, if any
 RUNTIME.attempt = ""  # which turn this is, or which attempt at the task: an approval is never good for another one
 RUNTIME.objective = ""  # what was asked, to choose what goes in the prompt when not everything fits (see context.py)
 RUNTIME.limit = None  # policy.Limit: the most this thread may do, for work asked earlier. set_turn never touches it
+RUNTIME.execution = None  # execution.ExecutionContext while an attempt at a tracked task runs: task, attempt and access come from it
 RUNTIME.access = ""  # who could read this conversation when the turn started (see policy.access_changed)
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
@@ -39,17 +40,20 @@ def set_turn(channel: str | None, session: str | None = None, approver=None, per
     RUNTIME.channel, RUNTIME.session, RUNTIME.approver = channel, session, approver
     RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
     RUNTIME.task = RUNTIME.access = RUNTIME.objective = ""
+    RUNTIME.execution = None
 
 
 def turn_env(channel: str | None) -> dict[str, str]:
     """The same facts, for the mishmish's own tools running inside a brain's program."""
     if RUNTIME.__dict__.get("channel") != channel:
         return {}
+    if getattr(RUNTIME, "execution", None):
+        return RUNTIME.execution.env()
     env = {"MISHMISH_PERSON": str(getattr(RUNTIME, "person", "")), "MISHMISH_PRIVATE": "1" if getattr(RUNTIME, "private", False) else "",
-           "MISHMISH_ACCESS": str(getattr(RUNTIME, "access", "")), "MISHMISH_TASK": str(getattr(RUNTIME, "task", ""))}
+           "MISHMISH_ACCESS": str(getattr(RUNTIME, "access", ""))}
     if getattr(RUNTIME, "limit", None):
         env["MISHMISH_LIMIT"] = json.dumps(sorted(RUNTIME.limit.rights))
-    return {**env, "MISHMISH_ATTEMPT": str(RUNTIME.attempt)} if env["MISHMISH_TASK"] else env
+    return env
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import brains, context, experience, homestore, knowledge, policy, skills, tools, usage
+from . import brains, context, execution, experience, homestore, knowledge, policy, skills, tools, usage
 from .brains import BrainSpec
 from .compat import getenv
 from .failures import classify
@@ -302,10 +302,11 @@ def make_helper(ws: Workspace, spec: BrainSpec, stop_check: Callable[[], bool]):
 
 def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Callable[[str, dict], None],
                stop_check: Callable[[], bool] = lambda: False, read_usage: Callable[[BrainSpec], dict | None] | None = None,
-               factory: Callable | None = None, *, worktree: Path | None = None, state: dict | None = None,
+               factory: Callable | None = None, *, attempt: execution.ExecutionContext | None = None, state: dict | None = None,
                on_spawn: Callable[[int], None] | None = None, spec: BrainSpec | None = None,
-               task_safety: str | None = None, on_thread: Callable[[str], None] | None = None) -> HelperResult:
-    """Run one job. A failure is reported, never raised: a failed helper must not end the conversation."""
+               on_thread: Callable[[str], None] | None = None) -> HelperResult:
+    """Run one job. A failure is reported, never raised: a failed helper must not end the conversation.
+    `attempt` is what a tracked worker works for, where, and the most it may do. Without one it is one-off work."""
     read_usage = read_usage or _stored
     spec = spec or helper_spec(ws, program)
     result = HelperResult(program, task, before=_percent(ws, spec, read_usage))
@@ -337,17 +338,22 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         backend = (factory or make_helper)(ws, spec, stop_check)
         shared = policy.shared_now(ws, channel)
         allowed = policy.brain(ws, backend, channel, spec.label)
-        if not allowed.allowed or (shared and worktree is not None):
+        if not allowed.allowed or (shared and attempt is not None):
             raise DelegationError(allowed.reason or "Tracked work stays between you and your owner's private conversations.")
         if shared:
             backend.system_text = lambda _: (HELPER_SYSTEM + " You have no shell here. Read and change project files with "
                                              "Mishmish's read_file, list_dir, write_file and edit_file.")
-        if worktree is not None:
-            backend.cwd = worktree
+        if attempt is not None:
+            if getattr(tools.RUNTIME, "execution", None) != attempt or attempt.channel != channel:
+                raise DelegationError("This worker has no task to work for, so it wasn't started.")
+            backend.cwd = Path(attempt.folder)
             backend.task_mode = True
-            backend.task_safety = task_safety
-            backend.system_text = lambda _: (HELPER_SYSTEM + " Work only in this task's checkout. "
-                                             "Leave changes for human review. Do not publish, push, or open pull requests.")
+            backend.task_safety = attempt.ceiling
+            backend.extra_mcp_env = {**(getattr(backend, "extra_mcp_env", None) or {}), **attempt.env(),
+                                     "MISHMISH_HELPER": execution.TRACKED_HELPER}
+            rules = (" Only read. Change nothing, and put what you found in your report." if attempt.strategy == execution.REVIEW else
+                     " Work only in this task's checkout. Leave changes for human review. Do not publish, push, or open pull requests.")
+            backend.system_text = lambda _: HELPER_SYSTEM + rules
             if on_spawn is not None and hasattr(backend, "runner"):
                 runner = backend.runner
 
@@ -363,7 +369,7 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
 
                 backend.runner = recorded_runner
         session = state if state is not None else {}
-        brief = task if worktree is not None and session.get("thread_id") else build_brief(ws, task, context.here(ws, channel))
+        brief = task if attempt is not None and session.get("thread_id") else build_brief(ws, task, context.here(ws, channel))
         context.check(ws, channel)
         result.reply = backend.run_turn(brief, session, channel, tracked) or ""
         result.stopped = stop_check()

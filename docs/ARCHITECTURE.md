@@ -23,7 +23,8 @@ src/mishmish/
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
-├── tasks.py           the private record of tracked work: tasks, attempts and worktrees
+├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
+├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
 ├── delegate.py        handing a job to another program, and learning from what it did
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
