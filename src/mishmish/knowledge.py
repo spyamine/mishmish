@@ -34,7 +34,7 @@ from .knowledge_catalog import (  # noqa: F401
     lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable, strictest,
     called, for_others, identity_path, shipped, text_items, turns_dir, who_it_is)
 from .knowledge_guard import (  # noqa: F401
-    Guard, _guards, _keep_skill, hold_write, owner_wrote, refuse_records, refuse_while_busy)
+    Guard, _guards, _keep_skill, hold_write, owner_wrote, refuse_records, refuse_while_busy, settle)
 from .workspace import PRIVATE_DIR, Workspace
 
 KEPT_UNDOS = 20
@@ -51,6 +51,7 @@ def _save_ledger(ws: Workspace, readers: dict, trusted: dict) -> None:
 def approve(ws: Workspace, *items: Item, readers: bool = True) -> None:
     """By you. `readers`: others may read it too, not only that you trust it."""
     with _lock:
+        refuse_while_busy(ws)  # before reading them: what an earlier turn left is put right first
         book, at = Ledger(ws), dt.datetime.now().isoformat(timespec="seconds")
         for item in items:
             entry = {"version": item.version, "at": at, "by": "you"}
@@ -62,6 +63,7 @@ def approve(ws: Workspace, *items: Item, readers: bool = True) -> None:
 
 def _withdraw(ws: Workspace, *ids: str, trust_too: bool = True) -> None:
     with _lock:
+        settle(ws)
         book = Ledger(ws)
         if any(i in book.readers or trust_too and i in book.trusted for i in ids):
             for item_id in ids:
@@ -94,6 +96,7 @@ def rejected(ws: Workspace, title: str, text: str = "", since: float | None = No
 
 def reject(ws: Workspace, kind: str, title: str, text: str = "", origin: str = "") -> None:
     with _lock:
+        settle(ws)
         items = [e for e in _read(ws, FORGOTTEN).get("items") or [] if isinstance(e, dict)]
         items.append({"kind": kind, "title": title, "text": text, "origin": origin, "at": time.time()})
         _write(ws, FORGOTTEN, {"items": items[-500:]})
@@ -102,6 +105,7 @@ def reject(ws: Workspace, kind: str, title: str, text: str = "", origin: str = "
 def welcome_back(ws: Workspace, title: str, text: str = "") -> None:
     """You chose this yourself, so it is no longer something to stay away from."""
     with _lock:
+        settle(ws)
         items = _read(ws, FORGOTTEN).get("items") or []
         kept = [e for e in items if normal(str(e.get("title", ""))) != normal(title) and (not text or normal(str(e.get("text", ""))) != normal(text))]
         if len(kept) != len(items):
@@ -191,6 +195,7 @@ def _restore(ws: Workspace, name: str, data: bytes | None) -> None:
 
 def undo(ws: Workspace) -> str:
     """Take back your last correction, review or forgetting."""
+    settle(ws)
     with _lock:
         refuse_while_busy(ws)
         folders = sorted((ws.root / UNDO).iterdir()) if (ws.root / UNDO).is_dir() else []
@@ -248,6 +253,7 @@ EDIT_ELSEWHERE = {"identity": "Edit that file yourself: the Files page, or any e
 
 def correct(ws: Workspace, item_id: str, text: str, version: str = "") -> str:
     """Your words replace these. It keeps the readers it had, because you wrote exactly what they will read."""
+    settle(ws)
     from . import experience, learning
 
     item = find(ws, item_id)
@@ -295,6 +301,7 @@ LIMITS = ("What stays: your old chats say what they said (one that is still open
 
 def forget(ws: Workspace, item_id: str, version: str = "") -> str:
     """Out of every place it is used from, and not learned again from what was said before."""
+    settle(ws)
     from . import experience, learning
 
     item = find(ws, item_id)
@@ -393,6 +400,7 @@ def _promotable(item: Item) -> None:
 
 def preview(ws: Workspace, ids: list[str]) -> dict:
     """Everything you need to decide, and a code that stands for exactly this."""
+    settle(ws)
     known = {i.id: i for i in catalog(ws)}
     items = [known.get(item_id) or find(ws, item_id) for item_id in _ids(ws, ids)]
     if not items:
@@ -499,6 +507,7 @@ def _decided(ws: Workspace, ids: list[str], code: str) -> list[Item]:
 
 def trust(ws: Workspace, ids: list[str], code: str) -> str:
     """You read it and it's right. Still only you can read it."""
+    settle(ws)
     from . import experience
 
     items = _decided(ws, ids, code)
@@ -521,6 +530,7 @@ def trust(ws: Workspace, ids: list[str], code: str) -> str:
 
 def promote(ws: Workspace, ids: list[str], code: str) -> str:
     """Let others read exactly what you looked at."""
+    settle(ws)
     with _Change(ws, "let others read " + ", ".join(ids), undo=False):
         items = _decided(ws, ids, code)
         paths = [path for item in items for path in _destination_paths(ws, item, _destination(ws, item))]
@@ -571,6 +581,7 @@ def _promote(ws: Workspace, item: Item) -> Item:
 
 def take_back(ws: Workspace, item_id: str) -> str:
     """Yours alone again, and out of the files that travel. What already left can't be called back, so you are told."""
+    settle(ws)
     from . import experience
 
     item = find(ws, item_id)

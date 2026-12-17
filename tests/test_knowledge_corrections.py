@@ -772,3 +772,73 @@ def test_a_broken_git_does_not_leave_a_turn_unguarded(legacy):
     ledger, before = legacy.root / knowledge.LEDGER, (legacy.root / "SOUL.md").read_bytes()
     said = turn(legacy, lambda: (put(legacy, "SOUL.md", MARK), plant(ledger, "{}")))
     assert not ledger.exists() and (legacy.root / "SOUL.md").read_bytes() == before and "couldn't keep everything" in said and "git" in said
+
+
+def test_an_approval_you_took_back_stays_taken_back(legacy, monkeypatch):
+    item = one(legacy, "Another fact")
+    let_out(legacy, item.id)
+    ledger = legacy.root / knowledge.LEDGER
+    free = stuck(monkeypatch, knowledge.LEDGER)
+    turn(legacy, lambda: plant(ledger, json.dumps({"readers": {"forged": {}}})))
+    with pytest.raises(KnowledgeError, match="stopped before using them"):
+        knowledge.take_back(legacy, item.id)  # not on top of forged ones
+    free()
+    knowledge.take_back(legacy, item.id)
+    turn(legacy, lambda: None)
+    assert knowledge.find(legacy, item.id).visibility != PROJECT and "forged" not in ledger.read_text(encoding="utf-8")
+
+
+def test_a_turn_killed_after_a_failed_checkpoint_is_cleaned_whole(born, monkeypatch):
+    soul, notes = born.root / "SOUL.md", born.root / "MEMORY.md"
+    before = soul.read_bytes(), notes.read_bytes()
+    guard = knowledge.Guard(born)
+    free = stuck(monkeypatch, "SOUL.md")
+    put(born, "SOUL.md", MARK)
+    with pytest.raises(OSError):
+        guard.checkpoint()
+    guard._save_snapshot()  # as when you change something meanwhile
+    put(born, "MEMORY.md", f"- {MARK}\n")
+    free()
+    knowledge._guards(born).remove(guard)  # killed here
+    guard.marker.replace(guard.marker.with_name("999999999-dead"))
+    assert "cut off" in turn(born, lambda: None)
+    assert (soul.read_bytes(), notes.read_bytes()) == before
+
+
+def test_what_is_staged_is_put_right_however_often_git_failed(legacy, monkeypatch):
+    root, good = repo(legacy), knowledge.Guard._run_git
+
+    def no_update(self, *args, **more):
+        if args[0] == "update-index":
+            raise OSError("index.lock")
+        return good(self, *args, **more)
+
+    monkeypatch.setattr(knowledge.Guard, "_run_git", no_update)
+    turn(legacy, lambda: (put(legacy, "SOUL.md", MARK), git(root, "add", "-A")))
+    for _ in range(2):
+        turn(legacy, lambda: None)
+        assert MARK in index(legacy)
+    monkeypatch.setattr(knowledge.Guard, "_run_git", good)
+    turn(legacy, lambda: None)
+    assert MARK not in index(legacy) and not list(knowledge.turns_dir(legacy).glob("*"))
+
+
+@pytest.mark.parametrize("decide", ["approve", "withdraw", "take back"])
+def test_your_decision_never_saves_what_a_brain_forged(legacy, monkeypatch, decide):
+    """The first thing you do after a cleanup that failed, with the forged approvals and text still on disk."""
+    item, other = one(legacy, "Another fact"), one(legacy, "marker-tools")
+    let_out(legacy, item.id, "identity:SOUL.md")
+    ledger, soul = legacy.root / knowledge.LEDGER, legacy.root / "SOUL.md"
+    was = json.loads(ledger.read_bytes())
+    free = stuck(monkeypatch, knowledge.LEDGER, "SOUL.md")
+    turn(legacy, lambda: (put(legacy, "SOUL.md", MARK), plant(ledger, json.dumps({**was, "readers": {**was["readers"], "forged": {}}}))))
+    free()
+    if decide == "approve":
+        knowledge.approve(legacy, other)
+    elif decide == "withdraw":
+        knowledge._withdraw(legacy, item.id)
+    else:
+        knowledge.take_back(legacy, "identity:SOUL.md")
+    assert "forged" not in ledger.read_text(encoding="utf-8") and MARK not in soul.read_text(encoding="utf-8")
+    tools.set_turn("terminal", "terminal")
+    assert MARK not in legacy.system_prompt()

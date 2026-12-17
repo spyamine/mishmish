@@ -242,6 +242,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Remaining** — a brain with an unrestricted shell runs as the same user and can still write there, as noted under Section 03. Old files in `private/turns/` are ignored and can be deleted: a turn cut off before this update isn't recovered.
 - **Verification** — macOS, Python 3.10, related files only: 678 passed. CI not run.
 
+### 2026-12-17 · Section 03 unfinished turns · from 8fe8ab0
+
+- A third review found three ways an unfinished cleanup could go wrong. Taking an approval back between two turns could be undone by the retry. A turn killed after a failed checkpoint was only partly cleaned. A repair of what is staged was forgotten after its second failure.
+- Your own changes now finish what an earlier turn left first, and are refused while approvals can't be put back. Only a turn that says it ended is retried in part. A staged repair is carried on until it works. A saved turn is deleted only once the next one is saved.
+- **Remaining** — editing a file by hand between a failed cleanup and the next turn may still be taken back: nothing tells Mishmish about it. It becomes a proposal, so the text isn't lost.
+- **Verification** — macOS, Python 3.10, related files only. CI not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

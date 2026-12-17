@@ -193,10 +193,11 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
         current = _version(path.read_bytes()) if path.is_file() else ""
         if current != version:
             raise Conflict(f"{name} changed after you opened it. Reload it before saving.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = content.encode("utf-8")
     from . import knowledge
 
+    knowledge.settle(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = content.encode("utf-8")
     was_shared = path.parent == ws.root and name in knowledge.IDENTITY_FILES and any(
         item.title == name and item.visibility == knowledge.PROJECT for item in knowledge.load(ws, "identity"))
     if was_shared:

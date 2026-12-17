@@ -40,6 +40,27 @@ def refuse_while_busy(ws: Workspace) -> None:
         raise KnowledgeError("Only your human can do that, themselves. Nothing was changed.")
     if _alive_elsewhere(ws):
         raise KnowledgeError(BUSY)
+    settle(ws)
+
+
+_SETTLING: set[str] = set()
+
+
+def settle(ws: Workspace) -> None:
+    """Finish what an earlier turn left, before you change anything: later, it would take your change back too. Raises when your
+    approvals couldn't be put back, since a change would be made on top of forged ones."""
+    key = str(ws.root)
+    with _lock:
+        if _guards(ws) or key in _SETTLING or not any(p.name.split("-")[0].isdigit() for p in turns_dir(ws).glob("*")):
+            return
+        if _alive_elsewhere(ws):
+            return  # that turn's own guard has it
+        guard = Guard(ws)
+        try:
+            guard.finish()
+        except Exception:
+            if guard.failed & {RECORDS, BIRTH}:
+                raise KnowledgeError(guard.stuck()) from None
 
 
 # ----------------------------------------------------------------------------- what a brain writes is a proposal
@@ -246,53 +267,67 @@ class Guard(privacy.Watch):
     def __init__(self, ws: Workspace):
         self.ws = ws
         with _lock:
-            self.said = []
-            self.root = gitsetup.git_root(ws.root)
-            self.base = (ws.root.resolve().relative_to(self.root).as_posix() + "/"
-                         if self.root and ws.root.resolve() != self.root else "")
-            self.marker = turns_dir(ws) / f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
-            ws.ensure_private_patterns()
+            _SETTLING.add(str(ws.root))
             try:
-                self.marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                turns = sorted(self.marker.parent.iterdir(), key=lambda path: path.stat().st_mtime_ns)
-            except OSError:
-                turns = []  # this turn is guarded all the same, from memory
-            from .tasks import _alive
+                self._start()
+            finally:
+                _SETTLING.discard(str(ws.root))
 
-            first = next(iter(_guards(ws)), None)
-            saved = first._snapshot() if first else {}
-            left: dict = {}
-            for path in turns:
-                pid = path.name.split("-")[0]
-                if not pid.isdigit():
-                    continue
-                snapshot = _snapshot_at(path)
-                if _alive(int(pid)):
-                    if not saved and snapshot:
-                        saved = snapshot
-                else:
-                    if snapshot:
-                        left.update(self._recover(snapshot))  # raises, and keeps the file, when your approvals can't be put back
-                    path.unlink(missing_ok=True)
-            try:
-                self._load_snapshot(saved)
-            except (OSError, subprocess.SubprocessError) as error:  # git can't be asked: everything else is guarded all the same
-                self.root = None
-                self._load_snapshot(saved)
-                self.said.append(f"git couldn't be read, so check what is staged before you commit ({error})")
-            for name, data in left.items():  # still not back: what it should be stays what it was, never what is there now
-                self.before.pop(name, None)
-                if data is not None:
-                    self.before[name] = data
-            self._save_snapshot()
-            _GUARDS.setdefault(str(ws.root), []).append(self)
+    def _start(self) -> None:
+        ws = self.ws
+        self.said = []
+        self.index_left: dict = {}
+        done = []
+        self.root = gitsetup.git_root(ws.root)
+        self.base = (ws.root.resolve().relative_to(self.root).as_posix() + "/"
+                     if self.root and ws.root.resolve() != self.root else "")
+        self.marker = turns_dir(ws) / f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        ws.ensure_private_patterns()
+        try:
+            self.marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            turns = sorted(self.marker.parent.iterdir(), key=lambda path: path.stat().st_mtime_ns)
+        except OSError:
+            turns = []  # this turn is guarded all the same, from memory
+        from .tasks import _alive
+
+        first = next(iter(_guards(ws)), None)
+        saved = first._snapshot() if first else {}
+        left: dict = {}
+        for path in turns:
+            pid = path.name.split("-")[0]
+            if not pid.isdigit():
+                continue
+            snapshot = _snapshot_at(path)
+            if _alive(int(pid)):
+                if not saved and snapshot:
+                    saved = snapshot
+            else:
+                if snapshot:
+                    left.update(self._recover(snapshot))  # raises, and keeps the file, when your approvals can't be put back
+                done.append(path)
+        try:
+            self._load_snapshot(saved)
+        except (OSError, subprocess.SubprocessError) as error:  # git can't be asked: everything else is guarded all the same
+            self.root = None
+            self._load_snapshot(saved)
+            self.said.append(f"git couldn't be read, so check what is staged before you commit ({error})")
+        for name, data in left.items():  # still not back: what it should be stays what it was, never what is there now
+            self.before.pop(name, None)
+            if data is not None:
+                self.before[name] = data
+        for name, value in self.index_left.items():  # the same for what is staged
+            setattr(self, name, value)
+        if self._save_snapshot() or not (left or self.index_left):
+            for path in done:  # only now: until here, being cut off again must not lose them
+                path.unlink(missing_ok=True)
+        _GUARDS.setdefault(str(ws.root), []).append(self)
 
     def _recover(self, snapshot: dict) -> dict[str, bytes | None]:
         """Finish what a turn before this one couldn't. Returns the files that still couldn't be put back, as they should be."""
         self._load_snapshot(snapshot)
         again = set(snapshot.get("failed") or [])
         try:
-            if again:  # that turn ended: only what failed then, since you may have changed the rest yourself
+            if snapshot.get("ended"):  # that turn ended: only what failed then, since you may have changed the rest yourself
                 self._retry(again)
             else:
                 self.said.extend(self._finish())
@@ -300,9 +335,14 @@ class Guard(privacy.Watch):
         except Exception as error:
             self.said.append(f"what is left of an earlier turn ({error})")
         if self.failed & {RECORDS, BIRTH}:
-            raise KnowledgeError("I couldn't put your approvals back as they were, so I stopped before using them. Check that I can write "
-                                 f"in {self.ws.root / PROPOSED}, then send that again.")
+            raise KnowledgeError(self.stuck())
+        if INDEX in self.failed:
+            self.index_left = {name: getattr(self, name) for name in ("stage", "staged_changes", "moves", "committed")}
         return {name: self.before.get(name) for name in self.failed if name != INDEX}
+
+    def stuck(self) -> str:
+        return ("I couldn't put your approvals back as they were, so I stopped before using them. Check that I can write "
+                f"in {self.ws.root / PROPOSED}, then do that again.")
 
     def _retry(self, again: set[str]) -> None:
         self.failed = set()
@@ -327,18 +367,20 @@ class Guard(privacy.Watch):
             self.failed.add(name)
             return []
 
-    def _save_snapshot(self, marker: Path | None = None) -> None:
-        """From memory, never from what is on disk."""
+    def _save_snapshot(self, marker: Path | None = None, ended: bool = False) -> bool:
+        """From memory, never from what is on disk. `ended`: the turn is over, and only what `failed` names is left to do."""
         marker = marker or self.marker
         temp = marker.with_name(f".{marker.name}.tmp")
         try:
             marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             temp.touch(mode=0o600)
-            temp.write_text(json.dumps(self._snapshot()), encoding="utf-8")
+            temp.write_text(json.dumps({**self._snapshot(), "ended": ended}), encoding="utf-8")
             os.replace(temp, marker)
+            return True
         except OSError as error:
             if not any("cut off now" in line for line in self.said):
                 self.said.append(f"a turn that is cut off now couldn't be recovered later ({error})")
+            return False
 
     def _snapshot(self) -> dict:
         return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
@@ -589,7 +631,7 @@ class Guard(privacy.Watch):
             finally:
                 _GUARDS.get(str(self.ws.root), [self]).remove(self)
                 if self.failed and not _guards(self.ws):  # the next turn puts it back before it starts
-                    self._save_snapshot(self.marker.with_name(f"0-{self.marker.name.split('-')[1]}"))
+                    self._save_snapshot(self.marker.with_name(f"0-{self.marker.name.split('-')[1]}"), ended=True)
                 self.marker.unlink(missing_ok=True)
                 try:
                     self.marker.parent.rmdir()
@@ -603,6 +645,11 @@ class Guard(privacy.Watch):
         self.failed = set()
         for name, step in ((RECORDS, self._restore_records), (BIRTH, self._restore_birth), (INDEX, lambda: self._clean_index(errors))):
             said.extend(self._attempt(name, step, errors))
+        if self.index_left:
+            if self.root is None:
+                self.failed.add(INDEX)  # git couldn't be asked this time either
+            elif INDEX not in self.failed:
+                self.index_left = {}
         for step in (lambda: self._separate(errors), self._check_commits):
             try:
                 said.extend(step() or [])
