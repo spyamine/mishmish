@@ -477,7 +477,7 @@ def knowledge(ws: Workspace, channel: str | None, person: object = "", private: 
     return Decision(ALLOW, "", here)
 
 
-OWNER_DECIDES = "Only the owner attaches checks and decides about finished work, never a brain or anything it starts."
+OWNER_DECIDES = "Only the owner approves, steers, reviews and accepts tracked work, never a brain or anything it starts."
 
 
 def from_a_turn() -> bool:

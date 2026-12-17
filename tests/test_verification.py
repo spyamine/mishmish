@@ -290,3 +290,17 @@ def test_an_account_unlinked_during_a_check_is_not_shown_the_result(repo, world,
     said = agent.delegate_command("check", f"{task_id} 1", "telegram-7", "telegram", **asking)
 
     assert "SECRET REPORT" not in said
+
+
+@pytest.mark.parametrize("marker", ["MISHMISH_TURN", "MISHMISH_HELPER"])
+def test_a_brain_cannot_answer_steer_or_clear_a_review_as_the_owner(repo, monkeypatch, marker):
+    service, task_id, _ = start(repo, Writes("good"))
+    monkeypatch.setenv(marker, "1")
+
+    for operation, fields in (("approve", {"approval_id": "a" * 10, "goal": "yes"}), ("steer", {"goal": "do this instead"})):
+        with pytest.raises(WorkRefused):
+            service.control(request(repo, operation, task_id=task_id, attempt=1, **fields))
+    with pytest.raises(WorkRefused):
+        service.accept(request(repo, "resume", task_id=task_id, attempt=1, program="codex"))
+    if marker == "MISHMISH_TURN":  # stopping only takes away, so it stays open (a helper never could)
+        assert service.control(request(repo, "stop", task_id=task_id, attempt=1))

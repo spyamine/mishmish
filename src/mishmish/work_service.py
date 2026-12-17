@@ -167,6 +167,8 @@ class WorkService:
                 ceiling=policy.attempt_mode(Workspace(self.ws.root), request.origin),
                 requirements=[command.strip()[:2000] for command in request.checks if command.strip()])
             return Accepted(request, task_id, spec, duplicate=not created)
+        if request.attempt and policy.from_a_turn():  # saying the uncertain actions were reviewed
+            raise WorkRefused(policy.OWNER_DECIDES)
         task, previous = self.store.get(request.task_id)
         self.store.check_strategy(task["strategy"])
         if request.key and self.store.attempted(request.key):
@@ -189,6 +191,9 @@ class WorkService:
         if (request.operation not in tasks.CONTROLS or type(request.attempt) is not int
                 or not 0 < request.attempt < 10**18):
             raise WorkRefused(tasks.HELP)
+        # Guarded here, where an answer comes in. The worker that later uses it runs in a brain's process tree itself.
+        if request.operation != "stop" and policy.from_a_turn():
+            raise WorkRefused(policy.OWNER_DECIDES)
         self.store.get(request.task_id)
         if request.operation == "approve":
             from .work_approval import answer
