@@ -857,10 +857,13 @@ def change(word: str, value: str = "", ws=None) -> str:
     return "\n".join(status_lines(ws))
 
 
-def chat_command(ws, text: str) -> str:
-    """`/voice WORD [VALUE]`: settings, from any chat. `/voice` alone is handled by the channel (it listens, or explains)."""
+def chat_command(ws, text: str, shared: bool = False) -> str:
+    """`/voice WORD [VALUE]`: settings, from any chat. `/voice` alone is handled by the channel (it listens, or explains).
+    `shared`: somebody other than the owner can write there, and these settings count for every project on this computer."""
     parts = text.split(None, 2)
     word = parts[1] if len(parts) > 1 else "status"
+    if shared and word.lower() not in ("status", "help"):
+        return "Only the owner can change voice settings, on their computer or in a private chat with an account they linked."
     if word.lower() in SETTING_WORDS:
         return change(word, parts[2] if len(parts) > 2 else "", ws)
     if word.lower() not in ("status", "help"):

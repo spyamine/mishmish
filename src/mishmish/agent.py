@@ -137,6 +137,7 @@ class Agent:
         self._steer_guard = threading.Lock()
         self._running: set[str] = set()
         self._delegate_tasks: dict[str, str] = {}
+        self._readers: dict[str, tuple] = {}  # who each running turn is for: channel, person, private, shared
         self._steering: dict[str, list[str]] = {}
         self._cancelled: set[str] = set()
 
@@ -212,6 +213,9 @@ class Agent:
 
     def steer(self, session_id: str, text: str) -> bool:
         """Hand a message to the turn that is running right now. False = nothing is running: send it normally."""
+        readers = self._readers.get(session_id)
+        if readers and policy.is_shared(self.ws, *readers[:3]) != readers[3]:
+            return False  # who can read this chat changed, so it belongs to the next turn, in a conversation of its own
         with self._steer_guard:
             if session_id not in self._running or session_id in self._delegate_tasks:
                 return False
@@ -271,6 +275,40 @@ class Agent:
         emit(Event("brain", {"text": "🌱 Fresh chat started. The old one is saved in History" if archived
                              else "🌱 Fresh chat started."}))
 
+    # ---------------------------------------------------------------- who can read a conversation (see policy.access)
+    def _open_conversation(self, session_id: str, channel: str, emit: EventHandler) -> None:
+        """Go on with this conversation only if the people who can read it now are those it was kept for. Otherwise it moves
+        to History as it is, and an empty one starts: no thread, message, note or proposal of it reaches the next prompt."""
+        now = tools.RUNTIME.access = policy.access(self.ws, channel)
+        with self._steer_guard:
+            self._readers[session_id] = (channel, tools.RUNTIME.person, tools.RUNTIME.private, now == policy.SHARED)
+        before = chats.access(self.ws, session_id)
+        if before == now:
+            return
+        if before or (now == policy.SHARED and chats.recorded(self.ws, session_id)):  # nothing says who could read it: private
+            chats.archive(self.ws, session_id)
+            self.sessions.reset(session_id)
+            emit(Event("brain", {"text": "🌱 Who can read this chat changed, so a fresh one started. The owner has the old one in History."}))
+        if now == policy.SHARED:  # also what a turn that never ended may have left
+            chats.take_request(self.ws, session_id)
+            delegate.drop_proposal(self.ws, session_id)
+        self.sessions.update_meta(session_id, access=now)
+
+    def _check_access(self, channel: str) -> None:
+        """Before anything goes to a brain: settings can change while a turn runs."""
+        if policy.access_changed(self.ws, channel):
+            raise policy.AccessChanged()
+
+    def _for_its_readers(self, channel: str, emit: EventHandler, work: Callable[[], str]) -> str:
+        """The answer, unless people who weren't there when the turn started would read it."""
+        try:
+            reply = work()
+            self._check_access(channel)
+            return reply
+        except policy.AccessChanged as changed:
+            emit(Event("text", {"text": str(changed), "final": True}))
+            return str(changed)
+
     def _with_experience(self, text: str) -> str:
         """Add lessons from past work that match this message (see experience.auto_recall)."""
         from .experience import auto_recall
@@ -282,6 +320,7 @@ class Agent:
 
     def _run_backend_turn(self, brain: Brain, user_text: str, session_id: str, channel: str, emit: EventHandler) -> str:
         """Backends like Codex run the whole tool loop themselves; we only keep their thread id."""
+        self._check_access(channel)
         key = brain.spec.session_key
         state = self.sessions.load_state(session_id, key)
         level = policy.grants(self.ws, channel)
@@ -336,6 +375,7 @@ class Agent:
 
             def work() -> str:
                 if self.router is None:
+                    self._open_conversation(session_id, channel, emit)
                     brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
                                   self.ws.system_prompt)
                     reply = self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
@@ -343,6 +383,7 @@ class Agent:
                     from . import brain_cli, permissions
 
                     self.ws.reload()
+                    self._open_conversation(session_id, channel, emit)
                     request = brain_cli.best_request(user_text) if channel in permissions.LOCAL else None
                     required = None
                     message = user_text
@@ -368,10 +409,11 @@ class Agent:
                 return reply
 
             try:
-                return self._watched_turn(session_id, channel, work, text=user_text)
+                return self._watched_turn(session_id, channel, lambda: self._for_its_readers(channel, emit, work), text=user_text)
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)
+                    self._readers.pop(session_id, None)
                     self._cancelled.discard(session_id)
                     self._steering.pop(session_id, None)
 
@@ -430,6 +472,8 @@ class Agent:
             resume = turn.attempts.get(spec.session_key, 0) > 0
             try:
                 reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
+            except policy.AccessChanged:
+                raise  # no other brain may go on with it either
             except Exception as error:
                 failure = classify(error)
                 self._notify(session_id, "failure", brain=spec.label, failure=failure.kind, text=str(failure))
@@ -472,7 +516,13 @@ class Agent:
             if not learning.due(self.ws, fresh):
                 return
             self.sessions.update_meta(session_id, learned_upto=total)
-            thread = threading.Thread(target=self._think_back, args=(spec, fresh, channel, emit), daemon=True)
+            readers = channel, tools.RUNTIME.person, tools.RUNTIME.private
+
+            def tell(event: Event) -> None:  # by then, this may no longer be a chat only you read
+                if not policy.is_shared(self.ws, *readers):
+                    emit(event)
+
+            thread = threading.Thread(target=self._think_back, args=(spec, fresh, channel, tell), daemon=True)
             self._thinking = [t for t in self._thinking if t.is_alive()] + [thread]
             thread.start()
         except Exception:
@@ -549,9 +599,11 @@ class Agent:
                       on_status: EventHandler | None) -> str:
         request = accepted.request
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
+        tools.RUNTIME.access = policy.access(self.ws, request.origin)
+        work = lambda: self._run_delegate_task(WorkService(self.ws).store, accepted.task_id, accepted.spec,  # noqa: E731
+                                               request.actor, request.origin, on_event, request.key, on_status)
         return self._watched_turn(request.actor, request.origin,
-                                  lambda: self._run_delegate_task(WorkService(self.ws).store, accepted.task_id, accepted.spec,
-                                                                  request.actor, request.origin, on_event, request.key, on_status),
+                                  lambda: self._for_its_readers(request.origin, self._watched(request.actor, on_event), work),
                                   doing=f"delegating task {accepted.task_id}")
 
     def _run_delegate_task(self, store: tasks.Tasks, task_id: str, spec: BrainSpec, session_id: str, channel: str,
@@ -561,6 +613,7 @@ class Agent:
         number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request)
         if number is None:
             return store.status(task_id)
+        tools.RUNTIME.task, tools.RUNTIME.attempt = task_id, str(number)  # what a yes is good for from here on
         state = {}
         if previous and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
             spec.kind, spec.account, spec.model, mode
@@ -628,6 +681,7 @@ class Agent:
                 self._cancelled.discard(session_id)
                 self._steering.pop(session_id, None)
             store.finish(number, outcome, report)
+            tools.RUNTIME.task = ""
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": outcome, "task": task_id})
         return store.status(task_id)
@@ -652,6 +706,7 @@ class Agent:
                 self._cancelled.discard(session_id)
 
             def work() -> str:
+                self._open_conversation(session_id, channel, emit)
                 try:
                     return self._run_helper_then_report(program, task, session_id, channel, emit, approver)
                 except delegate.DelegationError as error:
@@ -660,10 +715,12 @@ class Agent:
             try:
                 # In a chat, this word is whatever came after /delegate, so only a real program's name is repeated.
                 who = program if program in PROGRAMS else "a helper"
-                return self._watched_turn(session_id, channel, work, doing=f"handing a job to {who}")
+                return self._watched_turn(session_id, channel, lambda: self._for_its_readers(channel, emit, work),
+                                          doing=f"handing a job to {who}")
             finally:
                 with self._steer_guard:
                     self._running.discard(session_id)
+                    self._readers.pop(session_id, None)
                     self._cancelled.discard(session_id)
                     self._steering.pop(session_id, None)
 
@@ -712,6 +769,7 @@ class Agent:
 
     def _run_helper_then_report(self, program: str, task: str, session_id: str, channel: str, emit: EventHandler,
                                 approver) -> str:
+        self._check_access(channel)
         spec = delegate.helper_spec(self.ws, program)
         with self._steer_guard:  # stays "running", so `stop` reaches the helper and notes wait for the main brain
             self._running.add(session_id)
@@ -767,6 +825,8 @@ class Agent:
             if saved:
                 say(f"🌱 Learned {len(saved)} lesson{'s' if len(saved) != 1 else ''} from the helper. They stay private until "
                     "you review them: `mishmish experience review`.")
+            if policy.shared_now(self.ws, getattr(tools.RUNTIME, "channel", None)):
+                return  # the question shows your lessons, and a skill is followed everywhere
             suggestion = delegate.suggest_skill(self.ws)
             if not suggestion:
                 return
@@ -805,7 +865,7 @@ class Agent:
         """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
         if not brain.spec.is_real:
             return text
-        items = legume.queued_here(self.ws)  # a group never hears what was asked elsewhere
+        items = legume.queued_for_turn(self.ws)  # a group never hears what was asked elsewhere, and can't ask with your rights
         if not items:
             return text
         state = self.ws.read_brain_state()
@@ -900,6 +960,7 @@ class Agent:
                 break
             # Anything you typed while it was working is read now, before the next model call.
             self._inject_steering(provider, self._take_steering(session_id), messages, emit)
+            self._check_access(channel)
             # The prompt is rebuilt every step so edits to memory files take effect immediately.
             step = provider.step(brain.prompt(channel), messages, brain.toolbox.specs)
             self.sessions.save(session_id, key, messages)

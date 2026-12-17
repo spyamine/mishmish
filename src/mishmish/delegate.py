@@ -95,6 +95,10 @@ def _propose(ws: Workspace, args: dict) -> str:
             "you've proposed this. Don't start the work yourself.")
 
 
+def drop_proposal(ws: Workspace, session_id: str) -> None:
+    _proposal_path(ws, session_id).unlink(missing_ok=True)
+
+
 def take_proposal(ws: Workspace, session_id: str) -> dict | None:
     path = _proposal_path(ws, session_id)
     if not path.is_file():

@@ -274,7 +274,9 @@ computer shows, or when you say so here. Being allowed to chat is not enough.
 
 Your own account, in its private chat, works like before: shell commands (asking first), your tracked work, your notes.
 Everywhere else, so in groups and for anybody else you allow, the mishmish can chat and work on project files, and can't:
-  use the shell · open files outside the project · see tracked work, reports, conversations, USER.md, daily notes or private lessons
+  use the shell · open files outside the project, or keys in it · see tracked work, reports, conversations, USER.md, daily notes
+  or private lessons · change settings, its own files, lessons or skills · use custom tools · save an "always allow" rule
+If who can read a chat changes, it starts over, and the old one stays in your History.
 Brains answer there only if their own tools can be switched off: Claude Code, Codex 0.177.4 or newer, and API or local brains."""),
 
     "heartbeat": ("Heartbeat: scheduled check-ins", """\
@@ -378,6 +380,7 @@ Existing users are offered this review once in terminal chat. Later and Skip dis
   mishmish experience about             what it has learned about you (unlearn TRAIT drops one)
   mishmish experience learn             read your project docs and past chats and learn from them now
   mishmish experience search WORDS      find lessons
+  mishmish experience review [ID]       what it learned by itself is private; read it, then let it travel and be shared
   mishmish experience share [IDS]       share lessons with the hive (private ones never leave)
   mishmish experience export [FILE]     a .zip of lessons and skills another mishmish can import
   mishmish experience import SOURCE     learn from a .zip, another project's mishmish, or a hive folder

@@ -234,7 +234,10 @@ def rule_matches(ws: Workspace, rule: dict, tool: str, args: dict) -> bool:
     if "path" in rule:
         if not args.get("path"):
             return False
-        return fnmatch.fnmatch(_project_relative(ws, ws.resolve(str(args["path"]))), rule["path"])
+        path = _project_relative(ws, ws.resolve(str(args["path"])))
+        if rule["path"] == "*" and "/" in path:
+            return False  # saved for a file at the top of the project: not for every file on this computer
+        return fnmatch.fnmatch(path, rule["path"])
     return True
 
 
@@ -337,6 +340,9 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     settings it was given under still hold. `min_mode` is the loosest mode this brain may run in (a local worker)."""
     from . import policy
 
+    if policy.access_changed(ws, channel):
+        return policy.ACCESS_CHANGED
+
     def decide(place: Workspace):
         return policy.tool(place, tool, args, channel, min_mode=min_mode, safe=safe)
 
@@ -346,8 +352,9 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     if decision.allowed:
         return None
     request = build_request(ws, tool, args, decision.reason)
-    if decision.once:
+    if decision.once or decision.scope.shared:  # a rule would count everywhere, and only the owner makes those
         request.offer_always = False
+    if decision.once:
         if tool == "bash":
             request.tool = "project_command"
             request.detail = f"Working directory: {args.get('cwd') or ws.project_root}\n{request.detail}"
@@ -364,7 +371,8 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
         return DENIED_MESSAGE.format(why="" if answer == DENY else f" ({answer})")
     try:
         stale = (policy.stale(grant, decision, decide(ws), policy.grant(ws, tool, args, until))
-                 or policy.stale(grant, saved, decide(Workspace(ws.root)), grant))
+                 or policy.stale(grant, saved, decide(Workspace(ws.root)), grant) or policy.attempt_over(ws, grant)
+                 or (policy.ACCESS_CHANGED if policy.access_changed(ws, channel) else None))
     except Exception as e:
         stale = f"Your settings couldn't be read again after the answer, so nothing was done ({e})."
     if stale:

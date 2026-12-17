@@ -8,7 +8,11 @@ Move schema initialization out of Tasks.create. Support the existing unversioned
 
 Persist the owner reference defined in 02A separately from the originating session. Separate task purpose from execution strategy. Implement isolated Git changes and a read-only folder review first. Existing delegated tasks retain their worktree strategy. Keep credentials, channel links and live grants out of task snapshots. An unavailable strategy must never fall back silently to direct writes.
 
+Define one immutable execution context and pass it explicitly: project, owner reference, requesting person, conversation and its access, channel, task, attempt, strategy, working folder and permission ceiling. It replaces the per-thread values in `tools.RUNTIME` and the separate `MISHMISH_*` variables for tracked work. Missing fields fail closed. Persist only what resuming needs, and compute live permissions again.
+
 **Pass** — migrate fresh, populated, failed and already upgraded fixtures. Preserve legacy IDs and completed records. Simulate failure halfway through. Refuse unknown newer schemas. Concurrent launches create one valid schema.
+
+**Context check** — run two tasks at once from different origins in one process. Every tool call, provider launch, child process and event carries its own task and attempt. A worker thread or process without a context can neither act nor ask. Reusing a thread never carries a previous task or access over.
 
 ### 04B · Unify deferred work and transitions
 
@@ -18,9 +22,13 @@ Extract WorkRunner from Agent._run_delegate_task. WorkService authorizes request
 
 Route stop, steer and approval responses by project, task and attempt through WorkService. For separate processes, persist control requests and acknowledgements in the project store. Recheck 02B policy before applying them. Deduplicate requests, reject stale attempts and distinguish requested from confirmed stops. For workers without live steering, show that limitation and offer a note for the next safe checkpoint.
 
+Persist each approval request with an ID, project, task, attempt number, action hash, scope, expiry and state. Section 02 already binds in-process approvals to the task and attempt. Still required here: an approver for tracked workers, which have none today, so they can only be refused; a durable request that survives a restart; delivery to any of the owner's linked private chats; and one atomic consumption that checks the attempt is still active in the same transaction. Approvals without a Grant today (handing over a job, queued requests, saving a skill, choosing an account) need the same binding once they start or change tracked work. Record the stop of an attempt before answering its open requests.
+
 **Pass** — duplicate delivery, identical legitimate requests, concurrent claims, interrupted import, stop and restart lose no entries. No imported request runs just because it migrated.
 
 **Control check** — run a read-only review in a non-Git folder without chat. Start a separate terminal task, steer and stop it from a linked private bot, then resume it. An old stop or approval cannot touch the new attempt. Closing the dashboard leaves the worker's recorded state recoverable. No duplicate worker starts on retry.
+
+**Approval check** — an approval is used at most once, across two processes and a double click. Approving attempt 1 after attempt 2 started, after a stop, after expiry, after revoking the approving account or after the action changed does nothing and says why. Restart while a request waits: it is still listed, or marked expired, and never granted. A request and its answer show the same task and attempt in the terminal, bots and dashboard.
 
 ### 04C · Checkpoint provider handoffs
 

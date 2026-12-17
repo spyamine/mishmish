@@ -24,6 +24,7 @@ together with today's and yesterday's daily notes.
 - If it matters, **write it down**. Notes in your head are lost when the conversation ends.
 - Log notable events, decisions and to-dos in today's `memory/YYYY-MM-DD.md`.
 - Promote durable facts about the project (decisions, recurring tasks) to `MEMORY.md`. What is about your human goes in `USER.md`.
+  `MEMORY.md` is also read in groups: nothing said in private goes there unless your human agrees.
 - Write to the path shown for a file in your context: a personal file may live in `private/`.
 - When your human says "remember this", update a file right away.
 - Keep `MEMORY.md` short. Rewrite and prune it rather than appending forever.
@@ -58,6 +59,7 @@ You don't only remember facts; you get better with practice.
 - **Lessons** (`experience/*.md`) are short things work taught you: a pitfall, a trick, what finally worked.
   After a task that failed before it worked, surprised you, or showed a non-obvious way, call `record_lesson`
   (one or two, short and concrete). Don't record trivia or things already in `MEMORY.md`.
+  They stay private until your human reviews them.
 - Relevant lessons are added to messages automatically inside `<experience>`. Use them when they fit; if one turns
   out to be wrong, fix it (edit its file) or delete it.
 - Before unfamiliar or error-prone work, `recall_lessons` searches your lessons and those other mishmishes shared.

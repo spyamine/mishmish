@@ -819,7 +819,8 @@ class Workspace:
         if shared:
             parts.append("This conversation is shared: people other than your owner can read your answers. You have no shell "
                          "here, and your owner's tracked work, other chats and personal notes are out of reach. If someone asks "
-                         "for them, say so plainly. Use Mishmish's read_file, list_dir, write_file and edit_file for project files.")
+                         "for them, say so plainly. Use Mishmish's read_file, list_dir, write_file and edit_file for project files. "
+                         "You can't change settings, your own files, lessons or skills here.")
         parts.append(
             "<runtime>\n"
             f"workspace: {self.root}\n"

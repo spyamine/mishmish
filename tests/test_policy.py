@@ -539,3 +539,110 @@ def test_access_is_explained_the_same_way_everywhere(ws):
     for text in ("/permissions", "/doctor"):
         assert all(line in permissions.command(ws, text) for line in lines)
     assert permissions.command(ws, "/permissions legacy") and permissions.selected(ws) == "legacy"  # the old word still works
+
+
+# ----------------------------------------------------------------------------- what a guest must not leave behind
+def test_a_group_has_a_short_list_of_tools_and_everything_else_is_refused(ws):
+    group(ws)
+    names = {tool.name for tool in (*tools.BUILTIN_TOOLS, *legume.caretaker_tools())}
+    assert set(policy.SHARED_TOOLS) <= names
+    refused = names - set(policy.SHARED_TOOLS)
+    assert {"bash", "setup_channel", "change_settings", "undo_settings_change", "set_statusline", "manage_voice", "create_skill",
+            "record_lesson", "write_note"} <= refused
+    for name in (*refused, "a_plugins_tool"):
+        assert not policy.tool(ws, name, {}, "telegram").allowed, name
+    assert not any(policy.tool(ws, name, {}, "telegram").reason for name in ("whats_new", "recall_lessons"))
+
+
+@pytest.mark.parametrize("path", ["SOUL.md", "IDENTITY.md", "TOOLS.md", "MEMORY.md", "BOOTSTRAP.md", "skills/x/SKILL.md", "experience/x.md",
+                                  "skills", "new.md", "inbox/telegram--100/x.md", "../AGENTS.md", "../sub/claude.md", "../.claude/settings.json",
+                                  "../.codex/config.toml", "../.mcp.json", "../.git/config"])
+def test_a_group_cannot_write_anything_later_turns_follow(ws, path):
+    group(ws)
+    for name in policy.WRITES:
+        assert policy.tool(ws, name, {"path": path, "content": "x"}, "telegram").effect == policy.DENY
+    assert policy.tool(ws, "write_file", {"path": str(ws.project_root / "src" / "app.py"), "content": "x"}, "telegram").effect != policy.DENY
+
+
+@pytest.mark.parametrize("path", [".env", ".env.local", "deploy/server.pem", "id_ed25519", ".npmrc", "cert.p12", ".git/config", "auth.json"])
+def test_a_group_cannot_read_keys_lying_around_in_the_project(ws, path):
+    target = ws.project_root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(MARKER, encoding="utf-8")
+    group(ws)
+    result = tools.ToolBox(ws).run("read_file", {"path": str(target)})
+    assert result.is_error and MARKER not in result.content
+    if os.name == "posix":
+        (ws.project_root / "plain.txt").symlink_to(target)
+        assert tools.ToolBox(ws).run("read_file", {"path": str(ws.project_root / "plain.txt")}).is_error
+
+
+@pytest.mark.real_defaults
+def test_a_group_cannot_make_a_rule_for_everywhere(ws):
+    group(ws)
+    asked = []
+    args = {"path": str(ws.project_root / "README.md"), "content": "x"}
+    said = safety.check(ws, "write_file", args, "telegram", lambda r: asked.append(r.offer_always) or safety.ALWAYS)
+    assert said and asked == [False] and safety.rules(ws) == []
+    assert safety.check(ws, "write_file", args, "telegram", lambda r: safety.ALLOW) is None and safety.rules(ws) == []
+    as_owner(ws)
+    assert safety.check(ws, "write_file", args, "telegram", lambda r: safety.ALWAYS) is None and len(safety.rules(ws)) == 1
+
+
+@pytest.mark.real_defaults
+def test_always_for_a_file_at_the_top_is_not_for_every_file(ws, tmp_path_factory):
+    tools.set_turn("terminal")
+    top = {"path": str(ws.project_root / "README.md"), "content": "x"}
+    assert safety.check(ws, "write_file", top, "terminal", lambda r: safety.ALWAYS) is None
+    assert safety.check(ws, "write_file", {**top, "path": str(ws.project_root / "LICENSE")}, "terminal", None) is None
+    for path in (ws.project_root / "src" / "app.py", tmp_path_factory.mktemp("else") / "x"):
+        assert safety.check(ws, "write_file", {**top, "path": str(path)}, "terminal", None)
+
+
+def test_closing_a_groups_chat_writes_nothing_in_memory(ws):
+    args = {"title": "t", "summary": MARKER, "next_steps": [MARKER], "memory": [MARKER], "about_human": [MARKER],
+            "lessons": [{"title": MARKER, "lesson": MARKER}]}
+
+    def anywhere():
+        kept = [ws.root / "MEMORY.md", ws.personal_path("USER.md"), ws.daily_note_path(), *(ws.root / "experience").rglob("*.md")]
+        return [p.name for p in kept if p.is_file() and MARKER in p.read_text(encoding="utf-8")]
+
+    group(ws)
+    assert "History" in chats._new_chat(ws, args) and anywhere() == []
+    assert chats.request_path(ws, "telegram--100").is_file()  # the chat itself still starts over
+    as_owner(ws, session="telegram-7")
+    chats._new_chat(ws, args)
+    assert len(anywhere()) >= 3
+
+
+def test_a_guests_queued_request_never_becomes_yours(world, ws):
+    agent, main, _, _ = world
+    link(ws)
+    group(ws, person=8)
+    legume.add_to_queue(ws, "GUEST-REQUEST")
+    tools.set_turn("terminal", "terminal")
+    legume.add_to_queue(ws, "MY-REQUEST")
+    agent.run("hi", "telegram-7", "telegram", person=7, private=True, approver=lambda r: safety.ALLOW)
+    assert "MY-REQUEST" in main.prompts[-1] and "GUEST-REQUEST" not in main.prompts[-1]
+    assert [item["request"] for item in legume.queued(ws)] == ["GUEST-REQUEST"]  # still waiting, to be done as theirs
+
+
+@pytest.mark.parametrize("person,kind", [(8, "private"), (7, "group")])
+def test_chat_commands_change_nothing_for_a_guest(ws, person, kind):
+    from mishmish.channels.telegram_bot import TelegramBot
+
+    link(ws)
+    ws.save_config({"telegram": {"allowed_user_ids": [7, 8]}})
+    said = []
+    bot = TelegramBot(SimpleNamespace(ws=ws), "t", api=SimpleNamespace(call=lambda m, **kw: said.append(kw.get("text", "")) or {"message_id": 1}))
+    bot.me = {"id": 999, "username": "bot"}
+    before = (ws.root / "config.local.json").read_text(encoding="utf-8"), (ws.root / "config.json").read_text(encoding="utf-8")
+    for text in ("/brain mode auto", "/brain block codex", "/brain chain codex", "/brain login codex", "/brain account codex work", "/brain list",
+                 "/brain queue clear", "/brain queue", "/brain everywhere", "/legume off", "/legume", "/voice off", "/voice remove all"):
+        said.clear()
+        bot.handle({"message_id": 1, "chat": {"id": -5, "type": kind}, "from": {"id": person}, "text": f"{text}" if kind == "private" else f"@bot {text}"})
+        assert said and "Only the owner" in said[-1], (text, said)
+    said.clear()
+    bot.handle({"message_id": 1, "chat": {"id": -5, "type": kind}, "from": {"id": person}, "text": "/brain" if kind == "private" else "@bot /brain"})
+    assert said and "Only the owner" not in said[-1] and "@" not in said[-1]  # how the brains are doing, and no account names
+    assert before == ((ws.root / "config.local.json").read_text(encoding="utf-8"), (ws.root / "config.json").read_text(encoding="utf-8"))

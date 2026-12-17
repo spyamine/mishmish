@@ -25,7 +25,9 @@ RUNTIME.session = None
 RUNTIME.approver = None  # safety.Approver for this turn (set by the channel), None = nobody to ask
 RUNTIME.person = ""  # the chat account asking, and whether only they can read the answer (see policy.shared_now)
 RUNTIME.private = False
-RUNTIME.attempt = ""  # which turn this is: an approval is never good for another one
+RUNTIME.task = ""  # the tracked task being worked on, if any
+RUNTIME.attempt = ""  # which turn this is, or which attempt at the task: an approval is never good for another one
+RUNTIME.access = ""  # who could read this conversation when the turn started (see policy.access_changed)
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
 
@@ -34,13 +36,16 @@ def set_turn(channel: str | None, session: str | None = None, approver=None, per
     """Who and what the tools of this thread are working for. It comes from the connection, never from what was typed."""
     RUNTIME.channel, RUNTIME.session, RUNTIME.approver = channel, session, approver
     RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
+    RUNTIME.task = RUNTIME.access = ""
 
 
 def turn_env(channel: str | None) -> dict[str, str]:
     """The same facts, for the mishmish's own tools running inside a brain's program."""
     if RUNTIME.__dict__.get("channel") != channel:
         return {}
-    return {"MISHMISH_PERSON": str(getattr(RUNTIME, "person", "")), "MISHMISH_PRIVATE": "1" if getattr(RUNTIME, "private", False) else ""}
+    env = {"MISHMISH_PERSON": str(getattr(RUNTIME, "person", "")), "MISHMISH_PRIVATE": "1" if getattr(RUNTIME, "private", False) else "",
+           "MISHMISH_ACCESS": str(getattr(RUNTIME, "access", "")), "MISHMISH_TASK": str(getattr(RUNTIME, "task", ""))}
+    return {**env, "MISHMISH_ATTEMPT": str(RUNTIME.attempt)} if env["MISHMISH_TASK"] else env
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:

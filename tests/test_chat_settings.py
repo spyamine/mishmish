@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from conftest import link
+from conftest import as_owner, link
 from mishmish import brains, chat_settings, tools
 from mishmish.mcp_server import MCPServer
 from mishmish.tools import ToolBox
@@ -15,9 +15,10 @@ from test_brain_chain import team  # noqa: F401  (a fixture)
 
 
 @pytest.fixture
-def run(team, ws):  # noqa: F811
-    tools.RUNTIME.channel = "telegram"
-    tools.RUNTIME.session = "telegram-1"
+def run(team, ws, monkeypatch):  # noqa: F811
+    as_owner(ws, session="telegram-1")
+    monkeypatch.setenv("MISHMISH_PERSON", "7")  # the same, for the process that serves a brain's tools
+    monkeypatch.setenv("MISHMISH_PRIVATE", "1")
     return lambda name, args: ToolBox(ws).run(name, args).content
 
 

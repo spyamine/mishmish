@@ -176,7 +176,8 @@ class MishmishBot(discord.Client):
         if lowered.split()[0] in ("/voice", "!voice"):
             from .. import voice
 
-            reply = voice.chat_command(self.agent.ws, "/voice " + " ".join(text.strip().split()[1:]))
+            reply = voice.chat_command(self.agent.ws, "/voice " + " ".join(text.strip().split()[1:]),
+                                       shared=policy.is_shared(self.agent.ws, "discord", message.author.id, isinstance(message.channel, discord.DMChannel)))
             if len(lowered.split()) == 1:
                 reply = "🎙 Send me a voice message: I'll show you what I heard, then answer it.\n\n" + reply
             await message.channel.send(reply[:MAX_LEN])

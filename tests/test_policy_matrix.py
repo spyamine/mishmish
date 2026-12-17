@@ -108,4 +108,5 @@ def test_a_shared_conversation_never_gets_more_than_the_owner(ws):
                 assert "telegram" in row or "discord" in row, row
                 tighter.add(action)
     assert tighter == {"read outside", "write outside", "write settings", "write checklist", "write git", "shell look",
-                       "shell test", "shell install", "shell push", "shell chained", "connect"}
+                       "shell test", "shell install", "shell push", "shell chained", "connect", "share", "lesson", "plugin", "remove voice",
+                       "write own note"}

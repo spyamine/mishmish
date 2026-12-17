@@ -2,8 +2,10 @@
 
 A new chat used to delete the old one. Now the old one is moved into `sessions/archive/<id>/` (its history, its log and a
 small `meta.json`), so you can read it and pick it up again, and the agent can write down what must outlive it first
-(`new_chat` tool): a summary and next steps in today's daily note (which every chat reads), facts in MEMORY.md and USER.md,
-and lessons in its experience.
+(`new_chat` tool): a summary and next steps in today's daily note, facts in USER.md, and lessons in its experience. All of it
+stays private: what other people may read is for you to choose.
+
+Each saved chat remembers who could read it (`access`), and is only ever shown to them.
 """
 
 from __future__ import annotations
@@ -78,12 +80,20 @@ def _first_words(text: str, limit: int = 60) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _kept_words(session_file: Path) -> dict:
+def _live_meta(session_file: Path) -> dict:
     try:
-        data = json.loads(session_file.read_text(encoding="utf-8"))
-        return dict((data.get("meta") or {}).get("history") or {})
-    except (OSError, ValueError, AttributeError):
+        return dict(json.loads(session_file.read_text(encoding="utf-8")).get("meta") or {})
+    except (OSError, ValueError, TypeError, AttributeError):
         return {}
+
+
+def access(ws: Workspace, session_id: str) -> str | None:
+    """Who can read this live conversation (policy.OWNER or SHARED), or None when nothing says: then it counts as private."""
+    return _live_meta(_json_path(ws, session_id)).get("access")
+
+
+def recorded(ws: Workspace, session_id: str) -> bool:
+    return _json_path(ws, session_id).is_file() or handoff.log_path(ws, session_id).is_file()
 
 
 def archive(ws: Workspace, session_id: str, title: str = "", summary: str = "") -> str | None:
@@ -102,7 +112,8 @@ def archive(ws: Workspace, session_id: str, title: str = "", summary: str = "") 
         return None
     if not source.is_file() and not log.is_file():
         return None
-    kept = _kept_words(source)  # a chat that was picked up again keeps the title and summary it had in History
+    live = _live_meta(source)
+    kept = live.get("history") if isinstance(live.get("history"), dict) else {}  # a chat picked up again keeps its title and summary
     title, summary = title or kept.get("title", ""), summary or kept.get("summary", "")
     first = next((b["text"] for b in bubbles if b["role"] == "user" and b["text"]), "")
     last = next((b["text"] for b in reversed(bubbles) if b["text"]), "")
@@ -121,7 +132,7 @@ def archive(ws: Workspace, session_id: str, title: str = "", summary: str = "") 
     meta = {"id": folder.name, "session": session_id, "label": shown["label"], "archived_at": time.time(), "turns": turns,
             "title": " ".join(title.split())[:120] or _first_words(first) or "Untitled chat",
             "summary": summary.strip()[:SUMMARY_CHARS],
-            "preview": _first_words(last, 120)}
+            "preview": _first_words(last, 120), **({"access": live["access"]} if live.get("access") else {})}
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return folder.name
 
@@ -154,22 +165,29 @@ def view(ws: Workspace, archive_id: str) -> dict:
 
 
 def resume(ws: Workspace, archive_id: str, into: str) -> dict:
-    """Make a saved chat the live one for `into`. Whatever was live there is saved to history first."""
+    """Make a saved chat the live one for `into`. Whatever was live there is saved to history first.
+
+    Only you can do this, at this computer, so from here on the chat is yours, whoever could read it before."""
+    from .agent import upgrade_session
+    from .policy import OWNER, SHARED
+
     folder = _entry_dir(ws, archive_id)
     meta = _meta(folder) or {"id": archive_id}
     archive(ws, into)  # the chat being left isn't thrown away
     if (folder / "session.json").is_file():
         os.replace(folder / "session.json", _json_path(ws, into))
-    words = {k: meta[k] for k in ("title", "summary") if meta.get(k)}
-    if words and _json_path(ws, into).is_file():
-        try:
-            data = json.loads(_json_path(ws, into).read_text(encoding="utf-8"))
-            data.setdefault("meta", {})["history"] = words
-            _json_path(ws, into).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        except (OSError, ValueError, AttributeError):
-            pass
     if (folder / "session.log.jsonl").is_file():
         os.replace(folder / "session.log.jsonl", handoff.log_path(ws, into))
+    words = {k: meta[k] for k in ("title", "summary") if meta.get(k)}
+    path = _json_path(ws, into)
+    try:
+        data = upgrade_session(json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {})
+        data["meta"] = {**(data.get("meta") or {}), "access": OWNER, **({"history": words} if words else {})}
+        if meta.get("access") == SHARED:
+            data["meta"]["learned_upto"] = len(handoff.entries(ws, into))  # what guests said isn't about you
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
     shutil.rmtree(folder, ignore_errors=True)
     return meta
 
@@ -217,9 +235,10 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
     saved.append(f"summary and next steps in memory/{now:%Y-%m-%d}.md")
 
     heading = f"### From a closed chat ({now:%Y-%m-%d}): {title}"
-    if memory:
-        _append(ws.root / "MEMORY.md", "\n".join([heading, *(f"- {m}" for m in memory)]))
-        saved.append(f"{len(memory)} fact(s) in MEMORY.md")
+    if memory:  # MEMORY.md travels with the project and is read in groups, so nothing from a private chat goes there by itself
+        _append(ws.personal_path("USER.md"), "\n".join([f"{heading} (facts; move what others may read to MEMORY.md)",
+                                                       *(f"- {m}" for m in memory)]))
+        saved.append(f"{len(memory)} fact(s) in USER.md, which stays private")
     if about_human:
         _append(ws.personal_path("USER.md"), "\n".join([heading, *(f"- {m}" for m in about_human)]))
         saved.append(f"{len(about_human)} note(s) about your human in USER.md")
@@ -229,13 +248,13 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
     kept = 0
     for lesson in lessons:
         try:
-            experience.record(ws, str(lesson.get("title") or ""), str(lesson.get("lesson") or ""),
-                              str(lesson.get("kind") or "tip"), lesson.get("tags"), bool(lesson.get("private")))
+            experience.record_learned(ws, str(lesson.get("title") or ""), str(lesson.get("lesson") or ""),
+                                      str(lesson.get("kind") or "tip"), lesson.get("tags"), bool(lesson.get("private")))
             kept += 1
         except ExperienceError as error:
             saved.append(f"skipped a lesson: {error}")
     if kept:
-        saved.append(f"{kept} lesson(s) in your experience")
+        saved.append(f"{kept} lesson(s) in your experience, private until your human reviews them")
     return saved
 
 
@@ -246,10 +265,15 @@ def _new_chat(ws: Workspace, args: dict) -> str:
         return "A check-in has no chat to close."
     if not session:
         return "There is no conversation to start over from here."
-    try:
-        saved = carry_over(ws, args)
-    except ChatError as error:
-        return f"Nothing was saved and the chat goes on: {error}"
+    from .policy import shared_now
+
+    if shared_now(ws, channel):  # what it writes there is read in every conversation, so other people's words stay out
+        saved = ["this chat in History, and nothing in your memory files, because other people write here"]
+    else:
+        try:
+            saved = carry_over(ws, args)
+        except ChatError as error:
+            return f"Nothing was saved and the chat goes on: {error}"
     request_path(ws, session).write_text(json.dumps({"title": str(args.get("title") or "")[:120],
                                                      "summary": str(args.get("summary") or "")[:SUMMARY_CHARS]}),
                                          encoding="utf-8")
@@ -258,13 +282,14 @@ def _new_chat(ws: Workspace, args: dict) -> str:
 
 
 def _history_here(ws: Workspace) -> list[dict]:
-    """A shared conversation can look back on itself, never on the owner's other chats."""
-    from .policy import shared_now
+    """A shared conversation can look back on itself, never on the owner's other chats, nor on this one from before it was
+    shared. A chat saved without saying who could read it counts as private."""
+    from .policy import SHARED, shared_now
 
     if not shared_now(ws, getattr(tools.RUNTIME, "channel", None)):
         return history(ws)
     session = getattr(tools.RUNTIME, "session", None)
-    return [m for m in history(ws) if session and m.get("session") == session]
+    return [m for m in history(ws) if session and m.get("session") == session and m.get("access") == SHARED]
 
 
 def _recall_chats(ws: Workspace, args: dict) -> str:
@@ -320,14 +345,14 @@ def tool_list() -> list[Tool]:
         "Close this chat and start a fresh one, like /new, but first write down what must survive. Use it when your human asks "
         "for a new chat, or when this one has grown long or wandered far from its start. The old chat is saved to History "
         "(your human can reopen it); the fresh one starts empty, so put everything the next chat needs in the arguments: "
-        "`summary` (what this was about, what's done, decisions), `next_steps`, `memory` (lasting facts for MEMORY.md), "
+        "`summary` (what this was about, what's done, decisions), `next_steps`, `memory` (lasting facts, kept in USER.md), "
         "`about_human` (what you learned about them, for USER.md) and `lessons`. Never include secrets. It takes effect after "
         "your reply, so finish with a short goodbye.",
         _schema({
             "title": {"type": "string", "description": "a few words naming this chat, shown in History"},
             "summary": {"type": "string", "description": "what this chat was about, what's done, what was decided"},
             "next_steps": {"type": "array", "items": {"type": "string"}, "description": "what is still to do"},
-            "memory": {"type": "array", "items": {"type": "string"}, "description": "lasting facts worth keeping in MEMORY.md"},
+            "memory": {"type": "array", "items": {"type": "string"}, "description": "lasting facts worth keeping, private until moved to MEMORY.md"},
             "about_human": {"type": "array", "items": {"type": "string"},
                             "description": "preferences or facts about your human, for USER.md"},
             "lessons": {"type": "array", "description": "reusable lessons, saved to your experience",

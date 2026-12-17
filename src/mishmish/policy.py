@@ -31,10 +31,17 @@ WORK = (*READS, "start", "resume", "once", "stop", "steer", "approve")
 FILE_TOOLS = ("read_file", "list_dir", "write_file", "edit_file", "delete_file")
 WRITES = ("write_file", "edit_file", "delete_file")
 PATH_ARGS = ("path", "cwd", "source", "file", "folder")
-# In a shared conversation nobody's yes can allow these, because the people there aren't all you.
-OWNER_ONLY_TOOLS = {"bash": "run shell commands", "setup_channel": "connect a chat channel"}
-# These steer later turns, including yours and the unattended ones.
-STEERING = ("config.json", "config.local.json", "credentials.json", "heartbeat.md", "agents.md", ".gitignore")
+# All a shared conversation has. Nobody's yes there can add to it, because the people there aren't all you, so a new tool
+# stays out until somebody decides it is safe here: nothing that changes settings, or that later turns will read.
+SHARED_TOOLS = (*FILE_TOOLS, "transcribe_audio", "web_fetch", "notify", "use_skill", "recall_lessons", "recall_chats", "new_chat",
+                "whats_new", "propose_delegation", "queue_request", "brain_status", "show_queue", "mishmish_help")
+OWNER_ONLY = {"bash": "run shell commands", "setup_channel": "connect a chat channel", "change_settings": "change settings",
+              "undo_settings_change": "change settings", "manage_voice": "change settings", "set_statusline": "change settings",
+              "record_lesson": "teach lessons that other conversations read", "create_skill": "teach skills that other conversations read",
+              "write_note": "write in the owner's notes"}  # how to say it
+# In the project, what programs run or follow by themselves. In the mishmish's own folder everything steers it.
+STEERING_FOLDERS = {".git", ".claude", ".codex"}
+STEERING_FILES = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", ".mcp.json", ".envrc"}
 
 
 @dataclass(frozen=True)
@@ -72,6 +79,31 @@ def shared_now(ws: Workspace, channel: str | None) -> bool:
     mine = getattr(RUNTIME, "channel", None) == channel
     return is_shared(ws, channel, getattr(RUNTIME, "person", "") if mine else "",
                      bool(getattr(RUNTIME, "private", False)) if mine else False)
+
+
+OWNER, SHARED = "owner", "shared"  # who can read a conversation. Each one has the same readers for its whole life.
+ACCESS_CHANGED = ("Who can read this chat changed while I was working, so I stopped here. What was said before is kept for the "
+                  "owner. Send your message again to start fresh.")
+
+
+class AccessChanged(Exception):
+    """Nothing from this conversation may go to a brain any more."""
+
+    def __init__(self):
+        super().__init__(ACCESS_CHANGED)
+
+
+def access(ws: Workspace, channel: str | None) -> str:
+    return SHARED if shared_now(ws, channel) else OWNER
+
+
+def access_changed(ws: Workspace, channel: str | None) -> bool:
+    """Since the turn on this thread started. It matters both ways: an account linked meanwhile must not pull what is
+    private into a conversation that guests could read."""
+    from .tools import RUNTIME
+
+    started = getattr(RUNTIME, "access", "")
+    return bool(started) and started != access(ws, channel)
 
 
 def grants(ws: Workspace, channel: str | None) -> str:
@@ -150,25 +182,38 @@ def inbox_name(session: str) -> str:
     return "".join(c if c.isalnum() or c in "_.-" else "_" for c in session)
 
 
+def _holds_secrets(ws: Workspace, path: Path) -> bool:
+    """By its name: keys, passwords and logins that a project may have lying around."""
+    from .legume import SECRET_FOLDERS, SECRET_NAMES
+
+    parts = path.relative_to(ws.project_root).parts if path.is_relative_to(ws.project_root) else path.parts
+    return bool(SECRET_NAMES.match(path.name) or path.suffix.casefold() in (".p12", ".pfx")
+                or SECRET_FOLDERS & {part.casefold() for part in parts})
+
+
 def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -> str | None:
     """Why a shared conversation can't do this, whatever anyone there answers."""
-    if tool in OWNER_ONLY_TOOLS:
-        return f"can't {OWNER_ONLY_TOOLS[tool]}"
+    if tool not in SHARED_TOOLS:
+        return f"can't {OWNER_ONLY.get(tool, f'use {tool}')}"
     for key in PATH_ARGS:
         raw = args.get(key)
         if raw is None and not (tool == "list_dir" and key == "path"):
             continue
         if not isinstance(raw or ".", str):
             return "can only use a plain file path"
-        path = ws.resolve(raw or ".").resolve()
+        named = Path(os.path.abspath(ws.resolve(raw or ".")))
+        path = named.resolve()
         if not path.is_relative_to(ws.project_root):
             return "can't reach files outside the project"
         private = private_place(ws, path, session)
         if private:
             return f"can't open {raw!r}: {private}"
+        if _holds_secrets(ws, path) or _holds_secrets(ws, named):
+            return f"can't open {raw!r}: it can hold keys or passwords"
         if tool in WRITES:
-            parts = [p.casefold() for p in path.relative_to(ws.project_root).parts]
-            if ".git" in parts or (path.is_relative_to(ws.root) and path.name.casefold() in STEERING):
+            parts = {p.casefold() for p in path.relative_to(ws.project_root).parts}
+            own = any(_same(base, ws.root) for base in (path, *path.parents))
+            if own or parts & STEERING_FOLDERS or path.name.casefold() in STEERING_FILES:
                 return f"can't change {raw!r}: it steers what runs on this computer"
     return None
 
@@ -215,17 +260,32 @@ def tool(ws: Workspace, name: str, args: dict, channel: str | None, *, shared: b
 class Grant:
     """What one yes is good for: this action, in this project, by this attempt, until then."""
     project: str
-    task: str
-    attempt: str
+    task: str  # the tracked task, or "" outside tracked work
+    attempt: str  # the number of the attempt at that task, or else this turn
     action: str
     expires_at: float
 
 
-def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float, task: str = "") -> Grant:
+def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant:
     from .tools import RUNTIME
 
     action = hashlib.sha256(json.dumps([tool_name, args], sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
-    return Grant(str(ws.root), task, str(getattr(RUNTIME, "attempt", "")), action, expires_at)
+    return Grant(str(ws.root), str(getattr(RUNTIME, "task", "")), str(getattr(RUNTIME, "attempt", "")), action, expires_at)
+
+
+def attempt_over(ws: Workspace, given: Grant) -> str | None:
+    """Why a yes for tracked work no longer counts: its attempt ended, or another one took over, while you were asked."""
+    if not given.task:
+        return None
+    from .tasks import Tasks
+
+    try:
+        run = Tasks(ws).get(given.task)[1]
+    except Exception:  # a task that can't be found or read has no attempt to allow anything for
+        run = None
+    if run is not None and str(run["number"]) == given.attempt and run["state"] == "running":
+        return None
+    return "The attempt that asked for this is over, so nothing was done. Resume the task and it can ask again."
 
 
 def stale(given: Grant, before: Decision, now: Decision, wanted: Grant) -> str | None:

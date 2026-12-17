@@ -1045,7 +1045,8 @@ def cmd_experience(args) -> int:
             elif not waiting:
                 print("No lessons are waiting for review.")
             else:
-                print("Helpers learned these. They read content that may be hostile, so check before trusting them:")
+                print("The mishmish or a helper worked these out, and only you can see them. They may repeat a private chat, or come\n"
+                      "from hostile content. Once you trust one, it can travel with the project and be read in groups:")
                 for lesson in waiting:
                     print(f"\n  [{lesson.kind}] {garden.bold(printable(lesson.title))}  {garden.dim(lesson.id + ' · ' + lesson.source)}"
                           f"\n    {printable(lesson.body)}")

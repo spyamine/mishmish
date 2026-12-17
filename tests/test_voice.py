@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import link
+from conftest import as_owner, link
 from mishmish import safety, skills, voice, voice_worker
 from mishmish.channels import terminal
 from mishmish.channels.telegram_bot import TelegramBot
@@ -237,12 +237,9 @@ def test_mishmish_voice_remove(tmp_path, monkeypatch, capsys):
 
 # ----------------------------------------------------------------------------- the chat can do it too, asking first
 def _careful(ws, monkeypatch, answer):
-    from mishmish import tools
-
     asked = []
     ws.save_config({"safety": {"mode": "careful"}})
-    tools.RUNTIME.channel = "telegram"
-    tools.RUNTIME.approver = lambda request: asked.append(request) or answer
+    as_owner(ws, approver=lambda request: asked.append(request) or answer)
     return asked
 
 

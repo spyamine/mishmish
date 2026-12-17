@@ -230,8 +230,24 @@ def add_to_queue(ws: Workspace, request: str, session: str | None = None, channe
         item["channel"] = str(channel)
     if getattr(tools_module.RUNTIME, "channel", None) == channel:  # so it's finished with the rights it was asked with, no more
         item["person"], item["private"] = getattr(tools_module.RUNTIME, "person", ""), bool(getattr(tools_module.RUNTIME, "private", False))
+    item["shared"] = _is_shared(ws, item)
     with _queue_path(ws).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+
+def _is_shared(ws: Workspace, item: dict) -> bool:
+    """Can others than you read the conversation this came from, as things are now?"""
+    from .policy import is_shared
+
+    return is_shared(ws, item.get("channel"), item.get("person", ""), item.get("private") is True)
+
+
+def _was_shared(item: dict) -> bool:
+    """Could they when it was asked? Older entries don't say: only a group's surely was."""
+    from .policy import CHATS
+
+    said = item.get("shared")
+    return said if isinstance(said, bool) else item.get("channel") in CHATS and item.get("private") is not True
 
 
 def queued(ws: Workspace) -> list[dict]:
@@ -256,7 +272,17 @@ def queued_here(ws: Workspace) -> list[dict]:
     if not shared_now(ws, getattr(tools_module.RUNTIME, "channel", None)):
         return items
     session = getattr(tools_module.RUNTIME, "session", None)
-    return [item for item in items if session and item.get("session") == session]
+    return [item for item in items if session and item.get("session") == session and _was_shared(item)]
+
+
+def queued_for_turn(ws: Workspace) -> list[dict]:
+    """What may become part of this turn. In yours, only what you asked: a guest's request is finished as theirs (finish_queue)."""
+    from .policy import shared_now
+
+    items = queued_here(ws)
+    if shared_now(ws, getattr(tools_module.RUNTIME, "channel", None)):
+        return items
+    return [item for item in items if item.get("shared") is False or not _is_shared(ws, item)]
 
 
 def clear_queue(ws: Workspace, items: list[dict] | None = None) -> None:
@@ -614,12 +640,13 @@ def ready_brain(agent) -> BrainSpec | None:
 
 
 def finish_queue(agent, notify: Callable[[str], None]) -> int:
-    """Run what was queued, in the conversation it was asked in, with nobody to approve risky steps (as in a check-in)."""
+    """Run what was queued, in the conversation it was asked in, with nobody to approve risky steps (as in a check-in).
+    What you asked in a chat that others can read by now stays queued, for you to finish at your computer."""
     ws = agent.ws
-    items = queued(ws)
+    items = [item for item in queued(ws) if _was_shared(item) or not _is_shared(ws, item)]
     if not items:
         return 0
-    clear_queue(ws)
+    clear_queue(ws, items)
     ws.update_brain_state({"queue_asked": 0})
     groups: dict[tuple, list[dict]] = {}
     for item in items:
@@ -631,10 +658,9 @@ def finish_queue(agent, notify: Callable[[str], None]) -> int:
                 f"Finish them now and say briefly what you did:]\n{listing}")
         try:
             reply = agent.run(text, session_id=session, channel=channel, approver=None, person=person, private=private)
-        except Exception as e:  # put them back: nothing is lost
-            tools_module.set_turn(channel, session, None, person, private)
-            for item in group:
-                add_to_queue(ws, item["request"], item.get("session"), item.get("channel"))
+        except Exception as e:  # put them back as they were: nothing is lost, nor who asked
+            with _queue_path(ws).open("a", encoding="utf-8") as handle:
+                handle.writelines(json.dumps(item, ensure_ascii=False) + "\n" for item in group)
             notify(f"Couldn't finish the queued work yet: {str(e)[:200]}")
             continue
         notify(f"✅ Finished {len(group)} queued request(s):\n{reply}")

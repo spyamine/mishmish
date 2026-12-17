@@ -90,11 +90,25 @@ edits the old file or runs a git command that changes anything.
 `policy.tool()` answers allow, ask or deny for one tool call and `policy.work()` for one operation on tracked work (list,
 status, start, resume, stop, steer, approve). Both combine the project profile, the safety mode, the channel and who is asking.
 `safety.check()`, the approval bridge and `WorkService` all go through them, and a yes is decided on again before it's used:
-`policy.Grant` ties it to one project, task, attempt, action and time.
+`policy.Grant` ties it to one project, task, attempt, action and time. In tracked work the attempt is the run's number, and
+`policy.attempt_over` voids the yes if that run has ended. Elsewhere the task is empty and the attempt is the turn.
 
 A chat account is the owner only once linked on this computer (`owner.accounts` in `config.local.json`): by the pairing code or
-`mishmish owner`. Any other conversation is *shared*: no shell, nothing outside the project, no private places, nothing
-personal in the prompt, and only brains whose own tools can be switched off (`policy.brain`). Local interfaces are the owner.
+`mishmish owner`. Any other conversation is *shared*: only `policy.SHARED_TOOLS` (a new tool stays out until it is added there),
+no shell, nothing outside the project, no private places or key files, no writing to the mishmish's own folder or to files that
+programs follow by themselves, no "always allow" rules, nothing saved to memory, nothing personal in the prompt, and only brains whose own tools can be switched off (`policy.brain`). Local interfaces are the owner.
+
+**One conversation, one audience.** Each session file records who can read it (`meta.access`: `owner` or `shared`). Before a
+turn, `Agent._open_conversation` compares that with now. If it changed, the conversation moves to History unchanged, with its
+access, and an empty one starts, so no provider thread, stored message, handoff note, proposal or file of requests crosses over.
+A record that doesn't say counts as the owner's. `recall_chats` in a shared conversation finds only its own chats saved as
+`shared`, and the queue remembers the access each request was asked with. If access changes while a turn runs, nothing more goes
+to a brain, tools are refused and the reply is withheld. Learning skips conversations guests wrote in.
+
+**What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
+ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out
+of shared conversations, git, the hive, exports, skills and helper briefs until `experience.review`. `experience.record` is for
+what the owner wrote or chose. Facts saved by `new_chat` go to `USER.md`, never by themselves to `MEMORY.md`, which travels.
 
 ### Prompt assembly
 

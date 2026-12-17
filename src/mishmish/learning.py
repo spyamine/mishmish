@@ -255,7 +255,7 @@ def save(ws: Workspace, text: str, tag: str = "learned-from-chat", preferences_t
         if " ".join(title.split()).lower() in known:
             continue
         try:
-            result.lessons.append(experience.record(ws, title, body[:600], kind, [tag]))
+            result.lessons.append(experience.record_learned(ws, title, body[:600], kind, [tag]))
         except experience.ExperienceError:
             continue  # e.g. it looks like a secret
     return result
@@ -280,6 +280,9 @@ def reflect(ws: Workspace, spec, items: list[dict], factory: Callable | None = N
     return save(ws, reply)
 
 
+REVIEW_HINT = "lessons stay private until you review them: `mishmish experience review`"
+
+
 def announcement(ws: Workspace, learned: Learned) -> str | None:
     """What to show after a reflection. The brain's own words come first, then exactly what was saved."""
     if mode(ws) != "verbose" or not learned:
@@ -288,6 +291,8 @@ def announcement(ws: Workspace, learned: Learned) -> str | None:
     lines = [f"🌱 {head}"]
     lines += [f"   • about you: {trait}: {detail}" for trait, detail in learned.preferences]
     lines += [f"   • lesson: {lesson.title}" for lesson in learned.lessons]
+    if learned.lessons:
+        lines.append(f"   ({REVIEW_HINT})")
     lines.append("   (see them in the dashboard under Lessons, or `/learning quiet` to keep this to yourself)")
     return "\n".join(lines)
 
@@ -299,6 +304,8 @@ def summary(learned: Learned) -> str:
     lines = [learned.say or "Here is what I picked up."]
     lines += [f"• about you: {trait}: {detail}" for trait, detail in learned.preferences]
     lines += [f"• lesson: {lesson.title}" for lesson in learned.lessons]
+    if learned.lessons:
+        lines.append(f"({REVIEW_HINT})")
     return "\n".join(lines)
 
 
@@ -321,10 +328,16 @@ def pending(ws: Workspace, session_id: str, seen: int) -> tuple[list[dict], int]
 
 
 def history(ws: Workspace) -> list[tuple[str, list[dict]]]:
-    """Old conversations, newest last, in windows of a few messages each, for a catch-up."""
+    """Old conversations, newest last, in windows of a few messages each, for a catch-up. Not those guests wrote in: what they
+    said isn't about you."""
+    from . import chats
+    from .policy import SHARED
+
     windows: list[tuple[str, list[dict]]] = []
     for path in sorted(ws.sessions_dir.glob("*.log.jsonl")):
         name = path.name[: -len(".log.jsonl")]
+        if chats.access(ws, name) == SHARED:
+            continue
         items = [i for i in handoff.entries(ws, name) if i.get("role") in ("user", "assistant")]
         chunk: list[dict] = []
         users = 0

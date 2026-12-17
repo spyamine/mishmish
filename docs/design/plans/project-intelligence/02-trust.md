@@ -34,6 +34,12 @@ Add a dry-run privacy report distinguishing tracked, ignored and mixed files. Of
 
 **Pass** — repeat migration twice, simulate a failed copy, restore a backup and compare content. Existing mixed notes remain readable without duplicate prompt injection. A cloned project cannot import the original machine's grants.
 
-**Tests** — test_project_permissions.py, test_safe_defaults.py, test_safety.py, test_account_safety.py, test_gitsetup.py, test_workspace.py and new test_privacy_migration.py.
+### Follow-up to the review of ebc3453
+
+Strengthens 02A–C. No new work item. A conversation keeps one audience for life: when ownership or authorization changes, archive it with its original access and start an empty one. Automatically learned lessons stay private until the owner promotes them. Approvals inside tracked work carry the task and attempt number.
+
+**Pass** — a marker said in a private chat never returns after revocation through provider threads, stored messages, handoff notes, queued requests, recall, or background learning. The owner can still read it in History. Unreviewed lessons stay out of Git, sharing, exports, skills and shared prompts. An approval for an ended attempt does nothing.
+
+**Tests** — test_access_change.py and test_learned_privacy.py, with test_project_permissions.py, test_safe_defaults.py, test_safety.py, test_account_safety.py, test_gitsetup.py, test_workspace.py and new test_privacy_migration.py.
 
 **Rollback** — keep the stricter restrictions and ignored paths. Restore content from a private backup only after checking for newer edits.

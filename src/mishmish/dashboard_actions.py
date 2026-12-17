@@ -849,7 +849,7 @@ def attention(ws: Workspace) -> list[dict]:
         pass
     waiting = [l for l in experience.own_lessons(ws) if experience.unreviewed(l)]
     if waiting:
-        add(f"{len(waiting)} lesson(s) from helpers need checking before they're trusted.", "experience")
+        add(f"{len(waiting)} lesson(s) from chats or helpers are private until you check them.", "experience")
     if owner.notice(ws):
         add("Some chat accounts were never reviewed. Say which ones are you.", "channels")
     for name in ws.pending_channel_import():

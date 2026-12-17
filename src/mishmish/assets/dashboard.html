@@ -1270,9 +1270,9 @@ async function searchLessons() {
       el("div", { class: "row" }, el("span", { class: "kind " + l.kind }, l.kind),
         l.where === "hive" ? el("span", { class: "tag" }, `🐝 from ${l.source || "the hive"}`) : null,
         l.private ? el("span", { class: "tag" }, "🔒 private") : null,
-        l.unreviewed ? el("span", { class: "chip warn" }, "from a helper: check it") : null,
+        l.unreviewed ? el("span", { class: "chip warn" }, "not reviewed: only you see it") : null,
         el("span", { class: "small muted" }, `${l.created} · recalled ${l.uses}×`), el("span", { class: "spacer" }),
-        l.unreviewed ? el("button", { class: "btn small", onclick: act(() => api("/api/lessons/review", { id: l.id }), "Trusted") }, "Trust it") : null,
+        l.unreviewed ? el("button", { class: "btn small", title: "It can then travel with the project, be shared, and be read in groups", onclick: act(() => api("/api/lessons/review", { id: l.id }), "Trusted") }, "Trust it") : null,
         l.where === "own" && !l.private && !l.unreviewed ? el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/lessons/share", { ids: [l.id] }); return { message: r.shared.length ? "🐝 Shared" : `Not shared: ${r.skipped[0] || "skipped"}` }; }) }, "Share") : null,
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),
@@ -1338,7 +1338,7 @@ async function loadHistory() {
     const list = await api("/api/history");
     $("history-list").replaceChildren(...(list.length ? list.map((h) => el("button", { class: h.id === openHistoryId ? "on" : "", "data-hid": h.id, onclick: () => openHistory(h.id) },
       h.title,
-      el("div", { class: "small muted" }, `${h.turns} message${h.turns === 1 ? "" : "s"} from you · ${when(h.archived_at)}`),
+      el("div", { class: "small muted" }, `${h.turns} message${h.turns === 1 ? "" : "s"} ${h.access === "shared" ? "from people in that chat" : "from you"} · ${when(h.archived_at)}`),
       el("div", { class: "small muted", style: "overflow:hidden;text-overflow:ellipsis" }, (h.summary || h.preview || "").slice(0, 140)))) : [el("div", { class: "muted small" }, "Nothing saved yet. When you start a new chat, the old one is kept here.")]));
   } catch (e) { fail(e); }
 }

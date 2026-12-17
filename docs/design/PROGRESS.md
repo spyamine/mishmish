@@ -6,7 +6,7 @@
 
 **8 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 and 02 are built and pass locally. Their gates stay pending until Linux and Windows CI have run. Section 02 also still needs a full-suite run: only the files it affects were run. Counts track accepted work items, not estimated effort.
+Sections 01 and 02 are built and pass locally, with the follow-up to the review of ebc3453 done. Their gates stay pending until Linux and Windows CI have run. Section 02 also still needs a full-suite run: only the files it affects were run. Counts track accepted work items, not estimated effort.
 
 ## Section board
 
@@ -114,7 +114,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 2026-12-17 · Section 02 · 02A to 02D done, gate pending · from 9adf28d, uncommitted
 
 - **02A** — `policy.py` answers allow, ask or deny for a tool call (`tool`) and for list, status, start, resume, stop, steer and approve (`work`). `owner.py` says which chat accounts are the owner; `WorkRequest` carries the person apart from the conversation. `tests/policy_matrix.json` was recorded from unchanged 9adf28d code: 336 rows × 22 actions.
-- **Differences found** — for the owner, at this computer or in a linked private chat: none. For everyone else on Telegram and Discord: 11 actions became stricter, none looser (reading or writing outside the project, writing settings, checklists or `.git`, every shell command, connecting a channel).
+- **Differences found** — for the owner, at this computer or in a linked private chat: none. For everyone else on Telegram and Discord: 16 actions became stricter, none looser (reading or writing outside the project, writing settings, checklists, its own notes or `.git`, every shell command, connecting a channel, voice settings, recording or sharing lessons, custom tools).
 - **02B** — `safety.check`, the approval bridge, the MCP server, delegation and both native providers go through the policy. A yes is tied to one project, task, attempt, action and time, and decided on again before use. In shared conversations Claude Code and Codex run without tools of their own; a brain that can't do that is refused. Effective access is in `/permissions`, `/doctor` and Settings.
 - **02C** — new workspaces ignore `USER.md`, `PREFERENCES.md` and `memory/`. Private lessons moved to the ignored `experience/private/`. `MEMORY.md`, `TOOLS.md` and other lessons travel.
 - **02D** — `privacy.py`, `mishmish privacy`, Settings → Personal files: report, copy with backup, use, restore. No git command that changes anything.
@@ -125,8 +125,36 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Isolation checks** — against a fake model server: Codex 0.177.4 with its tools disabled can't read a marker file, and Claude Code 2.1.350 sends no tools. Not proven: that Claude Code leaves out `CLAUDE.md` in a shared conversation. No such text arrived, but the control run didn't load the file either.
 - **Compatibility** — command names, settings and HTTP shapes are kept, `legacy` still works. Accounts already allowed must be confirmed once (`mishmish owner`) to keep shell and tracked work in chat.
 - **Rollback** — ignored paths and links are additions. Before going back to 9adf28d, run `mishmish privacy restore` for anything in use from `private/`, since the older version doesn't read it. Private lessons in `experience/private/` would also need moving back.
-- **Remaining risks** — a group can still edit project files and `MEMORY.md` within the safety mode. Plugin tools always ask, and what they do is up to their author. Check-ins and `notify` deliver where the owner set them up. Live stop, steer and approve from another process is 04B.
+- **Remaining risks** — a group can still edit project files within the safety mode. Check-ins and `notify` deliver where the owner set them up. Live stop, steer and approve from another process is 04B.
 - **Next exact action** — commit, run the full suite and CI on all platforms, record them here and close gates 01 and 02. Then 03A.
+
+### 2026-12-17 · Section 02 · Security review of ebc3453 · Fixed, uncommitted
+
+- Two automated reviews of the commit found ways for a guest to act beyond their conversation. All were real. Two had been listed as minor, which was wrong.
+- **Fixed** — shared conversations now have a list of allowed tools instead of forbidden ones. A guest could change settings with a tool or `/brain`, `/legume` and `/voice`; write `MEMORY.md`, `SOUL.md`, skills, lessons, `USER.md` or daily notes that your own turns read; save an "always allow" rule for everyone; read `.env` and key files in the project; or have a queued request run as part of your turn.
+- **Also fixed, older than this section** — "Always" for a file at the top of the project matched every file on the computer. It now means files at the top of the project.
+- **Cost** — custom tools, notes and lessons no longer work in groups. "Always" answers saved earlier for top-level files ask again for files in folders.
+- **Tests** — 36 affected files in six parallel groups, macOS, Python 3.10: **1559 passed, 1 skipped**. Full suite and CI: not run.
+- **Next exact action** — commit this, then the full suite and CI as above.
+
+### 2026-12-17 · Section 02 · Follow-up to the architecture review of ebc3453 · Done, gate still pending, uncommitted
+
+- **Starting point** — ebc3453 plus the uncommitted security fixes above. No Section 03 work, and no new item: 8 of 32 stands.
+- **Finding 1, confirmed and fixed** — after an account was unlinked, its next prompt got the whole private log back as a handoff note, and step-by-step brains reloaded the stored messages. A conversation now keeps one audience for life. If that changes, it moves to History with its original access and an empty one starts. Also covered: saved chats, queued requests, proposals, look-backs, history review, steering, tracked results, and access that changes while a turn runs.
+- **Finding 2, confirmed and fixed** — lessons from looking back, `record_lesson`, closing a chat and project docs were saved as shareable. They now wait in `experience/private/` until `mishmish experience review` or "Trust it". Facts saved by `new_chat` go to `USER.md` instead of `MEMORY.md`. A group could also be shown private lessons in a "save as a skill?" question: fixed.
+- **Finding 3, confirmed and fixed** — `Grant.task` was always empty, and the attempt was a random turn ID. Tracked work now sets the task and run number, also across the approval bridge and the MCP process. A yes for an ended run does nothing. Tracked workers still have no approver, so this is tested with a fake worker that asks.
+- **Plan** — stronger criteria in 02, 03A–C, 04A–B and 07A. Still eight sections and 32 items.
+- **Tests** — `test_access_change.py` (28) and `test_learned_privacy.py` (15). Before the fix, 24 of the 28 and all of the first 13 failed. Two more were added after a check of the diff, and also failed first. Affected files, eight at a time, macOS, Python 3.10: before, 33 files passed; after, 36 files, **1539 passed, 1 skipped**. **Full suite: not run. CI: not run. No demo with real brains or chat apps.**
+- **Tests that changed** — `test_chats.py` expected closing-chat facts in `MEMORY.md`. It now expects them in `USER.md` only.
+- **Compatibility** — existing lessons, notes and saved chats are not rewritten. Chats that don't say who could read them count as the owner's, so each group or unlinked account starts over once. Linking an account also starts its chat over. Helpers no longer get unreviewed lessons in their brief.
+- **Rollback** — the new markers are extra fields that ebc3453 ignores. It keeps pending lessons private but can't review them, and it would mix conversations again after a revocation.
+- **Remaining risks** —
+  - Lessons, `MEMORY.md` lines and skills saved earlier from private chats still travel and are read in groups. Review them by hand until 03A lists them.
+  - In the owner's own chats, a brain can still write `MEMORY.md` or a skill, or edit a lesson's markers, without a review (03C).
+  - Text already shown as status while a turn runs can't be taken back. Only later prompts, tools and the final reply are stopped.
+  - If access changes while a queued request is being finished, the request is not put back.
+  - Durable approvals, approvals without a Grant, and stop or steer from another process remain for 04B.
+- **Next exact action** — commit the Section 02 fixes and this follow-up, run the full suite and CI on all platforms, record them and close gates 01 and 02. Then 03A.
 
 ### Template for the next update
 

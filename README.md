@@ -381,7 +381,8 @@ you › run the test suite
 **The hive** is a folder every mishmish on your computer learns from (`~/.mishmish-hive` by default). Share lessons and
 skills there and a new mishmish in another project starts out knowing them. Point it at a synced or git-backed folder
 (`mishmish config experience.hive ~/Dropbox/mishmish-hive`) and a whole team's mishmishes learn from each other.
-Private lessons (`private: true`) never leave the mishmish, and anything that looks like a key or token is refused.
+What it learns by itself stays private until you read it and say so: `mishmish experience review`, or "Trust it" on the Lessons
+page. Private lessons (`private: true`) never leave the mishmish, and anything that looks like a key or token is refused.
 
 **Growth:** lessons, skills, sharing and recalls earn XP, and the mishmish grows
 🌰 Seed → 🌱 Sprout → 🌿 Seedling → 🌷 Bud → 🌼 Bloom → 💐 Bouquet → 🏡 Garden.

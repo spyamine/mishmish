@@ -33,7 +33,7 @@ class Bridge:
 
     def __init__(self, ws, channel: str | None, approver):
         self.ws, self.channel, self.approver = ws, channel, approver
-        self.turn = {name: getattr(RUNTIME, name, "") for name in ("session", "person", "private", "attempt")}
+        self.turn = {name: getattr(RUNTIME, name, "") for name in ("session", "person", "private", "task", "attempt", "access")}
         self.token = secrets.token_hex(16)
         self._dir = tempfile.mkdtemp(prefix="mm-")  # mkdtemp is 0700
         self.path = os.path.join(self._dir, "a.sock")

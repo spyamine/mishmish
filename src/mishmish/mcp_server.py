@@ -76,7 +76,7 @@ class MCPServer:
         self._set_turn(None)
         self.level = policy.grants(ws, channel)
         if policy.shared_now(ws, channel):  # the brain was started without tools of its own: these are all it has for files
-            exposed = tuple(name for name in exposed if name not in policy.OWNER_ONLY_TOOLS) + policy.FILE_TOOLS
+            exposed = tuple(name for name in exposed if name in policy.SHARED_TOOLS) + policy.FILE_TOOLS
         elif profile(ws, channel) in ("developer", "autonomous") and not getenv("HELPER"):
             exposed += PROJECT_TOOLS
         if not chat_settings.enabled(ws):
@@ -86,6 +86,9 @@ class MCPServer:
 
     def _set_turn(self, approver) -> None:
         tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
+        tools.RUNTIME.access = getenv("ACCESS") or ""
+        if getenv("TASK"):  # the attempt the main process started, so a yes given here is only good for that one
+            tools.RUNTIME.task, tools.RUNTIME.attempt = getenv("TASK"), getenv("ATTEMPT") or ""
 
     def handle(self, msg: dict) -> dict | None:
         method, msg_id = msg.get("method"), msg.get("id")

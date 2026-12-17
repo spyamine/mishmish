@@ -2,10 +2,17 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-17 · What you said in private stays there
+
+- **A chat never changes readers.** If you take an account back, or link one, its chat starts over. The old one stays in your History, and only you can read it. The first message in a group or from an account that isn't yours also starts over once after this update, because older chats don't say who could read them.
+- **What it learns by itself is private until you say so.** Lessons from your chats and your project's files used to travel with the project and be read in groups. New ones wait for you in `mishmish experience review` or on the Lessons page. You still get them as hints. Lessons you already have stay as they are: look through them once if groups use your mishmish.
+- **Facts saved when a chat closes go in `USER.md`.** They used to go in `MEMORY.md`, which travels and is read in groups. Move over what others may read.
+- **Requests you queued in private wait for you.** They aren't finished in a chat that other people can read by then.
+
 ## 2026-12-16 · Your private things stay yours
 
 - **Say which chat accounts are you.** Being allowed to chat no longer means being the owner. An account you paired with the code is yours by itself; for one you already had, run `mishmish owner` once, or press "This is me" on the Channels page. Until then it can chat, but not use the shell or see your work. You can take it back at any time, and it counts at once.
-- **Groups can't look into your private files.** In a group, or with anybody else you allow, the mishmish can chat and work on project files. It can't use the shell, leave the project, or open your tracked work, reports, conversations, notes or private lessons. Codex needs version 0.177.4 or newer to answer there.
+- **Groups can't look into your private files.** In a group, or with anybody else you allow, the mishmish can chat and work on project files. It can't use the shell, leave the project, or open your tracked work, reports, conversations, notes or private lessons. It can't change settings, its own files, lessons or skills there either, use custom tools, or save an "always allow" rule: those count in every conversation. Codex needs version 0.177.4 or newer to answer there.
 - **A yes is for one thing, once.** If your settings changed while you were being asked, or the answer came too late, nothing runs and you are asked again.
 - **Notes about you stay on this computer.** In a new mishmish, `USER.md`, `PREFERENCES.md` and daily notes no longer go into git with the project. An older one may already have them there: `mishmish privacy`, or Personal files on the Settings page, shows it and lets you keep them here, one file at a time, with a backup. It never changes your git history; it tells you the command if you want to stop tracking them.
 - **Who may do what.** `mishmish permissions`, `mishmish doctor` and the Settings page list it for every place you can talk from. The three choices are Assistant, Developer and Autonomous; older settings keep working.

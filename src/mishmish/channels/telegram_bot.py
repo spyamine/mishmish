@@ -212,7 +212,7 @@ class TelegramBot:
         if command == "/voice":
             from .. import voice
 
-            reply = voice.chat_command(self.ws, text)
+            reply = voice.chat_command(self.ws, text, shared=self._shared(msg))
             if len(text.split()) == 1:
                 reply = "🎙 Send me a voice message: I'll show you what I heard, then answer it.\n\n" + reply
             self.api.call("sendMessage", chat_id=chat_id, text=reply)
