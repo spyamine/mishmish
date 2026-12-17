@@ -249,6 +249,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Remaining** — editing a file by hand between a failed cleanup and the next turn may still be taken back: nothing tells Mishmish about it. It becomes a proposal, so the text isn't lost.
 - **Verification** — macOS, Python 3.10, related files only. CI not run.
 
+### 2026-12-17 · Section 03 order of cleanup and approval · from 995c26b
+
+- A fourth review found the dashboard, discovery and lesson review read a file before finishing an earlier turn's cleanup. The cleanup could put your text back, and then the brain's text was saved over it and approved. Reproduced for files, skills and discovery. Sharing with the hive had the same gap, and forged text could leave the project.
+- The cleanup now comes first. A file or skill that changed since you opened it is refused. "Trust it" on the dashboard approves only the text you read.
+- **Remaining** — `mishmish experience review ID` in a terminal trusts the lesson as it is at that moment.
+- **Verification** — macOS, Python 3.10, related files only. The five new cases failed first. CI not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

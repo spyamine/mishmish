@@ -219,6 +219,9 @@ def propose(ws: Workspace, name: str, description: str, body: str | None = None)
 
 
 def remove(ws: Workspace, name: str) -> Path:
+    from . import knowledge
+
+    knowledge.settle(ws)  # later, it would bring the skill back
     skill = get(ws, name)
     if skill.source == "built-in":
         raise SkillError(f"'{name}' comes with mishmish, so it can't be removed. A skill of your own with the same name replaces it.")
@@ -291,13 +294,15 @@ def _install_from(root: Path, dest_root: Path, overwrite: bool) -> list[str]:
 
 def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
     """Publish one of this mishmish's skills to the hive so other mishmishes can use it."""
+    from . import knowledge
+
+    knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     skill = get(ws, name)
     if skill.source != "own":
         raise SkillError(f"'{name}' is already in the hive." if skill.source == "hive" else f"'{name}' already comes with every mishmish.")
     from .experience import scrub
-    from .knowledge import skill_readable
 
-    if not skill_readable(ws, skill):
+    if not knowledge.skill_readable(ws, skill):
         raise SkillError(f"You haven't let others read '{name}' as it is now. Look at it first: mishmish knowledge promote skill:{skill.path.name}")
     if scrub(skill.read()) != skill.read():
         raise SkillError(f"'{name}' looks like it contains a secret (key or token). Remove it before sharing.")

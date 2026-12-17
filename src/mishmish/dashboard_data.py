@@ -188,6 +188,14 @@ def read_file(ws: Workspace, name: str) -> dict:
 
 
 def save_file(ws: Workspace, name: str, content: str, version: str | None = None) -> dict:
+    from . import knowledge
+
+    with knowledge._lock:
+        knowledge.settle(ws)  # before comparing: it may put back another text than the one you opened
+        return _save_file(ws, name, content, version)
+
+
+def _save_file(ws: Workspace, name: str, content: str, version: str | None) -> dict:
     path = file_path(ws, name, writing=True)
     if version is not None:
         current = _version(path.read_bytes()) if path.is_file() else ""
@@ -195,7 +203,6 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
             raise Conflict(f"{name} changed after you opened it. Reload it before saving.")
     from . import knowledge
 
-    knowledge.settle(ws)
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = content.encode("utf-8")
     was_shared = path.parent == ws.root and name in knowledge.IDENTITY_FILES and any(

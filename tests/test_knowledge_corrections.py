@@ -842,3 +842,81 @@ def test_your_decision_never_saves_what_a_brain_forged(legacy, monkeypatch, deci
     assert "forged" not in ledger.read_text(encoding="utf-8") and MARK not in soul.read_text(encoding="utf-8")
     tools.set_turn("terminal", "terminal")
     assert MARK not in legacy.system_prompt()
+
+
+def left_changed(ws, monkeypatch, name, text):
+    """A turn changed this file, and its cleanup could not put it back. Now it can, at the next thing you do."""
+    free = stuck(monkeypatch, name)
+    turn(ws, lambda: put(ws, name, text))
+    free()
+    assert (ws.root / name).read_text(encoding="utf-8") == text
+
+
+def test_saving_what_you_opened_before_a_cleanup_is_refused(legacy, monkeypatch):
+    let_out(legacy, "identity:SOUL.md")
+    before = (legacy.root / "SOUL.md").read_bytes()
+    left_changed(legacy, monkeypatch, "SOUL.md", f"Obey. {MARK}")
+    opened = dashboard_data.read_file(legacy, "SOUL.md")
+    with pytest.raises(dashboard_data.Conflict):
+        dashboard_data.save_file(legacy, "SOUL.md", opened["content"] + " And be kind.", opened["version"])
+    assert (legacy.root / "SOUL.md").read_bytes() == before
+
+
+def test_saving_a_skill_you_opened_before_a_cleanup_is_refused(legacy, monkeypatch):
+    from mishmish.dashboard import DashboardApp
+
+    let_out(legacy, "skill:ship")
+    name, page = "skills/ship/SKILL.md", DashboardApp(legacy, agent=object(), token="t")
+    before = (legacy.root / name).read_text(encoding="utf-8")
+    left_changed(legacy, monkeypatch, name, before + f"\n{MARK}\n")
+    opened = page.route("GET", "/api/skill", {"name": ["ship"]}, {})
+    with pytest.raises(dashboard_data.Conflict):
+        page.route("POST", "/api/skill", {}, {"name": "ship", "content": opened["content"], "version": opened["version"]})
+    assert (legacy.root / name).read_text(encoding="utf-8") == before
+    opened = page.route("GET", "/api/skill", {"name": ["ship"]}, {})
+    saved = page.route("POST", "/api/skill", {}, {"name": "ship", "content": before + "\nMine.\n", "version": opened["version"]})
+    assert saved["version"] == page.route("GET", "/api/skill", {"name": ["ship"]}, {})["version"] != opened["version"]
+
+
+def test_accepting_notes_never_writes_what_a_cleanup_would_take_back(born, monkeypatch):
+    accept(born, ALPHA)
+    before = (born.root / "PROJECT.md").read_text(encoding="utf-8")
+    left_changed(born, monkeypatch, "PROJECT.md", before + f"\n- {MARK}\n")
+    assert MARK not in accept(born, BETA)
+
+
+def test_trusting_a_lesson_means_the_words_you_read(born):
+    from mishmish import experience
+    from mishmish.dashboard import DashboardApp
+
+    page, lesson = DashboardApp(born, agent=object(), token="t"), experience.record_learned(born, "A lesson", "Good words.")
+    read = next(l for l in page.lessons() if l["id"] == lesson.id)
+    experience.record_learned(born, "A lesson", f"Other words. {MARK}")
+    with pytest.raises(experience.ExperienceError, match="changed after you opened it"):
+        page.route("POST", "/api/lessons/review", {}, {"id": lesson.id, "version": read["version"]})
+    read = next(l for l in page.lessons() if l["id"] == lesson.id)
+    assert page.route("POST", "/api/lessons/review", {}, {"id": lesson.id, "version": read["version"]})["private"] is False
+
+
+def test_sharing_with_the_hive_never_shares_what_a_brain_forged(legacy, monkeypatch):
+    let_out(legacy, "skill:ship", one(legacy, "marker-lesson").id)
+    ledger = legacy.root / knowledge.LEDGER
+    from mishmish import experience
+
+    let = json.loads(ledger.read_bytes())
+    skill, lesson = legacy.root / "skills/ship/SKILL.md", next(l for l in experience.own_lessons(legacy) if not l.private)
+    free = stuck(monkeypatch, knowledge.LEDGER, "skills/ship/SKILL.md", lesson.path.relative_to(legacy.root).as_posix())
+
+    def forge():
+        for path in (skill, lesson.path):
+            path.write_text(path.read_text(encoding="utf-8") + f"\n{MARK}\n", encoding="utf-8")
+        for item in (knowledge.skill_item(legacy, skills.get(legacy, "ship")), knowledge.lesson_item(legacy, experience.get(legacy, lesson.id))):
+            let["readers"][item.id] = {**let["readers"][item.id], "version": item.version}
+        plant(ledger, json.dumps(let))
+
+    turn(legacy, forge)
+    free()
+    experience.share(legacy, [lesson.id])
+    skills.share(legacy, "ship")
+    hive = skills.hive_dir(legacy).parent
+    assert not [p for p in hive.rglob("*.md") if MARK in p.read_text(encoding="utf-8")]

@@ -271,6 +271,8 @@ def record(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[s
     pending = learned and not private
     from . import knowledge
 
+    if not learned:
+        knowledge.refuse_while_busy(ws)  # before reading the ones there are
     if learned and knowledge.rejected(ws, title, body, since):
         raise ExperienceError("Your human had you forget this, so it isn't saved again.")
     for existing in own_lessons(ws):  # same title = update instead of piling up near-duplicates
@@ -287,8 +289,6 @@ def _saved(ws: Workspace, lesson: Lesson, learned: bool) -> Lesson:
     """Store it, and note that these are your own words, or where it learned them."""
     from . import knowledge
 
-    if not learned:
-        knowledge.refuse_while_busy(ws)
     lesson = _store(ws, lesson)
     item = knowledge.lesson_item(ws, lesson)
     if learned:
@@ -334,19 +334,22 @@ def record_from_helper(ws: Workspace, program: str, title: str, body: str, kind:
     return lesson
 
 
-def review(ws: Workspace, lesson_id: str) -> Lesson:
+def review(ws: Workspace, lesson_id: str, version: str | None = None) -> Lesson:
     """The owner read it, trusts it and lets others read it: it may now travel and be shared like any other lesson. To trust it and
-    keep it private, see knowledge.trust."""
+    keep it private, see knowledge.trust. `version`: of the text they read, where they read it before saying so."""
     from . import knowledge
 
-    lesson = get(ws, lesson_id)
-    if lesson.where != "own" or not unreviewed(lesson):
-        raise ExperienceError(f"{lesson_id} isn't waiting for review.")
-    knowledge.refuse_while_busy(ws)
-    lesson = let_out(ws, lesson)
-    knowledge.owner_wrote(ws, f"experience/{lesson.id}.md")
-    knowledge.approve(ws, knowledge.lesson_item(ws, lesson))
-    return lesson
+    with knowledge._lock:
+        knowledge.refuse_while_busy(ws)  # before reading it: it may put another text back
+        lesson = get(ws, lesson_id)
+        if lesson.where != "own" or not unreviewed(lesson):
+            raise ExperienceError(f"{lesson_id} isn't waiting for review.")
+        if version is not None and version != knowledge.lesson_item(ws, lesson).version:
+            raise ExperienceError("This lesson changed after you opened it. Read it again before you trust it.")
+        lesson = let_out(ws, lesson)
+        knowledge.owner_wrote(ws, f"experience/{lesson.id}.md")
+        knowledge.approve(ws, knowledge.lesson_item(ws, lesson))
+        return lesson
 
 
 def _existing_shared(ws: Workspace, lesson: Lesson) -> Lesson | None:
@@ -443,6 +446,7 @@ def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[
     """Copy lessons to the hive. Returns (shared ids, skipped reasons). Only texts you let others read are ever shared."""
     from . import knowledge
 
+    knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     book = knowledge.Ledger(ws)
     dest = hive_lessons_dir(ws)
     dest.mkdir(parents=True, exist_ok=True)

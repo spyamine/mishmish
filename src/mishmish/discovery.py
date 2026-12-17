@@ -321,6 +321,7 @@ def _merge(text: str, found: list[Found], accepted: list[list[str]], suppressed:
 
 def propose(ws: Workspace) -> dict:
     """The new text of each file, the difference, and a code that stands for exactly this change."""
+    knowledge.settle(ws)  # first, so this is about the files as they will be
     found, saved, out = survey(ws), state(ws), []
     accepted, suppressed = (saved.get(key) or {} for key in ("accepted", "suppressed"))
     forgotten = {knowledge.normal(str(entry.get("text", ""))) for entry in
@@ -347,6 +348,7 @@ def accept(ws: Workspace, code: str) -> str:
 
 
 def _accept(ws: Workspace, code: str) -> str:
+    knowledge.refuse_while_busy(ws)
     draft = propose(ws)
     if not draft["files"]:
         raise KnowledgeError("There is nothing new to write.")

@@ -1223,7 +1223,7 @@ async function loadChannels() {
 loaders.channels = loadChannels;
 
 // ---------------------------------------------------------------- skills
-let openSkill = null, openSkillSource = null;
+let openSkill = null, openSkillSource = null, openSkillVersion = null;
 async function loadSkills() {
   try {
     const list = await api("/api/skills");
@@ -1234,7 +1234,7 @@ async function loadSkills() {
 async function showSkill(name) {
   try {
     const s = await api(`/api/skill?name=${encodeURIComponent(name)}`);
-    openSkill = s.name; openSkillSource = s.source; $("skill-name").textContent = s.name;
+    openSkill = s.name; openSkillSource = s.source; openSkillVersion = s.version; $("skill-name").textContent = s.name;
     const own = s.source === "own";
     $("skill-meta").textContent = (own ? "This mishmish's skill" : s.source === "built-in" ? "Comes with mishmish, for every project: read-only here. Install a copy to change it." : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Files)` : "");
     $("skill-text").value = s.content; $("skill-text").disabled = !own;
@@ -1242,7 +1242,7 @@ async function showSkill(name) {
     document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
   } catch (e) { fail(e); }
 }
-$("skill-save").addEventListener("click", act(() => api("/api/skill", { name: openSkill, content: $("skill-text").value }), "Skill saved"));
+$("skill-save").addEventListener("click", act(async () => { openSkillVersion = (await api("/api/skill", { name: openSkill, content: $("skill-text").value, version: openSkillVersion })).version; }, "Skill saved"));
 $("skill-share").addEventListener("click", act(() => api("/api/skills/share", { name: openSkill }), "🐝 Shared with the hive"));
 $("skill-copy").addEventListener("click", async () => { try { await api("/api/skills/install", { source: openSkill }); toast("Installed"); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
 $("skill-remove").addEventListener("click", async () => {
@@ -1376,7 +1376,7 @@ async function searchLessons() {
         l.private ? el("span", { class: "tag" }, "🔒 private") : null,
         l.unreviewed ? el("span", { class: "chip warn" }, "not reviewed: only you see it") : null,
         el("span", { class: "small muted" }, `${l.created} · recalled ${l.uses}×`), el("span", { class: "spacer" }),
-        l.unreviewed ? el("button", { class: "btn small", title: "It can then travel with the project, be shared, and be read in groups", onclick: act(() => api("/api/lessons/review", { id: l.id }), "Trusted") }, "Trust it") : null,
+        l.unreviewed ? el("button", { class: "btn small", title: "It can then travel with the project, be shared, and be read in groups", onclick: act(() => api("/api/lessons/review", { id: l.id, version: l.version }), "Trusted") }, "Trust it") : null,
         l.where === "own" && !l.private && !l.unreviewed ? el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/lessons/share", { ids: [l.id] }); return { message: r.shared.length ? "🐝 Shared" : `Not shared: ${r.skipped[0] || "skipped"}` }; }) }, "Share") : null,
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),

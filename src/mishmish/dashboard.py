@@ -302,15 +302,17 @@ class DashboardApp:
         from . import skills
 
         s = skills.get(self.ws, name)
-        return {"name": s.name, "source": s.source, "content": s.read(), "files": s.files(), "path": str(s.path)}
+        return {"name": s.name, "source": s.source, "content": s.read(), "files": s.files(), "path": str(s.path),
+                "version": data._version(s.file.read_bytes())}
 
     def lessons(self, query: str = "") -> list[dict]:
-        from . import context, experience
+        from . import context, experience, knowledge
 
         uses = experience.stats(self.ws)["uses"]
         found = ([l for _, l in experience.search(self.ws, query, limit=50, who=context.at_this_computer(self.ws))] if query.strip()
                  else list(reversed(experience.all_lessons(self.ws))))
-        return [{**l.as_dict(int(uses.get(l.id, 0))), "unreviewed": experience.unreviewed(l)} for l in found]
+        return [{**l.as_dict(int(uses.get(l.id, 0))), "unreviewed": experience.unreviewed(l),
+                 "version": knowledge.lesson_item(self.ws, l).version if experience.unreviewed(l) else None} for l in found]
 
     def _is_running(self, session_id: str) -> bool:
         return bool(self._agent is not None and getattr(self._agent, "is_running", lambda _: False)(session_id))
@@ -552,16 +554,20 @@ class DashboardApp:
         ws = self.ws
 
         def own_skill(body: dict):
-            s = skills.get(ws, str(body.get("name", "")))
-            if s.source != "own":
-                raise PermissionError("Hive skills are read-only here. Install one to change your own copy.")
-            knowledge.refuse_while_busy(ws)
-            others = knowledge.skill_readable(ws, s)
-            s.file.write_text(str(body.get("content", "")), encoding="utf-8")
-            knowledge.owner_wrote(ws, f"skills/{s.path.name}")
-            if others:  # they still may, because you wrote exactly what they will read
-                knowledge.approve(ws, knowledge.skill_item(ws, s))
-            return {"saved": s.name}
+            with knowledge._lock:
+                s = skills.get(ws, str(body.get("name", "")))
+                if s.source != "own":
+                    raise PermissionError("Hive skills are read-only here. Install one to change your own copy.")
+                knowledge.refuse_while_busy(ws)  # before comparing: it may put back another text than the one you opened
+                s = skills.get(ws, s.path.name)
+                if body.get("version") is not None and body["version"] != data._version(s.file.read_bytes()):
+                    raise Conflict(f"{s.name} changed after you opened it. Reload it before saving.")
+                others = knowledge.skill_readable(ws, s)
+                s.file.write_text(str(body.get("content", "")), encoding="utf-8")
+                knowledge.owner_wrote(ws, f"skills/{s.path.name}")
+                if others:  # they still may, because you wrote exactly what they will read
+                    knowledge.approve(ws, knowledge.skill_item(ws, s))
+                return {"saved": s.name, "version": data._version(s.file.read_bytes())}
 
         def new_chat(body: dict):
             if self.agent is not None:
@@ -693,7 +699,7 @@ class DashboardApp:
             ("GET", "/api/preferences"): lambda q, b: actions.preferences_view(ws),
             ("POST", "/api/preferences/forget"): lambda q, b: actions.forget_preference(ws, str(b.get("trait", ""))),
             ("POST", "/api/lessons/share"): lambda q, b: share_lessons(b),
-            ("POST", "/api/lessons/review"): lambda q, b: experience.review(ws, str(b.get("id", ""))).as_dict(),
+            ("POST", "/api/lessons/review"): lambda q, b: experience.review(ws, str(b.get("id", "")), b.get("version")).as_dict(),
             ("POST", "/api/lessons/import"): lambda q, b: actions.import_lessons(ws, b),
             ("POST", "/api/brains/main"): lambda q, b: actions.set_main_brain(ws, b),
             ("POST", "/api/brains/login"): lambda q, b: self.task("Signing in", lambda say: actions.login_task(ws, str(b.get("name", "")), b.get("account"), say, str(b.get("email") or "").strip() or None)),
