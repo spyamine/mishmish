@@ -395,7 +395,10 @@ def adopt(ws: Workspace, wanted: str, *, channel: str = "terminal", session: str
             "adopted": {"at": time.time(), "from": {k: found.get(k) for k in ("session", "channel", "person", "private", "shared", "rights")}}}
     _change_queue(ws, lambda item: mine if request_id(item) == request_id(found) else item)
     ws.update_brain_state({"queue_asked": 0})
-    return f"It's yours now, and will be finished with what you may do here: {found['request'][:200]}"
+    from .safety import printable
+
+    shown = printable(found["request"][:200]) + ("… (longer than shown)" if len(found["request"]) > 200 else "")
+    return f"It's yours now, and will be finished with what you may do here: {shown}"
 
 
 def queued_here(ws: Workspace) -> list[dict]:

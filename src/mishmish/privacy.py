@@ -166,6 +166,7 @@ class Watch:
         self.ws = ws
         self.before = {name: (ws.root / name).read_bytes() for name in self._exposed()}
         self.committed = self._committed(*self.before)
+        self.moves = len(self._head_moves())
 
     def _exposed(self) -> list[str]:
         root, names = self.ws.root, []
@@ -186,6 +187,30 @@ class Watch:
         except OSError:
             return ""
 
+    def _changed(self, *against: str, name: str) -> str:
+        """Like `_git("diff")`, but no answer is an OSError: it must never pass for "nothing changed"."""
+        root = gitsetup.git_root(self.ws.root)
+        rel = (self.ws.root / name).relative_to(root).as_posix() if root else ""
+        return _ask_git(root, "--literal-pathspecs", "diff", "--name-only", *against, "--", rel) if root else ""
+
+    def _head_moves(self) -> list[tuple[str, str]]:
+        """Every move of HEAD, newest first: (commit, what moved it)."""
+        root = gitsetup.git_root(self.ws.root)
+        if root is None:
+            return []
+        try:
+            return [tuple(line.split(" ", 1)) for line in _ask_git(root, "reflog", "--format=%H %gs").splitlines() if " " in line]
+        except OSError:
+            return []  # no commit yet
+
+    def _committed_here(self, name: str) -> bool:
+        """Did a commit made on this computer during the turn take it? A pull moves HEAD too, and brings what others wrote."""
+        root, moves = gitsetup.git_root(self.ws.root), self._head_moves()
+        made = [commit for commit, how in moves[:len(moves) - self.moves] if how.startswith("commit")]
+        rel = (self.ws.root / name).relative_to(root).as_posix() if made else ""
+        return any(_ask_git(root, "--literal-pathspecs", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit, "--", rel)
+                   for commit in made)
+
     def _committed(self, *names: str) -> dict[str, str]:
         """The committed version of each, so that a file git changed can be told from one a brain wrote in. What is only
         staged doesn't count: a brain can do that too."""
@@ -205,15 +230,17 @@ class Watch:
 
     def finish(self) -> list[str]:
         """Plain lines saying what was moved."""
-        said = []
+        said, gone = [], []
         with _sweeping:
             for name in self._exposed():
                 path = self.ws.root / name
                 now = path.read_bytes()
                 if now == self.before.get(name):
                     continue
-                if self._committed(name) and not self._git("diff", "--name-only", "HEAD", names=(name,)):
-                    continue  # a pull or a checkout: it is as committed
+                if self._committed(name) and not self._changed("HEAD", name=name):
+                    if self._committed_here(name):
+                        gone.append(name)
+                    continue  # else a pull or a checkout: it is as committed
                 earlier = self._earlier(name)
                 new = _new_lines((earlier or b"").decode("utf-8", "replace"), now.decode("utf-8", "replace"))
                 if not new.strip():
@@ -225,9 +252,12 @@ class Watch:
                     path.unlink()
                 else:
                     path.write_bytes(earlier)
-                staged = self._git("diff", "--name-only", names=(name,))  # what is staged isn't what the file says any more
+                staged = self._changed(name=name)  # what is staged isn't what the file says any more
                 said.append(f"{name} → {target.relative_to(self.ws.root).as_posix()}" + (
                     f" (it was staged too. To take it out of the next commit: git restore --staged {staged.strip()})" if staged else ""))
+        if gone:
+            raise NotPrivate(f"a commit made just now has what is new about you in {', '.join(gone)}. Take it out before you push."
+                             + (f" Kept on this computer: {', '.join(said)}." if said else ""))
         return said
 
 

@@ -282,3 +282,37 @@ def test_only_files_about_you_have_a_second_part(old):
 def test_legume_mode_gets_the_newest_of_what_was_added(old):
     privacy.place(old, "USER.md").write_text("x" * 3000 + f"\n\n{MARK}-newest\n", encoding="utf-8")
     assert f"{MARK}-newest" in legume.system_prompt(old, "terminal")
+
+
+def test_when_git_stops_answering_you_are_warned(old, monkeypatch):
+    """No answer isn't "nothing changed": the new notes may be in git's reach."""
+    watch = privacy.Watch(old)
+    (old.root / "USER.md").write_text(MARK, encoding="utf-8")
+    real = privacy._ask_git
+
+    def fails(root, *args, **more):
+        if "diff" in args:
+            raise OSError("index.lock")
+        return real(root, *args, **more)
+
+    monkeypatch.setattr(privacy, "_ask_git", fails)
+    with pytest.raises(OSError):
+        watch.finish()
+
+
+def test_notes_a_brain_committed_itself_are_not_passed_over_in_silence(old):
+    watch = privacy.Watch(old)
+    (old.root / "USER.md").write_text(MARK, encoding="utf-8")
+    git(old.project_root, "commit", "-qam", "by the brain")
+    with pytest.raises(privacy.NotPrivate, match="USER.md.*before you push"):
+        watch.finish()
+
+
+def test_notes_that_came_with_a_pull_are_left_alone(old, tmp_path):
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(old.project_root), str(other))
+    (other / old.root.name / "USER.md").write_text("from a colleague", encoding="utf-8")
+    git(other, "commit", "-qam", "theirs")
+    watch = privacy.Watch(old)
+    git(old.project_root, "pull", "-q", str(other), "HEAD")
+    assert watch.finish() == [] and (old.root / "USER.md").read_text(encoding="utf-8") == "from a colleague"

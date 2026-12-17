@@ -141,6 +141,8 @@ def test_looser_settings_do_not_reach_what_was_saved_before(world, ws):
         ({"safety": {"mode": "careful", "profile": "assistant"}}, {"safety": {"profile": "autonomous"}}),
         ({"codex": {"bypass_sandbox": False}}, {"codex": {"bypass_sandbox": True}}),
         ({"safety": {"reach": "project"}}, {"safety": {"reach": "everything"}}),
+        ({"shell": {"cwd": "workspace"}}, {"shell": {"cwd": "project"}}),
+        ({"codex": {"terminal_root": "workspace"}}, {"codex": {"terminal_root": "project"}}),
     ]
     for before, after in looser:
         legume.clear_queue(ws)
@@ -362,3 +364,9 @@ def test_asking_to_finish_what_waits_for_your_yes_says_so(ws):
     assert "adopt" in brain_cli.chat_command(ws, "/brain queue run")
     with pytest.raises(ValueError, match="yes"):
         DashboardApp(ws).finish_queue()
+
+
+def test_what_you_take_on_cannot_redraw_your_terminal(ws):
+    legume.add_to_queue(ws, "tidy up\x1b[2K\x1b[1A" + "x" * 300, "telegram--100", "telegram")
+    said = legume.adopt(ws, legume.request_id(legume.queued(ws)[0]))
+    assert "\x1b" not in said and "\\x1b[2K" in said and said.endswith("… (longer than shown)")

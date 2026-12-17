@@ -121,7 +121,8 @@ def access_changed(ws: Workspace, channel: str | None) -> bool:
 def rights(ws: Workspace, channel: str | None, person: object = "", private: bool = False) -> frozenset[str]:
     """What a conversation may do right now, as names. One that has all the names of another may do at least as much, so
     "no more than before" is a question of sets, and what can't be compared counts as more."""
-    from .permissions import profile
+    from .permissions import directory, profile
+    from .providers.codex_backend import CodexBackend
     from .safety import MODES, mode_for, rules, safe_commands
 
     safety, codex = ws.config["safety"], ws.config["codex"]
@@ -134,6 +135,9 @@ def rights(ws: Workspace, channel: str | None, person: object = "", private: boo
     found |= {"home": {"reach:home"}, "everything": {"reach:home", "reach:everything"}}.get(str(safety.get("reach")), set())
     box = "danger-full-access" if codex.get("bypass_sandbox") else codex.get("sandbox") or "workspace-write"
     found |= {"read-only": set(), "workspace-write": {"codex:write"}}.get(box, {"codex:write", "codex:everything"})
+    for name, place in (("shell", directory(ws, channel)), ("codex", CodexBackend(ws).working_directory(channel))):
+        if place != ws.root:  # its own folder is the least: the project holds it
+            found.add(f"{name}-starts:{'project' if place == ws.project_root else place}")
     return frozenset(found | {f"codex:{arg}" for arg in codex.get("extra_args") or []})
 
 
