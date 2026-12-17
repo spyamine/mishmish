@@ -148,7 +148,8 @@ the exact action, expiry, live permissions and attempt in the same transaction.
 **Done means checked.** The worker's report, the check result and the owner's acceptance are stored apart. `verify.py` runs
 the commands attached at creation in the task's checkout after the worker returns, and the task is completed only if they
 pass. Each result carries a fingerprint of that checkout (base, tracked diff and unignored new files), compared again on
-every read, so a later edit makes it stale. A check is the owner's command and runs with their rights: `/permissions` denials
+every read, so a later edit makes it stale. A round of checks that changes the files is run once more, and a check that
+still rewrites them fails. Nothing a brain or helper starts can attach a check, accept or re-check. A check is the owner's command and runs with their rights: `/permissions` denials
 still apply and provider keys are left out of its environment, but the code it runs is the worker's.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the

@@ -221,3 +221,72 @@ def test_after_a_quota_handoff_the_same_task_finishes_with_proof(repo):
 
     assert (found["state"], found["program"], found["verification"]) == ("completed", "claude_code", "passed")
     assert [task["id"] for task in service.store.summaries()] == [task_id]
+
+
+@pytest.mark.parametrize("marker", ["MISHMISH_TURN", "MISHMISH_HELPER"])
+def test_a_brain_cannot_attach_a_check_or_make_the_owners_decision(repo, monkeypatch, marker):
+    service, task_id, _ = start(repo, Writes("good"))
+    monkeypatch.setenv(marker, "1")
+
+    for operation in ("accept", "check"):
+        with pytest.raises(WorkRefused):
+            act(service, repo, operation, task_id)
+    with pytest.raises(WorkRefused):
+        service.accept(request(repo, "start", goal="x", program="codex", checks=("true",)))
+    assert service.store.details(task_id)["accepted"] == "no"
+
+
+def test_a_check_being_run_again_can_be_stopped_after_an_earlier_stop(repo):
+    service, task_id, _ = start(repo, Writes("good"))
+    said = []
+    for _ in range(2):
+        task, run = service.store.reclaim(task_id, 1)
+        said.append(service.store.control("stop", task_id, 1, "", None, lambda: None))
+        assert service.store.stop_requested(task_id, 1)
+        service.store.finish(1, "stopped", run["report"])
+    assert all("stop requested" in reply for reply in said)
+
+
+def test_a_check_that_rewrites_the_files_does_not_vouch_for_them(repo):
+    rewrites = (f'"{sys.executable}" -c "import pathlib, uuid; '
+                'pathlib.Path(\'tracked.txt\').write_text(uuid.uuid4().hex)"')
+    service, task_id, _ = start(repo, Writes("good"), checks=(CHECK, rewrites))
+    found = service.store.details(task_id)
+
+    assert found["state"] == "failed"
+    assert "changed the files" in found["checks"][1]["evidence"]
+
+
+def test_new_files_a_check_leaves_behind_get_a_second_round_instead_of_failing(repo):
+    leaves = f'"{sys.executable}" -c "import pathlib; pathlib.Path(\'cache.tmp\').write_text(\'same\')"'
+    service, task_id, _ = start(repo, Writes("good"), checks=(CHECK, leaves))
+    found = service.store.details(task_id)
+
+    assert (found["state"], found["verification"]) == ("completed", "passed")
+
+
+def test_an_account_unlinked_during_a_check_is_not_shown_the_result(repo, world, monkeypatch):  # noqa: F811
+    from mishmish import owner, policy, verify
+
+    agent, _, helper, _ = world
+    link(repo)
+
+    def write(prompt, state, channel, emit):
+        (helper.cwd / "tracked.txt").write_text("good\n", encoding="utf-8")
+        return "SECRET REPORT"
+
+    helper.run_turn = write
+    asking = {"private": True, "person": 7}
+    agent.delegate_command("codex", f"Make it good --done-when {CHECK}", "telegram-7", "telegram", **asking)
+    task_id = WorkService(repo).store.summaries()[0]["id"]
+    real = verify.run
+
+    def unlinks(*args, **kwargs):
+        result = real(*args, **kwargs)
+        owner.unlink(repo, "telegram", 7)
+        return result
+
+    monkeypatch.setattr(verify, "run", unlinks)
+    said = agent.delegate_command("check", f"{task_id} 1", "telegram-7", "telegram", **asking)
+
+    assert "SECRET REPORT" not in said

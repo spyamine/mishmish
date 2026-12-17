@@ -452,6 +452,8 @@ def work(ws: Workspace, operation: str, *, project: object, origin: str, person:
         return no("Delegation is disabled in the assistant profile.")
     if origin == "heartbeat" or helper:
         return no("Only a human in an interactive channel can start or inspect a delegate task.")
+    if operation in ("accept", "check") and from_a_turn():
+        return no(OWNER_DECIDES)
     if operation == "once" or (operation == "start" and not private):
         return Decision(ALLOW, "one-off work leaves no record", here)  # it runs with what this conversation may use
     if not private:
@@ -473,6 +475,16 @@ def knowledge(ws: Workspace, channel: str | None, person: object = "", private: 
     if here.shared:
         return Decision(DENY, "Only the owner can do that, on their computer or in a private chat with an account they linked (mishmish owner).", here)
     return Decision(ALLOW, "", here)
+
+
+OWNER_DECIDES = "Only the owner attaches checks and decides about finished work, never a brain or anything it starts."
+
+
+def from_a_turn() -> bool:
+    """Is this process something a brain or a helper started? Then it isn't the owner, whatever channel it uses."""
+    from .compat import getenv
+
+    return bool(getenv("TURN") or getenv("HELPER"))
 
 
 WRONG_PROJECT = "This was meant for another project. Open that project, or reload this page."

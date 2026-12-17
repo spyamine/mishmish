@@ -109,13 +109,28 @@ def check_task(store: tasks.Tasks, task, number: int, folder: Path, channel: str
     if not commands:
         return "completed", ""
     store.verifying(task["id"], number)
-    results = []
-    for command in commands:
-        outcome, evidence = run(store.ws, command, folder, channel, stop_check,
-                                lambda pid: store.child_started(number, pid))
-        results.append((command, outcome, evidence))
-    # Read afterwards: a check may write files of its own, and what it left is what you will be reviewing.
-    store.record_checks(task["id"], number, fingerprint(store, task) or "", results)
+    # Every result must be about the same files. A round that changed them (a first run can leave new files behind) is
+    # run once more; a check still rewriting them then can't vouch for anything.
+    for last_round in (False, True):
+        results, changers = [], set()
+        revision = fingerprint(store, task)
+        for command in commands:
+            outcome, evidence = run(store.ws, command, folder, channel, stop_check,
+                                    lambda pid: store.child_started(number, pid))
+            after = fingerprint(store, task)
+            if after != revision:
+                changers.add(len(results))
+                revision = after
+            results.append((command, outcome, evidence))
+        if not changers or stop_check() or any(outcome != PASSED for _, outcome, _ in results):
+            break
+    if last_round and changers:
+        results = [(command, FAILED, f"This check changed the files it was checking.\n{evidence}") if index in changers
+                   else (command, outcome, evidence) for index, (command, outcome, evidence) in enumerate(results)]
+    # After a round that changed files, an earlier pass is about older ones: it is recorded without a revision, so it's stale.
+    final = max(changers, default=0)
+    store.record_checks(task["id"], number, [(command, outcome, evidence, (revision or "") if index >= final else "")
+                                             for index, (command, outcome, evidence) in enumerate(results)])
     if stop_check():
         return "stopped", "Stopped while checking the work."
     for wanted, state, label in ((FAILED, "failed", "Check failed"), (NOT_RUN, "blocked", "Check not run")):

@@ -362,13 +362,14 @@ class Tasks:
         with self._db() as db:
             self._transition(db, task, number, "verifying", "Checking the work.")
 
-    def record_checks(self, task: str, number: int, revision: str, results: list) -> None:
+    def record_checks(self, task: str, number: int, results: list) -> None:
         """One set of results per round. Earlier rounds stay as history."""
         now = time.time()
         with self._db() as db:
             db.executemany("""INSERT INTO work_checks (task, attempt, command, outcome, revision, evidence, at)
                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                           [(task, number, command, outcome, revision, evidence, now) for command, outcome, evidence in results])
+                           [(task, number, command, outcome, revision, evidence, now)
+                            for command, outcome, evidence, revision in results])
 
     @staticmethod
     def _checks(db, task: str, number: int) -> list[dict]:
@@ -464,8 +465,10 @@ class Tasks:
             self._get(db, task)
             self._recover(db, task, self._latest(db, task))
             rows = db.execute("""SELECT * FROM work_controls WHERE delivery = ? OR
-                              (task = ? AND attempt = ? AND operation = 'stop' AND ? = 'stop')
-                              ORDER BY rowid""", (delivery, task, number, operation)).fetchall()
+                              (task = ? AND attempt = ? AND operation = 'stop' AND ? = 'stop' AND (state = 'requested' OR ?))
+                              ORDER BY rowid""", (delivery, task, number, operation,
+                                                  # an attempt being checked again is active: its earlier stop is spent
+                                                  not self.active_attempt(db, task, number))).fetchall()
             if rows:
                 row = rows[0]
                 if (row["task"], row["attempt"], row["operation"]) != (task, number, operation):

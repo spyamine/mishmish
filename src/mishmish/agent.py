@@ -686,13 +686,21 @@ class Agent:
     def _check_again(self, request: WorkRequest) -> work_service.WorkResult:
         """A check can take a while, so it shows as running and Stop reaches it, like the work it checks."""
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
+        tools.RUNTIME.access = policy.access(self.ws, request.origin)
         with self._steer_guard:
             self._running.add(request.actor)
             self._delegate_tasks[request.actor] = request.task_id
             self._delegate_attempts[request.actor] = request.attempt
             self._cancelled.discard(request.actor)
         try:
-            return WorkService(self.ws).decide(request, stop_check=lambda: self._was_cancelled(request.actor))
+            found: list[work_service.WorkResult] = []
+
+            def decide() -> str:
+                found.append(WorkService(self.ws).decide(request, stop_check=lambda: self._was_cancelled(request.actor)))
+                return ""
+
+            changed = self._for_its_readers(request.origin, lambda event: None, decide)
+            return work_service.WorkResult(reply=changed) if changed else found[0]
         finally:
             with self._steer_guard:
                 self._running.discard(request.actor)

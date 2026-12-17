@@ -155,6 +155,8 @@ class WorkService:
         if not request.private or request.operation not in (*STARTS, "resume"):
             raise WorkRefused("Only work started in private can be tracked.")
         if request.operation in STARTS:
+            if request.checks and policy.from_a_turn():
+                raise WorkRefused(policy.OWNER_DECIDES)
             if request.checks and request.operation != "start":
                 raise WorkRefused("A read-only review changes nothing, so only tracked changes take checks.")
             spec = delegate.helper_spec(self.ws, request.program)
@@ -227,6 +229,7 @@ class WorkService:
                 state, reason = "blocked", str(error)
             finally:
                 self.store.finish(request.attempt, state, run["report"] or "", reason)
+        self.authorize(request)  # a check takes a while: who may read the answer can have changed meanwhile
         return WorkResult(task=self.store.details(request.task_id))
 
     def dispatch(self, accepted: Accepted, *, helper_factory=None, read_usage=None, emit=None, cancelled=lambda: False,

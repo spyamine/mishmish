@@ -283,6 +283,11 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Compatibility and rollback** — schema 4 is additive and the store is copied to `tasks.sqlite3.v3.bak` first. An older Mishmish refuses the upgraded store.
 - **Next exact action** — full suite and CI on all platforms, record them and close gates 01 to 04. Then 05A.
 
+### 2026-12-17 · 04D · Security review of 91fb0d8 · Fixed
+
+- A brain's shell could attach a check, or accept or re-check a result as the owner. A stop from an earlier round swallowed a new one during a re-check. A check that rewrote files still vouched for earlier passes. A chat unlinked during a re-check was sent the report. All four fixed, each with a test that failed first. Affected files (29): all passed. Full suite and CI: not run.
+- **Seen, not changed** — `approve`, `steer` and `resume` have no such turn guard, from 04B.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.
