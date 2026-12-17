@@ -1,9 +1,11 @@
 """Section 03 corrections: what others get is exactly what the owner approved, whichever way it is reached."""
 
+import base64
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -320,6 +322,7 @@ ws = Workspace.load(sys.argv[1])
 guard = knowledge.Guard(ws)
 (ws.root / "MEMORY.md").write_text("- marker-private\\n")
 (ws.root / "SOUL.md").write_text("marker-private\\n")
+(ws.root / knowledge.LEDGER).parent.mkdir(exist_ok=True)
 (ws.root / knowledge.LEDGER).write_text('{"readers": {"x": {"version": "forged"}}}')
 os.system(f"git -C '{ws.project_root}' add -A")
 os._exit(9)
@@ -336,7 +339,7 @@ def test_a_turn_that_was_killed_is_cleaned_up_before_anything_else(legacy):
     said = turn(legacy, lambda: None)
     assert (legacy.root / "MEMORY.md").read_bytes() == before and (legacy.root / "SOUL.md").read_bytes() == soul
     assert json.loads((legacy.root / knowledge.LEDGER).read_bytes()) == json.loads(ledger)
-    assert MARK not in index(legacy) and "cut off" in said and not (legacy.root / knowledge.TURNS).exists()
+    assert MARK not in index(legacy) and "cut off" in said and not knowledge.turns_dir(legacy).exists()
     assert {i.source for i in knowledge.catalog(legacy) if MARK in i.text} == {"private/proposed/MEMORY.md", "private/proposed/SOUL.md"}
 
 
@@ -666,4 +669,106 @@ def test_what_could_not_be_put_back_is_put_back_by_the_next_turn(born, monkeypat
     assert "locked" in turn(born, lambda: put(born, "SOUL.md", MARK))
     monkeypatch.setattr(knowledge.Guard, "_put_back", good)
     turn(born, lambda: None)
-    assert soul.read_bytes() == before and not (born.root / knowledge.TURNS).exists()
+    assert soul.read_bytes() == before and not knowledge.turns_dir(born).exists()
+
+
+def stuck(monkeypatch, *names):
+    """Until the returned function is called, these can't be put back."""
+    good = knowledge.Guard._put_back
+
+    def put_back(self, name, data):
+        if name in names:
+            raise PermissionError("locked")
+        good(self, name, data)
+
+    monkeypatch.setattr(knowledge.Guard, "_put_back", put_back)
+    return lambda: monkeypatch.setattr(knowledge.Guard, "_put_back", good)
+
+
+def test_a_snapshot_planted_in_the_workspace_means_nothing(born, tmp_path):
+    ledger, outside = born.root / knowledge.LEDGER, tmp_path / "outside.txt"
+    before = ledger.read_bytes() if ledger.exists() else None
+    forged = base64.b64encode(b'{"readers": {"forged": {}}}').decode()
+    data = {"before": {"../../outside.txt": forged}, "ledger": forged, "forgotten": [], "stage": {}, "moves": 0, "committed": {},
+            "birth": False, "drafts": {"../../outside.txt": forged}}
+    turn(born, lambda: plant(born.root / "private" / "turns" / "0-planted", json.dumps(data)))
+    turn(born, lambda: None)
+    assert (ledger.read_bytes() if ledger.exists() else None) == before and not outside.exists()
+    assert not knowledge.turns_dir(born).is_relative_to(born.project_root)
+
+
+@pytest.mark.parametrize("name", ["../x", "/tmp/x", "a/../../x", ""])
+def test_nothing_is_put_back_outside_the_workspace(born, name):
+    guard = knowledge.Guard(born)
+    with pytest.raises(OSError, match="isn't in the workspace"):
+        guard._put_back(name, b"x")
+    guard.finish()
+
+
+def test_putting_back_does_not_follow_a_folder_made_into_a_link(legacy, tmp_path):
+    outside, skills_dir = tmp_path / "outside", legacy.root / "skills"
+    outside.mkdir()
+    skill = next(p.relative_to(legacy.root).as_posix() for p in skills_dir.rglob("SKILL.md"))
+    before = (legacy.root / skill).read_bytes()
+
+    def work():
+        skills_dir.rename(tmp_path / "moved")
+        skills_dir.symlink_to(outside, target_is_directory=True)
+        plant(outside / Path(skill).relative_to("skills"), MARK)
+
+    turn(legacy, work)
+    assert not skills_dir.is_symlink() and (legacy.root / skill).read_bytes() == before
+    assert (outside / Path(skill).relative_to("skills")).read_text(encoding="utf-8") == MARK  # not written through
+
+
+def test_no_turn_starts_with_approvals_that_could_not_be_put_back(born, monkeypatch):
+    ledger = born.root / knowledge.LEDGER
+    before = ledger.read_bytes() if ledger.exists() else None
+    forged = json.dumps({"readers": {"forged": {}}})
+    free = stuck(monkeypatch, knowledge.LEDGER)
+    assert "locked" in turn(born, lambda: plant(ledger, forged))
+    ran = []
+    for _ in range(2):  # not the second time either
+        with pytest.raises(KnowledgeError, match="stopped before using them"):
+            turn(born, lambda: ran.append(1))
+    assert not ran and knowledge._guards(born) == []
+    free()
+    turn(born, lambda: ran.append(1))
+    assert ran == [1] and (ledger.read_bytes() if ledger.exists() else None) == before
+
+
+def test_a_file_still_stuck_keeps_its_old_version_as_the_right_one(born, monkeypatch):
+    soul, before = born.root / "SOUL.md", (born.root / "SOUL.md").read_bytes()
+    free = stuck(monkeypatch, "SOUL.md")
+    turn(born, lambda: put(born, "SOUL.md", MARK))
+    turn(born, lambda: None)
+    free()
+    put(born, "HEARTBEAT.md", "# Mine, written between turns\n")
+    turn(born, lambda: None)
+    assert soul.read_bytes() == before and "between turns" in (born.root / "HEARTBEAT.md").read_text(encoding="utf-8")
+
+
+def test_when_git_cannot_say_who_wrote_it_a_brain_did(legacy, monkeypatch):
+    repo(legacy)
+    before = {n: (legacy.root / n).read_bytes() for n in ("MEMORY.md", "TOOLS.md", "SOUL.md")}
+
+    def no(*_, **__):
+        raise OSError("git is broken")
+
+    def work():
+        for name in before:
+            put(legacy, name, (legacy.root / name).read_text(encoding="utf-8") + f"\n- {MARK}\n")
+        monkeypatch.setattr(knowledge.Guard, "_changed", no)
+        monkeypatch.setattr(knowledge.Guard, "_committed_here", no)
+        monkeypatch.setattr(knowledge.Guard, "_run_git", no)
+
+    assert "git is broken" in turn(legacy, work)
+    assert {n: (legacy.root / n).read_bytes() for n in before} == before
+
+
+def test_a_broken_git_does_not_leave_a_turn_unguarded(legacy):
+    root = repo(legacy)
+    (root / ".git" / "index").write_bytes(b"broken")
+    ledger, before = legacy.root / knowledge.LEDGER, (legacy.root / "SOUL.md").read_bytes()
+    said = turn(legacy, lambda: (put(legacy, "SOUL.md", MARK), plant(ledger, "{}")))
+    assert not ledger.exists() and (legacy.root / "SOUL.md").read_bytes() == before and "couldn't keep everything" in said and "git" in said

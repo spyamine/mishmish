@@ -432,7 +432,7 @@ def test_two_turns_at_once_do_not_make_each_others_text_yours(legacy):
     first.finish()
     second.finish()
     assert not (legacy.root / "experience/new.md").exists() and one(legacy, "sneaky").trust == knowledge.UNREVIEWED
-    assert knowledge._guards(legacy) == [] and not (legacy.root / knowledge.TURNS).exists()
+    assert knowledge._guards(legacy) == [] and not knowledge.turns_dir(legacy).exists()
 
 
 def test_what_you_do_yourself_while_it_works_stays(legacy):

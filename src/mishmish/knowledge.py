@@ -29,10 +29,10 @@ from . import gitsetup, privacy
 # This module is the one the rest of mishmish uses. The catalog and the guard are its parts, and nobody else imports them.
 from .knowledge_catalog import (  # noqa: F401
     BIRTH, DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED,
-    REVIEWED, SOURCES, TURNS, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
+    REVIEWED, SOURCES, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
     _cut, _digest, _insert, _lock, _read, _rel, _skill_files, _template, _text, _write, blocks, catalog, find, judged_skill, lesson_item,
     lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable, strictest,
-    called, for_others, identity_path, shipped, text_items, who_it_is)
+    called, for_others, identity_path, shipped, text_items, turns_dir, who_it_is)
 from .knowledge_guard import (  # noqa: F401
     Guard, _guards, _keep_skill, hold_write, owner_wrote, refuse_records, refuse_while_busy)
 from .workspace import PRIVATE_DIR, Workspace

@@ -3,24 +3,25 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import subprocess
 from fnmatch import fnmatch
 import shutil
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import gitsetup, privacy
-from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, TURNS, UNDO, Item,
+from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, UNDO, Item,
                                 KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, birth_identity_path, blocks,
-                                identity_path, note_origin, text_items)
-from .workspace import PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
+                                identity_path, note_origin, text_items, turns_dir)
+from .workspace import PERSONAL_PATTERNS, PRIVATE_DIR, PRIVATE_PATTERNS, Workspace
 
 def _alive_elsewhere(ws: Workspace) -> bool:
     """Is another process in the middle of a turn here? Its brain could be the one that is asking."""
     from .tasks import _alive
 
-    for path in (ws.root / TURNS).glob("*") if (ws.root / TURNS).is_dir() else ():
+    for path in turns_dir(ws).glob("*"):
         pid = path.name.split("-")[0]
         if pid.isdigit() and int(pid) != os.getpid():
             if _alive(int(pid)):
@@ -42,6 +43,17 @@ def refuse_while_busy(ws: Workspace) -> None:
 
 
 # ----------------------------------------------------------------------------- what a brain writes is a proposal
+RECORDS, INDEX = "records", "index"  # with BIRTH: what Guard.failed may name besides files
+
+
+def _snapshot_at(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and "before" in data else {}
+
+
 _GUARDS: dict[str, list["Guard"]] = {}
 
 
@@ -143,10 +155,10 @@ def _portable_name(ws: Workspace, path: Path) -> str | None:
 
 def refuse_records(ws: Workspace, path: Path) -> None:
     """Your approvals, what you had it forget and the undo copies are never written by a brain's tools."""
-    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, TURNS, BIRTH):
-        record = (ws.root / name).resolve()
+    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, BIRTH, None):
+        record = (ws.root / name if name else turns_dir(ws)).resolve()
         if path.resolve() == record or path.resolve().is_relative_to(record):
-            raise KnowledgeError(f"{name} holds your human's own decisions. Only they can change them.")
+            raise KnowledgeError(f"{name or record} holds your human's own decisions. Only they can change them.")
 
 
 def _clear_way(ws: Workspace, path: Path) -> None:
@@ -238,42 +250,102 @@ class Guard(privacy.Watch):
             self.root = gitsetup.git_root(ws.root)
             self.base = (ws.root.resolve().relative_to(self.root).as_posix() + "/"
                          if self.root and ws.root.resolve() != self.root else "")
-            self.marker = ws.root / TURNS / f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+            self.marker = turns_dir(ws) / f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
             ws.ensure_private_patterns()
-            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                self.marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                turns = sorted(self.marker.parent.iterdir(), key=lambda path: path.stat().st_mtime_ns)
+            except OSError:
+                turns = []  # this turn is guarded all the same, from memory
             from .tasks import _alive
 
             first = next(iter(_guards(ws)), None)
             saved = first._snapshot() if first else {}
-            for path in sorted(self.marker.parent.iterdir(), key=lambda path: path.stat().st_mtime_ns):
+            left: dict = {}
+            for path in turns:
                 pid = path.name.split("-")[0]
                 if not pid.isdigit():
                     continue
-                snapshot = _read(ws, _rel(ws, path))
+                snapshot = _snapshot_at(path)
                 if _alive(int(pid)):
                     if not saved and snapshot:
                         saved = snapshot
                 else:
                     if snapshot:
-                        self._load_snapshot(snapshot)
-                        try:
-                            self.said.extend(self._finish())
-                            self.said.append("recovered a turn that was cut off")
-                        except Exception as error:  # this turn still needs its guard
-                            self.said.append(f"what is left of a turn that was cut off ({error})")
+                        left.update(self._recover(snapshot))  # raises, and keeps the file, when your approvals can't be put back
                     path.unlink(missing_ok=True)
-            self._load_snapshot(saved)
+            try:
+                self._load_snapshot(saved)
+            except (OSError, subprocess.SubprocessError) as error:  # git can't be asked: everything else is guarded all the same
+                self.root = None
+                self._load_snapshot(saved)
+                self.said.append(f"git couldn't be read, so check what is staged before you commit ({error})")
+            for name, data in left.items():  # still not back: what it should be stays what it was, never what is there now
+                self.before.pop(name, None)
+                if data is not None:
+                    self.before[name] = data
             self._save_snapshot()
             _GUARDS.setdefault(str(ws.root), []).append(self)
 
-    def _save_snapshot(self) -> None:
-        _write(self.ws, _rel(self.ws, self.marker), self._snapshot())
+    def _recover(self, snapshot: dict) -> dict[str, bytes | None]:
+        """Finish what a turn before this one couldn't. Returns the files that still couldn't be put back, as they should be."""
+        self._load_snapshot(snapshot)
+        again = set(snapshot.get("failed") or [])
+        try:
+            if again:  # that turn ended: only what failed then, since you may have changed the rest yourself
+                self._retry(again)
+            else:
+                self.said.extend(self._finish())
+                self.said.append("recovered a turn that was cut off")
+        except Exception as error:
+            self.said.append(f"what is left of an earlier turn ({error})")
+        if self.failed & {RECORDS, BIRTH}:
+            raise KnowledgeError("I couldn't put your approvals back as they were, so I stopped before using them. Check that I can write "
+                                 f"in {self.ws.root / PROPOSED}, then send that again.")
+        return {name: self.before.get(name) for name in self.failed if name != INDEX}
+
+    def _retry(self, again: set[str]) -> None:
+        self.failed = set()
+        errors: list[Exception] = []
+        for name, restore in ((RECORDS, self._restore_records), (BIRTH, self._restore_birth)):
+            if name in again:
+                self._attempt(name, restore, errors)
+        if INDEX in again:
+            self._attempt(INDEX, lambda: self._clean_index(errors), errors)
+        for name in sorted(again - {RECORDS, BIRTH, INDEX}):
+            if (data := _bytes(self.ws.root / name)) is not None and data != self.before.get(name):
+                self._rescue(name, data)
+            self._return(name, self.before.get(name), errors)
+        if errors:
+            raise errors[0]
+
+    def _attempt(self, name: str, step, errors: list[Exception]) -> list[str]:
+        try:
+            return step() or []
+        except Exception as error:
+            errors.append(error)
+            self.failed.add(name)
+            return []
+
+    def _save_snapshot(self, marker: Path | None = None) -> None:
+        """From memory, never from what is on disk."""
+        marker = marker or self.marker
+        temp = marker.with_name(f".{marker.name}.tmp")
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            temp.touch(mode=0o600)
+            temp.write_text(json.dumps(self._snapshot()), encoding="utf-8")
+            os.replace(temp, marker)
+        except OSError as error:
+            if not any("cut off now" in line for line in self.said):
+                self.said.append(f"a turn that is cut off now couldn't be recovered later ({error})")
 
     def _snapshot(self) -> dict:
         return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
                 "ledger": base64.b64encode(self.ledger).decode("ascii") if self.ledger is not None else None,
                 "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
                 "birth": self.birth, "modes": self.modes, "staged_changes": sorted(self.staged_changes),
+                "links": self.links, "failed": sorted(self.failed),
                 "drafts": {name: base64.b64encode(data).decode("ascii") for name, data in self.drafts.items()}}
 
     def _load_snapshot(self, saved: dict) -> None:
@@ -283,7 +355,8 @@ class Guard(privacy.Watch):
         self.forgotten = saved["forgotten"] if saved else _read(ws, FORGOTTEN).get("items") or []
         self.drafts = ({name: base64.b64decode(data) for name, data in saved["drafts"].items()} if "drafts" in saved
                        else {name: data for name, path in self._birth_files().items() if (data := _bytes(path)) is not None})
-        self.unfinished = False
+        self.links = saved["links"] if "links" in saved else self._links_now()
+        self.failed: set[str] = set()  # what couldn't be put back: RECORDS, BIRTH, INDEX, or a file
         self.pending = self._pending()
         self.stage = saved["stage"] if saved else self._index()
         self.moves = saved["moves"] if saved else len(self._head_moves())
@@ -515,11 +588,8 @@ class Guard(privacy.Watch):
                 return self.said
             finally:
                 _GUARDS.get(str(self.ws.root), [self]).remove(self)
-                if self.unfinished and not _guards(self.ws):  # the next turn puts back what couldn't be now, once
-                    try:
-                        self.marker.replace(self.marker.with_name(f"0-{self.marker.name.split('-')[1]}"))
-                    except OSError:
-                        pass
+                if self.failed and not _guards(self.ws):  # the next turn puts it back before it starts
+                    self._save_snapshot(self.marker.with_name(f"0-{self.marker.name.split('-')[1]}"))
                 self.marker.unlink(missing_ok=True)
                 try:
                     self.marker.parent.rmdir()
@@ -530,14 +600,10 @@ class Guard(privacy.Watch):
         """Your approvals come first, and one thing that fails never keeps the rest from being put back."""
         errors: list[Exception] = []
         said: list[str] = []
-        self.unfinished = False
-        for restore in (self._restore_records, self._restore_birth):
-            try:
-                said.extend(restore() or [])
-            except Exception as error:
-                errors.append(error)
-                self.unfinished = True
-        for step in (lambda: self._clean_index(errors), lambda: self._separate(errors), self._check_commits):
+        self.failed = set()
+        for name, step in ((RECORDS, self._restore_records), (BIRTH, self._restore_birth), (INDEX, lambda: self._clean_index(errors))):
+            said.extend(self._attempt(name, step, errors))
+        for step in (lambda: self._separate(errors), self._check_commits):
             try:
                 said.extend(step() or [])
             except Exception as error:
@@ -554,7 +620,22 @@ class Guard(privacy.Watch):
             self._put_back(name, data)
         except OSError as error:
             errors.append(error)
-            self.unfinished = True
+            self.failed.add(name)
+
+    def _from_git(self, name: str, errors: list[Exception]) -> bool:
+        """Did a pull or a checkout bring this version? When git can't say, a brain wrote it."""
+        try:
+            return bool(self._committed(name)) and not self._changed("HEAD", name=name) and not self._committed_here(name)
+        except Exception as error:
+            errors.append(error)
+            return False
+
+    def _removed_by_git(self, name: str, errors: list[Exception]) -> bool:
+        try:
+            return len(self._head_moves()) != self.moves and not self._committed_here(name) and not self._changed("HEAD", name=name)
+        except Exception as error:
+            errors.append(error)
+            return False
 
     def _separate(self, errors: list[Exception]) -> list[str]:
         """Turn what is new in the files that travel into proposals, and put the files back."""
@@ -567,7 +648,7 @@ class Guard(privacy.Watch):
                 continue
             if self.birth and name == "BOOTSTRAP.md" and not path.exists() and not path.is_symlink():
                 continue
-            if len(self._head_moves()) != self.moves and not self._committed_here(name) and not self._changed("HEAD", name=name):
+            if self._removed_by_git(name, errors):
                 continue
             if data is not None:
                 try:
@@ -580,9 +661,8 @@ class Guard(privacy.Watch):
         for name, data in now.items():
             if data == self.before.get(name):
                 continue
-            if self._committed(name) and not self._changed("HEAD", name=name):
-                if not self._committed_here(name):
-                    continue  # a pull or a checkout: it is as committed
+            if self._from_git(name, errors):
+                continue  # a pull or a checkout: it is as committed
             if name.startswith("skills/"):
                 changed_skills.add(name.split("/")[1])
                 continue
@@ -610,8 +690,11 @@ class Guard(privacy.Watch):
             for name in {n for n in (*now, *self.before) if n.startswith(f"skills/{skill}/")}:
                 self._return(name, self._before(name), errors)
             for folder in sorted((self.ws.root / "skills").rglob("*"), reverse=True):
-                if folder.is_dir() and not any(folder.iterdir()):
-                    folder.rmdir()
+                try:
+                    if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                        folder.rmdir()
+                except OSError:
+                    pass  # an empty folder says nothing
             said.append(f"the skill {skill}")
         return said
 
@@ -622,7 +705,13 @@ class Guard(privacy.Watch):
             return self.before.get(name)
 
     def _put_back(self, name: str, data: bytes | None) -> None:
-        path = self.ws.root / name
+        path, parts = self.ws.root / name, PurePosixPath(name)
+        if parts.is_absolute() or ".." in parts.parts or not parts.parts or path == self.ws.root:
+            raise OSError(f"{name} isn't in the workspace")
+        for parent in reversed(parts.parents):  # a folder that became a link during the turn would lead the writing elsewhere
+            place = self.ws.root / parent
+            if parent.parts and place.is_symlink() and self.links.get(parent.as_posix()) != os.readlink(place):
+                place.unlink()
         if path.is_symlink():
             path.unlink()
         if data is None:
@@ -631,16 +720,18 @@ class Guard(privacy.Watch):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
 
+    def _links_now(self) -> dict[str, str]:
+        """Folders that were links when the turn started: yours, so they stay."""
+        root = self.ws.root
+        places = [root / PRIVATE_DIR, root / "experience", root / "skills", *((root / "skills").glob("*") if (root / "skills").is_dir() else ())]
+        return {p.relative_to(root).as_posix(): os.readlink(p) for p in places if p.is_symlink()}
+
     def _restore_records(self) -> None:
         path = self.ws.root / LEDGER
         if _bytes(path) != self.ledger or path.is_symlink():
-            if path.is_symlink() or path.is_file():
-                path.unlink()
-            elif path.is_dir():
+            if path.is_dir() and not path.is_symlink():
                 shutil.move(str(path), str(privacy._shelf(self.ws, path.name)))
-            if self.ledger is not None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(self.ledger)
+            self._put_back(LEDGER, self.ledger)
         now = _read(self.ws, FORGOTTEN).get("items") or []
         lost = [entry for entry in self.forgotten if entry not in now]
         if lost:

@@ -235,6 +235,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Remaining** — a draft planted by a brain before this fix can't be told from a real one. Look at it with /knowledge.
 - **Verification** — macOS, Python 3.10, related files only: 338 passed. CI not run.
 
+### 2026-12-17 · Section 03 turn snapshots · from c4ec2c3
+
+- A second security review found that what a turn started from was kept in the workspace, where a sandboxed brain could write. It could plant one with approvals of its own, or with a path outside the workspace. Reproduced, then fixed.
+- Snapshots now live with the brains' state, outside every project. Nothing is put back outside the workspace or through a folder that became a link. No turn starts while your approvals couldn't be put back. A file that is still stuck keeps its old version as the right one. When git can't say who wrote something, a brain did.
+- **Remaining** — a brain with an unrestricted shell runs as the same user and can still write there, as noted under Section 03. Old files in `private/turns/` are ignored and can be deleted: a turn cut off before this update isn't recovered.
+- **Verification** — macOS, Python 3.10, related files only: 678 passed. CI not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

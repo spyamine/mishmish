@@ -27,7 +27,16 @@ ORIGINS = f"{PRIVATE_DIR}/origins.json"  # where things came from: to show you, 
 FORGOTTEN = f"{PRIVATE_DIR}/forgotten.json"
 DISCOVERY = f"{PRIVATE_DIR}/discovery.json"
 UNDO = f"{PRIVATE_DIR}/undo"
-TURNS = f"{PRIVATE_DIR}/turns"
+
+
+def turns_dir(ws: Workspace) -> Path:
+    """What each running turn started from. Outside the project: a brain that may write in the workspace must not be able to
+    say what your approvals were."""
+    from . import homestore
+
+    return homestore.home() / "turns" / hashlib.sha256(str(ws.root.resolve()).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
 PROPOSED = f"{PRIVATE_DIR}/proposed"
 PROPOSED_SKILLS = f"{PROPOSED}/skills"
 PORTABLE_FILES = ("TOOLS.md", "MEMORY.md", "PROJECT.md", "DECISIONS.md")  # facts about the project, which travel with it
