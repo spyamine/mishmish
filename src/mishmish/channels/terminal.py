@@ -669,14 +669,13 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if result is not None:
             notice(result)
             continue
-        if text == "/delegate list" or text.startswith("/delegate status "):
-            parts = text.split(None, 2)
+        parts = text.split(None, 2)
+        if len(parts) >= 2 and parts[0] == "/delegate" and parts[1] in ("list", "status", "stop", "steer", "approve"):
             notice(agent.delegate_command(parts[1], parts[2] if len(parts) == 3 else ""))
             continue
         if busy():
             if text in ("/stop", "/cancel"):
-                agent.cancel(SESSION)
-                notice("  ✋ stopping after the current step…")
+                notice(agent.request_stop(SESSION, "terminal"))
                 continue
             if text in ("/exit", "/quit"):
                 agent.cancel(SESSION)

@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — run CI on sections 01 to 03 to close their gates**, then [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions).
+**Next up — finish platform CI for sections 01 to 03 and start [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs).**
 
-**13 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**14 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pending until Linux and Windows CI have run. The full suite last ran with 04A: two failures, both from Section 03 (see the log). Counts track accepted work items, not estimated effort.
+Sections 01 to 03 are built. Their gates still require the platform CI matrix. Section 04 is two items in, with provider handoffs and independent verification still ahead.
 
 ## Section board
 
@@ -15,7 +15,7 @@ Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pen
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
-| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 1/4 | Pending | 3 |
+| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 2/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
@@ -49,7 +49,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 04 · Durable work and verified recovery
 
 - [x] [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store)
-- [ ] [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions)
+- [x] [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions)
 - [ ] [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs)
 - [ ] [04D · Verify completion](plans/project-intelligence/04-recovery.md#04d--verify-completion)
 
@@ -255,6 +255,16 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - The cleanup now comes first. A file or skill that changed since you opened it is refused. "Trust it" on the dashboard approves only the text you read.
 - **Remaining** — `mishmish experience review ID` in a terminal trusts the lesson as it is at that moment.
 - **Verification** — macOS, Python 3.10, related files only. The five new cases failed first. CI not run.
+
+### 2026-12-17 · 04B · from 819b8c1
+
+- The work store records task transitions and separate worker attempts. The runner can execute a non-Git folder review without an Agent or chat.
+- Legume requests use the same database. Import preserves identical requests by original line position and records counts for imported and unreadable lines. The source file stays in place for review. Imported work needs owner consent before it runs.
+- The terminal, private bots and Work page route stop, checkpoint notes and approval responses to a specific attempt. A stop request and its confirmation are distinct. The current workers apply notes on resume. A checked file action receives at most one approval after validating the live attempt, permissions, expiry and action.
+- The recovery tests cover review without chat, concurrent claims and answers, controls from another process, interrupted import, expiry, revocation and restart. Providers and chat services used test doubles.
+- The full Linux suite on Python 3.13 passed with 2,173 tests and one skip. On macOS with Python 3.10, 169 recovery, dashboard, queue, voice and alias tests passed, followed by 94 work contract, migration and recovery tests.
+- Keep older queue writers stopped during upgrade. For rollback, reconcile work recorded in schema 2 before restoring the SQLite backup or reactivating the old queue file.
+- Next is 04C, with Windows and hosted CI still pending.
 
 ### Template for the next update
 

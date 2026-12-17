@@ -515,6 +515,9 @@ their report, changed files and worktree, and buttons to stop or resume. In a te
 ```text
 /delegate list
 /delegate status ID
+/delegate stop ID ATTEMPT
+/delegate steer ID ATTEMPT NOTE
+/delegate approve ID ATTEMPT REQUEST yes|no
 /delegate resume ID
 /delegate resume ID codex
 ```
@@ -523,7 +526,11 @@ To have a worker only read your folder and report, use `/delegate review codex T
 
 Other tracked tasks start from the current Git commit in a detached worktree. Commit any local edits you want the worker to see
 before starting the task. The task's status shows the base commit, changed files, and worktree path for reviewing the patch.
-The changes stay there until you bring them back into your branch. `/stop` preserves partial work. Resume uses the prior
+The changes stay there until you bring them back into your branch. Request a stop from the terminal, dashboard or a linked
+private bot. Status distinguishes a requested stop from a confirmed one. Steering saves a note for the next resume.
+When a worker requests approval for a checked file action, the Work page and `/delegate status ID` show the same approval
+ID and attempt. Use those IDs to answer from any linked private chat. Approvals are single-use and expire.
+Resume uses the prior
 worker session when the provider, account, model, and safety mode match. A different worker receives the task, changed
 files, and any saved report. Each task accepts one active attempt. The task records and worktrees stay under the local
 workspace's ignored `tasks/` directory. For a one-off job in your current checkout, including projects without a Git commit,

@@ -329,8 +329,8 @@ def test_stop_restart_and_resume_the_same_work(tracked, ws, world):
     app, port, worker = tracked
     begun = _begin(port, ws)[1]
     assert worker.started.wait(5)
-    assert call(port, "POST", "/api/chat/stop", {})[1] == {"stopped": True}
-    assert "stopped" in _wait(port, begun["job"], lambda s: s["done"])["reply"]
+    assert call(port, "POST", "/api/chat/stop", {})[1]["reply"].endswith("stop requested.")
+    assert "stop confirmed." in _wait(port, begun["job"], lambda s: s["done"])["reply"]
 
     second = Worker()
     second.release.set()

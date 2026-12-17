@@ -440,6 +440,15 @@ class DashboardApp:
     def work_task(self, body: dict) -> dict:
         return self._work(lambda: WorkService(self.ws).view(self._work_request("status", body))).task
 
+    def control_work(self, operation: str, body: dict) -> dict:
+        request = self._work_request(operation, body)
+        from dataclasses import replace
+
+        request = replace(request, attempt=body.get("attempt"), approval_id=str(body.get("approval") or ""))
+        if not valid_delivery(request.delivery):
+            raise ValueError("Reload the page to send a new delivery ID.")
+        return {"reply": self._work(lambda: WorkService(self.ws).control(request)).text()}
+
     def start_work(self, operation: str, body: dict) -> dict:
         """Answers as soon as the work is on record, so a lost answer or a closed page never loses it."""
         with self._work_lock:
@@ -475,6 +484,8 @@ class DashboardApp:
         return self.chat(legume.FINISH_PROMPT)
 
     def stop_chat(self) -> dict:
+        if self._agent is not None and self._agent.running_delegate_task(SESSION_ID):
+            return {"reply": self._agent.request_stop(SESSION_ID, CHANNEL)}
         return {"stopped": bool(self._agent is not None and self._agent.cancel(SESSION_ID))}
 
     def job(self, job_id: str, since: int = 0) -> dict:
@@ -686,6 +697,9 @@ class DashboardApp:
             ("POST", "/api/work"): lambda q, b: self.start_work("start", b),
             ("POST", "/api/work/review"): lambda q, b: self.start_work("review", b),
             ("POST", "/api/work/resume"): lambda q, b: self.start_work("resume", b),
+            ("POST", "/api/work/stop"): lambda q, b: self.control_work("stop", b),
+            ("POST", "/api/work/steer"): lambda q, b: self.control_work("steer", b),
+            ("POST", "/api/work/approve"): lambda q, b: self.control_work("approve", b),
             ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
             ("POST", "/api/reset"): lambda q, b: self.reset(b),
             ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},

@@ -371,6 +371,9 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         session = state if state is not None else {}
         brief = task if attempt is not None and session.get("thread_id") else build_brief(ws, task, context.here(ws, channel))
         context.check(ws, channel)
+        if attempt is not None and stop_check():
+            result.stopped = True
+            return result
         result.reply = backend.run_turn(brief, session, channel, tracked) or ""
         result.stopped = stop_check()
         result.ok = not result.stopped

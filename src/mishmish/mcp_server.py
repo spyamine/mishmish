@@ -77,7 +77,10 @@ class MCPServer:
 
         self._set_turn(None)
         self.level = policy.grants(ws, channel)
-        if policy.shared_now(ws, channel):  # the brain was started without tools of its own: these are all it has for files
+        tracked = getattr(tools.RUNTIME, "execution", None)
+        if tracked:
+            exposed = execution.REVIEW_TOOLS if tracked.ceiling == "strict" else execution.WORKTREE_TOOLS
+        elif policy.shared_now(ws, channel):  # the brain was started without tools of its own: these are all it has for files
             exposed = tuple(name for name in exposed if name in policy.SHARED_TOOLS) + policy.FILE_TOOLS
         elif profile(ws, channel) in ("developer", "autonomous") and not getenv("HELPER"):
             exposed += PROJECT_TOOLS
@@ -91,6 +94,14 @@ class MCPServer:
         if tracked:
             if tracked.channel != self.channel or Path(tracked.project).resolve() != self.ws.root.resolve():
                 raise execution.ExecutionError("The task's context is for another project or channel, so nothing was done.")
+            from .tasks import Tasks
+
+            store = Tasks(self.ws)
+            task, run = store.get(tracked.task)
+            if (run is None or str(run["number"]) != tracked.attempt or run["mode"] != tracked.ceiling
+                    or (run["origin"] and run["origin"] != tracked.channel) or task["strategy"] != tracked.strategy
+                    or store.prepare(task, create=False) != Path(tracked.folder)):
+                raise execution.ExecutionError("The task's context does not match its recorded attempt.")
             return execution.enter(tracked, approver)
         tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
         tools.RUNTIME.access = getenv("ACCESS") or ""
@@ -121,15 +132,19 @@ class MCPServer:
         if method == "ping":
             return {}
         if method == "tools/list":
+            tracked = getattr(tools.RUNTIME, "execution", None)
             return {"tools": [
                 {"name": t.name, "description": t.description, "inputSchema": t.parameters}
                 for t in self.toolbox.specs
-            ] + [APPROVE_SPEC]}
+            ] + ([] if tracked else [APPROVE_SPEC])}
         if method == "tools/call":
             self._set_turn(self.approver)
             from . import permissions, policy, safety
 
             self.ws.reload()
+            if getattr(tools.RUNTIME, "execution", None) and params["name"] == APPROVE_TOOL:
+                return {"content": [{"type": "text", "text": "This worker can request approval through its checked file tools."}],
+                        "isError": True}
             if params["name"] in permissions.PROJECT_TOOLS and self.level != policy.grants(self.ws, self.channel):
                 return {"content": [{"type": "text", "text": "Permissions changed. Start a new turn."}], "isError": True}
             if params["name"] in permissions.PROJECT_TOOLS and getenv(approval_bridge.SOCKET_ENV):

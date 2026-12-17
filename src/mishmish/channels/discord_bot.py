@@ -180,8 +180,10 @@ class MishmishBot(discord.Client):
                 await message.channel.send(chunk)
             return
         if lowered in ("/stop", "!stop"):
-            stopped = self.agent.cancel(f"discord-{message.channel.id}")
-            await message.channel.send("✋ Stopping." if stopped else "Nothing is running.")
+            reply = await asyncio.to_thread(self.agent.request_stop, f"discord-{message.channel.id}", "discord",
+                                            private=isinstance(message.channel, discord.DMChannel),
+                                            person=message.author.id, delivery=message.id)
+            await message.channel.send(reply)
             return
         if lowered.split()[0] in ("/voice", "!voice"):
             from .. import voice
@@ -201,8 +203,8 @@ class MishmishBot(discord.Client):
             parts = text.strip().split(None, 2)
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
-            if program in ("list", "status"):
-                reply = await asyncio.to_thread(self.agent.delegate_command, program, task, f"discord-{message.channel.id}", "discord", **asking)
+            if program in ("list", "status", "stop", "steer", "approve"):
+                reply = await asyncio.to_thread(self.agent.delegate_command, program, task, f"discord-{message.channel.id}", "discord", request_id=message.id, **asking)
                 for chunk in split_message(reply):
                     await message.channel.send(chunk)
                 return

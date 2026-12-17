@@ -31,8 +31,8 @@ from typing import Callable
 
 from . import tools as tools_module
 from . import brains as brains_module
-from . import homestore
 from .brains import BrainSpec, Health, describe_health, ollama_url, resolve_chain, health as brain_health
+from .deferred import Deferred
 from .net import http_json
 from .tools import Tool, ToolBox, ToolResult, _schema
 from .workspace import Workspace
@@ -61,7 +61,6 @@ WORKER_MODELS = [(32, "qwen3:30b-a3b", 18.0)]
 HTTP_TIMEOUT = 2
 
 LABEL = "🌱 Legume mode (small local brain: no shell, no project edits): "
-QUEUE_FILE = "queue.jsonl"
 
 SECRET_NAMES = re.compile(r"^(credentials\.json|config\.local\.json|\.env(\..*)?|\.envrc|.*\.pem|.*\.key|id_(rsa|dsa|ecdsa|ed25519)"
                           r"(\.pub)?|\.netrc|\.npmrc|\.pypirc|auth\.json|\.git-credentials)$", re.I)
@@ -207,10 +206,6 @@ HEARTBEAT_NOTE = ("\n\nYou are in legume mode for this check-in. You can't run c
 
 
 # ----------------------------------------------------------------------------- the queue
-def _queue_path(ws: Workspace) -> Path:
-    return ws.root / QUEUE_FILE
-
-
 def add_to_queue(ws: Workspace, request: str, session: str | None = None, channel: str | None = None) -> None:
     """Remembers where it was asked, so the answer can go back there once it is done, and what could be done from there,
     so it's never done with more."""
@@ -228,8 +223,7 @@ def add_to_queue(ws: Workspace, request: str, session: str | None = None, channe
         item["person"], item["private"] = getattr(tools_module.RUNTIME, "person", ""), bool(getattr(tools_module.RUNTIME, "private", False))
     item["rights"] = sorted(rights(ws, channel, item.get("person", ""), item.get("private") is True))
     item["shared"] = OWNER not in item["rights"]
-    with homestore.alone(), _queue_path(ws).open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+    Deferred(ws).add(item)
 
 
 def _was_shared(item: dict) -> bool:
@@ -259,6 +253,8 @@ def _rights_then(item: dict) -> frozenset[str] | None:
 
 def request_id(item: dict) -> str:
     """The same for as long as it waits, and for older entries too."""
+    if item.get("queue_id"):
+        return item["queue_id"][:12]
     facts = [item.get(key) for key in ("ts", "request", "session", "channel", "person")]
     return hashlib.sha256(json.dumps(facts, default=str).encode("utf-8", "replace")).hexdigest()[:8]
 
@@ -270,6 +266,8 @@ def held(ws: Workspace, item: dict) -> str | None:
 
     if item.get("interrupted"):
         return "it was started, and stopped partway"
+    if item.get("imported"):
+        return "it was imported from an older queue and needs review"
     then = _rights_then(item)
     now = rights(ws, item.get("channel") or "terminal", item.get("person", ""), item.get("private") is True)
     if OWNER in now and not asked_by_owner(item):
@@ -279,39 +277,6 @@ def held(ws: Workspace, item: dict) -> str | None:
     if OWNER in then and OWNER not in now:
         return "others than you can read the chat it was asked in by now"
     return None if now <= then else "more is allowed there now than when it was asked"
-
-
-# The file has one request per line. One being worked on stays in it, marked with who does, until it is done: a mishmish
-# that is killed meanwhile loses nothing. Lines that can't be read are left alone.
-def _parse(line: str) -> dict | None:
-    try:
-        item = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    return item if isinstance(item, dict) and item.get("request") else None
-
-
-def _lines(ws: Workspace) -> list[str]:
-    path = _queue_path(ws)
-    return [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()] if path.is_file() else []
-
-
-def _change_queue(ws: Workspace, change: Callable[[dict], dict | None]) -> None:
-    """Put every request through `change`: what it returns stays in its place, and None takes it off."""
-    with homestore.alone():
-        kept = []
-        for line in _lines(ws):
-            item = _parse(line)
-            after = change(item) if item else None
-            if item is None or after is not None:
-                kept.append(line if item is None or after == item else json.dumps(after, ensure_ascii=False))
-        path = _queue_path(ws)
-        if not kept:
-            path.unlink(missing_ok=True)
-            return
-        temp = path.with_suffix(f".{os.getpid()}.tmp")
-        temp.write_text("\n".join(kept) + "\n", encoding="utf-8")
-        homestore._windows_retry(lambda: os.replace(temp, path))
 
 
 _HERE = uuid.uuid4().hex  # this run of the program: a number can be given to another one later
@@ -329,48 +294,48 @@ def _worked_on(item: dict) -> bool:
 
 def queued(ws: Workspace) -> list[dict]:
     """What waits. Not what is being worked on right now, but what a program that is gone had started."""
-    items = []
-    for item in filter(None, map(_parse, _lines(ws))):
-        if "run" in item:
-            if _worked_on(item):
-                continue
-            item = {**{k: v for k, v in item.items() if k != "run"}, "interrupted": True}
-        items.append(item)
-    return items
+    return [_available(item) for item in Deferred(ws).list() if not _worked_on(item)]
 
 
-def claim(ws: Workspace, items: list[dict]) -> list[dict]:
+def _available(item: dict) -> dict:
+    return {**{k: v for k, v in item.items() if k != "run"}, "interrupted": True} if "run" in item else item
+
+
+def claim(ws: Workspace, items: list[dict], *, authorize=lambda: True, consent=None) -> list[dict]:
     """Take these on, unless somebody else just did. Each must be given back with `settle` or `release`."""
-    wanted, taken = {request_id(item) for item in items}, []
+    wanted, taken = {item["queue_id"]: item for item in items}, []
 
     def take(item: dict) -> dict:
-        if request_id(item) not in wanted or ("run" in item and _worked_on(item)):
+        if _worked_on(item) or wanted.get(item["queue_id"]) != _available(item) or not authorize():
             return item
+        item = {**_available(item), "attempt": int(item.get("attempt", 0)) + 1,
+                "run": {"pid": os.getpid(), "by": _HERE, "claim": uuid.uuid4().hex}}
         taken.append(item)
-        return {**item, "run": {"pid": os.getpid(), "by": _HERE}}
+        return item
 
-    _change_queue(ws, take)
+    Deferred(ws).change(take, consent=consent)
     return taken
 
 
 def settle(ws: Workspace, items: list[dict]) -> None:
     """Done: off the queue."""
-    if items:
-        clear_queue(ws, items)
+    wanted = {item["queue_id"]: item.get("run") for item in items}
+    if wanted:
+        Deferred(ws).change(lambda item: None if item["queue_id"] in wanted and item.get("run") == wanted[item["queue_id"]] else item)
 
 
 def release(ws: Workspace, items: list[dict], interrupted: bool = False) -> None:
     """Not done: they wait again. `interrupted`: something may have been done already, so they aren't repeated by themselves."""
-    wanted = {request_id(item) for item in items}
+    wanted = {item["queue_id"]: item.get("run") for item in items}
 
     def back(item: dict) -> dict:
-        if request_id(item) not in wanted:
+        if item["queue_id"] not in wanted or item.get("run") != wanted[item["queue_id"]]:
             return item
         item = {k: v for k, v in item.items() if k != "run"}
         return {**item, "interrupted": True} if interrupted else item
 
     if wanted:
-        _change_queue(ws, back)
+        Deferred(ws).change(back)
 
 
 def adopt(ws: Workspace, wanted: str, *, channel: str = "terminal", session: str = "terminal", person: object = "",
@@ -383,10 +348,18 @@ def adopt(ws: Workspace, wanted: str, *, channel: str = "terminal", session: str
     found = next((item for item in queued(ws) if request_id(item) == wanted.strip().lower()), None)
     if found is None:
         raise ValueError(f"No saved request has the id {wanted!r}. See them: mishmish brain queue")
-    mine = {"ts": found.get("ts"), "request": found["request"], "session": session, "channel": channel, "person": str(person or ""),
+    mine = {"queue_id": found["queue_id"], "attempt": found.get("attempt", 0), "ts": found.get("ts"),
+            "request": found["request"], "session": session, "channel": channel, "person": str(person or ""),
             "private": bool(private), "rights": sorted(rights(ws, channel, person, private)), "shared": False,
             "adopted": {"at": time.time(), "from": {k: found.get(k) for k in ("session", "channel", "person", "private", "shared", "rights")}}}
-    _change_queue(ws, lambda item: mine if request_id(item) == request_id(found) else item)
+    def take(item):
+        if item["queue_id"] != found["queue_id"]:
+            return item
+        if _worked_on(item):
+            raise ValueError("That saved request is already running.")
+        return mine
+
+    Deferred(ws).change(take)
     ws.update_brain_state({"queue_asked": 0})
     from .safety import printable
 
@@ -431,11 +404,8 @@ def check_can_run(ws: Workspace) -> None:
 
 def clear_queue(ws: Workspace, items: list[dict] | None = None) -> None:
     """Empty the queue, or take only these requests off it."""
-    if items is None:
-        _queue_path(ws).unlink(missing_ok=True)
-        return
-    gone = {request_id(item) for item in items}
-    _change_queue(ws, lambda item: None if request_id(item) in gone else item)
+    gone = None if items is None else {item["queue_id"] for item in items}
+    Deferred(ws).change(lambda item: None if (gone is None or item["queue_id"] in gone) and not _worked_on(item) else item)
 
 
 # ----------------------------------------------------------------------------- Ollama

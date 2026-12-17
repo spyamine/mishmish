@@ -21,6 +21,7 @@ WORKTREE, REVIEW = "worktree", "review"
 STRATEGIES = (WORKTREE, REVIEW)  # isolated Git changes, or reading the project folder and changing nothing
 CEILINGS = ("careful", "strict")
 REVIEW_TOOLS = ("read_file", "list_dir")
+WORKTREE_TOOLS = (*REVIEW_TOOLS, "write_file", "edit_file")
 
 
 class ExecutionError(ValueError):
@@ -69,9 +70,22 @@ class ExecutionContext:
             return "This call doesn't belong to the task being worked on, so nothing was done."
         if self.strategy == REVIEW and tool not in REVIEW_TOOLS:
             return "This task only reads the project, so nothing was done."
+        if tool not in WORKTREE_TOOLS:
+            return "This tracked worker can ask about files in its checkout only."
         if not attempt_running(ws, self.task, self.attempt):
             return "This attempt at the task is over, so nothing was done."
         return None
+
+    def file_path(self, value: str) -> str:
+        """Resolve relative file tools inside the assigned folder."""
+        folder = Path(self.folder)
+        path = folder / value
+        resolved = path.resolve()
+        if not resolved.is_relative_to(folder) or any(
+            part.lower() in {".git", ".mishmish"} for part in resolved.relative_to(folder).parts
+        ):
+            raise ExecutionError("That file is outside the task's folder or belongs to its metadata.")
+        return str(resolved)
 
 
 def from_env() -> ExecutionContext | None:

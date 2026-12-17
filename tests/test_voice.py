@@ -333,6 +333,7 @@ def test_only_the_first_setup_is_watched(monkeypatch):
 def test_codex_tells_the_channel_when_voice_setup_is_slow(ws, monkeypatch):
     from mishmish.providers import codex_backend
 
+    as_owner(ws, "telegram")
     started, stopped = [], []
 
     class FakeWatch:
@@ -519,7 +520,9 @@ def test_every_mishmish_knows_the_voice_skill(ws, monkeypatch):
     found = {s.name: s for s in skills.all_skills(ws)}
     assert found["voice-messages"].source == "built-in"
     assert "transcribe_audio" in found["voice-messages"].read() and "Understand speech" in found["voice-messages"].description
-    assert "voice-messages" in skills.prompt_block(ws)
+    from mishmish.knowledge import skill_id
+
+    assert "voice-messages" in skills.prompt_block(ws, {skill_id(ws, found["voice-messages"])})
     with pytest.raises(skills.SkillError, match="comes with mishmish"):
         skills.remove(ws, "voice-messages")
     assert skills.install(ws, "voice-messages") == ["voice-messages"]  # a copy of your own to change

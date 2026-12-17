@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, execution, handoff, learning, legume, policy, tasks, usage, work_service
+from . import brains, chats, delegate, handoff, learning, legume, policy, tasks, usage, work_service
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -137,6 +137,7 @@ class Agent:
         self._steer_guard = threading.Lock()
         self._running: set[str] = set()
         self._delegate_tasks: dict[str, str] = {}
+        self._delegate_attempts: dict[str, int] = {}
         self._readers: dict[str, tuple] = {}  # who each running turn is for: channel, person, private, shared
         self._steering: dict[str, list[str]] = {}
         self._cancelled: set[str] = set()
@@ -229,6 +230,21 @@ class Agent:
                 return False
             self._cancelled.add(session_id)
             return True
+
+    def request_stop(self, session_id: str, channel: str, *, private=True, person="", delivery="") -> str:
+        with self._steer_guard:
+            task_id = self._delegate_tasks.get(session_id)
+            number = self._delegate_attempts.get(session_id)
+        if not task_id:
+            return "✋ Stopping." if self.cancel(session_id) else "Nothing is running."
+        if number is None:
+            return "The worker is being prepared. Check its status for the attempt number."
+        request = WorkRequest("stop", self.ws.root, channel, session_id, private, task_id=task_id,
+                              person=str(person or ""), delivery=str(delivery or ""), attempt=number)
+        try:
+            return WorkService(self.ws).control(request).text()
+        except (work_service.WorkRefused, tasks.TaskError) as error:
+            return str(error)
 
     def _take_steering(self, session_id: str, finishing: bool = False) -> list[str]:
         """Messages that arrived since the last step. With finishing=True an empty answer also ends the 'running'
@@ -515,7 +531,8 @@ class Agent:
                 self._offer_accounts(turn)
                 return reply
             spec = brain.spec
-            prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn)
+            manual_queue = text.strip() in (legume.FINISH_PROMPT, f"[dashboard] {legume.FINISH_PROMPT}")
+            prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn, manual_queue)
             resume = turn.attempts.get(spec.session_key, 0) > 0
             try:
                 reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
@@ -657,101 +674,32 @@ class Agent:
         request = accepted.request
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
         tools.RUNTIME.access = policy.access(self.ws, request.origin)
-        work = lambda: self._run_delegate_task(WorkService(self.ws).store, accepted, on_event, on_status)  # noqa: E731
+        emit = self._watched(request.actor, on_event, on_status)
+
+        def claimed(number):
+            with self._steer_guard:
+                self._delegate_attempts[request.actor] = number
+
+        def work():
+            with self._steer_guard:
+                self._running.add(request.actor)
+                self._delegate_tasks[request.actor] = accepted.task_id
+                self._cancelled.discard(request.actor)
+            try:
+                return WorkService(self.ws).dispatch(
+                    accepted, helper_factory=self.helper_factory, read_usage=self.router.read_usage if self.router else None,
+                    emit=lambda kind, data: emit(Event(kind, data)), cancelled=lambda: self._was_cancelled(request.actor),
+                    claimed=claimed)
+            finally:
+                with self._steer_guard:
+                    self._running.discard(request.actor)
+                    self._delegate_tasks.pop(request.actor, None)
+                    self._delegate_attempts.pop(request.actor, None)
+                    self._cancelled.discard(request.actor)
+                    self._steering.pop(request.actor, None)
         return self._watched_turn(request.actor, request.origin,
                                   lambda: self._for_its_readers(request.origin, self._watched(request.actor, on_event), work),
                                   doing=f"delegating task {accepted.task_id}")
-
-    def _run_delegate_task(self, store: tasks.Tasks, accepted: work_service.Accepted, on_event: EventHandler | None,
-                           on_status: EventHandler | None) -> str:
-        request, task_id, spec = accepted.request, accepted.task_id, accepted.spec
-        session_id, channel = request.actor, request.origin
-        access, limit = policy.access(self.ws, channel), getattr(tools.RUNTIME, "limit", None)
-        task, latest = store.get(task_id)
-        mode = policy.attempt_mode(self.ws, channel, latest["mode"] if latest else None)
-        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel)
-        if number is None:
-            return store.status(task_id)
-        state = {}
-        if previous and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
-            spec.kind, spec.account, spec.model, mode
-        ) and previous["thread"]:
-            state["thread_id"] = previous["thread"]
-        emit = self._watched(session_id, on_event, on_status)
-        last_worker_text = ""
-        last_failed_check = ""
-
-        def send(kind: str, data: dict) -> None:
-            nonlocal last_worker_text, last_failed_check
-            if kind == "text":
-                last_worker_text = str(data.get("text") or "")[:1200]
-                return  # show the worker's final report once
-            if kind == "tool_result" and data.get("is_error"):
-                last_failed_check = str(data.get("content") or "")[:500]
-            try:
-                emit(Event(kind, {**data, "task": task_id, "attempt": str(number)}))
-            except Exception:
-                pass  # a disconnected chat must not stop an otherwise healthy worker
-
-        with self._steer_guard:
-            self._running.add(session_id)
-            self._delegate_tasks[session_id] = task_id
-            self._cancelled.discard(session_id)
-        worker = brains.key_label(spec.session_key)
-        outcome, report = "interrupted", "The worker did not report an outcome. Review the worktree before resuming."
-        try:
-            if channel == "terminal":
-                send("delegation", {"worker": worker, "state": "running", "task": task_id})
-            folder = store.prepare(task)
-            attempt = execution.ExecutionContext(
-                project=str(self.ws.root.resolve()), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
-                access=access, channel=channel, task=task_id, attempt=str(number), strategy=task["strategy"], folder=str(folder),
-                ceiling=mode, rights=tuple(sorted(limit.rights)) if limit else None)
-            review = attempt.strategy == execution.REVIEW
-            where = "Follow it on the Work page." if channel == "dashboard" else f"Check progress with /delegate status {task_id}."
-            send("brain", {"text": f"Task {task_id} · {spec.label} · "
-                                   f"{'reading only' if review else 'worktree based on ' + task['base'][:8]}. {where}"})
-            brief = task["goal"]
-            if previous and review:
-                brief += ("\n\nCarry on with this review. Only read.\n"
-                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
-            elif previous:
-                brief += ("\n\nResume this task from the existing checkout. Inspect the changes and any earlier test evidence "
-                          "before repeating work. Check for actions already taken.\n"
-                          f"Files already changed relative to the task base:\n{store.changes(task)}\n"
-                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
-            with execution.working_for(attempt):  # what a yes is good for, and what every launch and tool call answers to
-                result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
-                                             lambda: self._was_cancelled(session_id),
-                                             self.router.read_usage if self.router else None, self.helper_factory,
-                                             attempt=attempt, state=state, on_spawn=lambda pid: store.child_started(number, pid),
-                                             spec=spec, on_thread=lambda thread: store.thread_started(number, thread))
-            if state.get("thread_id"):
-                store.thread_started(number, state["thread_id"])
-            if result.stopped:
-                outcome, report = "stopped", "Stopped by the user." + ("" if review else " Partial changes are in the worktree.")
-            elif result.ok:
-                outcome, report = "completed", delegate._strip_section(result.reply) or "The worker returned no report."
-            else:
-                outcome = "waiting for quota" if result.failure_kind == "limit" else "interrupted"
-                report = result.error or "The worker could not finish."
-            if outcome != "completed":
-                if last_worker_text:
-                    report += f"\nLast worker update (unverified)\n{last_worker_text}"
-                if last_failed_check:
-                    report += f"\nLast tool error\n{last_failed_check}"
-        except (tasks.TaskError, execution.ExecutionError) as error:
-            report = str(error)
-        finally:
-            with self._steer_guard:
-                self._running.discard(session_id)
-                self._delegate_tasks.pop(session_id, None)
-                self._cancelled.discard(session_id)
-                self._steering.pop(session_id, None)
-            store.finish(number, outcome, report)
-            if channel == "terminal":
-                send("delegation", {"worker": worker, "state": outcome, "task": task_id})
-        return store.status(task_id)
 
     def delegate(self, program: str, task: str, session_id: str = "terminal", channel: str = "terminal",
                  on_event: EventHandler | None = None, approver=None, *, on_status: EventHandler | None = None,
@@ -932,7 +880,7 @@ class Agent:
             text += legume.HEARTBEAT_NOTE
         return f"{note}\n\n{text}" if note else text
 
-    def _with_queue(self, brain: Brain, text: str, turn: Turn) -> str:
+    def _with_queue(self, brain: Brain, text: str, turn: Turn, manual=False) -> str:
         """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
         if not brain.spec.is_real:
             return text
@@ -940,6 +888,8 @@ class Agent:
             return self._with_saved(turn.saved, text)
         if getattr(tools.RUNTIME, "limit", None):
             return text  # this turn is the queue being finished
+        if not manual and legume.resume_mode(self.ws) == "off":
+            return text
         items = legume.queued_for_turn(self.ws)  # a group never hears what was asked elsewhere, and can't ask with your rights
         if not items:
             return text
@@ -955,13 +905,25 @@ class Agent:
             return text
         request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now, and a yes lets them use "
                                    "what this chat may do now")
+        expires = time.time() + float(self.ws.config["safety"].get("timeout_seconds") or 600)
+        facts = {"requests": items}
+        request.grant = policy.grant(self.ws, "run_saved_requests", facts, expires)
+        here = tools.RUNTIME
+        identity = (here.channel, here.person, here.private)
+        allowed = policy.rights(Workspace(self.ws.root), *identity)
         try:
             answer = turn.approver(request)
         except Exception:
             return text
         if answer not in (ALLOW, ALWAYS):
             return text
-        turn.saved = legume.claim(self.ws, items)
+        def still_allowed():
+            fresh = Workspace(self.ws.root)
+            return (time.time() < expires and request.grant == policy.grant(self.ws, "run_saved_requests", facts, expires)
+                    and policy.rights(fresh, *identity) <= allowed and not policy.stopped(fresh, turn.channel))
+
+        turn.saved = legume.claim(self.ws, items, authorize=still_allowed,
+                                  consent=(request.id, request.grant, json.dumps(sorted(allowed))))
         self.ws.update_brain_state({"queue_asked": 0})
         return self._with_saved(turn.saved, text) if turn.saved else text
 

@@ -150,17 +150,18 @@ class CodexBackend:
         if managed:
             off = OWN_TOOLS if shared else ("hooks", "plugins")
             args += ["--ignore-user-config", *(part for name in off for part in ("--disable", name))]
+        overrides = {}
         if self.task_mode:
             if not managed:
                 args += ["--ignore-user-config", "--disable", "hooks", "--disable", "plugins"]
-            overrides = {"sandbox_workspace_write.network_access": "false"}
-        else:
-            overrides = {
+            overrides["sandbox_workspace_write.network_access"] = "false"
+        if not self.task_mode or "MISHMISH_EXECUTION" in self.extra_mcp_env:
+            overrides.update({
                 "mcp_servers.mishmish.command": toml_string(sys.executable),
                 "mcp_servers.mishmish.args": json.dumps(mcp_server_args(self.ws)),
                 "mcp_servers.mishmish.env": "{ %s }" % ", ".join(f"{k} = {toml_string(v)}" for k, v in self._mcp_env(channel).items()),
                 "mcp_servers.mishmish.tool_timeout_sec": str(TOOL_TIMEOUT),
-            }
+            })
         if len(system_prompt) <= MAX_INLINE_INSTRUCTIONS:
             overrides["developer_instructions"] = toml_string(system_prompt)
         for key, value in overrides.items():

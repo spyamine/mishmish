@@ -363,6 +363,8 @@ def tool(ws: Workspace, name: str, args: dict, channel: str | None, *, shared: b
     project = review(ws, channel, name, args)
     if project == DENY:
         return Decision(DENY, "Blocked by project permissions. Only the owner can change /permissions.", here)
+    if getattr(RUNTIME, "execution", None) and name in ("write_file", "edit_file"):
+        return Decision(ASK, "changes a file in the task checkout through Mishmish", here, once=True)
     if project == ALLOW and min_mode is None:
         return Decision(ALLOW, "allowed by your project permissions", here)
     if project == ASK:
@@ -392,10 +394,13 @@ def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:
     from .tasks import Tasks
 
     try:
-        run = Tasks(ws).get(task)[1]
+        store = Tasks(ws)
+        if not store.path.is_file():
+            return False
+        with store._db() as db:
+            return store.active_attempt(db, task, int(attempt))
     except Exception:  # a task that can't be found or read has no attempt to allow anything for
         return False
-    return run is not None and str(run["number"]) == attempt and run["state"] == "running"
 
 
 def attempt_over(ws: Workspace, given: Grant) -> str | None:

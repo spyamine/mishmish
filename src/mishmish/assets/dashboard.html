@@ -737,7 +737,10 @@ async function send() {
 }
 $("send").addEventListener("click", send);
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-$("stop").addEventListener("click", async () => { try { await api("/api/chat/stop", {}); toast("Stopping…"); } catch (e) { fail(e); } });
+$("stop").addEventListener("click", async () => {
+  try { const result = await api("/api/chat/stop", {}); toast(result.reply || (result.stopped ? "Stopping…" : "Nothing is running.")); }
+  catch (e) { fail(e); }
+});
 $("newchat").addEventListener("click", async () => {
   if (following) return toast("It's still working. Press Stop first.");
   if (!confirm("Start a fresh conversation? Your mishmish keeps its memory, and this chat is saved under History.")) return;
@@ -806,10 +809,20 @@ const changeWords = (text) => text.split("\n").map((line) => line.replace(/^(\S)
 function drawTask(t) {
   if (!t) return $("work-detail").replaceChildren(el("div", { class: "empty" }, "Hand a job over in the Chat page and choose Tracked. It will be here while it runs, and after."));
   const acts = [];
-  if (t.state === "running") {
-    if (runningTask === t.id) acts.push(el("button", { class: "btn small danger", onclick: act(() => api("/api/chat/stop", {}), "Stopping…") }, "Stop"));
-    else acts.push(hint("It was started somewhere else, so stop it from there."));
-  } else if (t.state !== "completed") {
+  const controls = { stop: "/api/work/stop", steer: "/api/work/steer", approve: "/api/work/approve" };
+  const control = async (operation, fields = {}) => {
+    try {
+      const result = await deliver(JSON.stringify([operation, t.id, t.run, fields]), controls[operation],
+        { id: t.id, attempt: t.run, ...fields });
+      toast(result.reply);
+      await loadWork();
+    } catch (e) { fail(e); }
+  };
+  const active = ["running", "waiting for approval"].includes(t.state);
+  const pendingStop = t.controls?.some((line) => line.endsWith("stop requested."));
+  if (active && !pendingStop) {
+    acts.push(el("button", { class: "btn small danger", onclick: () => control("stop") }, "Request stop"));
+  } else if (!active && !["completed", "verifying"].includes(t.state)) {
     const who = el("select", { "aria-label": "Who continues it", style: "width:auto" }, [["claude_code", "Claude Code"], ["codex", "Codex"]].map(([v, label]) => {
       const o = el("option", { value: v }, label); o.selected = v === t.program; return o; }));
     const go = el("button", { class: "btn small primary" }, t.run ? "Resume" : "Start it");
@@ -820,9 +833,22 @@ function drawTask(t) {
     });
     acts.push(who, go);
   }
+  const note = active && !pendingStop ? el("input", { placeholder: "Note for the next resume", "aria-label": "Note for the next resume" }) : null;
+  const approvals = (t.approvals || []).map((a) => el("div", { class: "help-text" },
+    el("p", {}, `Approval ${a.id} · attempt ${a.attempt} · ${a.state}`),
+    el("pre", { class: "paths small" }, a.summary),
+    ...(a.state === "pending" ? [
+      el("button", { class: "btn small", onclick: () => control("approve", { approval: a.id, goal: "yes" }) }, "Allow once"),
+      el("button", { class: "btn small", onclick: () => control("approve", { approval: a.id, goal: "no" }) }, "Deny"),
+    ] : [])));
   $("work-detail").replaceChildren(
     el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state), el("span", { class: "spacer" }), acts),
     el("p", { class: "help-text", style: "margin:10px 0" }, t.goal),
+    ...approvals,
+    ...(t.controls || []).map((line) => hint(line)),
+    ...(note ? [el("div", { class: "row" }, note, el("button", { class: "btn small", onclick: () => {
+      if (note.value.trim()) control("steer", { goal: note.value.trim() });
+    } }, "Save note"))] : []),
     ...(t.report ? [el("h3", {}, t.state === "completed" ? "What the worker reported" : "How far it got"), el("div", { class: "help-text", style: "margin-bottom:12px" }, md(t.report))] : []),
     ...(t.strategy === "review" ? [hint(`It only reads your folder${t.program ? `, worked on by ${t.program} (${t.account})` : ""}. Nothing is changed.`)] : [
     el("h3", {}, "Files changed"), el("pre", { class: "paths small" }, changeWords(t.changes)),

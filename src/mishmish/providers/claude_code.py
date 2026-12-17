@@ -227,8 +227,10 @@ class ClaudeCodeBackend:
         shared = shared_now(self.ws, channel)
         if shared:
             mode = "shared"
+        mcp_config = (self._mcp_config(channel, state, bridge_env)
+                      if not self.task_mode or "MISHMISH_EXECUTION" in self.extra_mcp_env else '{"mcpServers": {}}')
         cmd = [self.command, "-p", "--output-format", "stream-json", "--verbose", *LOCKDOWN,
-               "--mcp-config", '{"mcpServers": {}}' if self.task_mode else self._mcp_config(channel, state, bridge_env),
+               "--mcp-config", mcp_config,
                *permission_args(mode)]
         if mode == "careful" and not self.task_mode:  # a `-p` run can't ask anyone: mishmish's own MCP server asks, like for its own tools
             cmd += ["--permission-prompt-tool", "mcp__mishmish__approve"]

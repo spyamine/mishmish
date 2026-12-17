@@ -282,18 +282,21 @@ def test_a_crash_loses_nothing_and_repeats_nothing(world, ws, monkeypatch):
     agent, main, _, _ = world
     legume.add_to_queue(ws, MINE, "terminal", "terminal")
     during = []
+    from mishmish.deferred import Deferred
+
+    deferred = Deferred(ws)
 
     def killed(prompt, state, channel, emit):
-        during.append((requests(ws), (ws.root / "queue.jsonl").read_text(encoding="utf-8")))
+        during.append((requests(ws), deferred.list()))
         return "done"
 
     main.run_turn = killed
     finish(agent)
     [(listed, on_disk)] = during
-    assert listed == [] and MINE in on_disk  # nobody else takes it, and it is still written down
-    entry = json.loads(on_disk)
-    entry["run"]["pid"] = 2 ** 22 + 12345  # as a process that is gone would have left it
-    (ws.root / "queue.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    assert listed == [] and on_disk[0]["request"] == MINE
+    entry = on_disk[0]
+    entry["run"]["pid"] = 2 ** 22 + 12345
+    deferred.add(entry)  # same payload as a different process would have left it
     assert requests(ws) == [MINE]
     main.run_turn = lambda *a: pytest.fail("it ran again by itself")
     finish(agent)

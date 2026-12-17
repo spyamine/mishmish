@@ -1684,7 +1684,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_brain)
 
     s = sub.add_parser("delegate", help="start, inspect, or resume a coding task")
-    s.add_argument("program", choices=("codex", "claude_code", "list", "status", "resume", "review", "once"))
+    from .tasks import COMMANDS as DELEGATE_COMMANDS
+
+    s.add_argument("program", choices=("codex", "claude_code", *DELEGATE_COMMANDS, "once"))
     s.add_argument("task", nargs="*", help="task text or task ID, with an optional worker for resume")
     s.set_defaults(func=cmd_delegate)
 

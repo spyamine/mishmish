@@ -15,6 +15,7 @@ from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
 from mishmish.workspace import Workspace
+from mishmish.work_service import WorkRequest, WorkService
 
 from test_brain_survival import FakeBackend
 from test_chats import Script
@@ -296,7 +297,9 @@ def test_a_queue_that_could_not_be_finished_keeps_who_asked(world, ws):
 
     agent.run = fails
     legume.finish_queue(agent, lambda text: None)
-    assert legume.queued(ws) == before
+    [after] = legume.queued(ws)
+    assert after.pop("attempt") == 1
+    assert [after] == before
 
 
 def test_learning_never_mixes_the_two(world, ws):
@@ -388,7 +391,15 @@ def test_a_yes_names_the_task_and_attempt_that_asked(world, ws):
 
     def during(channel):
         env.append(tools.turn_env(channel))
-        assert safety.check(ws, "bash", dict(PUSH), channel, lambda r: grants.append(r.grant) or safety.ALLOW) is None
+        def decide(request):
+            grant = request.grant
+            grants.append(grant)
+            reply = WorkService(ws).control(WorkRequest("approve", ws.root, "telegram", CHAT, True,
+                task_id=grant.task, person="7", attempt=int(grant.attempt), approval_id=request.id, goal="yes"))
+            assert reply.text().endswith("approved.")
+
+        tools.RUNTIME.approval_notice = decide
+        assert safety.check(ws, "write_file", {"path": str(ws.project_root / "tracked.txt")}, channel, None) is None
 
     task_id = attempt(agent, ws, during)
     run = tasks.Tasks(ws).get(task_id)[1]
@@ -407,9 +418,9 @@ def test_a_yes_for_an_attempt_that_is_over_does_nothing(world, ws):
         def late(request):
             store = tasks.Tasks(ws)
             store.finish(int(request.grant.attempt), "stopped", "stopped elsewhere")
-            return safety.ALLOW
 
-        said.append(safety.check(ws, "bash", dict(PUSH), channel, late))
+        tools.RUNTIME.approval_notice = late
+        said.append(safety.check(ws, "write_file", {"path": str(ws.project_root / "tracked.txt")}, channel, None))
 
     attempt(agent, ws, during)
     assert said[0] and "attempt" in said[0]
@@ -427,16 +438,14 @@ def test_outside_tracked_work_a_yes_is_tied_to_the_turn(ws):
 @pytest.mark.real_defaults
 @pytest.mark.skipif(not approval_bridge.available(), reason="needs Unix sockets")
 def test_the_bridge_keeps_the_task_and_attempt(ws, monkeypatch):
-    grants = []
     _committed_project(ws)
     store = tasks.Tasks(ws)
     task_id, _ = store.create("x")
     number, _, _ = store.claim(task_id, "codex", "default", None, "careful")
     execution.enter(execution.ExecutionContext(
-        str(ws.root), "local", "", "terminal", "owner", "terminal", task_id, str(number), "worktree", str(ws.root), "careful"))
-    with approval_bridge.Bridge(ws, "terminal", lambda r: grants.append(r.grant) or safety.ALLOW) as bridge:
-        assert approval_bridge.ask(bridge.path, bridge.token, "git push") is None
-    assert (grants[0].task, grants[0].attempt) == (task_id, str(number))
+        str(ws.root), "local", "", "terminal", "owner", "terminal", task_id, str(number), "worktree", str(store.prepare(store.get(task_id)[0])), "careful"))
+    with approval_bridge.Bridge(ws, "terminal", lambda r: pytest.fail("tracked shell permission was requested")) as bridge:
+        assert "tracked worker" in approval_bridge.ask(bridge.path, bridge.token, "git push")
     for name, value in tools.turn_env("terminal").items():
         monkeypatch.setenv(name, value)
     MCPServer(ws, "terminal")  # the other process

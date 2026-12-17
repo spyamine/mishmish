@@ -215,8 +215,9 @@ class TelegramBot:
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
         if command == "/stop":
-            stopped = self.agent.cancel(f"telegram-{chat_id}")
-            self.api.call("sendMessage", chat_id=chat_id, text="✋ Stopping." if stopped else "Nothing is running.")
+            reply = self.agent.request_stop(f"telegram-{chat_id}", "telegram", private=msg["chat"]["type"] == "private",
+                                            person=(msg.get("from") or {}).get("id"), delivery=msg.get("message_id"))
+            self.api.call("sendMessage", chat_id=chat_id, text=reply)
             return
         if command == "/voice":
             from .. import voice
@@ -233,8 +234,8 @@ class TelegramBot:
             parts = text.split(None, 2)
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
-            if program in ("list", "status"):
-                for chunk in split_message(self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", **asking)):
+            if program in ("list", "status", "stop", "steer", "approve"):
+                for chunk in split_message(self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", request_id=msg.get("message_id"), **asking)):
                     self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
             if not task:

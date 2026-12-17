@@ -1,7 +1,7 @@
 """Starting, finding and resuming work, the same way from every interface.
 
-An interface (terminal, CLI, bots, dashboard) says who is asking in a WorkRequest, and gets facts back. How they are shown,
-and how a worker is run, stay with the caller. Who is asking (`origin`, `person`, `private`) comes from the connection
+An interface (terminal, CLI, bots, dashboard) says who is asking in a WorkRequest, and gets facts back. Formatting stays
+with the caller, and WorkRunner runs the worker. Who is asking (`origin`, `person`, `private`) comes from the connection
 itself, never from what someone typed. What they may do is decided in policy.py.
 """
 
@@ -19,7 +19,7 @@ from .workspace import Workspace
 
 READS = policy.READS
 STARTS = ("start", "review")  # change a separate copy, or only read the folder
-OPERATIONS = (*READS, *STARTS, "resume", "once")  # policy.WORK also decides stop, steer and approve, which nothing offers yet
+OPERATIONS = (*READS, *STARTS, "resume", "once", *tasks.CONTROLS)
 
 
 class WorkRefused(ValueError):
@@ -42,6 +42,9 @@ class WorkRequest:
     program: str = ""
     delivery: str = ""  # the same for a repeated message, so it isn't done twice
     person: str = ""  # the chat account that asked (this computer's own interfaces are always the owner)
+    attempt: int = 0
+    approval_id: str = ""
+    rights: tuple[str, ...] | None = None
 
     @property
     def key(self) -> str | None:
@@ -79,6 +82,21 @@ def read_command(request: WorkRequest, action: str, text: str) -> WorkRequest:
         return replace(request, program=parts[0], goal=parts[1])
     if request.operation == "start":
         return replace(request, program=action, goal=text)
+    if request.operation in tasks.CONTROLS:
+        parts = text.split(None, 2)
+        if len(parts) != (2 if request.operation == "stop" else 3):
+            raise WorkRefused(tasks.HELP)
+        task_id, number = parts[:2]
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", number):
+            raise WorkRefused("Use the attempt number shown in /delegate status ID.")
+        tail = parts[2] if len(parts) == 3 else ""
+        approval_id = ""
+        if request.operation == "approve":
+            response = tail.split()
+            if len(response) != 2 or response[1] not in ("yes", "no"):
+                raise WorkRefused(tasks.HELP)
+            approval_id, tail = response
+        return replace(request, task_id=task_id, attempt=int(number), goal=tail, approval_id=approval_id)
     if len(words) not in {"list": (0,), "status": (1,), "resume": (1, 2)}[request.operation]:
         raise WorkRefused(tasks.HELP)
     return replace(request, task_id=words[0] if words else "", program=words[1] if len(words) == 2 else "")
@@ -100,7 +118,8 @@ class WorkService:
         """Before any lookup, so a refusal says nothing about what exists."""
         if request.operation not in OPERATIONS:
             raise WorkRefused(f"Choose one of: {', '.join(OPERATIONS)}.")
-        decision = policy.work(self.ws, request.operation, project=request.project, origin=request.origin, person=request.person,
+        fresh = Workspace(self.ws.root)
+        decision = policy.work(fresh, request.operation, project=request.project, origin=request.origin, person=request.person,
                                private=request.private, helper=delegate.is_helper())
         if decision.effect == policy.DENY:
             raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
@@ -121,7 +140,8 @@ class WorkService:
             review = request.operation == "review"
             task_id, created = self.store.create(
                 request.goal, request.key, kind="review" if review else delegate.task_kind(request.goal),
-                strategy=execution.REVIEW if review else execution.WORKTREE, origin=request.origin, session=request.actor)
+                strategy=execution.REVIEW if review else execution.WORKTREE, origin=request.origin, session=request.actor,
+                ceiling=policy.attempt_mode(Workspace(self.ws.root), request.origin))
             return Accepted(request, task_id, spec, duplicate=not created)
         task, previous = self.store.get(request.task_id)
         self.store.check_strategy(task["strategy"])
@@ -133,12 +153,44 @@ class WorkService:
         self.store.check_resumable(request.task_id)
         return Accepted(request, request.task_id, spec)
 
+    def control(self, request: WorkRequest) -> WorkResult:
+        self.authorize(request)
+        if (request.operation not in tasks.CONTROLS or type(request.attempt) is not int
+                or not 0 < request.attempt < 10**18):
+            raise WorkRefused(tasks.HELP)
+        self.store.get(request.task_id)
+        if request.operation == "approve":
+            from .work_approval import answer
+
+            if not re.fullmatch(r"[a-f0-9]{10}", request.approval_id) or request.goal not in ("yes", "no"):
+                raise WorkRefused(tasks.HELP)
+            return WorkResult(reply=answer(self.store, request))
+        if request.operation == "steer" and not request.goal.strip():
+            raise WorkRefused("Write a note for the next checkpoint.")
+        return WorkResult(reply=self.store.control(request.operation, request.task_id, request.attempt,
+                          tasks.printable(request.goal.strip())[:4000], request.key, lambda: self.authorize(request)))
+
+    def dispatch(self, accepted: Accepted, *, helper_factory=None, read_usage=None, emit=None, cancelled=lambda: False,
+                 claimed=None) -> str:
+        from .work_runner import WorkRunner
+
+        self.authorize(accepted.request)
+        if accepted.duplicate:
+            return self.store.status(accepted.task_id)
+        return WorkRunner(self.ws, helper_factory=helper_factory, read_usage=read_usage).run(accepted, emit, cancelled, claimed)
+
+    def submit(self, request: WorkRequest, **runner_options) -> WorkResult:
+        """Accept and dispatch a job without an Agent or a conversational session."""
+        return WorkResult(reply=self.dispatch(self.accept(request), **runner_options))
+
     def handle(self, request: WorkRequest, *, lock: AbstractContextManager, tracked: Callable[[Accepted], str],
                once: Callable[[WorkRequest], str]) -> WorkResult:
         """Do all of it while the caller waits. `tracked` and `once` run the worker."""
         self.authorize(request)
         if request.operation in READS:
             return self.view(request)
+        if request.operation in tasks.CONTROLS:
+            return self.control(request)
         if request.operation == "once" or not request.private:
             return WorkResult(reply=once(request))  # a group has no private record to keep, so its work is one-off
         with lock:

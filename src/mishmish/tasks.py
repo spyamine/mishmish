@@ -16,11 +16,13 @@ from .execution import OWNER_REF, REVIEW, STRATEGIES, WORKTREE
 from .safety import printable
 from .workspace import Workspace
 
-COMMANDS = ("list", "status", "resume", "review")
-HELP = "/delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [codex|claude_code]"
+CONTROLS = ("stop", "steer", "approve")
+COMMANDS = ("list", "status", "resume", "review", *CONTROLS)
+HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID · /delegate resume ID [WORKER]\n"
+        "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 1  # 0 is the store from before it had a version
+SCHEMA = 2  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -33,9 +35,32 @@ BASE_TABLES = (
 ADDED = {
     "tasks": (("kind", "TEXT NOT NULL DEFAULT 'coding'"), ("strategy", f"TEXT NOT NULL DEFAULT '{WORKTREE}'"),
               ("owner", f"TEXT NOT NULL DEFAULT '{OWNER_REF}'"), ("created_at", "REAL"), ("origin", "TEXT"), ("session", "TEXT"),
-              ("requirements", "TEXT NOT NULL DEFAULT '[]'")),
+              ("requirements", "TEXT NOT NULL DEFAULT '[]'"),
+              ("state", "TEXT NOT NULL DEFAULT 'queued'"), ("reason", "TEXT NOT NULL DEFAULT ''"),
+              ("ceiling", "TEXT NOT NULL DEFAULT 'careful'")),
     "runs": (("origin", "TEXT"), ("started_at", "REAL"), ("ended_at", "REAL")),
 }
+
+WORK_TABLES = (
+    """CREATE TABLE IF NOT EXISTS work_events (
+        sequence INTEGER PRIMARY KEY, task TEXT NOT NULL, attempt INTEGER, state TEXT NOT NULL,
+        reason TEXT NOT NULL, at REAL NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS events_by_task ON work_events (task, sequence)",
+    """CREATE TABLE IF NOT EXISTS work_controls (
+        id TEXT PRIMARY KEY, task TEXT NOT NULL, attempt INTEGER NOT NULL, operation TEXT NOT NULL,
+        body TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT UNIQUE)""",
+    "CREATE INDEX IF NOT EXISTS controls_by_attempt ON work_controls (task, attempt, operation, state)",
+    """CREATE TABLE IF NOT EXISTS work_approvals (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, task TEXT NOT NULL, attempt INTEGER NOT NULL,
+        action TEXT NOT NULL, scope TEXT NOT NULL, summary TEXT NOT NULL, expires REAL NOT NULL,
+        state TEXT NOT NULL, origin TEXT, person TEXT, delivery TEXT UNIQUE)""",
+    "CREATE INDEX IF NOT EXISTS approvals_by_attempt ON work_approvals (task, attempt, state)",
+    """CREATE TABLE IF NOT EXISTS deferred (
+        position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL,
+        retired INTEGER NOT NULL DEFAULT 0)""",
+    "CREATE TABLE IF NOT EXISTS work_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+)
+RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
 
 
 class TaskError(ValueError):
@@ -70,6 +95,10 @@ def migrate(path: Path) -> None:
                     for name, kind in columns:
                         if name not in there:
                             db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                for statement in WORK_TABLES:
+                    db.execute(statement)
+                db.execute("""UPDATE tasks SET state = COALESCE(
+                    (SELECT state FROM runs WHERE task = tasks.id ORDER BY number DESC LIMIT 1), 'queued')""")
                 db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
         except BaseException:
@@ -148,7 +177,8 @@ class Tasks:
         return _git(self.ws.project_root, "rev-parse", "--verify", "HEAD^{commit}").strip()
 
     def create(self, goal: str, request: str | None = None, *, kind: str = "coding", strategy: str = WORKTREE,
-               origin: str | None = None, session: str | None = None, requirements: list | None = None) -> tuple[str, bool]:
+               origin: str | None = None, session: str | None = None, requirements: list | None = None,
+               ceiling: str = "careful") -> tuple[str, bool]:
         """`kind` is what the task is for, `strategy` how it is carried out, `requirements` what must be checked at the end."""
         if not goal.strip():
             raise TaskError("Tell the delegate what to do.")
@@ -164,12 +194,14 @@ class Tasks:
         self.root.mkdir(mode=0o700, exist_ok=True)
         task_id = uuid4().hex[:12]
         with self._db() as db:
-            created = db.execute("""INSERT INTO tasks (id, goal, base, request, kind, strategy, owner, created_at, origin, session, requirements)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request) DO NOTHING""",
+            created = db.execute("""INSERT INTO tasks (id, goal, base, request, kind, strategy, owner, created_at, origin, session, requirements, ceiling)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request) DO NOTHING""",
                                  (task_id, goal, base, request, kind, strategy, OWNER_REF, time.time(), origin, session,
-                                  json.dumps(requirements or []))).rowcount
+                                  json.dumps(requirements or []), ceiling)).rowcount
             if not created:
                 task_id = db.execute("SELECT id FROM tasks WHERE request = ?", (request,)).fetchone()["id"]
+            else:
+                self._transition(db, task_id, None, "queued", "Request accepted.")
         return task_id, bool(created)
 
     @staticmethod
@@ -185,6 +217,15 @@ class Tasks:
 
     def _latest(self, db, task_id: str):
         return db.execute("SELECT * FROM runs WHERE task = ? ORDER BY number DESC LIMIT 1", (task_id,)).fetchone()
+
+    def _transition(self, db, task: str, attempt: int | None, state: str, reason: str) -> None:
+        db.execute("UPDATE tasks SET state = ?, reason = ? WHERE id = ?", (state, reason, task))
+        self._event(db, task, attempt, state, reason)
+
+    @staticmethod
+    def _event(db, task: str, attempt: int | None, state: str, reason: str) -> None:
+        db.execute("INSERT INTO work_events (task, attempt, state, reason, at) VALUES (?, ?, ?, ?, ?)",
+                   (task, attempt, state, reason, time.time()))
 
     def get(self, task_id: str):
         if not re.fullmatch(r"[a-f0-9]{12}", task_id) or not self.path.is_file():
@@ -202,15 +243,28 @@ class Tasks:
             return "running"
         return run["state"]
 
+    def _status(self, task, run) -> str:
+        state = self._state(run)
+        if state in ("queued", "running"):
+            return task["state"]
+        return state
+
+    def _recover(self, db, task, run) -> None:
+        if run is not None and run["state"] == "running" and self._state(run) == "interrupted":
+            number = run["number"]
+            db.execute("UPDATE runs SET state = 'interrupted', ended_at = ? WHERE number = ?", (time.time(), number))
+            self._transition(db, task, number, "interrupted", "The worker process exited without recording an outcome.")
+            self._close_requests(db, task, number, stopped=False, expired=True)
+
     def summaries(self, limit: int = 20) -> list[dict]:
         """The newest tasks, enough of each to recognise it."""
         if not self.path.is_file():
             return []
         with self._db() as db:
             found = []
-            for row in db.execute("SELECT id, goal FROM tasks ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall():
+            for row in db.execute("SELECT * FROM tasks ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall():
                 run = self._latest(db, row["id"])
-                found.append({"id": row["id"], "state": self._state(run), "goal": printable(row["goal"]),
+                found.append({"id": row["id"], "state": self._status(row, run), "goal": printable(row["goal"]),
                               "program": run["program"] if run else None, "account": run["account"] if run else None})
             return found
 
@@ -232,12 +286,15 @@ class Tasks:
             raise TaskError(f"Task {task_id} is already running.")
         if state == "completed":
             raise TaskError(f"Task {task_id} is complete. Use /delegate status {task_id} to review it.")
+        if state not in RESUMABLE:
+            raise TaskError(f"Task {task_id} cannot resume while it is {state}.")
 
     def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None,
               origin: str | None = None):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            strategy = self._get(db, task_id)["strategy"]
+            task = self._get(db, task_id)
+            strategy = task["strategy"]
             self.check_strategy(strategy)
             previous = self._latest(db, task_id)
             if request and db.execute("SELECT 1 FROM runs WHERE request = ?", (request,)).fetchone():
@@ -245,13 +302,15 @@ class Tasks:
             state = self._state(previous)
             self._refuse(task_id, state)
             if state == "interrupted":
-                db.execute("UPDATE runs SET state = 'interrupted' WHERE number = ?", (previous["number"],))
-            if strategy == REVIEW or previous and previous["mode"] == "strict":
+                self._recover(db, task_id, previous)
+            if strategy == REVIEW or task["ceiling"] == "strict" or previous and previous["mode"] == "strict":
                 mode = "strict"
             row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request, origin, started_at)
                                 VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)""",
                              (task_id, program, account, model, mode, os.getpid(), request, origin, time.time()))
-            return row.lastrowid, previous, mode
+            number = row.lastrowid
+            self._transition(db, task_id, number, "running", "Worker claimed the attempt.")
+            return number, previous, mode
 
     def child_started(self, number: int, pid: int) -> None:
         with self._db() as db:
@@ -262,16 +321,97 @@ class Tasks:
             db.execute("UPDATE runs SET thread = ? WHERE number = ?", (thread, number))
 
     def finish(self, number: int, state: str, report: str) -> None:
+        if state not in (RESUMABLE - {"queued"}) | {"completed"}:
+            raise TaskError(f"Invalid attempt outcome: {state}")
         with self._db() as db:
-            run = db.execute("SELECT child FROM runs WHERE number = ?", (number,)).fetchone()
-            child = run["child"] if run and _alive(run["child"]) else None
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute("SELECT * FROM runs WHERE number = ?", (number,)).fetchone()
+            if run is None or run["state"] != "running":
+                return
+            task = run["task"]
+            child = run["child"] if _alive(run["child"]) else None
+            if state == "completed":
+                self._transition(db, task, number, "verifying", "Worker report received.")
+            cleaned = printable(report)[:4000]
             db.execute("UPDATE runs SET state = ?, report = ?, child = ?, ended_at = ? WHERE number = ?",
-                       (state, printable(report)[:4000], child, time.time(), number))
+                       (state, cleaned, child, time.time(), number))
+            self._transition(db, task, number, state, "" if state == "completed" else cleaned[:500])
+            self._close_requests(db, task, number, stopped=state == "stopped")
+
+    def _close_requests(self, db, task: str, number: int, *, stopped: bool, expired: bool = False) -> None:
+        db.execute("""UPDATE work_approvals SET state = ?
+                   WHERE task = ? AND attempt = ? AND state IN ('pending', 'approved')""",
+                   ("expired" if expired else "closed", task, number))
+        db.execute("""UPDATE work_controls SET state = ?
+                   WHERE task = ? AND attempt = ? AND operation = 'stop' AND state = 'requested'""",
+                   ("confirmed" if stopped else "ended first", task, number))
+
+    def active_attempt(self, db, task: str, number: int) -> bool:
+        run = self._latest(db, task)
+        return (run is not None and run["number"] == number and run["state"] == "running"
+                and _alive(run["owner"]) and not self._stop_requested(db, task, number))
+
+    @staticmethod
+    def _stop_requested(db, task: str, number: int) -> bool:
+        return db.execute("""SELECT 1 FROM work_controls
+                           WHERE task = ? AND attempt = ? AND operation = 'stop' AND state = 'requested'""",
+                          (task, number)).fetchone() is not None
+
+    def stop_requested(self, task: str, number: int) -> bool:
+        with self._db() as db:
+            return self._stop_requested(db, task, number)
+
+    def pending_approvals(self, task: str, number: int) -> list[str]:
+        with self._db() as db:
+            return [row["id"] for row in db.execute("""SELECT id FROM work_approvals WHERE task = ? AND attempt = ?
+                                AND state = 'pending' AND expires > ?""", (task, number, time.time()))]
+
+    def control(self, operation: str, task: str, number: int, body: str, delivery: str | None, authorize) -> str:
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            authorize()
+            self._get(db, task)
+            self._recover(db, task, self._latest(db, task))
+            rows = db.execute("""SELECT * FROM work_controls WHERE delivery = ? OR
+                              (task = ? AND attempt = ? AND operation = 'stop' AND ? = 'stop')
+                              ORDER BY rowid""", (delivery, task, number, operation)).fetchall()
+            if rows:
+                row = rows[0]
+                if (row["task"], row["attempt"], row["operation"]) != (task, number, operation):
+                    raise TaskError("That delivery was already used for another control.")
+                return self.control_text(row)
+            if not self.active_attempt(db, task, number):
+                return "That attempt is no longer active."
+            control_id = uuid4().hex[:12]
+            state = "requested" if operation == "stop" else "saved for checkpoint"
+            db.execute("""INSERT INTO work_controls (id, task, attempt, operation, body, state, delivery)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)""", (control_id, task, number, operation, body, state, delivery))
+            self._event(db, task, number, operation, state)
+            if operation == "stop":
+                db.execute("""UPDATE work_approvals SET state = 'closed' WHERE task = ? AND attempt = ?
+                              AND state IN ('pending', 'approved')""", (task, number))
+            return self.control_text(db.execute("SELECT * FROM work_controls WHERE id = ?", (control_id,)).fetchone())
+
+    @staticmethod
+    def control_text(row) -> str:
+        target = f"Task {row['task']} · attempt {row['attempt']}"
+        if row["operation"] == "stop":
+            return f"{target} · stop {row['state']}."
+        return f"{target} · note saved for the next resume. This worker does not support live steering."
+
+    def checkpoint_notes(self, task: str, number: int) -> list[str]:
+        with self._db() as db:
+            return [row["body"] for row in db.execute("""SELECT body FROM work_controls WHERE task = ? AND attempt <= ?
+                    AND operation = 'steer' ORDER BY rowid""", (task, number))]
+
+    def events(self, task: str) -> list[dict]:
+        with self._db() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM work_events WHERE task = ? ORDER BY sequence", (task,))]
 
     def worktree(self, task_id: str) -> Path:
         return self.root / task_id
 
-    def prepare(self, task) -> Path:
+    def prepare(self, task, *, create: bool = True) -> Path:
         """The folder the worker works in. Only the task's own strategy: there is no falling back to another."""
         self.check_strategy(task["strategy"])
         if task["strategy"] == REVIEW:
@@ -283,6 +423,8 @@ class Tasks:
             raise TaskError("This task has no verified commit to start from, so nothing was changed.")
         worktree = self.worktree(task["id"])
         if not worktree.exists():
+            if not create:
+                raise TaskError("The task worktree is missing.")
             _git(self.ws.project_root, "worktree", "add", "--detach", str(worktree), task["base"])
         root = Path(_git(worktree, "rev-parse", "--show-toplevel").strip()).resolve()
         worktree_git = _git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -311,12 +453,25 @@ class Tasks:
 
     def details(self, task_id: str) -> dict:
         """Everything worth showing about one task, as facts. `status_text` turns them into words."""
-        task, run = self.get(task_id)
-        return {"id": task_id, "state": self._state(run), "goal": printable(task["goal"]), "base": task["base"],
+        self.get(task_id)  # validate the identifier before opening the store for updates
+        from .work_approval import listed
+
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = self._latest(db, task_id)
+            self._recover(db, task_id, run)
+            task, run = self._get(db, task_id), self._latest(db, task_id)
+            state = self._status(task, run)
+            approvals = listed(db, task_id, run["number"]) if run else []
+            controls = [self.control_text(row) for row in db.execute(
+                "SELECT * FROM work_controls WHERE task = ? AND attempt = ? ORDER BY rowid",
+                (task_id, run["number"]))] if run else []
+        return {"id": task_id, "state": state, "reason": task["reason"], "goal": printable(task["goal"]), "base": task["base"],
                 "kind": task["kind"], "strategy": task["strategy"], "created_at": task["created_at"],
                 "worktree": str(self.worktree(task_id)) if task["strategy"] == WORKTREE else None, "changes": self.changes(task),
                 "run": run["number"] if run else None, "program": run["program"] if run else None,
-                "account": run["account"] if run else None, "report": (run["report"] if run else None) or ""}
+                "account": run["account"] if run else None, "report": (run["report"] if run else None) or "",
+                "approvals": approvals, "controls": controls}
 
     def status(self, task_id: str) -> str:
         return status_text(self.details(task_id))
@@ -328,6 +483,12 @@ def list_text(found: list[dict]) -> str:
 
 
 def next_step(task: dict, command: str = "mishmish delegate resume") -> str:
+    if any(control.endswith("stop requested.") for control in task.get("controls", [])):
+        return "Wait for the worker to confirm the stop."
+    if task["state"] == "waiting for approval":
+        return "Review the pending approval above."
+    if task["state"] == "verifying":
+        return "The worker's report is being recorded."
     if task["state"] == "running":
         return "It is still working."
     if task["state"] == "completed":
@@ -345,5 +506,10 @@ def status_text(task: dict) -> str:
         lines.append(f"Base: {task['base'][:12]}")
     if task["worktree"]:
         lines.append(f"Worktree: {task['worktree']}")
+    lines.extend(task.get("controls", []))
+    for request in task.get("approvals", []):
+        lines.append(f"Approval {request['id']} · attempt {request['attempt']} · {request['state']}\n{request['summary']}")
+        if request["state"] == "pending":
+            lines.append(f"/delegate approve {task['id']} {request['attempt']} {request['id']} yes|no")
     lines.append(task["changes"])
     return "\n".join(lines)

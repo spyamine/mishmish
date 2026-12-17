@@ -134,8 +134,16 @@ or is read by others by now, it wasn't the owner's then, it was cut off partway,
 `legume.adopt()`, which only the owner can call and which gives them the rights of the place where it is called. In a turn of
 theirs the owner is asked about their own requests only. `finish_queue` runs the rest under `policy.at_most()`: the limit stays
 on the thread through `set_turn`, reaches the approval bridge and the MCP process, and is checked before every brain step and tool, so
-a link or setting read after the first check ends the turn instead of widening it. A request being worked on is marked in
-`queue.jsonl` and removed only when a real brain has answered, so a crash, a stop or an empty chain puts it back.
+a link or setting read after the first check ends the turn instead of widening it. Deferred requests and their claims are
+stored in the project SQLite database. A request is retired only when a real brain answers or the owner clears it. The
+upgrade imports `queue.jsonl` in a single transaction, keeps the original file, and holds imported requests for review.
+Stop any older instance that still writes the file before upgrading.
+
+**Tracked work.** `WorkService` authorizes each request and `WorkRunner` can execute it without an Agent. The task and its
+worker attempts have separate records. SQLite transactions pair state changes with ordered events. Stop, checkpoint notes
+and one-time approvals use task and attempt IDs. The worker acknowledges a stop after it stops. Approval consumption checks
+the exact action, expiry, live permissions and attempt in the same transaction. This stores the worker's outcome.
+Independent verification of the worker's report is planned in 04D.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

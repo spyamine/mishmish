@@ -12,8 +12,10 @@ import threading
 import urllib.request
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
+from .execution import WORKTREE_TOOLS
 from .workspace import Workspace
 
 MAX_OUTPUT_CHARS = 50_000
@@ -464,7 +466,10 @@ class ToolBox:
         from .permissions import prepare
 
         channel = getattr(RUNTIME, "channel", None)
+        tracked = getattr(RUNTIME, "execution", None)
         try:
+            if tracked and name in WORKTREE_TOOLS:
+                args = {**args, "path": tracked.file_path(args.get("path") or ".")}
             args = prepare(self.workspace, channel, name, args or {})
         except (ValueError, TypeError, OSError) as exc:
             return ToolResult(str(exc), is_error=True)
@@ -473,6 +478,12 @@ class ToolBox:
         if blocked:
             return ToolResult(blocked, is_error=True)
         try:
+            if tracked and name in WORKTREE_TOOLS:
+                path = Path(tracked.file_path(args["path"]))
+                if str(path) != args["path"]:
+                    return ToolResult("The path changed while the action was waiting.", is_error=True)
+                if name in ("write_file", "edit_file") and path.is_file() and path.stat().st_nlink != 1:
+                    return ToolResult("This file has more than one filesystem link.", is_error=True)
             return ToolResult(tool.handler(self.workspace, args or {}))
         except Exception as e:  # tool failures are reported to the model, never raised
             return ToolResult(f"{type(e).__name__}: {e}", is_error=True)
