@@ -307,13 +307,13 @@ class Agent:
         from . import knowledge, privacy
 
         try:
-            notes = privacy.Watch(self.ws)
-        except OSError:
-            notes = None
-        try:
             guard = knowledge.Guard(self.ws)
         except OSError:
             guard = None
+        try:
+            notes = privacy.Watch(self.ws)
+        except OSError:
+            notes = None
         try:
             reply = work()
             self._check_access(channel)
@@ -322,8 +322,8 @@ class Agent:
             emit(Event("text", {"text": str(changed), "final": True}))
             return str(changed)
         finally:
-            self._keep_notes_private(notes, channel, emit)
             self._keep_proposals(guard, channel, emit)
+            self._keep_notes_private(notes, channel, emit)
 
     def _keep_proposals(self, guard, channel: str, emit: EventHandler) -> None:
         """What a brain added to files that travel waits for you (see knowledge.Guard)."""

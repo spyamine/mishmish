@@ -267,17 +267,42 @@ def _steers(ws: Workspace, path: Path) -> bool:
     return bool(folders & {part.casefold() for part in parts}) or path.name.casefold() in files
 
 
-def _unapproved(ws: Workspace, tool: str, path: Path, session: str | None) -> bool:
-    """In the mishmish's own folder, others read what you approved, and file names alone can say what a lesson is about."""
+def own_file(ws: Workspace, path: Path, session: str | None) -> Path | None:
+    """The same path under `ws.root`, when it is in the mishmish's own folder and not what this conversation itself was sent."""
     home = next((base for base in (path, *path.parents) if _same(base, ws.root)), None)
     if home is None or path == home:
-        return False
+        return None
     inside = path.relative_to(home).parts
     if inside[0].casefold() == "inbox" and session and len(inside) > 1 and inside[1] == inbox_name(session):
+        return None
+    return ws.root.joinpath(*inside)
+
+
+def _unapproved(ws: Workspace, tool: str, path: Path, session: str | None) -> bool:
+    """In the mishmish's own folder, others read what you approved, and file names alone can say what a lesson is about."""
+    own = own_file(ws, path, session)
+    if own is None:
         return False
     from .knowledge import open_to_others
 
-    return tool == "list_dir" or not open_to_others(ws, ws.root.joinpath(*inside))
+    return tool == "list_dir" or not open_to_others(ws, own)
+
+
+def readable_text(ws: Workspace, path: Path) -> str | None:
+    """For a tool that opens a file: the text this conversation gets instead of the file's own, or None when that is the same."""
+    from .tools import RUNTIME
+
+    if not shared_now(ws, getattr(RUNTIME, "channel", None)):
+        return None
+    own = own_file(ws, Path(path).resolve(), getattr(RUNTIME, "session", None))
+    if own is None:
+        return None
+    from .knowledge import for_others
+
+    text = for_others(ws, own)
+    if text is None:  # it was allowed a moment ago
+        raise PermissionError("The owner hasn't said that others may read it.")
+    return text
 
 
 def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -> str | None:

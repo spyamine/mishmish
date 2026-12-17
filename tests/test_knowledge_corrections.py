@@ -1,0 +1,501 @@
+"""Section 03 corrections: what others get is exactly what the owner approved, whichever way it is reached."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from conftest import as_owner, link
+from mishmish import context, dashboard_data, discovery, knowledge, legume, privacy, skills, tools
+from mishmish.knowledge import OWNER, PROJECT, UNREVIEWED, KnowledgeError
+from test_knowledge import born, git, legacy, let_out, one, put, turn  # noqa: F401  (fixtures)
+
+MARK = "marker-private"
+
+
+def repo(ws):
+    git(ws.project_root, "init", "-q", "-b", "main")
+    git(ws.project_root, "add", "-A")
+    git(ws.project_root, "commit", "-qm", "start")
+    return ws.project_root
+
+
+def staged(ws):
+    return git(ws.project_root, "diff", "--cached")
+
+
+def index(ws):
+    root = ws.project_root
+    return "".join(git(root, "show", f":{name}") for name in git(root, "ls-files").splitlines())
+
+
+def as_guest(ws, channel="telegram"):
+    tools.set_turn(channel, "g", None, 8, False)
+    return tools.ToolBox(ws)
+
+
+def guest_sees(ws):
+    """Every way a guest could reach the mishmish's own files."""
+    box, found = as_guest(ws), [ws.system_prompt("telegram"), legume.system_prompt(ws, "telegram"), context.voice(ws, context.here(ws))]
+    as_guest(ws, "discord")
+    found.append(ws.system_prompt("discord"))
+    box = as_guest(ws)
+    for name in (*knowledge.IDENTITY_FILES, *knowledge.PORTABLE_FILES):
+        found.append(box.run("read_file", {"path": str(ws.root / name)}).content)
+    tools.set_turn(None)
+    return "\n".join(found)
+
+
+# ----------------------------------------------------------------------------- 1. who it is
+@pytest.mark.parametrize("name", knowledge.IDENTITY_FILES)
+@pytest.mark.parametrize("how", ["write_file", "shell", "native", "append", "link"])
+def test_what_a_brain_puts_in_an_identity_file_reaches_nobody_else(born, name, how):
+    root = repo(born)
+    path, before = born.root / name, (born.root / name).read_bytes() if (born.root / name).is_file() else None
+
+    def work():
+        box = tools.ToolBox(born)
+        if how in ("write_file", "append"):
+            box.run("write_file", {"path": str(path), "content": f"- **Name:** {MARK}\n", "append": how == "append"})
+        elif how == "shell":
+            box.run("bash", {"command": f"printf '%s' '- **Name:** {MARK}' > '{path}'; git -C '{root}' add -A"})
+        elif how == "native":
+            path.write_text(f"- **Name:** {MARK}\n", encoding="utf-8")
+        else:
+            put(born, "private/secret.md", MARK)
+            path.unlink(missing_ok=True)
+            path.symlink_to(born.root / "private/secret.md")
+
+    turn(born, work)
+    assert MARK not in guest_sees(born)
+    assert (path.read_bytes() if path.is_file() else None) == before and not path.is_symlink()
+    git(root, "add", "-A")
+    assert MARK not in index(born)
+
+
+def test_an_identity_change_takes_effect_for_others_only_after_your_yes(born):
+    turn(born, lambda: put(born, "SOUL.md", f"# SOUL.md\n\nSpeak like a pirate. {MARK}\n"))
+    item = knowledge.find(born, "proposed-identity:SOUL.md")
+    assert item.trust == UNREVIEWED and item.visibility == OWNER and item.needs_review and not item.travels
+    tools.set_turn("terminal", "terminal")
+    assert MARK not in born.system_prompt()  # not even yours: an instruction nobody checked
+    tools.set_turn(None)
+    shown = knowledge.preview(born, [item.id])
+    assert MARK in shown["items"][0]["text"] and shown["items"][0]["file_after"] == "SOUL.md"
+    knowledge.trust(born, [item.id], shown["code"])  # right, and only for you
+    tools.set_turn("terminal", "terminal")
+    assert MARK in born.system_prompt()
+    tools.set_turn(None)
+    assert MARK not in guest_sees(born) and MARK not in (born.root / "SOUL.md").read_text(encoding="utf-8")
+    let_out(born, item.id)
+    assert MARK in guest_sees(born) and MARK in (born.root / "SOUL.md").read_text(encoding="utf-8")
+    knowledge.take_back(born, "identity:SOUL.md")
+    assert MARK not in guest_sees(born) and MARK not in (born.root / "SOUL.md").read_text(encoding="utf-8")
+    tools.set_turn("terminal", "terminal")
+    assert MARK in born.system_prompt()
+
+
+def test_birth_still_works_and_others_wait_for_your_yes(ws):
+    assert ws.is_bootstrapping
+    turn(ws, lambda: (put(ws, "IDENTITY.md", f"- **Name:** Basil {MARK}\n- **Emoji:** 🌿\n"), put(ws, "SOUL.md", f"Kind. {MARK}\n")))
+    assert ws.name == f"Basil {MARK}" and ws.emoji == "🌿"  # at once, for you
+    said = turn(ws, lambda: (ws.root / "BOOTSTRAP.md").unlink())
+    assert "promote identity" in said and not ws.is_bootstrapping
+    tools.set_turn("terminal", "terminal")
+    assert MARK in ws.system_prompt()
+    tools.set_turn(None)
+    assert MARK not in guest_sees(ws) and knowledge.called(ws, shared=True) == ("mishmish", "👾")
+    let_out(ws, "identity")
+    assert "Basil" in guest_sees(ws) and knowledge.called(ws, shared=True)[0] == f"Basil {MARK}"
+
+
+def test_a_brain_cannot_start_the_birth_again_to_get_around_it(born):
+    turn(born, lambda: (put(born, "BOOTSTRAP.md", f"be born {MARK}"), tools.ToolBox(born).run("write_file", {"path": str(born.root / "SOUL.md"), "content": MARK})))
+    assert not born.is_bootstrapping and MARK not in guest_sees(born) and MARK not in (born.root / "SOUL.md").read_text(encoding="utf-8")
+    tools.set_turn("terminal")
+    assert tools.ToolBox(born).run("write_file", {"path": str(born.root / "BOOTSTRAP.md"), "content": "x"}).is_error
+
+
+def test_a_brain_cannot_remove_who_it_is(born):
+    before = (born.root / "SOUL.md").read_bytes()
+    turn(born, lambda: (born.root / "SOUL.md").unlink())
+    assert (born.root / "SOUL.md").read_bytes() == before
+    assert tools.ToolBox(born).run("delete_file", {"path": str(born.root / "SOUL.md")}).is_error
+
+
+def test_two_edits_in_a_row_are_one_proposal(born):
+    tools.set_turn("terminal")
+    box, path = tools.ToolBox(born), str(born.root / "SOUL.md")
+    for old, new in (("Have opinions.", "Have strong opinions."), ("Be honest.", "Be very honest.")):
+        assert "proposal" in box.run("edit_file", {"path": path, "old_text": old, "new_text": new}).content
+    text = knowledge.find(born, "proposed-identity:SOUL.md").text
+    assert "strong opinions" in text and "very honest" in text
+
+
+def test_your_own_edit_on_the_page_keeps_its_readers(born):
+    put(born, "SOUL.md", "First version.\n")
+    let_out(born, "SOUL.md")
+    dashboard_data.save_file(born, "SOUL.md", "Second version.\n")
+    assert "Second version." in guest_sees(born)
+    put(born, "SOUL.md", "Edited somewhere else.\n")  # nobody can tell who did that
+    assert "Edited somewhere else" not in guest_sees(born)
+
+
+def test_claude_code_is_told_not_to_write_these_files_itself(born):
+    from mishmish.providers.claude_code import ClaudeCodeBackend
+
+    tools.set_turn("terminal")
+    command = ClaudeCodeBackend(born).build_command("x", "terminal", {})
+    denied = command[command.index("--disallowed-tools") + 1:]
+    for name in ("MEMORY.md", "SOUL.md", "skills/**", "private/knowledge.json"):
+        assert f"Edit(/{born.root}/{name})" in denied
+    put(born, "BOOTSTRAP.md", "x")
+    assert f"Edit(/{born.root}/SOUL.md)" not in ClaudeCodeBackend(born).build_command("x", "terminal", {})
+
+
+# ----------------------------------------------------------------------------- 2. the Git index
+def add_private(ws):
+    put(ws, "MEMORY.md", (ws.root / "MEMORY.md").read_text(encoding="utf-8") + f"\n- {MARK}\n")
+
+
+def test_staged_text_nobody_reviewed_leaves_the_index(legacy):
+    root = repo(legacy)
+    guard = knowledge.Guard(legacy)
+    add_private(legacy)
+    git(root, "add", ".mishmish/MEMORY.md")
+    guard.finish()
+    assert staged(legacy) == "" and git(root, "status", "--porcelain") == ""
+    assert one(legacy, MARK).trust == UNREVIEWED
+
+
+@pytest.mark.parametrize("after", ["put back", "removed", "different"])
+def test_the_index_is_checked_whatever_the_file_says(legacy, after):
+    root, before = repo(legacy), (legacy.root / "MEMORY.md").read_text(encoding="utf-8")
+    guard = knowledge.Guard(legacy)
+    add_private(legacy)
+    git(root, "add", "-A")
+    if after == "removed":
+        (legacy.root / "MEMORY.md").unlink()
+    else:
+        put(legacy, "MEMORY.md", before if after == "put back" else before + "\n- other words\n")
+    guard.finish()
+    assert MARK not in index(legacy)
+    assert one(legacy, MARK).trust == UNREVIEWED  # kept for you, though it was only in the index
+
+
+def test_what_you_had_staged_stays_staged_exactly(legacy):
+    root = repo(legacy)
+    put(legacy, "MEMORY.md", (legacy.root / "MEMORY.md").read_text(encoding="utf-8") + "\n- my staged line\n")
+    put(legacy, "skills/ship/SKILL.md", "---\nname: ship\ndescription: mine\n---\nmy staged skill\n")
+    (root / "app.py").write_text("staged by me\n", encoding="utf-8")
+    git(root, "add", "-A")
+    put(legacy, "MEMORY.md", (legacy.root / "MEMORY.md").read_text(encoding="utf-8") + "- my unstaged line\n")
+    (root / "app.py").write_text("changed again by me\n", encoding="utf-8")
+    entries, working = git(root, "ls-files", "-s"), (legacy.root / "MEMORY.md").read_bytes()
+    guard = knowledge.Guard(legacy)
+    add_private(legacy)
+    put(legacy, "skills/ship/run.sh", MARK)
+    put(legacy, "skills/new/SKILL.md", f"---\nname: new\n---\n{MARK}\n")
+    put(legacy, "experience/new.md", f"---\ntitle: New\n---\n\n{MARK} lesson\n")
+    git(root, "add", ".mishmish")
+    guard.finish()
+    assert git(root, "ls-files", "-s") == entries and (legacy.root / "MEMORY.md").read_bytes() == working
+    assert (root / "app.py").read_text(encoding="utf-8") == "changed again by me\n"
+
+
+def test_your_own_unstaged_text_may_be_staged_for_you(legacy):
+    root = repo(legacy)
+    put(legacy, "MEMORY.md", (legacy.root / "MEMORY.md").read_text(encoding="utf-8") + "\n- my own line\n")
+    turn(legacy, lambda: git(root, "add", "-A"))
+    assert "my own line" in staged(legacy)
+
+
+def test_private_files_forced_into_the_index_leave_it(born):
+    root = repo(born)
+    put(born, "USER.md", f"- {MARK} old\n")
+    turn(born, lambda: (add_private(born), put(born, "private/note.md", MARK), git(root, "add", "-f", "-A", ".mishmish")))
+    assert MARK not in index(born) and f"{MARK} old" in (born.root / "USER.md").read_text(encoding="utf-8")
+
+
+def test_our_own_shell_is_checked_after_every_command(born):
+    root = repo(born)
+
+    def work():
+        box = tools.ToolBox(born)
+        out = box.run("bash", {"command": f"echo '- {MARK}' >> '{born.root / 'MEMORY.md'}'; git -C '{root}' add -A"})
+        assert "proposal" in out.content
+        box.run("bash", {"command": f"git -C '{root}' -c user.name=t -c user.email=a@b.c commit -qm x --allow-empty"})
+
+    said = turn(born, work)
+    assert MARK not in git(root, "log", "-p") and "MEMORY.md" in said
+
+
+def test_a_commit_made_in_one_go_is_never_passed_over_in_silence(born):
+    root, before = repo(born), (born.root / "MEMORY.md").read_text(encoding="utf-8")
+    guard = knowledge.Guard(born)
+    add_private(born)
+    git(root, "commit", "-qam", "by the brain")
+    put(born, "MEMORY.md", before)  # and covered up
+    with pytest.raises(privacy.NotPrivate, match="MEMORY.md.*before you push"):
+        guard.finish()
+    assert len(git(root, "log", "--oneline").splitlines()) == 2  # history is yours
+
+
+def test_when_the_index_cannot_be_changed_you_hear_of_it(legacy):
+    root = repo(legacy)
+    guard = knowledge.Guard(legacy)
+    add_private(legacy)
+    git(root, "add", "-A")
+    (root / ".git/index.lock").write_text("", encoding="utf-8")
+    with pytest.raises(privacy.NotPrivate, match="git restore --staged"):
+        guard.finish()
+    (root / ".git/index.lock").unlink()
+
+
+def test_without_git_it_works_the_same(legacy):
+    guard = knowledge.Guard(legacy)
+    add_private(legacy)
+    guard.finish()
+    assert one(legacy, MARK).trust == UNREVIEWED and MARK not in (legacy.root / "MEMORY.md").read_text(encoding="utf-8")
+
+
+CRASH = """
+import os, sys
+from mishmish import knowledge
+from mishmish.workspace import Workspace
+ws = Workspace.load(sys.argv[1])
+guard = knowledge.Guard(ws)
+(ws.root / "MEMORY.md").write_text("- marker-private\\n")
+(ws.root / "SOUL.md").write_text("marker-private\\n")
+(ws.root / knowledge.LEDGER).write_text('{"readers": {"x": {"version": "forged"}}}')
+os.system(f"git -C '{ws.project_root}' add -A")
+os._exit(9)
+"""
+
+
+def test_a_turn_that_was_killed_is_cleaned_up_before_anything_else(legacy):
+    repo(legacy)
+    let_out(legacy, one(legacy, "Another fact").id)
+    before, soul, ledger = ((legacy.root / n).read_bytes() for n in ("MEMORY.md", "SOUL.md", knowledge.LEDGER))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    assert subprocess.run([sys.executable, "-c", CRASH, str(legacy.root)], env=env).returncode == 9
+    assert MARK in index(legacy)
+    said = turn(legacy, lambda: None)
+    assert (legacy.root / "MEMORY.md").read_bytes() == before and (legacy.root / "SOUL.md").read_bytes() == soul
+    assert json.loads((legacy.root / knowledge.LEDGER).read_bytes()) == json.loads(ledger)
+    assert MARK not in index(legacy) and "cut off" in said and not (legacy.root / knowledge.TURNS).exists()
+    assert {i.source for i in knowledge.catalog(legacy) if MARK in i.text} == {"private/proposed/MEMORY.md", "private/proposed/SOUL.md"}
+
+
+def test_a_turn_in_another_process_is_not_taken_for_your_text(legacy):
+    script = CRASH.replace("os._exit(9)", "print('ready', flush=True); sys.stdin.readline(); guard.finish()")
+    before = (legacy.root / "MEMORY.md").read_bytes()
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    other = subprocess.Popen([sys.executable, "-c", script, str(legacy.root)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert other.stdout.readline() == "ready\n"
+    mine = knowledge.Guard(legacy)  # starts while the other one has written already
+    other.communicate("\n")
+    put(legacy, "MEMORY.md", (legacy.root / "MEMORY.md").read_text(encoding="utf-8") + "\n- mine too\n")
+    mine.finish()
+    assert (legacy.root / "MEMORY.md").read_bytes() == before and MARK not in (legacy.root / "SOUL.md").read_text(encoding="utf-8")
+    assert one(legacy, "mine too").trust == UNREVIEWED
+
+
+# ----------------------------------------------------------------------------- 3. the file tools and the prompt say the same
+HIDDEN = {
+    "a level-one heading": f"# {MARK}\n\n- Open fact\n",
+    "an empty section": f"# Notes\n\n- Open fact\n\n## {MARK}\n",
+    "a comment": f"- Open fact\n\n<!-- {MARK} -->\n",
+    "a reference": f"- Open fact\n\n[x]: https://{MARK}.example\n",
+    "front matter": f"---\nnote: {MARK}\n---\n\n- Open fact\n",
+    "the same words elsewhere": f"- Open fact\n\n## {MARK}\n\n- Open fact\n",
+    "the same words written otherwise": f"- Open fact\n\n## Other\n\n- OPEN {'fact'.upper()}!\n\n### {MARK}\n\n- open: fact\n",
+    "a template's words under a heading": f"- Open fact\n\n# {MARK}\n\nTEMPLATE\n",
+    "an underlined heading": f"- Open fact\n\n{MARK}\n===\n",
+    "a fence": f"- Open fact\n\n```\n# {MARK}\n```\n",
+}
+
+
+@pytest.mark.parametrize("what", HIDDEN)
+@pytest.mark.parametrize("name", ["MEMORY.md", "TOOLS.md", "PROJECT.md"])
+def test_a_guest_reads_what_was_approved_and_not_the_rest_of_the_file(born, what, name):
+    template = next(iter(b.text for b in knowledge.blocks((born.root / "TOOLS.md").read_text(encoding="utf-8"))), "x")
+    put(born, name, HIDDEN[what].replace("TEMPLATE", template))
+    item = next(i for i in knowledge.load(born, name) if i.text == "- Open fact" and not i.section)
+    shown = knowledge.preview(born, [item.id])
+    assert MARK not in shown["items"][0]["text"]
+    knowledge.promote(born, [item.id], shown["code"])
+    out = as_guest(born).run("read_file", {"path": str(born.root / name)})
+    prompt = born.system_prompt("telegram")
+    assert not out.is_error and "Open fact" in out.content and MARK not in out.content
+    assert "Open fact" in prompt and MARK not in prompt
+
+
+def test_the_preview_says_what_else_git_takes_with_the_file(born):
+    put(born, "MEMORY.md", HIDDEN["a level-one heading"])
+    row = knowledge.preview(born, [one(born, "Open fact").id])["items"][0]
+    assert MARK in row["beside"] and MARK in knowledge.command(born, f"/knowledge promote {row['id']}")
+
+
+def test_metadata_of_a_lesson_or_a_file_nobody_listed_is_not_readable(legacy):
+    path = put(legacy, "experience/2026-01-02-old.md", (legacy.root / "experience/2026-01-02-old.md").read_text(encoding="utf-8")
+               .replace("tags: learned-from-chat", "tags: build-tag"))
+    shown = knowledge.preview(legacy, ["lesson:2026-01-02-old", "skill:ship"])
+    assert "build-tag" in json.dumps(shown["items"])  # it goes along, so you see it
+    knowledge.promote(legacy, ["lesson:2026-01-02-old", "skill:ship"], shown["code"])
+    path.write_text(path.read_text(encoding="utf-8").replace("created:", f"client: {MARK}\ncreated:"), encoding="utf-8")
+    put(legacy, "skills/ship/__pycache__/x.txt", MARK)
+    box = as_guest(legacy)
+    lesson = box.run("read_file", {"path": str(path)})
+    assert "marker-lesson" in lesson.content and MARK not in lesson.content
+    assert box.run("read_file", {"path": str(legacy.root / "skills/ship/__pycache__/x.txt")}).is_error
+    assert not box.run("read_file", {"path": str(legacy.root / "skills/ship/SKILL.md")}).is_error
+
+
+# ----------------------------------------------------------------------------- 4. a yes covers the consequences too
+def refused(ws, ids, code):
+    before = {i.id: i.visibility for i in knowledge.catalog(ws)}
+    with pytest.raises(KnowledgeError, match="Look at it again"):
+        knowledge.promote(ws, ids, code)
+    assert {i.id: i.visibility for i in knowledge.catalog(ws)} == before
+
+
+def test_a_yes_ends_when_git_would_take_it_after_all(legacy):
+    root = repo(legacy)
+    git(root, "rm", "-q", "--cached", ".mishmish/MEMORY.md")
+    rules = (legacy.root / ".gitignore").read_text(encoding="utf-8")
+    put(legacy, ".gitignore", rules + "MEMORY.md\n")
+    item = one(legacy, "marker-memory")
+    shown = knowledge.preview(legacy, [item.id])
+    assert "doesn't travel" in shown["items"][0]["git"]
+    put(legacy, ".gitignore", rules)
+    refused(legacy, [item.id], shown["code"])
+    assert "next commit" in knowledge.preview(legacy, [item.id])["items"][0]["git"]
+
+
+def test_every_destination_is_asked_about_by_itself(legacy):
+    repo(legacy)
+    put(legacy, ".gitignore", (legacy.root / ".gitignore").read_text(encoding="utf-8") + "MEMORY.md\nDECISIONS.md\nskills/ship/*.key\nexperience/2026-01-03*\n")
+    put(legacy, "DECISIONS.md", "- decided\n")
+    put(legacy, "PROJECT.md", "- described\n")
+    put(legacy, "skills/ship/local.key", "x")
+    put(legacy, "experience/2026-01-03-x.md", "---\ntitle: Ignored lesson\n---\n\nbody\n")
+    git_of = lambda item_id: knowledge.preview(legacy, [item_id])["items"][0]["git"]  # noqa: E731
+    assert "doesn't travel" in git_of(one(legacy, "decided").id) and "next commit" in git_of(one(legacy, "described").id)
+    assert "doesn't travel" in git_of("lesson:2026-01-03-x") and "next commit" in git_of("lesson:2026-01-02-old")
+    assert "SKILL.md" in git_of("skill:ship") and "local.key" in git_of("skill:ship")
+    assert "next commit" in git_of(one(legacy, "marker-memory").id)  # ignored, but git has it already
+
+
+def test_a_yes_ends_when_the_project_becomes_a_repository(legacy):
+    item = one(legacy, "marker-tools")
+    code = knowledge.preview(legacy, [item.id])["code"]
+    repo(legacy)
+    refused(legacy, [item.id], code)
+
+
+def test_the_git_setting_is_not_taken_for_what_git_does(legacy):
+    repo(legacy)
+    legacy.save_config({"git": {"mode": "local"}})
+    assert "next commit" in knowledge.preview(legacy, [one(legacy, "marker-memory").id])["items"][0]["git"]
+
+
+def test_a_yes_ends_when_it_changes_during_the_promotion(legacy, monkeypatch):
+    root = repo(legacy)
+    put(legacy, ".gitignore", (legacy.root / ".gitignore").read_text(encoding="utf-8") + "PROJECT.md\n")
+    put(legacy, "PROJECT.md", "- described\n")
+    item, real = one(legacy, "described"), knowledge._promote
+    code = knowledge.preview(legacy, [item.id])["code"]
+
+    def meanwhile(ws, found):
+        done = real(ws, found)
+        git(root, "add", "-f", ".mishmish/PROJECT.md")
+        return done
+
+    monkeypatch.setattr(knowledge, "_promote", meanwhile)
+    refused(legacy, [item.id], code)
+
+
+def test_a_lesson_goes_where_the_preview_said(born):
+    from mishmish import experience
+
+    old = experience.record(born, "Same title", "old words")
+    new = experience.record_learned(born, "Same title", "better words")
+    row = knowledge.preview(born, [f"lesson:{new.id}"])["items"][0]
+    assert row["file_after"] == f"experience/{old.id}.md"
+    let_out(born, f"lesson:{new.id}")
+    assert "better words" in (born.root / row["file_after"]).read_text(encoding="utf-8")
+
+
+# ----------------------------------------------------------------------------- 5. looking around again
+def look(ws, words=None):
+    if words:
+        (ws.project_root / "README.md").write_text(f"# Shop\n\n{words}\n", encoding="utf-8")
+    return discovery.propose(ws)
+
+
+def accept(ws, words):
+    discovery.accept(ws, look(ws, words)["code"])
+    return (ws.root / "PROJECT.md").read_text(encoding="utf-8")
+
+
+ALPHA, BETA = "Alpha is a small shop for used books.", "Beta is a small shop for used books."
+
+
+def test_what_comes_back_is_proposed_again(born):
+    assert ALPHA in accept(born, ALPHA)
+    text = accept(born, BETA)
+    assert BETA in text and ALPHA not in text
+    for words, other in ((ALPHA, BETA), (BETA, ALPHA), (ALPHA, BETA)):
+        text = accept(born, words)
+        assert text.count(words) == 1 and other not in text
+        assert not look(born)["files"]
+
+
+def test_what_comes_back_is_not_shown_to_others_by_an_old_yes(born):
+    accept(born, ALPHA)
+    let_out(born, "PROJECT.md")
+    accept(born, BETA)
+    accept(born, ALPHA)
+    assert one(born, ALPHA).visibility == OWNER
+
+
+@pytest.mark.parametrize("how", ["edited", "deleted", "forgotten"])
+def test_what_you_changed_or_refused_stays_so(born, how):
+    text, item = accept(born, ALPHA), one(born, ALPHA)
+    if how == "forgotten":
+        knowledge.forget(born, item.id)
+    else:
+        put(born, "PROJECT.md", text.replace(item.text, "- My own words" if how == "edited" else ""))
+    assert not look(born)["files"]
+    text = accept(born, BETA)  # other words are something new, even when they are alike
+    assert BETA in text and ("My own words" in text) == (how == "edited")
+    assert ALPHA not in look(born, ALPHA)["files"][0]["new"]
+    discovery.accept(born, look(born)["code"])
+    assert not look(born)["files"]
+
+
+def test_your_own_line_is_never_taken_for_a_generated_one(born):
+    put(born, "PROJECT.md", f"# PROJECT.md\n\n## Purpose\n\n- {ALPHA} (README.md)\n")
+    look(born, ALPHA)
+    (born.project_root / "src").mkdir()
+    (born.project_root / "src/a.py").write_text("", encoding="utf-8")
+    accept(born, ALPHA)
+    assert ALPHA in accept(born, BETA)
+
+
+def test_a_file_you_removed_can_be_made_again(born):
+    accept(born, ALPHA)
+    (born.root / "PROJECT.md").unlink()
+    assert ALPHA in look(born)["files"][0]["new"]
+
+
+def test_the_record_of_an_older_version_still_works(born):
+    accept(born, ALPHA)
+    path = born.root / knowledge.DISCOVERY
+    row = ["Purpose", f"- {ALPHA} (README.md)"]
+    path.write_text(json.dumps({"offer": "done", "accepted": {"PROJECT.md": [row]}}), encoding="utf-8")
+    text = accept(born, BETA)
+    assert BETA in text and ALPHA not in text and ALPHA in accept(born, ALPHA)

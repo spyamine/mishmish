@@ -1310,6 +1310,7 @@ async function previewKnowledge(ids) {
     const r = await api(`/api/knowledge/preview?ids=${encodeURIComponent(ids.join(" "))}`);
     knowDetail(el("h3", {}, "Two separate choices"), ...r.items.flatMap((i) => [el("b", {}, i.title), i.section ? hint("Under: " + i.section) : null,
       el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, i.text),
+      i.beside ? el("div", {}, hint("Also in the destination"), el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, i.beside)) : null,
       hint(`${i.author === "unknown" ? "No record of who wrote it" : "From " + i.author}${i.origin ? ", " + i.origin : ""}. Can read it now: ${i.readers_now}.`)].filter((k) => k != null)),
       el("div", { class: "notice" }, el("b", {}, "It's right, and stays yours"), hint("Your own conversations use it as checked. Nobody else reads it."),
         el("button", { class: "btn small", onclick: knowDo({ action: "trust", ids, code: r.code }) }, "Trust it, only for me")),

@@ -195,10 +195,16 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
             raise Conflict(f"{name} changed after you opened it. Reload it before saving.")
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = content.encode("utf-8")
-    path.write_bytes(raw)
-    from .knowledge import owner_wrote
+    from . import knowledge
 
-    owner_wrote(ws, name)
+    was_shared = name in knowledge.IDENTITY_FILES and any(
+        item.title == name and item.visibility == knowledge.PROJECT for item in knowledge.load(ws, "identity"))
+    if was_shared:
+        knowledge.refuse_while_busy(ws)
+    path.write_bytes(raw)
+    if was_shared:
+        knowledge.approve(ws, knowledge.find(ws, f"identity:{name}"))
+    knowledge.owner_wrote(ws, name)
     return {"saved": name, "version": _version(raw)}
 
 

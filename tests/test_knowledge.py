@@ -666,7 +666,8 @@ def test_guests_open_only_what_you_approved(legacy):
     ids = [i.id for i in knowledge.load(legacy, "MEMORY.md")]
     let_out(legacy, ids[0])
     tools.set_turn("telegram", "t", None, 8)
-    assert read("MEMORY.md").is_error  # one fact in it is still yours
+    part = read("MEMORY.md")
+    assert not part.is_error and "marker-memory" in part.content and "Another fact" not in part.content
     tools.set_turn(None)
     let_out(legacy, "MEMORY.md", "skill:ship", one(legacy, "marker-lesson").id)
     tools.set_turn("telegram", "t", None, 8)

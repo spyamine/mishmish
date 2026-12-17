@@ -205,6 +205,14 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
   - Project notes nobody approved still go in git with their file, as before. Only what a brain writes from now on is held back.
 - **Next exact action** — run CI on all platforms and close gates 01 to 03. Then 04A.
 
+### 2026-12-17 · Section 03 corrections · gate pending
+
+- Identity changes made during a turn wait for owner review after birth. Shared file reads return approved content, and the dashboard and command previews show what accompanies a promoted item.
+- Turn cleanup checks staged content after shell commands and at turn end. It preserves previously staged entries, recovers interrupted turns from private snapshots, and warns if a local commit already contains unreviewed changes.
+- Promotion confirmations cover the destination and its Git status. Discovery proposes returning generated lines again while retaining the owner's edits and removals.
+- **Verification** — macOS, Python 3.10. Targeted regressions passed (411 tests, including 86 Section 03 correction cases), along with five Claude Code tests. The Linux and Windows CI gates are pending.
+- **Next action** — run CI for sections 01 through 03 and record the gate results.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

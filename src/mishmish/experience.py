@@ -349,10 +349,14 @@ def review(ws: Workspace, lesson_id: str) -> Lesson:
     return lesson
 
 
+def _existing_shared(ws: Workspace, lesson: Lesson) -> Lesson | None:
+    return next((item for item in own_lessons(ws) if not item.private and item.title.lower() == lesson.title.lower()), None)
+
+
 def let_out(ws: Workspace, lesson: Lesson) -> Lesson:
     """Move it among the lessons that travel. If it has the title of one that is there, it was a better version of that one, and
     takes its place. The approval is a step of its own."""
-    there = next((l for l in own_lessons(ws) if not l.private and l.title.lower() == lesson.title.lower()), None)
+    there = _existing_shared(ws, lesson)
     if there is not None and there.path != lesson.path:
         there.body, there.kind, there.tags = lesson.body, lesson.kind, lesson.tags or there.tags
         _store(ws, there)

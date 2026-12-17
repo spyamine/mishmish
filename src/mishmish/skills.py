@@ -68,7 +68,7 @@ class Skill:
 
     def files(self) -> list[str]:
         return sorted(p.relative_to(self.path).as_posix() for p in self.path.rglob("*")
-                      if p.is_file() and p.name != SKILL_FILE and not p.name.startswith("."))
+                      if p.is_file() and p.name != SKILL_FILE and not p.name.startswith(".") and "__pycache__" not in p.parts)
 
 
 # ----------------------------------------------------------------------------- frontmatter

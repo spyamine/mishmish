@@ -300,41 +300,53 @@ def offered(ws: Workspace) -> bool:
     return due and not ws.is_bootstrapping and not any((ws.root / name).is_file() for name in FILES)
 
 
-def merge(text: str, found: list[Found], accepted: list[list[str]], forgotten=lambda line: False) -> str:
-    """The file with what is new in the project, and without what is no longer there. `accepted`: every [section, line] that was
-    ever written from here. A line that is neither there nor found any more is yours, or you took it out."""
-    before = {(section, line) for section, line in accepted}
-    now = {(f.section, f.text) for f in found}
-    for block in reversed(knowledge.blocks(text)):
-        if (block.section, block.text) in before and (block.section, block.text) not in now:
-            text = knowledge._cut(text, block)
+def _merge(text: str, found: list[Found], accepted: list[list[str]], suppressed: list[list[str]], forgotten) -> tuple[str, list, list]:
+    before = {tuple(row) for row in accepted}
+    blocked = {tuple(row) for row in suppressed}
     there = {(b.section, b.text) for b in knowledge.blocks(text)}
+    blocked.update(before - there)
+    seen = {(item.section, item.text) for item in found}
+    for block in reversed(knowledge.blocks(text)):
+        if (block.section, block.text) in before - seen:
+            text = knowledge._cut(text, block)
+    active = before & there & seen
     for item in found:
-        if (item.section, item.text) not in there and (item.section, item.text) not in before and not forgotten(item.text):
+        row = (item.section, item.text)
+        if row not in there and row not in blocked and not forgotten(item.text):
             text = knowledge._insert(text, item.section, item.text)
-    return text
+            there.add(row)
+            active.add(row)
+    return text, sorted(active), sorted(blocked)
 
 
 def propose(ws: Workspace) -> dict:
     """The new text of each file, the difference, and a code that stands for exactly this change."""
-    found, accepted, out = survey(ws), state(ws).get("accepted"), []
-    accepted = accepted if isinstance(accepted, dict) else {}
+    found, saved, out = survey(ws), state(ws), []
+    accepted, suppressed = (saved.get(key) or {} for key in ("accepted", "suppressed"))
+    forgotten = {knowledge.normal(str(entry.get("text", ""))) for entry in
+                 knowledge._read(ws, knowledge.FORGOTTEN).get("items", []) if isinstance(entry, dict)}
     for name in FILES:
         mine, old = [f for f in found if f.file == name], knowledge._text(ws.root / name)
         if not mine and not old:
             continue
         head = (Path(__file__).parent / "templates" / name).read_text(encoding="utf-8")
-        new = merge(old or head, mine, accepted.get(name) or [], lambda line: knowledge.rejected(ws, "", line))
+        new, active, blocked = _merge(old or head, mine, accepted.get(name, []) if (ws.root / name).exists() else [],
+                                      suppressed.get(name, []), lambda line: knowledge.normal(line[:600]) in forgotten)
         if new == (old or head):
             continue
         diff = "\n".join(difflib.unified_diff(old.splitlines(), new.splitlines(), f"{name} now" if old else "nothing yet", f"{name} after", lineterm="", n=1))
-        out.append({"name": name, "old": old, "new": new, "diff": diff})
-    code = hashlib.sha256(json.dumps([[f["name"], f["old"], f["new"]] for f in out]).encode("utf-8")).hexdigest()[:10] if out else ""
+        out.append({"name": name, "old": old, "new": new, "diff": diff, "active": active, "blocked": blocked})
+    code = hashlib.sha256(json.dumps(out).encode("utf-8")).hexdigest()[:10] if out else ""
     return {"files": out, "code": code, "offer": state(ws).get("offer") or "", "found": [[f.file, f.section, f.text] for f in found]}
 
 
 def accept(ws: Workspace, code: str) -> str:
     """Write exactly the change you looked at."""
+    with knowledge._lock:
+        return _accept(ws, code)
+
+
+def _accept(ws: Workspace, code: str) -> str:
     draft = propose(ws)
     if not draft["files"]:
         raise KnowledgeError("There is nothing new to write.")
@@ -342,20 +354,22 @@ def accept(ws: Workspace, code: str) -> str:
         raise KnowledgeError("The project or these files changed since you looked, so nothing was written. Look again: /knowledge discover")
     names = [f["name"] for f in draft["files"]]
     with knowledge._Change(ws, f"wrote {' and '.join(names)}"):
-        accepted = state(ws).get("accepted")
-        accepted = dict(accepted) if isinstance(accepted, dict) else {}
+        saved = state(ws)
+        accepted, suppressed = (dict(saved.get(key) or {}) for key in ("accepted", "suppressed"))
         for file in draft["files"]:
             name = file["name"]
+            before = {(b.section, b.text) for b in knowledge.blocks(file["old"])}
+            active = set(file["active"])
+            removed = set(map(tuple, accepted.get(name, []))) - active
+            knowledge._withdraw(ws, *(i.id for i in knowledge.load(ws, name) if (i.section, i.text) in removed))
             (ws.root / name).write_text(file["new"], encoding="utf-8")
-            rows = [[section, line] for found, section, line in draft["found"] if found == name]
-            accepted[name] = [*(accepted.get(name) or []), *(row for row in rows if row not in (accepted.get(name) or []))]
-            new = {line for _, line in rows}
-            checked = [i for i in knowledge.load(ws, name) if i.visibility == knowledge.OWNER and i.travels and i.text in new]
+            accepted[name], suppressed[name] = file["active"], file["blocked"]
+            checked = [i for i in knowledge.load(ws, name) if i.travels and (i.section, i.text) in active - before]
             knowledge.approve(ws, *checked, readers=False)
             for item in checked:
                 if item.author == "unknown":
                     knowledge.note_origin(ws, item.id, "mishmish", "looking around the project, and you accepted it")
-        _save(ws, offer="done", accepted=accepted)
+        _save(ws, offer="done", accepted=accepted, suppressed=suppressed)
     return (f"Wrote {' and '.join(names)}. Your own conversations use {'it' if len(names) == 1 else 'them'} from now on. "
             f"To let groups read {'it' if len(names) == 1 else 'them'} too: /knowledge promote {' '.join(names)}")
 

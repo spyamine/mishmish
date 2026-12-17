@@ -119,6 +119,17 @@ def _cost(item: Item) -> int:
     return len(item.title) + len(item.text) + 5 if item.kind == "preference" else len(item.text) + 2
 
 
+def _items(ws: Workspace, who: Audience, source: str, book: knowledge.Ledger | None = None) -> list[Item]:
+    if source == "identity":  # which version of who it is depends on who reads
+        return knowledge.who_it_is(ws, who.access == policy.OWNER, book)
+    return knowledge.load(ws, source, book)
+
+
+def _who_it_is(ws: Workspace, who: Audience | None, *names: str) -> list[Item]:
+    found = {i.title: i for i in _items(ws, who, "identity") if may_read(ws, who, i)} if who else {}
+    return [found[name] for name in names if name in found]
+
+
 def gather(ws: Workspace, who: Audience | None, sources: tuple[str, ...], query: str = "", limits: dict[str, int] | None = None,
            total: int | None = None) -> Chosen:
     """The items of these sources for this audience, in order, without repeats, within the budget or each one's own limit."""
@@ -130,7 +141,7 @@ def gather(ws: Workspace, who: Audience | None, sources: tuple[str, ...], query:
     book, words, seen = knowledge.Ledger(ws), _words(query), set()
     rows: list[tuple[str, Item]] = []
     for source in sources:
-        for item in knowledge.load(ws, source, book):
+        for item in _items(ws, who, source, book):
             if not may_read(ws, who, item) or not _wanted(source, item):
                 continue  # before anything below sees it, and without a trace for people who mustn't know
             key = normal(item.text)
@@ -237,6 +248,9 @@ def system_prompt(ws: Workspace, channel: str = "terminal") -> str:
             parts.append("Git has, or would take, some of your older files about your human, so those are only read. Write anything "
                          "new here instead, never in the old file:\n" + "\n".join(f"- {old} → {new}" for old, new in apart.items()))
         parts.append(PROPOSED_HINT)
+        waiting = [i.source for i in knowledge.load(ws, "identity") if i.trust == knowledge.UNREVIEWED]
+        if waiting:
+            parts.append(f"These changes to who you are wait for your human and aren't in force: {', '.join(waiting)}")
     listed = [i for source in ("skills", "built-in skills") for _, items in got.of(source) for i in items]
     block = skills.prompt_block(ws, {i.id for i in listed})
     if block:
@@ -331,8 +345,7 @@ LEGUME_LIMITS = {"about you": 800, "MEMORY.md": 1500}
 def legume_files(ws: Workspace, channel: str) -> list[str]:
     """For a small local model: who it is, and the little that fits."""
     who = here(ws, channel)
-    parts = [_file(i.title, i.text.strip()[:limit]) for name, limit in (("IDENTITY.md", 600), ("SOUL.md", 800))
-             for i in knowledge.load(ws, "identity") if i.title == name and may_read(ws, who, i)]
+    parts = [_file(i.title, i.text.strip()[:limit]) for name, limit in (("IDENTITY.md", 600), ("SOUL.md", 800)) for i in _who_it_is(ws, who, name)]
     got = gather(ws, who, tuple(LEGUME_LIMITS), objective(), LEGUME_LIMITS)
     for source, name, items in got.parts:
         items = [i for i in items if i.trust != knowledge.UNREVIEWED]
@@ -367,8 +380,7 @@ def already_known(ws: Workspace, who: Audience | None, titles: int = 30) -> tupl
 
 
 def voice(ws: Workspace, who: Audience | None) -> str:
-    return "\n\n".join(i.text[:2500] for name in ("IDENTITY.md", "SOUL.md") for i in knowledge.load(ws, "identity")
-                       if i.title == name and may_read(ws, who, i))
+    return "\n\n".join(i.text[:2500] for i in _who_it_is(ws, who, "IDENTITY.md", "SOUL.md"))
 
 
 def said_already(ws: Workspace, who: Audience | None) -> set[str]:

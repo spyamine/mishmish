@@ -80,7 +80,11 @@ def _schema(properties: dict, required: list[str]) -> dict:
 # ----------------------------------------------------------------------------- handlers
 def _read_file(ws: Workspace, args: dict) -> str:
     path = ws.resolve(args["path"])
-    text = path.read_text(encoding="utf-8", errors="replace")
+    from .policy import readable_text
+
+    text = readable_text(ws, path)
+    if text is None:
+        text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     offset = max(int(args.get("offset") or 1), 1)
     limit = int(args.get("limit") or 2000)
@@ -98,7 +102,9 @@ def _write_file(ws: Workspace, args: dict) -> str:
     path = ws.resolve(args["path"])
     knowledge.refuse_records(ws, path)
     privacy.refuse_old_place(ws, path)
-    before = path.read_text(encoding="utf-8", errors="replace") if args.get("append") and path.is_file() else ""
+    from .knowledge_guard import draft_text
+
+    before = draft_text(ws, path) if args.get("append") and path.is_file() else ""
     held = knowledge.hold_write(ws, path, before + args["content"])
     if held:
         return held
@@ -116,7 +122,9 @@ def _edit_file(ws: Workspace, args: dict) -> str:
 
     path = ws.resolve(args["path"])
     knowledge.refuse_records(ws, path)
-    text = path.read_text(encoding="utf-8")
+    from .knowledge_guard import draft_text
+
+    text = draft_text(ws, path)
     old, new = args["old_text"], args["new_text"]
     if new.strip():  # removing is fine
         from . import privacy
@@ -140,6 +148,10 @@ def _delete_file(ws: Workspace, args: dict) -> str:
 
     path = ws.resolve(args["path"])
     knowledge.refuse_records(ws, path)
+    from .knowledge_guard import identity_held
+
+    if identity_held(ws, path):
+        raise knowledge.KnowledgeError("Only your human can remove an identity file.")
     path.unlink()
     return f"Deleted {path}"
 
@@ -186,6 +198,17 @@ def _bash(ws: Workspace, args: dict) -> str:
     if stderr:
         parts.append(f"[stderr]\n{stderr.rstrip()}")
     parts.append(status)
+    from .knowledge import _guards
+    from .privacy import NotPrivate
+
+    for guard in _guards(ws):
+        try:
+            held = guard.checkpoint()
+        except NotPrivate as error:
+            parts.append(str(error))
+        else:
+            if held:
+                parts.append(f"Kept as a proposal: {', '.join(held)}")
     return _truncate("\n".join(parts))
 
 

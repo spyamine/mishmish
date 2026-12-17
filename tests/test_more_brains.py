@@ -918,20 +918,21 @@ def test_reach_presets_only_widen_reading(ws, claude):
     denied = out[out.index("--disallowed-tools") + 1:]
     assert f"Read(/{Path.home()}/.ssh/**)" in denied and "Read(//**/.env)" in denied  # secrets stay out of "home"
     ws.save_config({"safety": {"reach": "everything"}})
-    assert "Read(//**)" in args() and "--disallowed-tools" not in args()
+    out = args()
+    assert "Read(//**)" in out and all(not rule.startswith("Read(") for rule in out[out.index("--disallowed-tools") + 1:])
     assert args().count("--add-dir") == 1 and "Edit" not in " ".join(a for a in args() if a.startswith("Read("))
 
 
 def test_the_companion_works_on_the_project_like_claude_code_would(ws):
-    """A brain runs in .mishmish/, so the project must be added: careful reads and edits it (and still asks before risky commands), nothing of it is refused."""
+    """Careful mode can edit project files. Managed knowledge edits go through Mishmish."""
     root = str(ws.project_root)
     out = ClaudeBackend_args(ws)  # careful, the default
-    assert out[out.index("--add-dir") + 1] == root and "--disallowed-tools" not in out
+    assert out[out.index("--add-dir") + 1] == root and f"Edit(/{ws.root}/MEMORY.md)" in out
     ws.save_config({"safety": {"mode": "free"}})
     assert ClaudeBackend_args(ws)[ClaudeBackend_args(ws).index("--add-dir") + 1] == root
     ws.save_config({"safety": {"mode": "strict"}})
     out = ClaudeBackend_args(ws)  # strict only reads: the project is readable, not a working folder
-    assert "--add-dir" not in out and f"Read(/{root}/**)" in out and "--disallowed-tools" not in out
+    assert "--add-dir" not in out and f"Read(/{root}/**)" in out and f"Edit(/{ws.root}/MEMORY.md)" in out
 
 
 def test_the_dashboard_sets_reach_and_refuses_nonsense(ws):

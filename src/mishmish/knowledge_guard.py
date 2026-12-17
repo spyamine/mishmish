@@ -1,0 +1,504 @@
+"""What a brain writes is a proposal: kept apart from what you approved, whatever tool it used."""
+
+from __future__ import annotations
+
+import base64
+import os
+import subprocess
+from fnmatch import fnmatch
+import shutil
+import uuid
+from pathlib import Path
+
+from . import gitsetup, privacy
+from .knowledge_catalog import (DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, TURNS, UNDO, Item,
+                                KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, blocks, note_origin,
+                                text_items)
+from .workspace import PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
+
+def _alive_elsewhere(ws: Workspace) -> bool:
+    """Is another process in the middle of a turn here? Its brain could be the one that is asking."""
+    from .tasks import _alive
+
+    for path in (ws.root / TURNS).glob("*") if (ws.root / TURNS).is_dir() else ():
+        pid = path.name.split("-")[0]
+        if pid.isdigit() and int(pid) != os.getpid():
+            if _alive(int(pid)):
+                return True
+    return False
+
+
+BUSY = "Your mishmish is working in this project right now, so nothing was changed. Wait for it, or stop it, then do this again."
+
+
+def refuse_while_busy(ws: Workspace) -> None:
+    """For everything only you may do: not while a brain works here, and never from a command that a brain started."""
+    from .compat import getenv
+
+    if getenv("TURN") or getenv("HELPER"):
+        raise KnowledgeError("Only your human can do that, themselves. Nothing was changed.")
+    if _alive_elsewhere(ws):
+        raise KnowledgeError(BUSY)
+
+
+# ----------------------------------------------------------------------------- what a brain writes is a proposal
+_GUARDS: dict[str, list["Guard"]] = {}
+
+
+def _guards(ws: Workspace) -> list["Guard"]:
+    return _GUARDS.get(str(ws.root), [])
+
+
+def owner_wrote(ws: Workspace, *names: str) -> None:
+    """You changed these yourself while a turn was running, so it isn't taken for something the brain did."""
+    with _lock:
+        for guard in _guards(ws):
+            for name in names:
+                gone = [known for known in guard.before if known == name or known.startswith(f"{name}/")]
+                for known in gone:
+                    del guard.before[known]
+                for path in [ws.root / name] if (ws.root / name).is_file() else _skill_files(ws.root / name):
+                    rel = _rel(ws, path)
+                    guard.before[rel] = _bytes(path) or b""
+                    guard.modes[rel] = "100755" if path.stat().st_mode & 0o111 else "100644"
+            guard._save_snapshot()
+
+
+def _propose_text(ws: Workspace, name: str, before: str, now: str) -> list[Item]:
+    """Put what `now` has and `before` hasn't in the private part. Returns what is new there."""
+    had, target = {(b.section, b.text) for b in blocks(before)}, ws.root / PROPOSED / name
+    fresh = [(b.section, b.text) for b in blocks(now) if (b.section, b.text) not in had]
+    lines = {line.strip() for line in before.splitlines()}
+    if not fresh:  # only a heading: that says something too
+        fresh = [("", line.lstrip("# ").strip()) for line in now.splitlines() if line.strip() and line.strip() not in lines]
+    if not fresh:
+        return []
+    privacy.keep_here(ws, target)
+    text = _text(target)
+    there = {(b.section, b.text) for b in blocks(text)}
+    for section, block in fresh:
+        if (section, block) not in there:
+            text = _insert(text, section, block)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    new = [i for i in text_items(ws, target, name, "project") if (i.section, i.text) in set(fresh)]
+    for item in new:
+        note_origin(ws, item.id, "mishmish")
+    return new
+
+
+def _keep_skill(ws: Workspace, folder: Path, name: str) -> Path:
+    """A copy of a skill's folder among the proposals. One that was there goes to the backups."""
+    target = ws.root / PROPOSED_SKILLS / name
+    privacy.keep_here(ws, target / "SKILL.md")
+    if target.exists():
+        shutil.move(str(target), str(privacy._shelf(ws, name)))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder, target, symlinks=True)
+    note_origin(ws, f"proposed-skill:{name}", "mishmish")
+    return target
+
+
+def _propose_lesson(ws: Workspace, text: str, fallback: str) -> str:
+    from . import experience
+
+    waiting = ws.root / PROPOSED / "experience" / fallback
+    privacy.keep_here(ws, waiting)
+    waiting.parent.mkdir(parents=True, exist_ok=True)
+    waiting.write_text(text, encoding="utf-8")
+    lesson = experience._parse(waiting, "own")
+    if lesson is None:
+        return _rel(ws, waiting)
+    try:
+        saved = experience.record_learned(ws, lesson.title, lesson.body, lesson.kind, lesson.tags)
+    except experience.ExperienceError:
+        return _rel(ws, waiting)
+    waiting.unlink()
+    return _rel(ws, saved.path)
+
+
+def _portable_name(ws: Workspace, path: Path) -> str | None:
+    """Its name in the workspace, when that file travels and other conversations read it."""
+    for candidate in dict.fromkeys((Path(os.path.abspath(path)), path.resolve())):
+        for root in (ws.root, ws.root.resolve()):
+            if candidate.is_relative_to(root):
+                parts = candidate.relative_to(root).parts
+                if not parts:
+                    continue
+                top = parts[0].casefold()
+                same = next((name for name in (*PORTABLE_FILES, *IDENTITY_FILES) if len(parts) == 1 and name.casefold() == top), None)
+                if same:
+                    return same
+                if top == "skills" and len(parts) > 2:
+                    return "/".join(("skills", *parts[1:]))
+                if top == "experience" and len(parts) == 2 and parts[1].endswith(".md"):
+                    return "/".join(("experience", parts[1]))
+    return None
+
+
+def refuse_records(ws: Workspace, path: Path) -> None:
+    """Your approvals, what you had it forget and the undo copies are never written by a brain's tools."""
+    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, TURNS):
+        record = (ws.root / name).resolve()
+        if path.resolve() == record or path.resolve().is_relative_to(record):
+            raise KnowledgeError(f"{name} holds your human's own decisions. Only they can change them.")
+
+
+def _propose_identity(ws: Workspace, name: str, text: str) -> Item:
+    from .knowledge_catalog import find
+
+    path = ws.root / PROPOSED / name
+    privacy.keep_here(ws, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return find(ws, f"proposed-identity:{name}")
+
+
+def identity_held(ws: Workspace, path: Path) -> bool:
+    name = _portable_name(ws, path)
+    guard = next(iter(_guards(ws)), None)
+    return name in IDENTITY_FILES and not (guard.birth if guard else ws.is_bootstrapping)
+
+
+def draft_text(ws: Workspace, path: Path) -> str:
+    draft = ws.root / PROPOSED / path.name
+    return _text(draft) if identity_held(ws, path) and draft.is_file() else path.read_text(encoding="utf-8")
+
+
+def hold_write(ws: Workspace, path: Path, text: str) -> str | None:
+    """For the file tools, before writing `text`: what happened instead, or None when it can simply be written. What a brain
+    adds to files that travel waits for you. Taking something out is fine."""
+    name = _portable_name(ws, path)
+    if name is None:
+        return None
+    before = _text(ws.root / name)
+    if name in IDENTITY_FILES:
+        if not identity_held(ws, path):
+            return None
+        if name == "BOOTSTRAP.md":
+            raise KnowledgeError("Only your human can start the birth again.")
+        _propose_identity(ws, name, text)
+        where = f"{PROPOSED}/{name}"
+    elif name in PORTABLE_FILES:
+        new = _propose_text(ws, name, before, text)
+        if not new:
+            return None
+        where = f"{PROPOSED}/{name}"
+    elif name.startswith("skills/"):
+        skill, rest = name.split("/")[1], name.split("/", 2)[2]
+        source, target = ws.root / "skills" / skill, ws.root / PROPOSED_SKILLS / skill
+        if not target.is_dir():
+            if source.is_dir():
+                _keep_skill(ws, source, skill)
+            else:
+                privacy.keep_here(ws, target / rest)
+                note_origin(ws, f"proposed-skill:{skill}", "mishmish")
+        wanted = target / rest
+        if not wanted.resolve().is_relative_to(target.resolve()):
+            raise KnowledgeError("That path leaves the skill's folder.")
+        wanted.parent.mkdir(parents=True, exist_ok=True)
+        wanted.write_text(text, encoding="utf-8")
+        where = _rel(ws, wanted)
+    else:
+        where = _propose_lesson(ws, text, name.split("/")[1])
+    return (f"Kept as a proposal in {where}, because {name} travels with the project and others may read it. {name} is as it was. You still "
+            "see the proposal in your own conversations. Your human decides: /knowledge review, or the Knowledge page.")
+
+
+class Guard(privacy.Watch):
+    """Made before a turn. `finish` puts back your approvals, and turns what a brain wrote in the travelling files with tools of
+    its own (a shell, Claude Code, Codex) into proposals. What git brought (a pull, a checkout) is left alone."""
+
+    def __init__(self, ws: Workspace):
+        self.ws = ws
+        with _lock:
+            self.said = []
+            self.root = gitsetup.git_root(ws.root)
+            self.base = (ws.root.resolve().relative_to(self.root).as_posix() + "/"
+                         if self.root and ws.root.resolve() != self.root else "")
+            self.marker = ws.root / TURNS / f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+            ws.ensure_private_patterns()
+            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            from .tasks import _alive
+
+            first = next(iter(_guards(ws)), None)
+            saved = first._snapshot() if first else {}
+            for path in sorted(self.marker.parent.iterdir(), key=lambda path: path.stat().st_mtime_ns):
+                pid = path.name.split("-")[0]
+                if not pid.isdigit():
+                    continue
+                snapshot = _read(ws, _rel(ws, path))
+                if _alive(int(pid)):
+                    if not saved and snapshot:
+                        saved = snapshot
+                else:
+                    if snapshot:
+                        self._load_snapshot(snapshot)
+                        self.said.extend(self._finish())
+                        self.said.append("recovered a turn that was cut off")
+                    path.unlink(missing_ok=True)
+            self._load_snapshot(saved)
+            self._save_snapshot()
+            _GUARDS.setdefault(str(ws.root), []).append(self)
+
+    def _save_snapshot(self) -> None:
+        _write(self.ws, _rel(self.ws, self.marker), self._snapshot())
+
+    def _snapshot(self) -> dict:
+        return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
+                "ledger": base64.b64encode(self.ledger).decode("ascii") if self.ledger is not None else None,
+                "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
+                "birth": self.birth, "modes": self.modes}
+
+    def _load_snapshot(self, saved: dict) -> None:
+        ws = self.ws
+        self.before = {name: base64.b64decode(data) for name, data in saved["before"].items()} if saved else self._now()
+        self.ledger = (base64.b64decode(saved["ledger"]) if saved["ledger"] is not None else None) if saved else _bytes(ws.root / LEDGER)
+        self.forgotten = saved["forgotten"] if saved else _read(ws, FORGOTTEN).get("items") or []
+        self.pending = self._pending()
+        self.stage = saved["stage"] if saved else self._index()
+        self.moves = saved["moves"] if saved else len(self._head_moves())
+        self.committed = saved["committed"] if saved else self._committed(*self.before)
+        self.birth = saved["birth"] if saved else ws.is_bootstrapping
+        self.modes = saved.get("modes", {}) if saved else {
+            name: "100755" if (ws.root / name).stat().st_mode & 0o111 else "100644" for name in self.before}
+
+    def _run_git(self, *args: str, data: bytes | None = None) -> bytes:
+        result = subprocess.run(["git", "-C", str(self.root), *args], input=data, capture_output=True, timeout=30)
+        if result.returncode:
+            raise OSError(result.stderr.decode("utf-8", "replace").strip())
+        return result.stdout
+
+    def _index(self) -> dict[str, list[str]]:
+        if self.root is None:
+            return {}
+        entries = {}
+        for row in self._run_git("ls-files", "--stage", "-z", "--", self.base or ".").split(b"\0"):
+            if not row:
+                continue
+            facts, path = row.split(b"\t", 1)
+            name = os.fsdecode(path).removeprefix(self.base)
+            if self._watched(name):
+                entries.setdefault(name, []).append(facts.decode("ascii"))
+        return entries
+
+    @staticmethod
+    def _private(name: str) -> bool:
+        return any(name.startswith(pattern) if pattern.endswith("/") else fnmatch(name, pattern)
+                   for pattern in (*PRIVATE_PATTERNS, *PERSONAL_PATTERNS))
+
+    @classmethod
+    def _watched(cls, name: str) -> bool:
+        return cls._private(name) or name in (*PORTABLE_FILES, *IDENTITY_FILES) or name.startswith(("skills/", "experience/"))
+
+    def _owner_blob(self, name: str, mode: str, oid: str, stage: str = "0") -> bool:
+        original = self.before.get(name)
+        if original is None or mode != self.modes.get(name) or stage != "0":
+            return False
+        return self._run_git("hash-object", "--path=" + self.base + name, "--stdin", data=original).strip().decode("ascii") == oid
+
+    def _clean_index(self) -> list[str]:
+        if self.root is None:
+            return []
+        current = self._index()
+        repairs, said = [], []
+        for name, entries in current.items():
+            if entries == self.stage.get(name) or self.birth and name in IDENTITY_FILES:
+                continue
+            if not self._private(name) and all(self._owner_blob(name, *entry.split()) for entry in entries):
+                continue
+            if (not self._private(name) and len(self._head_moves()) != self.moves and not self._committed_here(name)
+                    and len(entries) == 1 and entries[0].split()[1] == self._committed(name).get(name)):
+                continue  # a checkout or pull
+            repairs.append((name, len(entries[0].split()[1])))
+            mode, oid, stage = entries[0].split()
+            if self._private(name) or mode not in ("100644", "100755") or stage != "0":
+                continue
+            # Prefer any later working-tree edit when both versions are present.
+            data = self._run_git("cat-file", "blob", oid)
+            if data == _bytes(self.ws.root / name):
+                continue
+            if name in PORTABLE_FILES:
+                previous = self.before.get(name) or b""
+                if _propose_text(self.ws, name, previous.decode("utf-8", "replace"), data.decode("utf-8", "replace")):
+                    said.append(f"staged additions to {name}")
+            elif name in IDENTITY_FILES:
+                _propose_identity(self.ws, name, data.decode("utf-8", "replace"))
+                said.append(f"staged changes to {name}")
+            elif name.startswith("skills/") and len(Path(name).parts) > 2:
+                _, skill, rest = name.split("/", 2)
+                target = self.ws.root / PROPOSED_SKILLS / skill
+                source = self.ws.root / "skills" / skill
+                if not target.exists() and source.is_dir():
+                    _keep_skill(self.ws, source, skill)
+                path = target / rest
+                if not path.resolve().is_relative_to(target.resolve()):
+                    continue
+                privacy.keep_here(self.ws, path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                said.append(f"staged changes to {name}")
+            elif name.startswith("experience/") and name.endswith(".md"):
+                _propose_lesson(self.ws, data.decode("utf-8", "replace"), Path(name).name)
+                said.append(f"staged changes to {name}")
+        if repairs:
+            updates = []
+            for name, width in repairs:
+                path = os.fsencode(self.base + name)
+                updates.append(b"0 " + b"0" * width + b"\t" + path + b"\0")
+                updates.extend(entry.encode("ascii") + b"\t" + path + b"\0" for entry in self.stage.get(name, []))
+            try:
+                self._run_git("update-index", "-z", "--index-info", data=b"".join(updates))
+            except OSError as error:
+                raise privacy.NotPrivate(f"Git still has unreviewed staged changes. Check git restore --staged before you commit: {error}") from error
+        return said
+
+    def _check_commits(self) -> None:
+        if self.root is None:
+            return
+        gone = set()
+        moves = self._head_moves()
+        for commit, how in moves[:len(moves) - self.moves]:
+            if not how.startswith("commit"):
+                continue
+            rows = self._run_git("diff-tree", "--root", "--no-commit-id", "--no-renames", "-r", "-z", commit, "--", self.base or ".")
+            fields = rows.split(b"\0")
+            for facts, path in zip(fields[::2], fields[1::2]):
+                name = os.fsdecode(path).removeprefix(self.base)
+                _, mode, _, oid, action = facts.decode("ascii").split()
+                if not self._watched(name) or action == "D" or self.birth and name in IDENTITY_FILES:
+                    continue
+                if f"{mode} {oid} 0" not in self.stage.get(name, []) and not self._owner_blob(name, mode, oid):
+                    gone.add(name)
+        if gone:
+            raise privacy.NotPrivate(f"a commit made just now has what nobody reviewed in {', '.join(sorted(gone))}. Take it out before you push.")
+
+    def checkpoint(self) -> list[str]:
+        with _lock:
+            held = self._finish()
+            self.said.extend(held)
+            return held
+
+    def _names(self) -> list[str]:
+        root = self.ws.root
+        found = [root / name for name in (*PORTABLE_FILES, *IDENTITY_FILES)]
+        found += sorted((root / "experience").glob("*.md"))
+        found += _skill_files(root / "skills")
+        return [p.relative_to(root).as_posix() for p in found if p.is_file() and not p.is_symlink()]
+
+    def _now(self) -> dict[str, bytes]:
+        return {name: data for name in self._names() if (data := _bytes(self.ws.root / name)) is not None}
+
+    def _pending(self) -> dict[Path, str]:
+        """Lessons waiting for you. A brain can't take that mark off."""
+        from . import experience
+
+        return {l.path: l.id for l in experience.own_lessons(self.ws) if experience.unreviewed(l)}
+
+    def _committed(self, *names: str) -> dict[str, str]:
+        if not names:
+            return {}
+        tops = tuple(dict.fromkeys(name if name in PORTABLE_FILES else name.split("/")[0] for name in names))
+        root = gitsetup.git_root(self.ws.root)
+        base = f"{self.ws.root.relative_to(root).as_posix()}/" if root and self.ws.root != root else ""
+        rows = (row.split("\t", 1) for row in self._git("ls-tree", "-r", "-z", "--full-tree", "HEAD", names=tops).split("\0") if "\t" in row)
+        found = {path.removeprefix(base): facts.split()[2] for facts, path in rows}
+        return {name: found[name] for name in names if name in found}
+
+    def finish(self) -> list[str]:
+        """Plain lines saying what waits for you now."""
+        with _lock:
+            try:
+                self.checkpoint()
+                if self.birth and not self.ws.is_bootstrapping:
+                    self.said.append("birth is complete. Let others read your identity with /knowledge promote identity")
+                return self.said
+            finally:
+                _GUARDS.get(str(self.ws.root), [self]).remove(self)
+                self.marker.unlink(missing_ok=True)
+                try:
+                    self.marker.parent.rmdir()
+                except OSError:
+                    pass
+
+    def _finish(self) -> list[str]:
+        said = self._clean_index()
+        self._restore_records()
+        now, changed_skills = self._now(), set()
+        for name in IDENTITY_FILES:
+            path = self.ws.root / name
+            data = now.pop(name, None)
+            if self.birth or (data == self.before.get(name) and not path.is_symlink()):
+                continue
+            if len(self._head_moves()) != self.moves and not self._committed_here(name) and not self._changed("HEAD", name=name):
+                continue
+            if data is not None:
+                _propose_identity(self.ws, name, data.decode("utf-8", "replace"))
+                said.append(f"changes to {name}")
+            self._put_back(name, self.before.get(name))
+        for name, data in now.items():
+            if data == self.before.get(name):
+                continue
+            if self._committed(name) and not self._changed("HEAD", name=name):
+                if not self._committed_here(name):
+                    continue  # a pull or a checkout: it is as committed
+            if name.startswith("skills/"):
+                changed_skills.add(name.split("/")[1])
+                continue
+            old, path = self._before(name), self.ws.root / name
+            if name in PORTABLE_FILES:
+                new = _propose_text(self.ws, name, (old or b"").decode("utf-8", "replace"), data.decode("utf-8", "replace"))
+                if not new:
+                    continue  # only taken out
+                said.append(f"{len(new)} addition(s) to {name}")
+            else:
+                _propose_lesson(self.ws, data.decode("utf-8", "replace"), path.name)
+                said.append(f"the lesson {path.stem}")
+            self._put_back(name, old)
+        for skill in sorted(changed_skills):
+            _keep_skill(self.ws, self.ws.root / "skills" / skill, skill)
+            for name in {n for n in (*now, *self.before) if n.startswith(f"skills/{skill}/")}:
+                self._put_back(name, self._before(name))
+            for folder in sorted((self.ws.root / "skills").rglob("*"), reverse=True):
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            said.append(f"the skill {skill}")
+        self._check_commits()
+        return said
+
+    def _before(self, name: str) -> bytes | None:
+        try:
+            return self._earlier(name)
+        except Exception:
+            return self.before.get(name)
+
+    def _put_back(self, name: str, data: bytes | None) -> None:
+        path = self.ws.root / name
+        if path.is_symlink():
+            path.unlink()
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def _restore_records(self) -> None:
+        path = self.ws.root / LEDGER
+        if _bytes(path) != self.ledger or path.is_symlink():
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.move(str(path), str(privacy._shelf(self.ws, path.name)))
+            if self.ledger is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(self.ledger)
+        now = _read(self.ws, FORGOTTEN).get("items") or []
+        lost = [entry for entry in self.forgotten if entry not in now]
+        if lost:
+            _write(self.ws, FORGOTTEN, {"items": [*lost, *now]})
+        from . import experience
+
+        for lesson in experience.own_lessons(self.ws):
+            if self.pending.get(lesson.path) == lesson.id and not experience.unreviewed(lesson):
+                lesson.private = lesson.pending = True
+                lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")

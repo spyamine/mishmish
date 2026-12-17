@@ -75,9 +75,9 @@ PERSONAL_PATTERNS = ["USER.md", "PREFERENCES.md", "memory/"]
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
 TEMPLATE_FILES = CONTEXT_FILES + ["BOOTSTRAP.md"]
 PROPOSED_HINT = (
-    "MEMORY.md, TOOLS.md, PROJECT.md, DECISIONS.md, skills and shared lessons travel with the project and groups may read them, so what you "
-    "write there waits in private/proposed/ until your human reviews it (/knowledge review, or the Knowledge page). You can't approve it "
-    "yourself. Nothing more is needed: you still see it. What is about your human goes in USER.md."
+    "MEMORY.md, TOOLS.md, PROJECT.md, DECISIONS.md, AGENTS.md, SOUL.md, IDENTITY.md, skills and shared lessons travel with the project and "
+    "groups may read them. Change them with Mishmish's write_file or edit_file, not with your own tools or the shell. What you write there waits in private/proposed/ until your human reviews it (/knowledge review, or the Knowledge page). You can't approve it "
+    "yourself. Nothing more is needed. A new fact is a hint to you until then, and a change to who you are does nothing yet. What is about your human goes in USER.md."
 )
 
 DEFAULT_MODELS = {
@@ -337,6 +337,14 @@ def find_workspace(start: Path | None = None) -> Path | None:
             if (candidate / CONFIG_FILE).is_file():
                 return candidate
     return None
+
+
+def name_in(text: str) -> tuple[str, str]:
+    """The name and emoji that IDENTITY.md gives."""
+    m = re.search(r"\*\*Name:\*\*\s*(.+)", text) or re.search(r"(?im)^\s*-?\s*name:\s*(.+)$", text)
+    name = m.group(1).strip() if m else ""
+    emoji = re.search(r"\*\*Emoji:\*\*[ \t]*(\S+)", text)
+    return name if name and not name.startswith("(") else "mishmish", emoji.group(1).strip() if emoji else "👾"
 
 
 class Workspace:
@@ -719,19 +727,19 @@ class Workspace:
 
     @property
     def name(self) -> str:
-        text = self._read("IDENTITY.md") or ""
-        m = re.search(r"\*\*Name:\*\*\s*(.+)", text) or re.search(r"(?im)^\s*-?\s*name:\s*(.+)$", text)
-        if m:
-            value = m.group(1).strip()
-            if value and not value.startswith("("):
-                return value
-        return "mishmish"
+        return self._called()[0]
 
     @property
     def emoji(self) -> str:
-        text = self._read("IDENTITY.md") or ""
-        m = re.search(r"\*\*Emoji:\*\*[ \t]*(\S+)", text)
-        return m.group(1).strip() if m else "👾"
+        return self._called()[1]
+
+    def _called(self) -> tuple[str, str]:
+        """For you. What others may know it by is knowledge.called."""
+        if (self.root / PRIVATE_DIR / "proposed" / "IDENTITY.md").is_file():  # maybe one you trusted for yourself
+            from .knowledge import called
+
+            return called(self)
+        return name_in(self._read("IDENTITY.md") or "")
 
     # ---------------------------------------------------------------- prompt
     def _read(self, name: str) -> str | None:

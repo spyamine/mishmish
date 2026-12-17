@@ -238,6 +238,13 @@ class ClaudeCodeBackend:
         read_rules, secrets = ([], []) if shared else reach_rules(self.ws, project=mode == "strict", project_open=project_open)  # "//abs/path": a read rule, not a working folder, so nothing becomes writable
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
+        if not shared and not self.task_mode:
+            from ..knowledge import IDENTITY_FILES, LEDGER, PORTABLE_FILES
+
+            names = [*PORTABLE_FILES, "skills/**", "experience/**", LEDGER]
+            if not self.ws.is_bootstrapping:
+                names.extend(IDENTITY_FILES)
+            secrets.extend(f"{tool}(/{self.ws.root}/{name})" for name in names for tool in ("Edit", "Write"))
         if secrets:
             cmd += ["--disallowed-tools", *secrets]
         if self.model:
