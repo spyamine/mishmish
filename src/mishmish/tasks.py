@@ -22,7 +22,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 2  # 0 is the store from before it had a version
+SCHEMA = 3  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -60,6 +60,15 @@ WORK_TABLES = (
         retired INTEGER NOT NULL DEFAULT 0)""",
     "CREATE TABLE IF NOT EXISTS work_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 )
+CHECKPOINT_TABLES = (
+    """CREATE TABLE work_checkpoints (
+        attempt INTEGER PRIMARY KEY, paths TEXT NOT NULL, last_check TEXT NOT NULL, next_step TEXT NOT NULL)""",
+    """CREATE TABLE work_actions (
+        id INTEGER PRIMARY KEY, scope TEXT NOT NULL, attempt INTEGER, kind TEXT NOT NULL,
+        path TEXT, before TEXT, receipt TEXT, fingerprint TEXT,
+        state TEXT NOT NULL DEFAULT 'pending', at REAL NOT NULL)""",
+    "CREATE INDEX actions_by_scope ON work_actions (scope, id)",
+)
 RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
 
 
@@ -85,9 +94,9 @@ def migrate(path: Path) -> None:
             version = _version(db)
             if version > SCHEMA:
                 raise TaskError("These tasks were saved by a newer Mishmish. Update this one to use them. Nothing was changed.")
-            if version < SCHEMA:
-                if _columns(db, "tasks"):
-                    _backup(path, version)
+            if version < SCHEMA and _columns(db, "tasks"):
+                _backup(path, version)
+            if version < 2:
                 for statement in BASE_TABLES:
                     db.execute(statement)
                 for table, columns in ADDED.items():
@@ -99,7 +108,10 @@ def migrate(path: Path) -> None:
                     db.execute(statement)
                 db.execute("""UPDATE tasks SET state = COALESCE(
                     (SELECT state FROM runs WHERE task = tasks.id ORDER BY number DESC LIMIT 1), 'queued')""")
-                db.execute(f"PRAGMA user_version = {SCHEMA}")
+            if version < 3:
+                for statement in CHECKPOINT_TABLES:
+                    db.execute(statement)
+            db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
@@ -290,7 +302,7 @@ class Tasks:
             raise TaskError(f"Task {task_id} cannot resume while it is {state}.")
 
     def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None,
-              origin: str | None = None):
+              origin: str | None = None, *, reviewed: int = 0):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             task = self._get(db, task_id)
@@ -301,6 +313,13 @@ class Tasks:
                 return None, previous, mode
             state = self._state(previous)
             self._refuse(task_id, state)
+            if reviewed:
+                if previous is None or previous["number"] != reviewed:
+                    raise TaskError("That checkpoint is out of date. Open the current task status.")
+                db.execute("""UPDATE work_actions SET state = CASE WHEN state = 'received' THEN 'accepted' ELSE 'reviewed' END
+                              WHERE scope = ? AND attempt <= ? AND (state = 'pending' OR
+                              (kind = 'file change' AND state = 'received'))""", (task_id, reviewed))
+                self._event(db, task_id, reviewed, "reviewed", "Owner reviewed the unresolved handoff checkpoint.")
             if state == "interrupted":
                 self._recover(db, task_id, previous)
             if strategy == REVIEW or task["ceiling"] == "strict" or previous and previous["mode"] == "strict":
@@ -462,16 +481,28 @@ class Tasks:
             self._recover(db, task_id, run)
             task, run = self._get(db, task_id), self._latest(db, task_id)
             state = self._status(task, run)
+            checkpoint = db.execute("SELECT * FROM work_checkpoints WHERE attempt = ?",
+                                    (run["number"],)).fetchone() if run else None
             approvals = listed(db, task_id, run["number"]) if run else []
             controls = [self.control_text(row) for row in db.execute(
                 "SELECT * FROM work_controls WHERE task = ? AND attempt = ? ORDER BY rowid",
                 (task_id, run["number"]))] if run else []
+        recovery = ""
+        if run and state in RESUMABLE:
+            from .handoff import Journal
+
+            try:
+                folder = self.prepare(task, create=False)
+            except TaskError:
+                folder = self.worktree(task_id)
+            _, recovery = Journal(self.ws, task_id).evidence(folder)
         return {"id": task_id, "state": state, "reason": task["reason"], "goal": printable(task["goal"]), "base": task["base"],
                 "kind": task["kind"], "strategy": task["strategy"], "created_at": task["created_at"],
                 "worktree": str(self.worktree(task_id)) if task["strategy"] == WORKTREE else None, "changes": self.changes(task),
                 "run": run["number"] if run else None, "program": run["program"] if run else None,
                 "account": run["account"] if run else None, "report": (run["report"] if run else None) or "",
-                "approvals": approvals, "controls": controls}
+                "approvals": approvals, "controls": controls, "recovery": recovery,
+                "checkpoint": dict(checkpoint) if checkpoint else None}
 
     def status(self, task_id: str) -> str:
         return status_text(self.details(task_id))
@@ -483,6 +514,8 @@ def list_text(found: list[dict]) -> str:
 
 
 def next_step(task: dict, command: str = "mishmish delegate resume") -> str:
+    if task.get("recovery"):
+        return f"Review the unresolved actions, then use {command} {task['id']} reviewed {task['run']}."
     if any(control.endswith("stop requested.") for control in task.get("controls", [])):
         return "Wait for the worker to confirm the stop."
     if task["state"] == "waiting for approval":
@@ -507,6 +540,9 @@ def status_text(task: dict) -> str:
     if task["worktree"]:
         lines.append(f"Worktree: {task['worktree']}")
     lines.extend(task.get("controls", []))
+    if task.get("recovery"):
+        lines.append(f"Unresolved actions: {task['recovery']}")
+        lines.append(next_step(task, "/delegate resume"))
     for request in task.get("approvals", []):
         lines.append(f"Approval {request['id']} · attempt {request['attempt']} · {request['state']}\n{request['summary']}")
         if request["state"] == "pending":

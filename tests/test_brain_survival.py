@@ -262,10 +262,61 @@ def test_no_retry_after_it_has_started_acting(world):
 
     acts = Acts("codex")
     agent.router.factory = lambda w, spec: {"codex": acts}.get(spec.name) or made[spec.name]
-    agent.run("hi")
+    reply = agent.run("hi")
     assert len(acts.prompts) == 1
-    prompt = made["claude_code"].prompts[0]
-    assert "partly finished" in prompt and "rm" not in prompt.split("partly finished")[0]
+    assert not made["claude_code"].prompts
+    assert "Recovery paused" in reply and "opaque provider action" in reply and "rm thing" not in reply
+
+
+@pytest.mark.parametrize("phase", ["before", "during", "after"])
+def test_notification_handoff_uses_receipts(world, ws, monkeypatch, phase):
+    from mishmish import tools
+
+    agent, made = world
+    sent = []
+    secret = "sk-" + "a" * 30
+    ws.save_credentials(discord_webhook_url="https://example.invalid/" + secret)
+    original = tools._notify
+
+    def post(*args, **kwargs):
+        sent.append(args)
+        if phase == "during":
+            raise TimeoutError(secret)
+        return None  # Discord's default successful webhook response
+
+    monkeypatch.setattr("mishmish.net.http_json", post)
+    box = tools.ToolBox(ws, [tools.Tool("notify", "", {}, original)])
+    notice = {"message": secret, "channel": "discord"}
+
+    class Sends(FakeBackend):
+        def run_turn(self, prompt, state, channel, emit):
+            if phase != "before":
+                emit("tool_call", {"name": "notify", "args": notice, "managed": True})
+                result = box.run("notify", notice)
+                assert result.is_error == (phase == "during")
+            raise BrainFailure("limit", "out of quota")
+
+    class TakesOver(FakeBackend):
+        def run_turn(self, prompt, state, channel, emit):
+            self.prompts.append(prompt)
+            result = box.run("notify", notice)
+            assert not result.is_error
+            return "Finished"
+
+    made.update(codex=Sends("codex"), claude_code=TakesOver("claude_code"))
+    reply = agent.run("Send a notice", approver=lambda _: ALLOW)
+    scope = handoff.entries(ws, "terminal")[0]["checkpoint"]
+    rows = handoff.Journal(ws, scope).actions()
+    assert len(sent) == len(rows) == 1
+    assert secret not in repr([dict(row) for row in rows])
+    if phase == "during":
+        assert not made["claude_code"].prompts
+        assert "Unresolved actions: notification" in reply and rows[0]["state"] == "pending"
+    else:
+        assert reply == "Finished" and rows[0]["state"] == "received"
+        if phase == "after":
+            assert "Confirmed actions" in made["claude_code"].prompts[0]
+            assert secret not in made["claude_code"].prompts[0]
 
 
 def test_a_limit_cools_down_until_the_reported_reset(world, ws):

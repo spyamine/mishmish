@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 from . import tools  # first: loading it also loads the tool modules that import it back
 from . import brains, chats, delegate, handoff, learning, legume, policy, tasks, usage, work_service
@@ -498,22 +499,32 @@ class Agent:
         turn = Turn(session_id, channel, approver, lambda text: self._say(text, channel, emit))
         turn.required = required
         text = self._with_experience(raw_text)
-        handoff.append(self.ws, session_id, "user", raw_text, status="pending")
+        scope = "turn-" + uuid4().hex
+        journal = handoff.Journal(self.ws, scope)
+        handoff.append(self.ws, session_id, "user", raw_text, status="pending", checkpoint=scope)
         used: list[str] = []
 
         def tracked(event: Event) -> None:
+            if event.kind == "provider_interrupted":
+                journal.begin("provider exit without outcome", observation=True)
+                return
             if event.kind == "tool_call":
                 used.append(event.data.get("name", "tool"))
                 turn.partial = True  # once it has acted, repeating the message could repeat the action
+                journal.observed(event.data)
             emit(event)
 
+        before = getattr(tools.RUNTIME, "checkpoint", ""), getattr(tools.RUNTIME, "recovering", False)
+        tools.RUNTIME.checkpoint, tools.RUNTIME.recovering = scope, False
         try:
-            return self._try_brains(turn, text, raw_text, session_id, channel, emit, approver, required, used, tracked)
+            return self._try_brains(turn, text, raw_text, session_id, channel, emit, approver, required, used, tracked, journal)
         finally:
+            tools.RUNTIME.checkpoint, tools.RUNTIME.recovering = before
             legume.release(self.ws, turn.saved, interrupted=turn.partial)  # what a brain answered is off the list by now
 
     def _try_brains(self, turn: Turn, text: str, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver,
-                    required: str | None, used: list[str], tracked: EventHandler) -> str:
+                    required: str | None, used: list[str], tracked: EventHandler, journal: handoff.Journal) -> str:
+        confirmed = ""
         while True:
             brain = self._choose(turn)
             if brain is None:
@@ -532,7 +543,7 @@ class Agent:
                 return reply
             spec = brain.spec
             manual_queue = text.strip() in (legume.FINISH_PROMPT, f"[dashboard] {legume.FINISH_PROMPT}")
-            prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn), turn, manual_queue)
+            prompt = self._with_queue(brain, self._with_handoff(brain, text, session_id, turn, confirmed), turn, manual_queue)
             resume = turn.attempts.get(spec.session_key, 0) > 0
             try:
                 reply = self._run_on(brain, prompt, session_id, channel, tracked, resume=resume)
@@ -540,10 +551,23 @@ class Agent:
                 raise  # no other brain may go on with it either
             except Exception as error:
                 failure = classify(error)
+                confirmed, unresolved = journal.evidence(self.ws.project_root.resolve())
+                if unresolved:
+                    turn.partial = True
                 self._notify(session_id, "failure", brain=spec.label, failure=failure.kind, text=str(failure))
                 if self.router.on_failure(brain, failure, turn) == "next":
-                    handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
+                    tools.RUNTIME.recovering = True
+                    reply = handoff.redacted(self.ws, str(failure), 1000)
+                    if unresolved:
+                        reply = f"{handoff.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
+                    handoff.append(self.ws, session_id, "assistant", reply, spec.session_key, used, "failed")
+                    if unresolved:
+                        self.last_turns[session_id] = {"brain": spec.session_key, "failed": True}
+                        emit(Event("text", {"text": reply, "final": True}))
+                        return reply
                 continue
+            if turn.partial and not self._was_cancelled(session_id):
+                journal.observed_return()
             if self._was_cancelled(session_id):
                 turn.partial = True  # you stopped it: what was saved goes back on the list
             elif brain.spec.is_real:
@@ -862,7 +886,7 @@ class Agent:
         except Exception:
             pass
 
-    def _with_handoff(self, brain: Brain, text: str, session_id: str, turn: Turn) -> str:
+    def _with_handoff(self, brain: Brain, text: str, session_id: str, turn: Turn, confirmed: str = "") -> str:
         key = brain.spec.session_key
         meta = self.sessions.meta(session_id)
         seen = int((meta.get("seen") or {}).get(key, 0))
@@ -875,7 +899,8 @@ class Agent:
 
         note = handoff.build_note(handoff.entries(self.ws, session_id), seen, key, brain.spec.is_local,
                                   words.get("text") if words.get("brain") != key else None, turn.partial,
-                                  context.said_already(self.ws, context.here(self.ws, turn.channel)))
+                                  context.said_already(self.ws, context.here(self.ws, turn.channel)), confirmed=confirmed,
+                                  redact=lambda value: handoff.redacted(self.ws, value, handoff.LOG_CHARS))
         if brain.is_legume and turn.channel == "heartbeat":
             text += legume.HEARTBEAT_NOTE
         return f"{note}\n\n{text}" if note else text
@@ -1027,7 +1052,7 @@ class Agent:
                 continue
             results = []
             for call in step.tool_calls:
-                emit(Event("tool_call", {"name": call.name, "args": call.args}))
+                emit(Event("tool_call", {"name": call.name, "args": call.args, "managed": True}))
                 result = brain.toolbox.run(call.name, call.args)
                 emit(Event("tool_result", {"name": call.name, "content": result.content, "is_error": result.is_error}))
                 results.append((call, result))

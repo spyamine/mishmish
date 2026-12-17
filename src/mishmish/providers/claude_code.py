@@ -361,6 +361,9 @@ class ClaudeCodeBackend:
 
         if self.stop_check and self.stop_check():
             return replies[-1] if replies else ""
+        if code < 0:
+            emit("provider_interrupted", {})
+            raise BrainFailure("unknown", f"Claude Code exited on signal {-code}.")
         return self._outcome(final, replies, code, stderr, retry_kind, retry_at, resumed)
 
     def _outcome(self, final: dict | None, replies: list[str], code: int, stderr: str, retry_kind: str | None,
@@ -433,7 +436,11 @@ class ClaudeCodeBackend:
                 emit("text", {"text": block["text"], "final": False})
             elif block.get("type") == "tool_use":
                 args = block.get("input") if isinstance(block.get("input"), dict) else {}
-                emit("tool_call", {"name": str(block.get("name") or "tool"), "args": args})
+                name = str(block.get("name") or "tool")
+                data = {"name": name, "args": args}
+                if name.startswith("mcp__mishmish__"):
+                    data["managed"] = True
+                emit("tool_call", data)
 
     def _handle_results(self, message: object, emit: Callable[[str, dict], None]) -> None:
         for block in self._blocks(message):

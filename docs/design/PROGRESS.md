@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — finish platform CI for sections 01 to 03 and start [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs).**
+**Next up — finish platform CI for sections 01 to 03 and start [04D · Verify completion](plans/project-intelligence/04-recovery.md#04d--verify-completion).**
 
-**14 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**15 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 03 are built. Their gates still require the platform CI matrix. Section 04 is two items in, with provider handoffs and independent verification still ahead.
+Sections 01 to 03 are built. Their gates still require the platform CI matrix. Section 04 has durable provider handoffs. Independent verification is next.
 
 ## Section board
 
@@ -15,7 +15,7 @@ Sections 01 to 03 are built. Their gates still require the platform CI matrix. S
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
-| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 2/4 | Pending | 3 |
+| [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 3/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
@@ -50,7 +50,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - [x] [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store)
 - [x] [04B · Unify deferred work and transitions](plans/project-intelligence/04-recovery.md#04b--unify-deferred-work-and-transitions)
-- [ ] [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs)
+- [x] [04C · Checkpoint provider handoffs](plans/project-intelligence/04-recovery.md#04c--checkpoint-provider-handoffs)
 - [ ] [04D · Verify completion](plans/project-intelligence/04-recovery.md#04d--verify-completion)
 
 ### 05 · Missions and spending limits
@@ -265,6 +265,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - The full Linux suite on Python 3.13 passed with 2,173 tests and one skip. On macOS with Python 3.10, 169 recovery, dashboard, queue, voice and alias tests passed, followed by 94 work contract, migration and recovery tests.
 - Keep older queue writers stopped during upgrade. For rollback, reconcile work recorded in schema 2 before restoring the SQLite backup or reactivating the old queue file.
 - Next is 04C, with Windows and hosted CI still pending.
+
+### 2026-12-17 · 04C · from 5de4d0f
+
+- Schema 3 records action intents, file receipts and tracked checkpoints. Resuming compares local file receipts with the checkout and includes confirmed actions in a bounded, redacted handoff. Routed chat uses the same journal for checked actions such as notifications.
+- Missing receipts and opaque actions stop automatic handoff. The owner can review the worktree or delivery history and acknowledge the specific attempt from Work or with `/delegate resume ID reviewed ATTEMPT [WORKER]`. A reviewed resume starts a fresh provider thread.
+- Fake providers cover quota loss before and after a file edit or notification, losing a receipt, file drift and abrupt worker exit. Section 04D will verify worker results independently. Hosted CI remains pending.
+- **Tests** — the session that built it reported the local suite at 2181 passed, 1 skipped. Re-run before commit, nine affected files, macOS: 422 passed. CI: not run.
 
 ### Template for the next update
 

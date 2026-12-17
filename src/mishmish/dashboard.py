@@ -420,7 +420,7 @@ class DashboardApp:
             raise Conflict("Say which project this is for.")
         return WorkRequest(operation, Path(project), CHANNEL, SESSION_ID, True, task_id=str(body.get("id") or ""),
                            goal=str(body.get("goal") or "").strip(), program=str(body.get("program") or ""),
-                           delivery=str(body.get("delivery") or ""))
+                           delivery=str(body.get("delivery") or ""), attempt=body.get("reviewed", 0))
 
     @staticmethod
     def _work(ask: Callable[[], Any]) -> Any:

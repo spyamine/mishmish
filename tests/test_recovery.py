@@ -1,4 +1,4 @@
-"""04B checks using fake providers and temporary project stores."""
+"""Durable work checks using fake providers and temporary project stores."""
 
 import json
 import subprocess
@@ -6,15 +6,103 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 
 from conftest import link
 from mishmish import legume, tasks
 from mishmish.deferred import Deferred
-from mishmish.work_service import WorkRequest, WorkService
+from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
-from test_delegation import Helper, world  # noqa: F401
+from test_delegation import Helper, _committed_project, world  # noqa: F401
+
+
+@pytest.mark.parametrize("phase", ["before", "during", "after", "drift"])
+def test_file_handoff_reconciles_receipts(world, ws, monkeypatch, phase):
+    from mishmish import handoff, safety, tools
+    from mishmish.failures import BrainFailure
+
+    _committed_project(ws)
+    monkeypatch.setattr(safety, "check", lambda *a: None)  # approval races have their own tests below
+    service = WorkService(ws)
+    goal = "Append the marker to tracked.txt"
+    secret = "sk-" + "a" * 30
+    args = {"path": "tracked.txt", "content": secret + "\n", "append": True}
+    box = tools.ToolBox(ws)
+    seen = []
+    received = handoff.Journal.received
+
+    def lose_file_receipt(journal, action, receipt="confirmed"):
+        if phase == "during" and receipt not in ("confirmed", "missing"):
+            raise OSError("process stopped before recording the receipt")
+        received(journal, action, receipt)
+
+    monkeypatch.setattr(handoff.Journal, "received", lose_file_receipt)
+
+    class Worker(Helper):
+        def run_turn(self, prompt, state, channel, emit):
+            seen.append((prompt, state.copy()))
+            if len(seen) == 1:
+                if phase != "before":
+                    result = box.run("write_file", args)
+                    assert result.is_error == (phase == "during")
+                emit("session", {"id": "codex-thread"})
+                raise BrainFailure("limit", "quota " + secret)
+            assert not box.run("write_file", args).is_error
+            return "Finished the edit."
+
+    job = service.accept(WorkRequest("start", ws.root, "cli", "cli", True, goal=goal, program="codex"))
+    reply = service.dispatch(job, helper_factory=lambda *_: Worker())
+    if phase == "during":
+        assert "paused" in reply
+    folder = service.store.worktree(job.task_id)
+    if phase == "drift":
+        with (folder / "tracked.txt").open("a") as handle:
+            handle.write("Owner edit\n")
+    request = WorkRequest("resume", ws.root, "cli", "cli", True, task_id=job.task_id, program="claude_code")
+    service = WorkService(ws)  # a different process reads the same durable rows
+    if phase in ("during", "drift"):
+        with pytest.raises(WorkRefused, match="Review the unresolved actions"):
+            service.accept(request)
+        attempt = service.store.details(job.task_id)["run"]
+        with pytest.raises(WorkRefused, match="out of date"):
+            service.accept(replace(request, attempt=attempt + 1))
+        request = replace(request, attempt=attempt)
+    assert "completed" in service.submit(request, helper_factory=lambda *_: Worker()).text()
+    assert seen[-1][1] == {}  # a different provider never gets the old provider's thread
+    assert secret not in seen[-1][0]
+    assert (folder / "tracked.txt").read_text().count(secret) == 1
+    with service.store._db() as db:
+        assert secret not in repr(list(db.iterdump()))
+
+
+def test_process_exit_before_provider_receipt_requires_review(world, ws):
+    service = WorkService(ws)
+    job = service.accept(WorkRequest("review", ws.root, "cli", "cli", True, goal="Read", program="codex"))
+    script = """
+import os
+import sys
+from pathlib import Path
+from mishmish.handoff import Journal
+from mishmish.tasks import Tasks
+from mishmish.workspace import Workspace
+
+ws = Workspace(Path(sys.argv[1]))
+task = sys.argv[2]
+number, _, _ = Tasks(ws).claim(task, 'codex', 'default', None, 'strict')
+Journal(ws, task, number).begin('provider run')
+os._exit(9)
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(ws.root), job.task_id], timeout=10)
+    assert result.returncode == 9
+    status = service.store.details(job.task_id)
+    assert status["state"] == "interrupted" and status["recovery"] == "provider run"
+    request = WorkRequest("resume", ws.root, "cli", "cli", True, task_id=job.task_id)
+    with pytest.raises(WorkRefused, match="Review the unresolved actions"):
+        service.accept(request)
+    request = replace(request, attempt=status["run"])
+    assert "completed" in service.submit(request, helper_factory=lambda *_: Helper()).text()
 
 
 def test_review_without_agent_and_duplicate_delivery(world, ws):

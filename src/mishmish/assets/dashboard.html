@@ -825,10 +825,11 @@ function drawTask(t) {
   } else if (!active && !["completed", "verifying"].includes(t.state)) {
     const who = el("select", { "aria-label": "Who continues it", style: "width:auto" }, [["claude_code", "Claude Code"], ["codex", "Codex"]].map(([v, label]) => {
       const o = el("option", { value: v }, label); o.selected = v === t.program; return o; }));
-    const go = el("button", { class: "btn small primary" }, t.run ? "Resume" : "Start it");
+    const go = el("button", { class: "btn small primary" }, t.recovery ? "Reviewed, resume" : t.run ? "Resume" : "Start it");
     go.addEventListener("click", async () => {
       go.disabled = true;
-      try { await deliver(`resume ${t.id} ${t.run} ${who.value}`, "/api/work/resume", { id: t.id, program: who.value }); toast("🌱 On it"); await poll(); await loadWork(); }
+      try { await deliver(`resume ${t.id} ${t.run} ${who.value}`, "/api/work/resume",
+        { id: t.id, program: who.value, reviewed: t.recovery ? t.run : 0 }); toast("🌱 On it"); await poll(); await loadWork(); }
       catch (e) { fail(e); } finally { go.disabled = false; }
     });
     acts.push(who, go);
@@ -844,6 +845,7 @@ function drawTask(t) {
   $("work-detail").replaceChildren(
     el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state), el("span", { class: "spacer" }), acts),
     el("p", { class: "help-text", style: "margin:10px 0" }, t.goal),
+    ...(t.recovery ? [hint(`Review these unresolved actions before resuming: ${t.recovery}`)] : []),
     ...approvals,
     ...(t.controls || []).map((line) => hint(line)),
     ...(note ? [el("div", { class: "row" }, note, el("button", { class: "btn small", onclick: () => {

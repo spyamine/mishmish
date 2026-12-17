@@ -97,6 +97,10 @@ def read_command(request: WorkRequest, action: str, text: str) -> WorkRequest:
                 raise WorkRefused(tasks.HELP)
             approval_id, tail = response
         return replace(request, task_id=task_id, attempt=int(number), goal=tail, approval_id=approval_id)
+    if request.operation == "resume" and len(words) in (3, 4) and words[1] == "reviewed":
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", words[2]):
+            raise WorkRefused("Use the attempt number shown in /delegate status ID.")
+        return replace(request, task_id=words[0], attempt=int(words[2]), program=words[3] if len(words) == 4 else "")
     if len(words) not in {"list": (0,), "status": (1,), "resume": (1, 2)}[request.operation]:
         raise WorkRefused(tasks.HELP)
     return replace(request, task_id=words[0] if words else "", program=words[1] if len(words) == 2 else "")
@@ -147,10 +151,17 @@ class WorkService:
         self.store.check_strategy(task["strategy"])
         if request.key and self.store.attempted(request.key):
             return Accepted(request, request.task_id, duplicate=True)
+        self.store.check_resumable(request.task_id)
+        if type(request.attempt) is not int or not 0 <= request.attempt < 10**18:
+            raise WorkRefused("Use the attempt number shown in /delegate status ID.")
+        status = self.store.details(request.task_id)
+        if request.attempt and request.attempt != status["run"]:
+            raise WorkRefused("That checkpoint is out of date. Open the current task status.")
+        if status["recovery"] and not request.attempt:
+            raise WorkRefused(tasks.next_step(status, "/delegate resume"))
         if not request.program and not previous:
             raise tasks.TaskError(f"Choose a worker: /delegate resume {request.task_id} codex or claude_code.")
         spec = delegate.helper_spec(self.ws, request.program or previous["program"])
-        self.store.check_resumable(request.task_id)
         return Accepted(request, request.task_id, spec)
 
     def control(self, request: WorkRequest) -> WorkResult:

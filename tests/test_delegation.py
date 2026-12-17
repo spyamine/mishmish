@@ -698,6 +698,8 @@ def _committed_project(ws):
 
 
 def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
+    from mishmish.providers.codex_backend import CodexBackend
+
     agent, main, _, _ = world
     _committed_project(ws)
     link(ws)
@@ -707,6 +709,8 @@ def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
         def run_turn(self, prompt, state, channel, emit):
             assert (self.cwd / "tracked.txt").read_text(encoding="utf-8") == "original\n"
             (self.cwd / "tracked.txt").write_text("partial edit\n", encoding="utf-8")
+            CodexBackend._handle_item("item.completed", {"type": "file_change", "status": "completed",
+                                      "changes": [{"path": "tracked.txt"}]}, [], emit)
             emit("session", {"id": "codex-thread"})
             emit("tool_result", {"name": "shell", "is_error": True, "content": "checkout test failed"})
             active = tasks.Tasks(ws).list().split()[0]

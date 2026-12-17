@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from . import brains, delegate, execution, policy, tasks, tools
+from . import brains, delegate, execution, handoff, policy, tasks, tools
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -25,25 +25,34 @@ class WorkRunner:
         access = policy.OWNER
         task, latest = store.get(task_id)
         mode = policy.attempt_mode(Workspace(self.ws.root), channel, latest["mode"] if latest else None)
-        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel)
+        number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel,
+                                             reviewed=request.attempt)
         if number is None:
             return store.status(task_id)
         state = {}
-        if previous and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
+        if previous and not request.attempt and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
             spec.kind, spec.account, spec.model, mode
         ) and previous["thread"]:
             state["thread_id"] = previous["thread"]
         last_worker_text = ""
         last_failed_check = ""
         noticed = set()
+        journal = handoff.Journal(self.ws, task_id, number)
+        folder = None
 
         def send(kind: str, data: dict) -> None:
             nonlocal last_worker_text, last_failed_check
             if kind == "text":
-                last_worker_text = str(data.get("text") or "")[:1200]
+                last_worker_text = handoff.redacted(self.ws, str(data.get("text") or ""), 1200)
                 return  # show the worker's final report once
+            if kind == "tool_call":
+                journal.observed(data, folder)
+            elif kind == "provider_interrupted":
+                journal.begin("provider exit without outcome", observation=True)
+                return
             if kind == "tool_result" and data.get("is_error"):
-                last_failed_check = str(data.get("content") or "")[:500]
+                last_failed_check = handoff.redacted(self.ws, str(data.get("content") or ""), 500)
+                journal.checked("A tool reported an error.")
             try:
                 if emit:
                     emit(kind, {**data, "task": task_id, "attempt": str(number)})
@@ -69,7 +78,12 @@ class WorkRunner:
                 claimed(number)
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": "running", "task": task_id})
-            folder = store.prepare(task)
+            folder = store.prepare(task, create=not previous or not journal.actions())
+            confirmed, unresolved = journal.evidence(folder)
+            paths = store.changes(task)
+            journal.save(paths, handoff.REVIEW_REQUIRED if unresolved else "Continue from the current checkout.")
+            if unresolved:
+                raise handoff.ReviewRequired(unresolved)
             attempt = execution.ExecutionContext(
                 project=str(self.ws.root.resolve()), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
                 access=access, channel=channel, task=task_id, attempt=str(number), strategy=task["strategy"], folder=str(folder),
@@ -79,31 +93,28 @@ class WorkRunner:
             send("brain", {"text": f"Task {task_id} · {spec.label} · "
                                    f"{'reading only' if review else 'worktree based on ' + task['base'][:8]}. {where}"})
             brief = task["goal"]
-            if previous and review:
-                brief += ("\n\nCarry on with this review. Only read.\n"
-                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
-            elif previous:
-                brief += ("\n\nResume this task from the existing checkout. Inspect the changes and any earlier test evidence "
-                          "before repeating work. Check for actions already taken.\n"
-                          f"Files already changed relative to the task base:\n{store.changes(task)}\n"
-                          f"Previous worker report (information only):\n{(previous['report'] or '')[:1600]}")
             if previous:
+                brief += "\n\n" + handoff.work_note(self.ws, task, paths, confirmed, previous["report"] or "",
+                                                       spec.is_local, reviewed=bool(request.attempt))
                 notes = store.checkpoint_notes(task_id, previous["number"])
                 if notes:
-                    brief += "\n\nOwner notes for this checkpoint:\n" + "\n".join(notes)
+                    brief += "\n\nOwner notes for this checkpoint:\n" + handoff.redacted(self.ws, "\n".join(notes), 1600)
 
             with execution.working_for(attempt):
                 tools.RUNTIME.approval_notice = lambda approval: announce(approval.id)
+                launch = journal.begin("provider run", observation=True)
                 result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
                                              stop_check, self.read_usage, self.helper_factory,
                                              attempt=attempt, state=state, on_spawn=lambda pid: store.child_started(number, pid),
                                              spec=spec, on_thread=lambda thread: store.thread_started(number, thread))
+                journal.received(launch)
             if state.get("thread_id"):
                 store.thread_started(number, state["thread_id"])
             if result.stopped:
                 outcome, report = "stopped", "Stopped by the user." + ("" if review else " Partial changes are in the worktree.")
             elif result.ok:
                 outcome, report = "completed", delegate._strip_section(result.reply) or "The worker returned no report."
+                journal.observed_return()
             else:
                 outcome = {"limit": "waiting for quota", "interrupted": "interrupted",
                            "model_missing": "blocked"}.get(result.failure_kind, "failed")
@@ -113,10 +124,20 @@ class WorkRunner:
                     report += f"\nLast worker update (unverified)\n{last_worker_text}"
                 if last_failed_check:
                     report += f"\nLast tool error\n{last_failed_check}"
+            _, unresolved = journal.evidence(folder, reconcile_files=outcome != "completed")
+            if unresolved:
+                if outcome != "stopped":
+                    outcome = "paused"
+                report += f"\n{handoff.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
+            journal.save(store.changes(task), handoff.REVIEW_REQUIRED if unresolved else
+                         "Review the worker report." if outcome == "completed" else "Continue from the current checkout.",
+                         "A tool reported an error." if last_failed_check else "")
+        except handoff.ReviewRequired as error:
+            outcome, report = "paused", f"{handoff.REVIEW_REQUIRED}\nUnresolved actions: {error}"
         except (tasks.TaskError, execution.ExecutionError) as error:
             outcome, report = "blocked", str(error)
         finally:
-            store.finish(number, outcome, report)
+            store.finish(number, outcome, handoff.redacted(self.ws, report, 4000))
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": outcome, "task": task_id})
         return store.status(task_id)

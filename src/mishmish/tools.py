@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -43,6 +44,8 @@ def set_turn(channel: str | None, session: str | None = None, approver=None, per
     RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
     RUNTIME.task = RUNTIME.access = RUNTIME.objective = ""
     RUNTIME.execution = None
+    RUNTIME.checkpoint = ""
+    RUNTIME.recovering = False
 
 
 def turn_env(channel: str | None) -> dict[str, str]:
@@ -55,6 +58,9 @@ def turn_env(channel: str | None) -> dict[str, str]:
            "MISHMISH_ACCESS": str(getattr(RUNTIME, "access", ""))}
     if getattr(RUNTIME, "limit", None):
         env["MISHMISH_LIMIT"] = json.dumps(sorted(RUNTIME.limit.rights))
+    if getattr(RUNTIME, "checkpoint", ""):
+        env["MISHMISH_CHECKPOINT"] = RUNTIME.checkpoint
+        env["MISHMISH_RECOVERING"] = "1" if RUNTIME.recovering else ""
     return env
 
 
@@ -77,6 +83,41 @@ class Tool:
 class ToolResult:
     content: str
     is_error: bool = False
+
+
+def _run_checked(ws: Workspace, tool: Tool, args: dict, tracked) -> str:
+    from . import handoff
+
+    scope = tracked.task if tracked else getattr(RUNTIME, "checkpoint", "")
+    name = tool.name
+    if not scope or name not in handoff.CHECKED_TOOLS:
+        return tool.handler(ws, args)
+    journal = handoff.Journal(ws, scope, int(tracked.attempt) if tracked else None)
+    retry = bool(tracked or getattr(RUNTIME, "recovering", False))
+    if name == "notify":
+        intent = journal.begin("notification", retry=retry)
+        if intent is None:
+            return "A notification was already confirmed before this handoff. Nothing was sent again."
+        result = tool.handler(ws, args)
+        journal.received(intent)
+        return result
+    if name == "bash":
+        # Exit status alone cannot tell us what a command changed or sent.
+        journal.begin("opaque provider action")
+        return tool.handler(ws, args)
+    folder = Path(tracked.folder) if tracked else ws.project_root.resolve()
+    path = ws.resolve(args["path"]).resolve()
+    relative = path.relative_to(folder).as_posix() if path.is_relative_to(folder) else ""
+    if not relative or handoff.redacted(ws, relative, 400) != relative:
+        journal.begin("opaque provider action")
+        return tool.handler(ws, args)
+    key = hashlib.sha256(json.dumps([name, relative, args], sort_keys=True).encode()).hexdigest()
+    intent = journal.begin("file change", relative, handoff.file_receipt(path), key, retry=retry)
+    if intent is None:
+        return "The prior checkpoint already records this file action. Inspect the current file before continuing."
+    result = tool.handler(ws, args)
+    journal.received(intent, handoff.file_receipt(path))
+    return result
 
 
 def _schema(properties: dict, required: list[str]) -> dict:
@@ -484,6 +525,6 @@ class ToolBox:
                     return ToolResult("The path changed while the action was waiting.", is_error=True)
                 if name in ("write_file", "edit_file") and path.is_file() and path.stat().st_nlink != 1:
                     return ToolResult("This file has more than one filesystem link.", is_error=True)
-            return ToolResult(tool.handler(self.workspace, args or {}))
+            return ToolResult(_run_checked(self.workspace, tool, args or {}, tracked))
         except Exception as e:  # tool failures are reported to the model, never raised
             return ToolResult(f"{type(e).__name__}: {e}", is_error=True)

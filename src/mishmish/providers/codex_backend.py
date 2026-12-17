@@ -263,6 +263,9 @@ class CodexBackend:
         if self.stop_check and self.stop_check():
             return replies[-1] if replies else ""
 
+        if code < 0:
+            emit("provider_interrupted", {})
+            raise CodexError(f"Codex exited on signal {-code}.")
         if failure and (not replies or self.task_mode):
             raise CodexError(f"Codex failed: {failure}")
         if failure and kind_from_text(failure) in ("limit", "auth", "billing"):
@@ -324,8 +327,16 @@ class CodexBackend:
                 emit("tool_result", {"name": "shell", "content": f"exit code {code}", "is_error": True})
         elif kind == "item.completed" and itype == "file_change":
             paths = [c.get("path") for c in item.get("changes") or [] if isinstance(c, dict)]
-            emit("tool_call", {"name": "edit", "args": {"files": paths} if paths else {}})
+            data = {"name": "edit", "args": {"files": paths} if paths else {}}
+            if paths and item.get("status") == "completed":
+                data["file_receipts"] = paths
+            emit("tool_call", data)
         elif kind == "item.started" and itype == "mcp_tool_call":
-            emit("tool_call", {"name": item.get("tool") or "mcp", "args": item.get("arguments") or {}})
+            data = {"name": item.get("tool") or "mcp", "args": item.get("arguments") or {}}
+            if item.get("server") == "mishmish":
+                data["managed"] = True
+            else:
+                data["opaque"] = True
+            emit("tool_call", data)
         elif kind == "item.started" and itype == "web_search":
             emit("tool_call", {"name": "web_search", "args": {"query": item.get("query", "")}})

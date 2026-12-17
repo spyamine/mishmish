@@ -7,6 +7,7 @@ ones (notify, setup_channel, channel_status) through this server. Run with `mish
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 from typing import Any
@@ -105,6 +106,10 @@ class MCPServer:
             return execution.enter(tracked, approver)
         tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
         tools.RUNTIME.access = getenv("ACCESS") or ""
+        checkpoint = getenv("CHECKPOINT") or ""
+        if re.fullmatch(r"turn-[a-f0-9]{32}", checkpoint):
+            tools.RUNTIME.checkpoint = checkpoint
+            tools.RUNTIME.recovering = bool(getenv("RECOVERING"))
         if getenv("LIMIT"):  # work that was asked for earlier, with the rights it was asked with
             from .policy import Limit
 
