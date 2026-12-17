@@ -165,6 +165,14 @@ class MishmishBot(discord.Client):
             return
 
         lowered = text.strip().lower()
+        if lowered.split()[0] in ("/knowledge", "!knowledge"):
+            from .. import knowledge
+
+            reply = await asyncio.to_thread(knowledge.command, self.agent.ws, text.strip(), "discord", message.author.id,
+                                            isinstance(message.channel, discord.DMChannel))
+            for chunk in split_message(reply):
+                await message.channel.send(chunk)
+            return
         if lowered.split()[0] in ("/whatsnew", "!whatsnew"):
             from ..whatsnew import command_text
 

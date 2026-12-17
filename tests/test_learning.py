@@ -6,7 +6,7 @@ import types
 import pytest
 
 from mishmish import dashboard_actions as actions
-from mishmish import experience, handoff, learning
+from mishmish import experience, handoff, learning, tools
 from mishmish.agent import Agent
 from mishmish.brains import BrainSpec
 from mishmish.channels.terminal import learning_setting
@@ -84,18 +84,20 @@ def test_secrets_and_rambling_are_not_kept(ws):
 
 def test_the_brain_is_told_what_is_known_and_the_mode_says_how_loud(ws):
     learning.save(ws, REPLY)
-    block = learning.prompt_block(ws)
+    block = learning.prompt_block(ws, {"Short answers"})
     assert "Short answers" in block and "say so in one short line" in block
     ws.save_config({"learning": {"mode": "quiet"}})
-    assert "don't mention" in learning.prompt_block(ws) and "don't mention" in learning.recall_note(ws)
+    assert "don't mention" in learning.prompt_block(ws, {"Short answers"}) and "don't mention" in learning.recall_note(ws)
     ws.save_config({"learning": {"mode": "off"}})
-    assert learning.prompt_block(ws) is None
+    assert learning.prompt_block(ws, {"Short answers"}) is None
     assert "Short answers" not in ws.system_prompt()
 
 
 def test_what_it_knows_is_in_the_system_prompt_and_recalls_say_to_announce(ws):
     learning.save(ws, REPLY)
     assert "Short answers" in ws.system_prompt()
+    assert experience.auto_recall(ws, "run tests through uv please") == "run tests through uv please"  # nobody to read it
+    tools.set_turn("terminal")
     text = experience.auto_recall(ws, "run tests through uv please")
     assert "<experience>" in text and "say so in one short line" in text
 

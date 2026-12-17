@@ -304,12 +304,16 @@ class Agent:
     def _for_its_readers(self, channel: str, emit: EventHandler, work: Callable[[], str]) -> str:
         """The answer, unless people who weren't there when the turn started would read it. What was written about you
         meanwhile is kept out of git."""
-        from . import privacy
+        from . import knowledge, privacy
 
         try:
             notes = privacy.Watch(self.ws)
         except OSError:
             notes = None
+        try:
+            guard = knowledge.Guard(self.ws)
+        except OSError:
+            guard = None
         try:
             reply = work()
             self._check_access(channel)
@@ -319,6 +323,19 @@ class Agent:
             return str(changed)
         finally:
             self._keep_notes_private(notes, channel, emit)
+            self._keep_proposals(guard, channel, emit)
+
+    def _keep_proposals(self, guard, channel: str, emit: EventHandler) -> None:
+        """What a brain added to files that travel waits for you (see knowledge.Guard)."""
+        if guard is None:
+            return
+        try:
+            held = guard.finish()
+            said = f"🌿 Only you can see this until you review it: {', '.join(held)}. Look at it with /knowledge review" if held else ""
+        except Exception as error:
+            said = f"⚠ I couldn't keep everything new apart for your review: {error} See: /knowledge review"
+        if said and not policy.shared_now(self.ws, channel):
+            emit(Event("brain", {"text": said}))
 
     def _keep_notes_private(self, notes, channel: str, emit: EventHandler) -> None:
         if notes is None:
@@ -391,6 +408,7 @@ class Agent:
         approver = self._watched_approver(session_id, approver)
         with self._lock(session_id):
             tools.set_turn(channel, session_id, approver, person, private)
+            tools.RUNTIME.objective = user_text
             with self._steer_guard:
                 self._running.add(session_id)
                 self._cancelled.discard(session_id)
@@ -552,21 +570,24 @@ class Agent:
             if not learning.due(self.ws, fresh):
                 return
             self.sessions.update_meta(session_id, learned_upto=total)
+            from . import context
+
             readers = channel, tools.RUNTIME.person, tools.RUNTIME.private
+            who = context.here(self.ws, channel)
 
             def tell(event: Event) -> None:  # by then, this may no longer be a chat only you read
                 if not policy.is_shared(self.ws, *readers):
                     emit(event)
 
-            thread = threading.Thread(target=self._think_back, args=(spec, fresh, channel, tell), daemon=True)
+            thread = threading.Thread(target=self._think_back, args=(spec, fresh, channel, tell, who, session_id), daemon=True)
             self._thinking = [t for t in self._thinking if t.is_alive()] + [thread]
             thread.start()
         except Exception:
             pass
 
-    def _think_back(self, spec: BrainSpec, fresh: list[dict], channel: str, emit: EventHandler) -> None:
+    def _think_back(self, spec: BrainSpec, fresh: list[dict], channel: str, emit: EventHandler, who=None, session_id: str = "") -> None:
         try:
-            learned = learning.reflect(self.ws, spec, fresh, self.learning_factory)
+            learned = learning.reflect(self.ws, spec, fresh, self.learning_factory, who, session_id)
             text = learning.announcement(self.ws, learned)
             if text:
                 emit(Event("brain", {"text": text}))
@@ -577,7 +598,7 @@ class Agent:
         if not self._reading_docs.acquire(blocking=False):
             return
         try:
-            learned = learning.learn_from_docs(self.ws, spec, factory=self.learning_factory, limit=learning.LIVE_DOC_BATCHES)
+            learned = learning.learn_from_docs(self.ws, spec, factory=self.learning_factory, limit=learning.LIVE_DOC_BATCHES, who=who)
             text = learning.announcement(self.ws, learned)
             if text:
                 emit(Event("brain", {"text": text}))
@@ -738,6 +759,7 @@ class Agent:
             return "A helper can't delegate."
         with self._lock(session_id):
             tools.set_turn(channel, session_id, approver, person, private)
+            tools.RUNTIME.objective = task
             with self._steer_guard:
                 self._cancelled.discard(session_id)
 
@@ -891,8 +913,11 @@ class Agent:
             seen = 0
             key = ""  # the new provider thread also needs this account's own earlier messages
         words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
+        from . import context
+
         note = handoff.build_note(handoff.entries(self.ws, session_id), seen, key, brain.spec.is_local,
-                                  words.get("text") if words.get("brain") != key else None, turn.partial)
+                                  words.get("text") if words.get("brain") != key else None, turn.partial,
+                                  context.said_already(self.ws, context.here(self.ws, turn.channel)))
         if brain.is_legume and turn.channel == "heartbeat":
             text += legume.HEARTBEAT_NOTE
         return f"{note}\n\n{text}" if note else text
@@ -1012,7 +1037,9 @@ class Agent:
             self._inject_steering(provider, self._take_steering(session_id), messages, emit)
             self._check_access(channel)
             # The prompt is rebuilt every step so edits to memory files take effect immediately.
-            step = provider.step(brain.prompt(channel), messages, brain.toolbox.specs)
+            prompt = brain.prompt(channel)
+            self._check_access(channel)  # it can change while the prompt is put together, too
+            step = provider.step(prompt, messages, brain.toolbox.specs)
             self.sessions.save(session_id, key, messages)
             if step.text:
                 replies.append(step.text)

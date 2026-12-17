@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import brains, experience, handoff
+from . import brains, context, experience, handoff
 from .workspace import Workspace
 
 MODES = ("verbose", "quiet", "off")
@@ -170,6 +170,17 @@ def add_preference(ws: Workspace, trait: str, detail: str) -> bool:
 
 
 def forget_preference(ws: Workspace, trait: str) -> bool:
+    """You want this gone. It isn't learned again from what was said before (see knowledge.forget)."""
+    from . import knowledge
+
+    known = next((p for p in preferences(ws) if p.trait.lower() == trait.strip().lower()), None)
+    if known is None:
+        return False
+    knowledge.forget(ws, knowledge.preference_id(known.trait))
+    return True
+
+
+def drop_preference(ws: Workspace, trait: str) -> bool:
     items = preferences(ws)
     kept = [p for p in items if p.trait.lower() != trait.strip().lower()]
     if len(kept) == len(items):
@@ -178,8 +189,9 @@ def forget_preference(ws: Workspace, trait: str) -> bool:
     return True
 
 
-def prompt_block(ws: Workspace) -> str | None:
-    items = preferences(ws)
+def prompt_block(ws: Workspace, chosen: set[str]) -> str | None:
+    """The traits that context.py chose."""
+    items = [p for p in preferences(ws) if p.trait in chosen]
     if not items or mode(ws) == "off":
         return None
     lines = "\n".join(f"- {p.trait}: {p.detail}" for p in items)
@@ -196,16 +208,6 @@ def recall_note(ws: Workspace) -> str:
 
 
 # ----------------------------------------------------------------------------- the reflection
-def _voice(ws: Workspace) -> str:
-    parts = []
-    for name in ("IDENTITY.md", "SOUL.md"):
-        try:
-            parts.append((ws.root / name).read_text(encoding="utf-8")[:2500])
-        except OSError:
-            pass
-    return "\n\n".join(parts)
-
-
 def transcript(items: list[dict]) -> str:
     lines = []
     for item in items:
@@ -218,9 +220,15 @@ def transcript(items: list[dict]) -> str:
     return text[-EXCHANGE_CHARS:]
 
 
-def reflect_prompt(ws: Workspace, items: list[dict]) -> str:
-    known = "\n".join(f"- {p.trait}: {p.detail}" for p in preferences(ws)) or "(nothing yet)"
-    titles = "\n".join(f"- {l.title}" for l in experience.own_lessons(ws)[-30:]) or "(none yet)"
+def _forgotten(ws: Workspace, who) -> str:
+    from . import knowledge
+
+    return knowledge.forgotten_lines(ws) if who is not None and who.access == "owner" else ""
+
+
+def reflect_prompt(ws: Workspace, items: list[dict], who=None) -> str:
+    """`who` reads what comes out (context.Audience). Without one, nothing that is known goes in."""
+    known, titles = context.already_known(ws, who)
     return (
         f"Here is part of a conversation between your human and you (the agent).\n\n<conversation>\n{transcript(items)}\n"
         f"</conversation>\n\nAlready known about your human:\n{known}\n\nLessons already saved:\n{titles}\n\n"
@@ -234,7 +242,7 @@ def reflect_prompt(ws: Workspace, items: list[dict]) -> str:
         "never a guess and never a one-off request. Lessons are about the work: a pitfall hit, a command that finally "
         "worked, a project fact that surprised you, never a summary of what was done. Each at most three "
         "items, each one line. No secrets, passwords or keys. If there is nothing new, leave that section empty, and "
-        "say so in the Say section.\n\n" + _voice(ws)
+        "say so in the Say section.\n\n" + context.voice(ws, who) + _forgotten(ws, who)
     )
 
 
@@ -263,15 +271,20 @@ def parse(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]],
     return prefs, lessons, _clean(" ".join(sections.get("say") or []))[:400]
 
 
-def save(ws: Workspace, text: str, tag: str = "learned-from-chat", preferences_too: bool = True) -> Learned:
-    """Keep what a reflection found, and only what is new."""
-    from . import privacy
+def save(ws: Workspace, text: str, tag: str = "learned-from-chat", preferences_too: bool = True, *, since: float | None = None,
+         origin: str = "", access: str = "owner") -> Learned:
+    """Keep what a reflection found, and only what is new. `since`: when the oldest of what it read was said, so that what you had
+    it forget isn't learned again from before that."""
+    from . import knowledge, privacy
 
     prefs, lessons, say = parse(text)
     result = Learned(say=say)
     try:
         for trait, detail in prefs if preferences_too else ():
+            if knowledge.rejected(ws, trait, detail, since, origin):
+                continue
             if add_preference(ws, trait, detail):
+                knowledge.note_origin(ws, knowledge.preference_id(_clean(trait).rstrip(":")), "mishmish", origin, access)
                 result.preferences.append((_clean(trait), _clean(detail)))
     except privacy.NotPrivate as error:
         result.problem = str(error)
@@ -280,9 +293,11 @@ def save(ws: Workspace, text: str, tag: str = "learned-from-chat", preferences_t
         if " ".join(title.split()).lower() in known:
             continue
         try:
-            result.lessons.append(experience.record_learned(ws, title, body[:600], kind, [tag]))
+            lesson = experience.record_learned(ws, title, body[:600], kind, [tag], since=since)
         except experience.ExperienceError:
-            continue  # e.g. it looks like a secret
+            continue  # e.g. it looks like a secret, or you had it forget this
+        knowledge.note_origin(ws, f"lesson:{lesson.id}", "mishmish", origin, access)
+        result.lessons.append(lesson)
     return result
 
 
@@ -296,13 +311,22 @@ def reflector(ws: Workspace, spec, factory: Callable | None = None):
     return backend
 
 
-def reflect(ws: Workspace, spec, items: list[dict], factory: Callable | None = None) -> Learned:
-    """Ask the brain to think back over `items`. Raises if the brain can't be run: callers decide what to say."""
+def oldest(items: list[dict]) -> float:
+    """When the first of these was said. Not knowing means long ago."""
+    return min((float(i.get("ts") or 0) for i in items if i.get("role") in ("user", "assistant")), default=0.0)
+
+
+def reflect(ws: Workspace, spec, items: list[dict], factory: Callable | None = None, who=None, origin: str = "") -> Learned:
+    """Ask the brain to think back over `items`, for whoever `who` is. Raises if the brain can't be run, or if others could read
+    that conversation by now: callers decide what to say."""
     if not any(i.get("role") == "user" for i in items):
         return Learned()
     backend = reflector(ws, spec, factory)
-    reply = backend.run_turn(reflect_prompt(ws, items), {}, "learning", lambda kind, data: None) or ""
-    return save(ws, reply)
+    prompt = reflect_prompt(ws, items, who)
+    if who is not None:
+        who.still(ws)
+    reply = backend.run_turn(prompt, {}, "learning", lambda kind, data: None) or ""
+    return save(ws, reply, since=oldest(items), origin=origin, access=who.access if who else "")
 
 
 REVIEW_HINT = "lessons stay private until you review them: `mishmish experience review`"
@@ -390,11 +414,12 @@ def _add(total: Learned, found: Learned) -> Learned:
 def learn_from_history(ws: Workspace, spec, say: Callable[[str], None] = lambda text: None,
                        factory: Callable | None = None) -> Learned:
     """Catch up on the project's docs and on conversations that happened before this existed (or while learning was off)."""
-    total = learn_from_docs(ws, spec, say, factory)
+    who = context.at_this_computer(ws)
+    total = learn_from_docs(ws, spec, say, factory, who=who)
     windows = history(ws)
     for number, (name, items) in enumerate(windows, 1):
         say(f"Reading back over chat {number} of {len(windows)}…")
-        _add(total, reflect(ws, spec, items, factory))
+        _add(total, reflect(ws, spec, items, factory, who, name))
     return total
 
 
@@ -543,9 +568,8 @@ def docs_text(batch: list[Doc], attrs: str = "") -> str:
     return "\n\n".join(parts)
 
 
-def docs_prompt(ws: Workspace, batch: list[Doc]) -> str:
-    known = "\n".join(f"- {p.trait}: {p.detail}" for p in preferences(ws)) or "(nothing yet)"
-    titles = "\n".join(f"- {l.title}" for l in experience.own_lessons(ws)[-40:]) or "(none yet)"
+def docs_prompt(ws: Workspace, batch: list[Doc], who=None) -> str:
+    known, titles = context.already_known(ws, who, 40)
     for_agents = batch[0].for_agents
     what = ("instructions the people on this project wrote for coding agents like you" if for_agents
             else "documentation of the project you live in")
@@ -565,30 +589,33 @@ def docs_prompt(ws: Workspace, batch: list[Doc]) -> str:
         "conventions and commands to use, where things live, pitfalls and things never to do. Never a summary of what the "
         "project is, never something generic. At most three preferences and five lessons, each one line. Do not invent "
         "commands that are not in the files. No secrets, passwords or keys. If there is nothing new, leave those sections "
-        "empty, and say so in the Say section.\n\n" + _voice(ws)
+        "empty, and say so in the Say section.\n\n" + context.voice(ws, who) + _forgotten(ws, who)
     )
 
 
-def reflect_on_docs(ws: Workspace, spec, batch: list[Doc], factory: Callable | None = None) -> Learned:
+def reflect_on_docs(ws: Workspace, spec, batch: list[Doc], factory: Callable | None = None, who=None) -> Learned:
     """Read one batch of project files with the brain, keep what is new, and remember they were read."""
     if not batch:
         return Learned()
     backend = reflector(ws, spec, factory)
-    reply = backend.run_turn(docs_prompt(ws, batch), {}, "learning", lambda kind, data: None) or ""
-    found = save(ws, reply, "learned-from-docs", preferences_too=batch[0].for_agents)
+    prompt = docs_prompt(ws, batch, who)
+    if who is not None:
+        who.still(ws)
+    reply = backend.run_turn(prompt, {}, "learning", lambda kind, data: None) or ""
+    found = save(ws, reply, "learned-from-docs", preferences_too=batch[0].for_agents, origin=", ".join(d.path for d in batch))
     mark_read(ws, batch)
     return found
 
 
 def learn_from_docs(ws: Workspace, spec, say: Callable[[str], None] = lambda text: None,
-                    factory: Callable | None = None, limit: int = MAX_DOC_BATCHES) -> Learned:
+                    factory: Callable | None = None, limit: int = MAX_DOC_BATCHES, who=None) -> Learned:
     """Read the project's agent instructions and docs that are new or changed. Whatever is left waits for next time."""
     total = Learned()
     batches = doc_batches(unread_docs(ws))[:limit]
     for number, batch in enumerate(batches, 1):
         names = ", ".join(d.path for d in batch[:3]) + (f" and {len(batch) - 3} more" if len(batch) > 3 else "")
         say(f"Reading the project's {'agent instructions' if batch[0].for_agents else 'docs'} ({number} of {len(batches)}): {names}…")
-        _add(total, reflect_on_docs(ws, spec, batch, factory))
+        _add(total, reflect_on_docs(ws, spec, batch, factory, who))
     return total
 
 

@@ -267,6 +267,19 @@ def _steers(ws: Workspace, path: Path) -> bool:
     return bool(folders & {part.casefold() for part in parts}) or path.name.casefold() in files
 
 
+def _unapproved(ws: Workspace, tool: str, path: Path, session: str | None) -> bool:
+    """In the mishmish's own folder, others read what you approved, and file names alone can say what a lesson is about."""
+    home = next((base for base in (path, *path.parents) if _same(base, ws.root)), None)
+    if home is None or path == home:
+        return False
+    inside = path.relative_to(home).parts
+    if inside[0].casefold() == "inbox" and session and len(inside) > 1 and inside[1] == inbox_name(session):
+        return False
+    from .knowledge import open_to_others
+
+    return tool == "list_dir" or not open_to_others(ws, ws.root.joinpath(*inside))
+
+
 def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -> str | None:
     """Why a shared conversation can't do this, whatever anyone there answers."""
     if tool not in SHARED_TOOLS:
@@ -284,6 +297,8 @@ def _shared_refusal(ws: Workspace, tool: str, args: dict, session: str | None) -
         private = private_place(ws, path, session)
         if private:
             return f"can't open {raw!r}: {private}"
+        if tool not in WRITES and _unapproved(ws, tool, path, session):
+            return f"can't open {raw!r}: the owner hasn't said that others may read it"
         if _holds_secrets(ws, path) or _holds_secrets(ws, named):
             return f"can't open {raw!r}: it can hold keys or passwords"
         if tool in WRITES:
@@ -412,6 +427,19 @@ def work(ws: Workspace, operation: str, *, project: object, origin: str, person:
     if not owner.is_you(ws, origin, person):
         return no(owner.how_to_link(origin, person) + (" One-off work is fine: /delegate once codex|claude_code TASK"
                                                        if operation == "start" else ""))
+    return Decision(ALLOW, "", here)
+
+
+def knowledge(ws: Workspace, channel: str | None, person: object = "", private: bool = False) -> Decision:
+    """May this person see and change what the mishmish knows, and decide who reads it? Only you, yourself: a brain's tools never
+    get here, and neither does a command run by a helper."""
+    from .compat import getenv
+
+    here = scope(ws, channel, shared=is_shared(ws, channel, person, private))
+    if channel == "heartbeat" or getenv("HELPER") or getenv("TURN"):
+        return Decision(DENY, "Only the owner decides about knowledge, never a brain, a check-in or a helper.", here)
+    if here.shared:
+        return Decision(DENY, "Only the owner can do that, on their computer or in a private chat with an account they linked (mishmish owner).", here)
     return Decision(ALLOW, "", here)
 
 

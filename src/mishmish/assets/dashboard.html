@@ -220,6 +220,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
   <button data-tab="brains">Brains</button>
   <button data-tab="channels">Channels</button>
   <button data-tab="skills">Skills</button>
+  <button data-tab="knowledge">Knowledge</button>
   <button data-tab="experience">Experience</button>
   <button data-tab="settings">Settings</button>
   <button data-tab="help">Help</button>
@@ -310,6 +311,30 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       <p class="small muted" id="skill-meta">Skills are procedures your mishmish can repeat. Only their name and description sit in its prompt; it opens the rest when a task matches.</p>
       <textarea id="skill-text" class="code" aria-label="Skill contents" style="min-height:50vh" disabled></textarea>
     </div>
+  </div>
+</section>
+
+<section id="knowledge">
+  <div class="split wide">
+    <div class="stack">
+      <div class="card">
+        <h3>What it knows</h3>
+        <div class="form">
+          <input class="text" id="k-search" aria-label="Search what it knows" placeholder="Search, e.g. “deploy”">
+          <div id="k-views"></div>
+        </div>
+        <p class="small muted" id="k-count" aria-live="polite"></p>
+        <div class="row" id="k-whole"></div>
+        <div class="list" id="k-list" style="max-height:60vh;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <h3>About this project</h3>
+        <p class="small muted">It can look around and propose PROJECT.md (what this is, how it's laid out, commands, conventions) and DECISIONS.md. It only reads, every line names its file, and nothing is written before you accept.</p>
+        <div class="row"><button class="btn" id="k-discover">Look around</button><button class="btn" id="k-context">What goes in a prompt</button>
+          <button class="btn" id="k-undo">Undo my last change</button></div>
+      </div>
+    </div>
+    <div class="card" id="k-detail" aria-live="polite"><div class="empty">Pick something to see where it came from and who can read it.</div></div>
   </div>
 </section>
 
@@ -1237,6 +1262,80 @@ $("skill-install").addEventListener("click", async () => {
   } catch (e) { fail(e); }
 });
 loaders.skills = loadSkills;
+
+// ---------------------------------------------------------------- knowledge
+let knowView = "", knowOpen = "";
+const VIEW_NAMES = [["", "All"], ["review", "To review"], ["personal", "You"], ["project", "Project"], ["expertise", "Expertise"], ["identity", "Identity"]];
+const readersText = (i) => i.visibility === "project" ? "Anyone in this project's conversations" : "Only you";
+const knowDetail = (...kids) => $("k-detail").replaceChildren(...kids.filter((k) => k != null));
+async function loadKnowledge() {
+  try {
+    const r = await api(`/api/knowledge?view=${encodeURIComponent(knowView)}&q=${encodeURIComponent($("k-search").value)}`);
+    $("k-views").replaceChildren(seg(knowView, VIEW_NAMES, (v) => { knowView = v; loadKnowledge(); }));
+    $("k-count").textContent = `${r.total} item${r.total === 1 ? "" : "s"}` + (r.items.length < r.total ? `, the first ${r.items.length} shown: search to find the rest` : "") + (r.waiting ? ` · ${r.waiting} to review` : "");
+    const whole = knowView === "review" && !$("k-search").value ? ["MEMORY.md", "TOOLS.md", "PROJECT.md", "DECISIONS.md"].filter((f) => r.items.filter((i) => i.source === f).length > 1) : [];
+    $("k-whole").replaceChildren(...whole.map((f) => el("button", { class: "btn small", onclick: () => previewKnowledge([f]) }, `Look at all of ${f}`)));
+    $("k-list").replaceChildren(...(r.items.length ? r.items.map((i) => el("button", { class: i.id === knowOpen ? "on" : "", onclick: () => openKnowledge(i.id) }, i.title,
+      el("div", { class: "small muted" }, `${i.visibility === "project" ? "anyone here" : "only you"}${["not reviewed", "quarantined"].includes(i.trust) ? " · " + i.trust : ""} · ${i.source}`)))
+      : [el("div", { class: "empty" }, knowView === "review" ? "🌻 Nothing is waiting for you." : "🌰 Nothing here.")]));
+  } catch (e) { fail(e); }
+}
+const knowDo = (body, after) => async () => {
+  try { const r = await api("/api/knowledge/action", body); await loadKnowledge(); refreshPill(); if (after) after(); else knowDetail(el("p", { style: "white-space:pre-wrap" }, r.message)); } catch (e) { fail(e); }
+};
+async function openKnowledge(id) {
+  try {
+    const i = await api(`/api/knowledge/item?id=${encodeURIComponent(id)}`);
+    knowOpen = id;
+    document.querySelectorAll("#k-list button").forEach((b) => b.classList.remove("on"));
+    const can = (name) => i.can.includes(name);
+    const fact = (label, text) => text ? el("p", { class: "small" }, el("b", {}, label + " "), text) : null;
+    const edit = el("textarea", { "aria-label": "What it should say" });
+    edit.value = i.text; edit.hidden = true;
+    const save = el("button", { class: "btn small primary", onclick: () => knowDo({ action: "correct", id, text: edit.value, version: i.version })() }, "Save correction");
+    save.hidden = true;
+    knowDetail(el("h3", {}, i.title), i.section ? hint("Under: " + i.section) : null, el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, i.text), edit,
+      fact("Who can read it:", readersText(i) + (i.why ? `, because ${i.why}.` : ".")),
+      fact("Where it came from:", (i.author === "unknown" ? "no record of who wrote it" : i.author) + (i.origin ? `, ${i.origin}` : "") + (i.access ? ` (then read by ${i.access === "shared" ? "others too" : "only you"})` : "") + (i.created ? ` · ${i.created}` : "")),
+      fact("File:", i.source + (i.travels ? " (travels with the project)" : "")), fact("Reviewed:", i.trust + (i.approved ? ` on ${i.approved.slice(0, 10)}` : "")), fact("Used in:", i.used_in + "."),
+      el("div", { class: "row" },
+        can("correct") ? el("button", { class: "btn small", onclick: () => { edit.hidden = save.hidden = !edit.hidden; if (!edit.hidden) edit.focus(); } }, "Correct it") : null, save,
+        can("promote") ? el("button", { class: "btn small", onclick: () => previewKnowledge([id]) }, can("trust") ? "Review it" : "Let others read it") : null,
+        can("take-back") ? el("button", { class: "btn small", onclick: knowDo({ action: "take-back", id }) }, "Make it only mine") : null,
+        can("forget") ? el("button", { class: "btn small danger", onclick: () => { if (confirm("Forget this? It won't be learned again from what was said before.")) knowDo({ action: "forget", id, version: i.version })(); } }, "Forget") : null));
+  } catch (e) { fail(e); }
+}
+async function previewKnowledge(ids) {
+  try {
+    const r = await api(`/api/knowledge/preview?ids=${encodeURIComponent(ids.join(" "))}`);
+    knowDetail(el("h3", {}, "Two separate choices"), ...r.items.flatMap((i) => [el("b", {}, i.title), i.section ? hint("Under: " + i.section) : null,
+      el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, i.text),
+      hint(`${i.author === "unknown" ? "No record of who wrote it" : "From " + i.author}${i.origin ? ", " + i.origin : ""}. Can read it now: ${i.readers_now}.`)].filter((k) => k != null)),
+      el("div", { class: "notice" }, el("b", {}, "It's right, and stays yours"), hint("Your own conversations use it as checked. Nobody else reads it."),
+        el("button", { class: "btn small", onclick: knowDo({ action: "trust", ids, code: r.code }) }, "Trust it, only for me")),
+      el("div", { class: "notice warn" }, el("b", {}, "Others may read it too"),
+        hint(`Who: ${r.items[0].readers_after}.`), ...[...new Set(r.items.map((i) => `${i.git} ${i.hive} It will be in ${i.file_after}.`))].map(hint),
+        el("button", { class: "btn small primary", onclick: knowDo({ action: "promote", ids, code: r.code }) }, "Let others read exactly this")));
+  } catch (e) { fail(e); }
+}
+$("k-discover").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/discovery");
+    const decide = (body) => async () => { try { const a = await api("/api/discovery/action", body); await loadKnowledge(); refreshPill(); knowDetail(el("p", {}, a.message)); } catch (e) { fail(e); } };
+    if (!r.files.length) return knowDetail(el("div", { class: "empty" }, "I looked around: nothing new to write."), r.offer !== "done" ? el("button", { class: "btn small", onclick: decide({ action: "skip" }) }, "Don't offer this again") : null);
+    knowDetail(el("h3", {}, "What I would write"), hint("Nothing is written yet. These files go with the project, in git too when it takes this mishmish's folder. Groups don't get them before you say so."),
+      ...r.files.flatMap((f) => [el("b", {}, f.name), el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, f.diff)]),
+      el("div", { class: "row" }, el("button", { class: "btn small primary", onclick: decide({ action: "accept", code: r.code }) }, "Write exactly this"),
+        el("button", { class: "btn small", onclick: decide({ action: "skip" }) }, "Skip")));
+  } catch (e) { fail(e); }
+});
+$("k-context").addEventListener("click", async () => {
+  try { const r = await api("/api/knowledge/context"); knowDetail(el("h3", {}, "What goes in a prompt"), el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, r.text)); } catch (e) { fail(e); }
+});
+$("k-undo").addEventListener("click", () => knowDo({ action: "undo" })());
+let knowTimer;
+$("k-search").addEventListener("input", () => { clearTimeout(knowTimer); knowTimer = setTimeout(loadKnowledge, 250); });
+loaders.knowledge = loadKnowledge; refreshers.knowledge = () => { if (!typing()) loadKnowledge(); };
 
 // ---------------------------------------------------------------- experience
 async function loadExperience() {

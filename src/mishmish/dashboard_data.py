@@ -15,7 +15,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 from . import brains, handoff
+from .knowledge import DISCOVERY, FORGOTTEN, LEDGER, ORIGINS, PROPOSED
 from .workspace import ADDED_DIR, CONTEXT_FILES, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
+
+RECORDS = (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY)  # your own decisions (see knowledge.py)
 
 EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
 DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")
@@ -105,6 +108,9 @@ def list_files(ws: Workspace) -> list[dict]:
             rows[name] = {"name": name, "exists": True, "group": "notes" if name == rel else _group(name), "editable": _can_edit(name),
                           "size": stat.st_size, "modified": stat.st_mtime}
             continue
+        if rel in RECORDS or rel.startswith(f"{PROPOSED}/"):  # your decisions, and what waits for one: the Knowledge page changes them
+            rows[rel] = {"name": rel, "exists": True, "group": _group(rel), "editable": False, "size": stat.st_size, "modified": stat.st_mtime}
+            continue
         shown = rel.removeprefix(f"{PRIVATE_DIR}/")
         if shown != rel and ws.personal_path(shown) != path:
             continue  # copied but not in use yet, or a backup: the Personal files card shows those
@@ -190,6 +196,9 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = content.encode("utf-8")
     path.write_bytes(raw)
+    from .knowledge import owner_wrote
+
+    owner_wrote(ws, name)
     return {"saved": name, "version": _version(raw)}
 
 

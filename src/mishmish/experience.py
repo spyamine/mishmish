@@ -162,7 +162,10 @@ def is_private_file(path: Path) -> bool:
 
 
 def own_lessons(ws: Workspace) -> list[Lesson]:
-    return sorted(_load(own_dir(ws), "own") + _load(private_dir(ws), "own"), key=lambda lesson: lesson.path.name)
+    kept = _load(private_dir(ws), "own")
+    for lesson in kept:
+        lesson.private = True  # it is in the private folder: a mark that went missing doesn't change that
+    return sorted(_load(own_dir(ws), "own") + kept, key=lambda lesson: lesson.path.name)
 
 
 def _store(ws: Workspace, lesson: Lesson) -> Lesson:
@@ -252,7 +255,7 @@ def _make_id(title: str, day: str) -> str:
 
 
 def record(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[str] | str | None = None,
-           private: bool = False, *, learned: bool = False) -> Lesson:
+           private: bool = False, *, learned: bool = False, since: float | None = None) -> Lesson:
     """Save a lesson the owner wrote or chose. What the mishmish worked out by itself goes through `record_learned`."""
     title = " ".join(str(title).split())[:120]
     body = str(body).strip()
@@ -266,21 +269,43 @@ def record(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[s
     tags = sorted({re.sub(r"[^a-z0-9.+#-]", "", t.strip().lower()) for t in (tags or []) if t.strip()} - {""})[:8]
     kind = kind if kind in KINDS else "tip"
     pending = learned and not private
+    from . import knowledge
+
+    if learned and knowledge.rejected(ws, title, body, since):
+        raise ExperienceError("Your human had you forget this, so it isn't saved again.")
     for existing in own_lessons(ws):  # same title = update instead of piling up near-duplicates
         if existing.title.lower() == title.lower() and not (learned and not existing.private):  # what you promoted stays as it is
             existing.body, existing.kind, existing.tags = body, kind, tags or existing.tags
             existing.private = private or (existing.private and not (existing.pending and not learned))  # your own words need no review
             existing.pending = existing.pending and pending
-            return _store(ws, existing)
+            return _saved(ws, existing, learned)
     day = dt.date.today().isoformat()
-    return _store(ws, Lesson(_make_id(title, day), title, body, kind, tags, ws.name, day, private or pending, pending))
+    return _saved(ws, Lesson(_make_id(title, day), title, body, kind, tags, ws.name, day, private or pending, pending), learned)
+
+
+def _saved(ws: Workspace, lesson: Lesson, learned: bool) -> Lesson:
+    """Store it, and note that these are your own words, or where it learned them."""
+    from . import knowledge
+
+    if not learned:
+        knowledge.refuse_while_busy(ws)
+    lesson = _store(ws, lesson)
+    item = knowledge.lesson_item(ws, lesson)
+    if learned:
+        knowledge.note_origin(ws, item.id, "mishmish")
+    else:
+        knowledge.welcome_back(ws, lesson.title, lesson.body)
+        knowledge.owner_wrote(ws, f"experience/{lesson.id}.md")
+        knowledge.approve(ws, item, readers=not lesson.private)
+    return lesson
 
 
 def record_learned(ws: Workspace, title: str, body: str, kind: str = "tip", tags: list[str] | str | None = None,
-                   private: bool = False) -> Lesson:
+                   private: bool = False, since: float | None = None) -> Lesson:
     """Save what the mishmish learned from your conversations or work. It may repeat what you said in private, so it stays on
-    this computer until you review it. `private`: it is about you, so it isn't even offered for that."""
-    return record(ws, title, body, kind, tags, private, learned=True)
+    this computer until you review it. `private`: it is about you, so it isn't even offered for that. `since`: when the oldest
+    of what it was learned from was said."""
+    return record(ws, title, body, kind, tags, private, learned=True, since=since)
 
 
 def unreviewed(lesson: Lesson) -> bool:
@@ -296,34 +321,54 @@ def record_from_helper(ws: Workspace, program: str, title: str, body: str, kind:
         raise ExperienceError("A lesson needs a title and a few words of what was learned.")
     if has_secret(title + "\n" + body):
         raise ExperienceError("That lesson looks like it contains a secret.")
+    from . import knowledge
+
+    if knowledge.rejected(ws, title, body):
+        return None
     if any(existing.title.lower() == title.lower() for existing in own_lessons(ws)):
         return None
     day = dt.date.today().isoformat()
-    return _store(ws, Lesson(_make_id(title, day), title, body, kind if kind in KINDS else "tip", [HELPER_TAG],
-                             f"{HELPER_SOURCE}{program}", day, True))
+    lesson = _store(ws, Lesson(_make_id(title, day), title, body, kind if kind in KINDS else "tip", [HELPER_TAG],
+                               f"{HELPER_SOURCE}{program}", day, True))
+    knowledge.note_origin(ws, f"lesson:{lesson.id}", "helper")
+    return lesson
 
 
 def review(ws: Workspace, lesson_id: str) -> Lesson:
-    """The owner read it and trusts it, so it may now travel and be shared like any other lesson. If it has the title of one
-    they already trust, it was a better version of that one, and takes its place."""
+    """The owner read it, trusts it and lets others read it: it may now travel and be shared like any other lesson. To trust it and
+    keep it private, see knowledge.trust."""
+    from . import knowledge
+
     lesson = get(ws, lesson_id)
     if lesson.where != "own" or not unreviewed(lesson):
         raise ExperienceError(f"{lesson_id} isn't waiting for review.")
-    trusted = next((l for l in own_lessons(ws) if not l.private and l.title.lower() == lesson.title.lower()), None)
-    if trusted is not None:
-        trusted.body, trusted.kind, trusted.tags = lesson.body, lesson.kind, lesson.tags or trusted.tags
-        _store(ws, trusted)
+    knowledge.refuse_while_busy(ws)
+    lesson = let_out(ws, lesson)
+    knowledge.owner_wrote(ws, f"experience/{lesson.id}.md")
+    knowledge.approve(ws, knowledge.lesson_item(ws, lesson))
+    return lesson
+
+
+def let_out(ws: Workspace, lesson: Lesson) -> Lesson:
+    """Move it among the lessons that travel. If it has the title of one that is there, it was a better version of that one, and
+    takes its place. The approval is a step of its own."""
+    there = next((l for l in own_lessons(ws) if not l.private and l.title.lower() == lesson.title.lower()), None)
+    if there is not None and there.path != lesson.path:
+        there.body, there.kind, there.tags = lesson.body, lesson.kind, lesson.tags or there.tags
+        _store(ws, there)
         lesson.path.unlink()
-        return trusted
+        return there
     lesson.private = lesson.pending = False
     return _store(ws, lesson)
 
 
 def forget(ws: Workspace, lesson_id: str) -> None:
+    from . import knowledge
+
     lesson = get(ws, lesson_id)
     if lesson.where != "own":
         raise ExperienceError("That lesson lives in the hive; remove it from the hive folder itself.")
-    lesson.path.unlink()
+    knowledge.forget(ws, f"lesson:{lesson_id}")
 
 
 # ----------------------------------------------------------------------------- recall
@@ -331,21 +376,24 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9][a-z0-9.+#-]{2,}", text.lower()) if w not in STOPWORDS}
 
 
-def _readable_here(ws: Workspace, lessons: list[Lesson]) -> list[Lesson]:
-    """Private lessons stay out of conversations other people can read."""
-    from .policy import shared_now
-    from .tools import RUNTIME
+def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True, *, who=None) -> list[tuple[float, Lesson]]:
+    """The best matches among the lessons `who` may read (context.Audience; None: whoever reads the turn on this thread). What they
+    may not read is left out before anything is scored. With nobody to read them, there are none."""
+    from . import context, knowledge
 
-    return [l for l in lessons if not l.private] if shared_now(ws, getattr(RUNTIME, "channel", None)) else lessons
-
-
-def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True) -> list[tuple[float, Lesson]]:
+    who = who or context.here(ws)
     words = _words(query)
-    if not words:
+    if not words or who is None or who.project != str(ws.root):
         return []
+    book = knowledge.Ledger(ws)
+    readable = [l for l in all_lessons(ws, include_hive) if who.access == "owner" or knowledge.lesson_readable(ws, l, book)]
     uses = stats(ws)["uses"]
     scored = []
-    for lesson in _readable_here(ws, all_lessons(ws, include_hive)):
+    said = set()
+    for lesson in readable:
+        if (same := knowledge.normal(lesson.body)) in said:  # e.g. from another project, through the hive
+            continue
+        said.add(same)
         title, tags, body = _words(lesson.title), set(lesson.tags), _words(lesson.body)
         score = 3 * len(words & title) + 2 * len(words & tags) + len(words & body)
         if score:
@@ -372,8 +420,11 @@ def auto_recall(ws: Workspace, text: str) -> str:
     cfg = ws.config.get("experience") or {}
     if not cfg.get("auto_recall", True) or ws.is_bootstrapping or text.startswith("[Heartbeat"):
         return text
-    hits = [l for score, l in search(ws, text, limit=int(cfg.get("recall_limit", 3)))
-            if score >= float(cfg.get("min_score", 3))]
+    from . import context, knowledge
+
+    limit, known = int(cfg.get("recall_limit", 3)), context.said_already(ws, context.here(ws))  # the prompt has those already
+    hits = [l for score, l in search(ws, text, limit=limit + 10)
+            if score >= float(cfg.get("min_score", 3)) and knowledge.normal(l.body) not in known][:limit]
     if not hits:
         return text
     _count_uses(ws, [l.id for l in hits])
@@ -385,7 +436,10 @@ def auto_recall(ws: Workspace, text: str) -> str:
 
 # ----------------------------------------------------------------------------- sharing
 def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[str]]:
-    """Copy lessons to the hive. Returns (shared ids, skipped reasons). Private lessons are never shared."""
+    """Copy lessons to the hive. Returns (shared ids, skipped reasons). Only texts you let others read are ever shared."""
+    from . import knowledge
+
+    book = knowledge.Ledger(ws)
     dest = hive_lessons_dir(ws)
     dest.mkdir(parents=True, exist_ok=True)
     shared, skipped = [], []
@@ -395,6 +449,9 @@ def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[
         if lesson.private:
             if ids:  # only worth mentioning when it was asked for by id
                 skipped.append(f"{lesson.id}: {'not reviewed yet' if unreviewed(lesson) else 'private'}")
+            continue
+        if not knowledge.lesson_readable(ws, lesson, book):
+            skipped.append(f"{lesson.id}: you haven't let others read this text yet (mishmish knowledge promote lesson:{lesson.id})")
             continue
         if has_secret(lesson.title + lesson.body):
             skipped.append(f"{lesson.id}: looks like it contains a secret")
@@ -412,19 +469,20 @@ def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[
 
 
 def export(ws: Workspace, target: Path, with_skills: bool = True) -> Path:
-    """A zip another mishmish can import: shareable lessons (and skills)."""
+    """A zip another mishmish can import: the lessons (and skills) you let others read."""
     target = Path(target).expanduser()
     if target.suffix != ".zip":
         target = target.with_suffix(".zip")
-    from . import skills
+    from . import knowledge, skills
 
+    book = knowledge.Ledger(ws)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
         for lesson in own_lessons(ws):
-            if not lesson.private and not has_secret(lesson.title + lesson.body):
+            if knowledge.lesson_readable(ws, lesson, book) and not has_secret(lesson.title + lesson.body):
                 zf.writestr(f"lessons/{lesson.id}.md", lesson.to_markdown())
         if with_skills:
             for skill in skills.all_skills(ws):
-                if skill.source != "own":
+                if skill.source != "own" or not knowledge.skill_readable(ws, skill, book):
                     continue
                 for path in skill.path.rglob("*"):
                     if path.is_file() and "__pycache__" not in path.parts:
@@ -453,18 +511,21 @@ def import_from(ws: Workspace, source: str | Path) -> tuple[int, list[str]]:
 
 
 def _import_folder(ws: Workspace, root: Path) -> tuple[int, list[str]]:
-    from . import skills
+    from . import knowledge, skills
 
+    knowledge.refuse_while_busy(ws)
     lesson_dir = next((d for d in (root / "experience", root / "lessons") if d.is_dir()), None)
     added = 0
     if lesson_dir:
         mine = {l.id for l in own_lessons(ws)}
-        dest = own_dir(ws)
-        dest.mkdir(parents=True, exist_ok=True)
         for lesson in _load(lesson_dir, "own"):
             if lesson.id in mine or lesson.private or has_secret(lesson.title + lesson.body):
                 continue
-            (dest / f"{lesson.id}.md").write_text(lesson.to_markdown(), encoding="utf-8")
+            if not re.fullmatch(r"[\w.-]+", lesson.id) or lesson.id.startswith("."):
+                continue  # it names the file
+            lesson.path, lesson.private, lesson.pending = None, True, True  # somebody else's words: yours to look at first
+            _store(ws, lesson)
+            knowledge.note_origin(ws, f"lesson:{lesson.id}", "import", lesson.source)
             added += 1
     new_skills: list[str] = []
     if (root / "skills").is_dir():
@@ -474,6 +535,8 @@ def _import_folder(ws: Workspace, root: Path) -> tuple[int, list[str]]:
                 name = skills._copy_skill(folder, skills.own_dir(ws), overwrite=False)
             except skills.SkillError:
                 continue
+            knowledge.owner_wrote(ws, f"skills/{name}")
+            knowledge.note_origin(ws, f"skill:{name}", "import", "an import", "owner")
             if name not in have:
                 new_skills.append(name)
     return added, new_skills

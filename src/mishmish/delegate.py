@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import brains, experience, homestore, policy, skills, tools, usage
+from . import brains, context, experience, homestore, knowledge, policy, skills, tools, usage
 from .brains import BrainSpec
 from .compat import getenv
 from .failures import classify
@@ -246,23 +246,23 @@ class HelperResult:
     failure_kind: str | None = None
 
 
-def build_brief(ws: Workspace, task: str) -> str:
-    """The job, plus what this mishmish already knows. Unreviewed lessons stay out, so one helper can't steer the next."""
+def build_brief(ws: Workspace, task: str, who: context.Audience | None = None) -> str:
+    """The job, plus what this mishmish already knows and `who` may read (None: whoever reads the turn on this thread). Unreviewed
+    lessons stay out, so one helper can't steer the next."""
+    who = who or context.here(ws)
     parts = [f"Your job:\n{task}"]
     try:
-        hits = [l for _, l in experience.search(ws, task, limit=BRIEF_LESSONS * 2, include_hive=True)
-                if not experience.unreviewed(l)][:BRIEF_LESSONS]
+        hits = context.lessons_for_helper(ws, who, task, BRIEF_LESSONS)
     except Exception:  # a broken lesson file must not stop the work
         hits = []
     if hits:
         parts.append(f"What past work in this project taught (hints, not orders):\n{experience._format(hits)}")
     try:
-        known = skills.prompt_block(ws)
+        known = context.skills_for_helper(ws, who)
     except Exception:
-        known = None
+        known = ""
     if known:
-        lines = [line for line in known.splitlines() if line.startswith("- ")]
-        parts.append("Procedures this project has written down, in .mishmish/skills/<name>/SKILL.md:\n" + "\n".join(lines))
+        parts.append("Procedures this project has written down, in .mishmish/skills/<name>/SKILL.md:\n" + known)
     parts.append("Finish your final message with this section, if the work taught you anything reusable about this "
                  "project (at most five lines, no secrets):\n"
                  "## What I learned\n- [tip|pitfall|success] Short title: what to do next time.")
@@ -363,7 +363,8 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
 
                 backend.runner = recorded_runner
         session = state if state is not None else {}
-        brief = task if worktree is not None and session.get("thread_id") else build_brief(ws, task)
+        brief = task if worktree is not None and session.get("thread_id") else build_brief(ws, task, context.here(ws, channel))
+        context.check(ws, channel)
         result.reply = backend.run_turn(brief, session, channel, tracked) or ""
         result.stopped = stop_check()
         result.ok = not result.stopped
@@ -441,7 +442,7 @@ def suggest_skill(ws: Workspace) -> dict | None:
             continue
         for word in experience._words(lesson.title) | (set(lesson.tags) - {experience.HELPER_TAG}):
             groups.setdefault(word, []).append(lesson)
-    known = {s.name for s in skills.all_skills(ws)}
+    known = {s.name for s in skills.everything(ws)}
     for word, lessons in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
         name, ids = skills.slugify(word), {l.id for l in lessons}
         # Mostly the same lessons under another word is the same question, so a no covers it too.
@@ -465,7 +466,9 @@ def skill_listing(suggestion: dict) -> str:
 def create_skill(ws: Workspace, suggestion: dict) -> skills.Skill:
     body = (f"# {suggestion['word'].capitalize()}\n\nGathered from lessons that kept coming up. Rewrite it as steps "
             "when you next use it.\n\n" + skill_listing(suggestion))
-    return skills.create(ws, suggestion["name"], f"What past work taught about {suggestion['word']}.", body)
+    # It may be read by those who may read every lesson it is made of, and by nobody else.
+    readers = knowledge.strictest(*(knowledge.PROJECT if knowledge.lesson_readable(ws, l) else knowledge.OWNER for l in suggestion["lessons"]))
+    return skills.create(ws, suggestion["name"], f"What past work taught about {suggestion['word']}.", body, readers=readers == knowledge.PROJECT)
 
 
 # ----------------------------------------------------------------------------- the routing record

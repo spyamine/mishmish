@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from mishmish import experience as xp
-from mishmish import safety, skills
+from mishmish import knowledge, safety, skills, tools
 from mishmish.tools import ToolBox
 from mishmish.workspace import Workspace
 
@@ -19,11 +19,16 @@ def hive(tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------------------- skills
 def test_create_and_use_skill(ws):
+    tools.set_turn("terminal")
     tb = ToolBox(ws)
     res = tb.run("create_skill", {"name": "Deploy Preview", "description": "Ship a preview build to staging",
                                   "instructions": "## Steps\n1. run ./deploy.sh"})
     assert not res.is_error, res.content
-    (ws.root / "skills/deploy-preview/deploy.sh").write_text("echo hi", encoding="utf-8")
+    assert not (ws.root / "skills/deploy-preview").exists()  # a proposal: out of git, and unused until you looked at it
+    (ws.root / "private/proposed/skills/deploy-preview/deploy.sh").write_text("echo hi", encoding="utf-8")
+    assert "Ship a preview build" not in ws.system_prompt() and tb.run("use_skill", {"name": "deploy-preview"}).is_error
+    shown = knowledge.preview(ws, ["proposed-skill:deploy-preview"])
+    knowledge.promote(ws, ["proposed-skill:deploy-preview"], shown["code"])
     assert "deploy-preview: Ship a preview build" in ws.system_prompt()
     out = tb.run("use_skill", {"name": "deploy-preview"}).content
     assert "run ./deploy.sh" in out and "deploy.sh" in out.split("[files in this skill:")[1]
@@ -43,6 +48,9 @@ def test_install_from_another_mishmish_and_share_to_hive(ws, tmp_path, hive):
         skills.install(ws, str(other.root))  # already there
     assert skills.install(ws, str(other.root), overwrite=True) == ["release"]
 
+    with pytest.raises(skills.SkillError, match="haven't let others"):
+        skills.share(ws, "release")  # you can use what you installed, and looking at it comes before passing it on
+    knowledge.promote(ws, ["skill:release"], knowledge.preview(ws, ["skill:release"])["code"])
     skills.share(ws, "release")
     assert (hive / "skills/release/SKILL.md").is_file()
     skills.create(other, "lint", "Lint the code")
@@ -60,6 +68,7 @@ def test_skill_with_secret_is_not_shared(ws):
 
 # ----------------------------------------------------------------------------- lessons
 def test_record_and_recall(ws):
+    tools.set_turn("terminal")
     tb = ToolBox(ws)
     res = tb.run("record_lesson", {"title": "Run pytest through uv", "kind": "pitfall", "tags": ["pytest", "uv"],
                                    "lesson": "Plain pytest misses the deps; use `uv run pytest`."})
@@ -84,6 +93,7 @@ def test_secrets_are_refused(ws):
 
 
 def test_auto_recall_adds_matching_lessons(ws):
+    tools.set_turn("terminal")
     (ws.root / "BOOTSTRAP.md").unlink()
     xp.record(ws, "Docker builds need buildx", "Use docker buildx build on this machine.", tags=["docker"])
     out = xp.auto_recall(ws, "why does the docker build fail?")
@@ -94,6 +104,7 @@ def test_auto_recall_adds_matching_lessons(ws):
 
 
 def test_share_import_export_and_hive_recall(ws, tmp_path, hive):
+    tools.set_turn("terminal")
     xp.record(ws, "Migrations run before tests", "Run make migrate first.", tags=["db"])
     xp.record(ws, "Sam's kid is named Lea", "Personal.", private=True)
     shared, _ = xp.share(ws)

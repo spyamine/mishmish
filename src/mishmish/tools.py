@@ -27,6 +27,7 @@ RUNTIME.person = ""  # the chat account asking, and whether only they can read t
 RUNTIME.private = False
 RUNTIME.task = ""  # the tracked task being worked on, if any
 RUNTIME.attempt = ""  # which turn this is, or which attempt at the task: an approval is never good for another one
+RUNTIME.objective = ""  # what was asked, to choose what goes in the prompt when not everything fits (see context.py)
 RUNTIME.limit = None  # policy.Limit: the most this thread may do, for work asked earlier. set_turn never touches it
 RUNTIME.access = ""  # who could read this conversation when the turn started (see policy.access_changed)
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
@@ -37,7 +38,7 @@ def set_turn(channel: str | None, session: str | None = None, approver=None, per
     """Who and what the tools of this thread are working for. It comes from the connection, never from what was typed."""
     RUNTIME.channel, RUNTIME.session, RUNTIME.approver = channel, session, approver
     RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
-    RUNTIME.task = RUNTIME.access = ""
+    RUNTIME.task = RUNTIME.access = RUNTIME.objective = ""
 
 
 def turn_env(channel: str | None) -> dict[str, str]:
@@ -92,10 +93,15 @@ def _read_file(ws: Workspace, args: dict) -> str:
 
 
 def _write_file(ws: Workspace, args: dict) -> str:
-    from . import privacy
+    from . import knowledge, privacy
 
     path = ws.resolve(args["path"])
+    knowledge.refuse_records(ws, path)
     privacy.refuse_old_place(ws, path)
+    before = path.read_text(encoding="utf-8", errors="replace") if args.get("append") and path.is_file() else ""
+    held = knowledge.hold_write(ws, path, before + args["content"])
+    if held:
+        return held
     path.parent.mkdir(parents=True, exist_ok=True)
     if args.get("append"):
         with path.open("a", encoding="utf-8") as f:
@@ -106,7 +112,10 @@ def _write_file(ws: Workspace, args: dict) -> str:
 
 
 def _edit_file(ws: Workspace, args: dict) -> str:
+    from . import knowledge
+
     path = ws.resolve(args["path"])
+    knowledge.refuse_records(ws, path)
     text = path.read_text(encoding="utf-8")
     old, new = args["old_text"], args["new_text"]
     if new.strip():  # removing is fine
@@ -118,12 +127,19 @@ def _edit_file(ws: Workspace, args: dict) -> str:
         raise ValueError("old_text not found in file")
     if count > 1 and not args.get("replace_all"):
         raise ValueError(f"old_text occurs {count} times; add more context or set replace_all")
-    path.write_text(text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1), encoding="utf-8")
+    changed = text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1)
+    held = knowledge.hold_write(ws, path, changed)
+    if held:
+        return held
+    path.write_text(changed, encoding="utf-8")
     return f"Edited {path} ({count if args.get('replace_all') else 1} replacement(s))"
 
 
 def _delete_file(ws: Workspace, args: dict) -> str:
+    from . import knowledge
+
     path = ws.resolve(args["path"])
+    knowledge.refuse_records(ws, path)
     path.unlink()
     return f"Deleted {path}"
 
@@ -148,6 +164,7 @@ def _bash(ws: Workspace, args: dict) -> str:
         stdin=subprocess.DEVNULL,
         text=True,
         errors="replace",
+        env={**os.environ, "MISHMISH_TURN": "1"},  # what it starts isn't you (see policy.knowledge)
         start_new_session=(os.name == "posix"),  # lets us kill the whole process group on timeout
     )
     try:

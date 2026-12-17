@@ -218,6 +218,11 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
     memory = _items(args.get("memory"))
     about_human = _items(args.get("about_human"))
     lessons = [l for l in (args.get("lessons") or []) if isinstance(l, dict)][:MAX_ITEMS]
+    from . import handoff, knowledge, learning
+
+    session = str(getattr(tools.RUNTIME, "session", None) or getenv("SESSION") or "")
+    since = learning.oldest(handoff.entries(ws, session)) if session else None
+    memory, about_human = ([text for text in texts if not knowledge.rejected(ws, "", text, since, session)] for texts in (memory, about_human))
     everything = "\n".join([title, summary, *next_steps, *memory, *about_human,
                             *(f"{l.get('title', '')}\n{l.get('lesson', '')}" for l in lessons)])
     if has_secret(everything):
@@ -256,7 +261,7 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
     for lesson in lessons:
         try:
             experience.record_learned(ws, str(lesson.get("title") or ""), str(lesson.get("lesson") or ""),
-                                      str(lesson.get("kind") or "tip"), lesson.get("tags"), bool(lesson.get("private")))
+                                      str(lesson.get("kind") or "tip"), lesson.get("tags"), bool(lesson.get("private")), since)
             kept += 1
         except ExperienceError as error:
             saved.append(f"skipped a lesson: {error}")

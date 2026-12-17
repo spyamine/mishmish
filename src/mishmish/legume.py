@@ -181,16 +181,9 @@ class CaretakerToolBox(ToolBox):
 
 def system_prompt(ws: Workspace, channel: str) -> str:
     """Short on purpose: a small local model has little room."""
-    keep = []
-    from .policy import shared_now
+    from .context import legume_files
 
-    shared = shared_now(ws, channel)
-    for name, limit in (("IDENTITY.md", 600), ("SOUL.md", 800), ("USER.md", 800), ("MEMORY.md", 1500)):
-        if shared and name == "USER.md":
-            continue
-        for path, text in ws.personal_parts(name):
-            text = text[-limit:] if path == ws.added_path(name) else text[:limit]  # what was added last is at its end
-            keep.append(f'<workspace_file name="{name}">\n{text}\n</workspace_file>')
+    keep = legume_files(ws, channel)
     announce = [] if channel == "heartbeat" else ["Before you use a tool, say in a few words, in your own voice, what you're doing."]
     return "\n\n".join([
         "You are a mishmish in legume mode: the real brains are out, and you are a small local stand-in. Be brief and "

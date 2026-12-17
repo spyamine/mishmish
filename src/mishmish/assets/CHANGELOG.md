@@ -2,6 +2,16 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-17 · Ask what it knows, and decide who can read it
+
+- **A Knowledge page, and `/knowledge`.** See every fact, preference, lesson and skill, the file it's in, who wrote it and who can read it. Correct it, forget it, or undo. It works the same in the terminal, in your private chats and on the dashboard.
+- **Forgetting sticks.** What you forget isn't learned again from the same old chats or notes. It tells you where a copy may remain, like git history or an old chat.
+- **"It's right" and "others may read it" are two choices.** Before others can read something, you see its exact words, who will read it and whether it goes in git. If the words change later, you are asked again.
+- **What it writes by itself is a proposal.** New project notes and skills from your mishmish wait for you to look at them.
+- **Groups get less until you look.** Project notes, skills and lessons you already had are no longer used in groups until you say others may read them. Your own chats still use them. If groups use your mishmish, open Knowledge and choose "To review", or run `mishmish knowledge promote MEMORY.md`.
+- **It can look around your project.** A new mishmish offers to propose `PROJECT.md` and `DECISIONS.md`. It only reads, every line names its file, and nothing is written before you accept. Any time: `/knowledge discover`.
+- **Long notes don't crowd out your question.** There's a limit on how much it reads each time (`context.max_chars`). `/knowledge context` shows what was left out.
+
 ## 2026-12-17 · What you said in private stays there
 
 - **A chat never changes readers.** If you take an account back, or link one, its chat starts over. The old one stays in your History, and only you can read it. The first message in a group or from an account that isn't yours also starts over once after this update, because older chats don't say who could read them.

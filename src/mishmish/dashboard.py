@@ -81,6 +81,10 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "skills": {"route": "/api/skills", "list": "/api/skills", "show": "/api/skill", "new": "/api/skills",
                "install": "/api/skills/install", "share": "/api/skills/share", "remove": "/api/skills/remove",
                "--description": "/api/skills", "--force": "/api/skills/install"},
+    "knowledge": {"route": "/api/knowledge", "list": "/api/knowledge", "review": "/api/knowledge", "show": "/api/knowledge/item",
+                  "correct": "/api/knowledge/action", "forget": "/api/knowledge/action", "trust": "/api/knowledge/action",
+                  "promote": "/api/knowledge/preview", "take-back": "/api/knowledge/action", "undo": "/api/knowledge/action",
+                  "context": "/api/knowledge/context", "discover": "/api/discovery"},
     "experience": {"route": "/api/lessons", "list": "/api/lessons", "search": "/api/lessons", "share": "/api/lessons/share",
                    "export": "/api/lessons/export", "import": "/api/lessons/import", "forget": "/api/lessons/forget",
                    "review": "/api/lessons/review", "learn": "/api/lessons/learn", "about": "/api/preferences",
@@ -102,6 +106,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 CHAT_COVERAGE = {"/permissions": "/api/settings", "/doctor": "/api/chat", "/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
                  "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
                  "/legume": "/api/brains/legume", "/alias": "/api/aliases", "/voice": "/api/voice",
+                 "/knowledge": "/api/knowledge",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
                  "/cancel": "/api/chat/stop", "/statusline": "/api/statusline", "/commands": "/api/config", "/learning": "/api/config", "/exit": "closing the page", "/quit": "closing the page"}
 
@@ -300,10 +305,10 @@ class DashboardApp:
         return {"name": s.name, "source": s.source, "content": s.read(), "files": s.files(), "path": str(s.path)}
 
     def lessons(self, query: str = "") -> list[dict]:
-        from . import experience
+        from . import context, experience
 
         uses = experience.stats(self.ws)["uses"]
-        found = ([l for _, l in experience.search(self.ws, query, limit=50)] if query.strip()
+        found = ([l for _, l in experience.search(self.ws, query, limit=50, who=context.at_this_computer(self.ws))] if query.strip()
                  else list(reversed(experience.all_lessons(self.ws))))
         return [{**l.as_dict(int(uses.get(l.id, 0))), "unreviewed": experience.unreviewed(l)} for l in found]
 
@@ -541,7 +546,7 @@ class DashboardApp:
     # ---------------------------------------------------------------- routing
     def routes(self) -> dict[tuple[str, str], Callable[[Callable, dict], Any]]:
         """Every fixed address, in one table, so the parity test can check CLI_COVERAGE against what really exists."""
-        from . import experience, skills
+        from . import context, discovery, experience, knowledge, skills
         from .whatsnew import mark_seen
 
         ws = self.ws
@@ -550,7 +555,12 @@ class DashboardApp:
             s = skills.get(ws, str(body.get("name", "")))
             if s.source != "own":
                 raise PermissionError("Hive skills are read-only here. Install one to change your own copy.")
+            knowledge.refuse_while_busy(ws)
+            others = knowledge.skill_readable(ws, s)
             s.file.write_text(str(body.get("content", "")), encoding="utf-8")
+            knowledge.owner_wrote(ws, f"skills/{s.path.name}")
+            if others:  # they still may, because you wrote exactly what they will read
+                knowledge.approve(ws, knowledge.skill_item(ws, s))
             return {"saved": s.name}
 
         def new_chat(body: dict):
@@ -626,6 +636,13 @@ class DashboardApp:
             ("GET", "/api/skills"): lambda q, b: self.skills(),
             ("GET", "/api/skill"): lambda q, b: self.skill(q("name")),
             ("GET", "/api/lessons"): lambda q, b: self.lessons(q("q")),
+            ("GET", "/api/knowledge"): lambda q, b: actions.knowledge_view(ws, q("view"), q("q")),
+            ("GET", "/api/knowledge/item"): lambda q, b: knowledge.explain(ws, q("id")),
+            ("GET", "/api/knowledge/preview"): lambda q, b: knowledge.preview(ws, q("ids").split()),
+            ("GET", "/api/knowledge/context"): lambda q, b: {"text": context.describe(ws)},
+            ("POST", "/api/knowledge/action"): lambda q, b: actions.knowledge_action(ws, b),
+            ("GET", "/api/discovery"): lambda q, b: {k: v for k, v in discovery.propose(ws).items() if k != "found"},
+            ("POST", "/api/discovery/action"): lambda q, b: actions.discovery_action(ws, b),
             ("GET", "/api/lessons/export"): lambda q, b: actions.export_lessons(ws),
             ("GET", "/api/sessions"): lambda q, b: self.sessions(),
             ("GET", "/api/session"): lambda q, b: self.session(q("id")),

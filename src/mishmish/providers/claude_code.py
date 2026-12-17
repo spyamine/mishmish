@@ -295,10 +295,13 @@ class ClaudeCodeBackend:
         from ..policy import shared_now
 
         private_off = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if shared_now(self.ws, channel) else {}  # its notes on your own sessions
+        from ..context import check
+
+        check(self.ws, channel)  # who can read this may have changed while the prompt was put together
         proc = self.runner(
             self.build_command(system_prompt, channel, state, bridge_env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(cwd),
-            env=claude_env({**self._account_env(), **self.extra_mcp_env, **private_off}),
+            env=claude_env({"MISHMISH_TURN": "1", **self._account_env(), **self.extra_mcp_env, **private_off}),
         )
         proc.stdin.write(prompt)
         proc.stdin.close()

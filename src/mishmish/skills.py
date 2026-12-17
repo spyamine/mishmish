@@ -107,11 +107,11 @@ def builtin_dir() -> Path:
     return Path(__file__).with_name("builtin_skills")
 
 
-def _load_dir(folder: Path, source: str) -> list[Skill]:
+def _load_dir(folder: Path, source: str, only: str = "*") -> list[Skill]:
     found = []
     if not folder.is_dir():
         return found
-    for skill_file in sorted(folder.glob(f"*/{SKILL_FILE}")):
+    for skill_file in sorted(folder.glob(f"{only}/{SKILL_FILE}")):
         try:
             fields, body = parse_frontmatter(skill_file.read_text(encoding="utf-8", errors="replace"))
         except OSError:
@@ -139,10 +139,38 @@ def get(ws: Workspace, name: str) -> Skill:
     raise SkillError(f"No skill named '{name}'. Known skills: {known}.")
 
 
-def prompt_block(ws: Workspace) -> str | None:
-    skills = all_skills(ws)
-    if not skills:
+def everything(ws: Workspace) -> list[Skill]:
+    """Also what waits for your review, and the same name more than once: in the order in which one of them is used."""
+    from .knowledge import PROPOSED_SKILLS
+
+    return [*_load_dir(ws.root / PROPOSED_SKILLS, "own"), *_load_dir(own_dir(ws), "own"), *_load_dir(hive_dir(ws), "hive"),
+            *_load_dir(builtin_dir(), "built-in")]
+
+
+def usable(ws: Workspace, who=None) -> list[Skill]:
+    """What `who` (context.Audience; None: whoever reads the turn on this thread) may open. What others may not read is gone before
+    names are compared, so it can't hide one they may use. A proposal counts once you trusted it, and only for you."""
+    from . import context, knowledge
+
+    who, book, found = who or context.here(ws), knowledge.Ledger(ws), {}
+    for skill in everything(ws) if who else ():
+        item = knowledge.judged_skill(ws, skill, book)
+        if context.may_read(ws, who, item) and item.trust != knowledge.UNREVIEWED:
+            found.setdefault(skill.name, skill)
+    return list(found.values())
+
+
+def prompt_block(ws: Workspace, ids: set[str]) -> str | None:
+    """Names and descriptions of the skills that context.py chose, by their ids there."""
+    from .knowledge import skill_id
+
+    chosen: dict[str, Skill] = {}
+    for skill in everything(ws):
+        if skill_id(ws, skill) in ids:
+            chosen.setdefault(skill.name, skill)
+    if not chosen:
         return None
+    skills = list(chosen.values())
     lines = [f"- {s.name}{' (hive)' if s.source == 'hive' else ''}: {s.description}" for s in skills[:MAX_INDEX]]
     # Built-in skills are last, so a project with many skills of its own may push them past MAX_INDEX: still reachable by name.
     if len(skills) > MAX_INDEX:
@@ -152,19 +180,42 @@ def prompt_block(ws: Workspace) -> str | None:
 
 
 # ----------------------------------------------------------------------------- changes
-def create(ws: Workspace, name: str, description: str, body: str | None = None) -> Skill:
+def _write(ws: Workspace, root: Path, name: str, description: str, body: str | None) -> Skill:
     slug = slugify(name)
-    folder = own_dir(ws) / slug
-    if (folder / SKILL_FILE).exists():
+    folder = root / slug
+    if any((place / slug / SKILL_FILE).exists() for place in (root, own_dir(ws))):
         raise SkillError(f"A skill named '{slug}' already exists.")
     description = " ".join(description.split()) or "(describe when to use this skill)"
-    folder.mkdir(parents=True, exist_ok=True)
     if body:
         content = f"---\nname: {slug}\ndescription: {description}\n---\n\n{body.strip()}\n"
     else:
         content = TEMPLATE.format(name=slug, description=description, title=slug.replace("-", " ").capitalize())
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / SKILL_FILE).write_text(content, encoding="utf-8")
     return Skill(slug, description, folder, "own")
+
+
+def create(ws: Workspace, name: str, description: str, body: str | None = None, *, readers: bool = True) -> Skill:
+    """A skill you wrote or said yes to. `readers`: others may read it too. Without that, it doesn't travel either."""
+    from . import knowledge
+
+    knowledge.refuse_while_busy(ws)
+    if not readers:
+        skill = propose(ws, name, description, body)
+    else:
+        skill = _write(ws, own_dir(ws), name, description, body)
+        knowledge.owner_wrote(ws, f"skills/{skill.name}")
+    knowledge.approve(ws, knowledge.skill_item(ws, skill), readers=readers)
+    return skill
+
+
+def propose(ws: Workspace, name: str, description: str, body: str | None = None) -> Skill:
+    """A skill a brain wrote. It waits for you, out of git, and isn't used before."""
+    from . import knowledge, privacy
+
+    root = ws.root / knowledge.PROPOSED_SKILLS
+    privacy.keep_here(ws, root / slugify(name) / SKILL_FILE)
+    return _write(ws, root, name, description, body)
 
 
 def remove(ws: Workspace, name: str) -> Path:
@@ -196,7 +247,19 @@ def _copy_skill(src: Path, dest_root: Path, overwrite: bool) -> str:
 
 
 def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
-    """Install skills from a folder, another mishmish, a git URL, or the hive (by name)."""
+    """Install skills from a folder, another mishmish, a git URL, or the hive (by name). You can use them at once. Others can
+    read them when you say so (see knowledge.py)."""
+    from . import knowledge
+
+    knowledge.refuse_while_busy(ws)
+    names = _install(ws, source, overwrite)
+    knowledge.owner_wrote(ws, *(f"skills/{name}" for name in names))
+    for name in names:
+        knowledge.note_origin(ws, f"skill:{name}", "import", "installed", "owner")
+    return names
+
+
+def _install(ws: Workspace, source: str, overwrite: bool) -> list[str]:
     dest_root = own_dir(ws)
     dest_root.mkdir(parents=True, exist_ok=True)
 
@@ -232,7 +295,10 @@ def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
     if skill.source != "own":
         raise SkillError(f"'{name}' is already in the hive." if skill.source == "hive" else f"'{name}' already comes with every mishmish.")
     from .experience import scrub
+    from .knowledge import skill_readable
 
+    if not skill_readable(ws, skill):
+        raise SkillError(f"You haven't let others read '{name}' as it is now. Look at it first: mishmish knowledge promote skill:{skill.path.name}")
     if scrub(skill.read()) != skill.read():
         raise SkillError(f"'{name}' looks like it contains a secret (key or token). Remove it before sharing.")
     dest_root = hive_dir(ws)
@@ -242,7 +308,10 @@ def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
 
 # ----------------------------------------------------------------------------- tools
 def _use_skill(ws: Workspace, args: dict) -> str:
-    skill = get(ws, str(args["name"]))
+    name, known = str(args["name"]), usable(ws)
+    skill = next((s for s in known if name in (s.name, s.path.name)), None)
+    if skill is None:
+        raise SkillError(f"No skill named '{name}'. Known skills: {', '.join(s.name for s in known) or 'none yet'}.")
     extra = skill.files()
     footer = f"\n\n[skill folder: {skill.path}]"
     if extra:
@@ -251,8 +320,12 @@ def _use_skill(ws: Workspace, args: dict) -> str:
 
 
 def _create_skill(ws: Workspace, args: dict) -> str:
-    skill = create(ws, str(args["name"]), str(args.get("description") or ""), args.get("instructions"))
-    return f"Saved skill '{skill.name}' in {skill.file}. Add helper scripts to {skill.path}/ if it needs any."
+    from . import knowledge
+
+    skill = propose(ws, str(args["name"]), str(args.get("description") or ""), args.get("instructions"))
+    knowledge.note_origin(ws, knowledge.skill_id(ws, skill), "mishmish")
+    return (f"Proposed the skill '{skill.name}' in {skill.file}. Add helper scripts to {skill.path}/ if it needs any. It isn't used before "
+            "your human reviews it (/knowledge review, or the Knowledge page).")
 
 
 def tools():
@@ -268,8 +341,8 @@ def tools():
         ),
         Tool(
             "create_skill",
-            "Save a reusable procedure as a new skill in your skills/ folder, so you (and other mishmishes, once "
-            "shared) can do it again reliably. Use for multi-step procedures that will recur, not one-off facts "
+            "Propose a reusable procedure as a new skill, so you (and other mishmishes, once shared) can do it again reliably. "
+            "Your human reviews it before it is used. Use for multi-step procedures that will recur, not one-off facts "
             "(those go in MEMORY.md) or lessons (record_lesson). `instructions` is Markdown: when to use, steps, "
             "how to check it worked. Never include secrets.",
             _schema(

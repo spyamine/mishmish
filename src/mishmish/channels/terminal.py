@@ -56,6 +56,9 @@ _CHAT_COMMANDS = {
     "/heartbeat": "Run a heartbeat check",
     "/help": "Show chat help or a help topic",
     "/history": "List saved chats",
+    "/knowledge": "See, correct or forget what mishmish knows, and who can read it",
+    "/knowledge review": "See what waits for you to look at",
+    "/knowledge discover": "Look around the project and propose notes on it",
     "/learn history": "Review earlier chats for lessons",
     "/learning": "Control what mishmish learns and reports",
     "/legume": "Show or change the local model",
@@ -575,6 +578,11 @@ def run_terminal(agent: Agent) -> None:
 
         history_review.offer(ws)
 
+        from .. import discovery
+
+        if discovery.offered(ws):
+            print(garden.dim(f"  🌱 {discovery.OFFER}\n"))
+
         from ..brain_cli import offer_better_legume
 
         def install(command: list[str]) -> int:
@@ -688,6 +696,11 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                 continue
             if text == "/learning" or text.startswith("/learning "):
                 notice(learning_setting(ws, text))
+                continue
+            if text == "/knowledge" or text.startswith("/knowledge "):
+                from .. import knowledge
+
+                print(knowledge.command(ws, text))
                 continue
             if text == "/alias" or text.startswith("/alias "):
                 from .. import aliases
@@ -805,6 +818,11 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if text == "/learning" or text.startswith("/learning "):
             print(learning_setting(ws, text))
+            continue
+        if text == "/knowledge" or text.startswith("/knowledge "):
+            from .. import knowledge
+
+            print(knowledge.command(ws, text))
             continue
         if text == "/alias" or text.startswith("/alias "):
             from .. import aliases

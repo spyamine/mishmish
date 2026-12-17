@@ -210,14 +210,17 @@ class CodexBackend:
             system_prompt += f"\nCodex commands start in {self.working_directory(channel)}. shell_cwd applies to Mishmish tools."
         if len(system_prompt) > MAX_INLINE_INSTRUCTIONS:
             prompt = f"<mishmish_context>\n{system_prompt}\n</mishmish_context>\n\n{prompt}"
+        from ..context import check
+
+        check(self.ws, channel)  # who can read this may have changed while the prompt was put together
         self._session = state.get("session")
         cmd = self.build_command(system_prompt, channel, state.get("thread_id"))
-        extra = {}
+        extra = {"env": {**os.environ, "MISHMISH_TURN": "1"}}  # what it starts isn't you (see policy.knowledge)
         if self.extra_mcp_env or (self.spec is not None and self.spec.account != "default"):
             from ..accounts import env_for
 
             account = self.spec.account if self.spec is not None else "default"
-            extra["env"] = {**os.environ, **env_for("codex", account), **self.extra_mcp_env}
+            extra["env"] = {**extra["env"], **env_for("codex", account), **self.extra_mcp_env}
         proc = self.runner(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", **extra,

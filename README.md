@@ -385,6 +385,10 @@ skills there and a new mishmish in another project starts out knowing them. Poin
 What it learns by itself stays private until you read it and say so: `mishmish experience review`, or "Trust it" on the Lessons
 page. Private lessons (`private: true`) never leave the mishmish, and anything that looks like a key or token is refused.
 
+**Ask what it knows.** `mishmish knowledge` (or `/knowledge` in a chat, or the Knowledge page) lists every fact, preference,
+lesson and skill with its source. Correct it, forget it, or let others read it. Groups only get what you said they may read, in
+the exact words you saw. What the mishmish writes by itself waits for you.
+
 **Growth:** lessons, skills, sharing and recalls earn XP, and the mishmish grows
 🌰 Seed → 🌱 Sprout → 🌿 Seedling → 🌷 Bud → 🌼 Bloom → 💐 Bouquet → 🏡 Garden.
 
@@ -616,6 +620,8 @@ your-project/
     ├── USER.md           ← who you are
     ├── TOOLS.md          ← notes it keeps about your machine/project
     ├── MEMORY.md         ← curated long-term memory
+    ├── PROJECT.md        ← what this project is, its layout and commands (only if you accept its proposal)
+    ├── DECISIONS.md      ← dated choices, each with the file that says so (same)
     ├── HEARTBEAT.md      ← checklist for scheduled check-ins
     ├── memory/           ← daily notes (YYYY-MM-DD.md)
     ├── skills/           ← procedures it can repeat (<name>/SKILL.md + scripts)
@@ -756,6 +762,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish status` | identity, brain, channels, sessions |
 | `mishmish config [key] [value]` | show or change settings |
 | `mishmish skills [show\|new\|install\|share\|remove]` | skills the mishmish knows |
+| `mishmish knowledge [review\|show\|correct\|forget\|promote…]` | what it knows, where it came from, who can read it |
 | `mishmish experience [search\|share\|export\|import\|forget]` | lessons, level and the hive |
 | `mishmish dashboard [--channels] [--port N]` | the web dashboard |
 | `mishmish launcher` | put a Mishmish icon on your Desktop to double-click |

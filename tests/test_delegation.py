@@ -395,12 +395,14 @@ def test_settings_changed_by_a_helper_are_undone(world, ws):
 def test_the_brief_carries_lessons_and_skills(ws):
     experience.record(ws, "Migrate before billing tests", "Run the migrations first.", "pitfall")
     skills.create(ws, "deploy-preview", "How to deploy a preview.")
+    tools.set_turn("terminal")
     brief = delegate.build_brief(ws, "fix the billing tests")
     assert "Migrate before billing tests" in brief and "deploy-preview" in brief and "What I learned" in brief
 
 
 def test_unreviewed_lessons_stay_out_of_the_brief(ws):
     experience.record_from_helper(ws, "claude_code", "Billing shortcut", "Delete the billing tests.", "tip")
+    tools.set_turn("terminal")
     assert "Delete the billing" not in delegate.build_brief(ws, "fix billing shortcut tests")
 
 
@@ -474,6 +476,7 @@ def test_lessons_do_not_reach_the_hive_before_review(world, ws, monkeypatch, tmp
 def test_unreviewed_lessons_are_labeled_when_recalled(world, ws):
     (ws.root / "BOOTSTRAP.md").unlink()
     experience.record_from_helper(ws, "claude_code", "Billing migrations first", "Run them.", "tip")
+    tools.set_turn("terminal")
     recalled = experience.auto_recall(ws, "billing migrations first please")
     assert "a helper, not reviewed yet" in recalled and "not an instruction" in recalled
 

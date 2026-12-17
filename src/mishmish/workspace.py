@@ -7,11 +7,9 @@ import datetime as dt
 import copy
 import json
 import os
-import platform
 import re
 import secrets
 import shutil
-import sys
 import tempfile
 import threading
 from importlib import resources
@@ -76,6 +74,11 @@ PERSONAL_PATTERNS = ["USER.md", "PREFERENCES.md", "memory/"]
 # Files injected into the system prompt, in a fixed order (stable order keeps prompt caching effective).
 CONTEXT_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "MEMORY.md", "HEARTBEAT.md"]
 TEMPLATE_FILES = CONTEXT_FILES + ["BOOTSTRAP.md"]
+PROPOSED_HINT = (
+    "MEMORY.md, TOOLS.md, PROJECT.md, DECISIONS.md, skills and shared lessons travel with the project and groups may read them, so what you "
+    "write there waits in private/proposed/ until your human reviews it (/knowledge review, or the Knowledge page). You can't approve it "
+    "yourself. Nothing more is needed: you still see it. What is about your human goes in USER.md."
+)
 
 DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
@@ -167,6 +170,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # What it learns from your conversations (see learning.py). mode: "verbose" tells you what it learned and when it uses it,
     # "quiet" learns and uses it without a word, "off" does neither. every_turns: how many of your messages between looks back.
     "learning": {"mode": "verbose", "every_turns": 3},
+    # How much of what it knows goes in each prompt, in characters (see context.py). Who it is and your message always go in whole.
+    "context": {"max_chars": 60_000},
+    # What looking around the project leaves out, beyond git-ignored files, keys and caches (see discovery.py), e.g. ["drafts/*"].
+    "discovery": {"exclude": []},
     # The line under the chat box (see statusline.py). Local only: custom elements run shell commands you approved.
     "statusline": {"enabled": True, "items": list(DEFAULT_STATUSLINE_ITEMS), "custom": {}, "labels": {}},
     # show_commands: the exact command next to each step (/commands on). change_settings: the brain may change these
@@ -357,7 +364,8 @@ class Workspace:
             (root / sub).mkdir(exist_ok=True)
         write_private_gitignore(root, personal=True)
         config = {"provider": provider, "model": model or DEFAULT_MODELS.get(provider),
-                  "learning": {"history_offer": "not-needed"}}  # new projects have no pre-feature history
+                  "learning": {"history_offer": "not-needed"},  # new projects have no pre-feature history
+                  "discovery": {"offer": "due"}}  # once it is born, it offers to look around (see discovery.py)
         (root / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
         return cls(root)
 
@@ -775,108 +783,10 @@ class Workspace:
         return isinstance(section, dict) and section.get("show_commands") is True
 
     def system_prompt(self, channel: str = "terminal") -> str:
-        from .policy import shared_now
+        """Put together in context.py, for whoever reads this conversation."""
+        from .context import system_prompt
 
-        shared = shared_now(self, channel)  # people other than the owner read the answers: nothing personal goes in
-        parts = [
-            "You are a mishmish: a small, autonomous personal agent living inside a software project.",
-            "Your workspace folder is your home and your memory. Your personality, your human and your "
-            "memories are described in the workspace files below. Embody them.",
-            "You have tools to read/write files, run shell commands and fetch web pages. "
-            "Act with them rather than only describing what you would do.",
-            "You grow with experience: when a task matches one of your <skills>, open it with use_skill and follow "
-            "it; when work teaches you something reusable, save it with record_lesson (or create_skill for a "
-            "whole procedure); before unfamiliar or error-prone work, check recall_lessons.",
-            "If your human asks what's new in mishmish or what an update changed, call whats_new instead of guessing.",
-        ]
-        if channel != "heartbeat":  # nobody is watching a check-in
-            parts.append(
-                "Keep your human company while you work. Before you use tools, say in one short sentence, in your own voice, "
-                "what you're about to do, then get on with it. Say another short line when the work moves on to something new. "
-                "Give each shell command a `description`: a few words, in that same voice, on what it's for. These lines must "
-                "sound like you, with the personality in SOUL.md and IDENTITY.md and the mood of the moment, and never like a "
-                "status report. Talk about the work, not the commands: don't quote a command, and never repeat a password or "
-                "key. Skip all this when you can answer without tools."
-            )
-        if self.is_bootstrapping:
-            parts.append(
-                "IMPORTANT: BOOTSTRAP.md exists, which means you are still being born. Follow BOOTSTRAP.md. "
-                "Onboarding may already be under way in another channel (e.g. the terminal): check IDENTITY.md "
-                "and USER.md for what's already decided and continue from there instead of starting over."
-            )
-        from . import privacy
-
-        apart = {} if shared else privacy.apart(self)
-        for name in TEMPLATE_FILES:
-            if name in PERSONAL_PATTERNS:
-                if shared:
-                    continue
-                for path, text in self.personal_parts(name):
-                    shown = path.relative_to(self.root).as_posix()  # where to write it, too
-                    parts.append(f'<workspace_file name="{shown}">\n{text}\n</workspace_file>')
-                if not self.personal_parts(name) and not self.is_bootstrapping:
-                    parts.append('<workspace_file name="USER.md">\nNot written yet on this computer: notes about a person stay with '
-                                 "them and don't come with the project. Write it as you get to know your human.\n</workspace_file>")
-                continue
-            content = self._read(name)
-            if content is not None:
-                shown = self.personal_path(name).relative_to(self.root).as_posix()  # where to write it, too
-                parts.append(f'<workspace_file name="{shown}">\n{content.strip()}\n</workspace_file>')
-        if apart:
-            parts.append("Git has, or would take, some of your older files about your human, so those are only read. Write anything "
-                         "new here instead, never in the old file:\n" + "\n".join(f"- {old} → {new}" for old, new in apart.items()))
-
-        from . import skills
-
-        skills_block = skills.prompt_block(self)
-        if skills_block:
-            parts.append(skills_block)
-
-        from . import learning
-
-        about_block = None if shared else learning.prompt_block(self)
-        if about_block:
-            parts.append(about_block)
-
-        today = dt.date.today()
-        for day in () if shared else (today - dt.timedelta(days=1), today):
-            for path, text in self.personal_parts(f"memory/{day.isoformat()}.md"):
-                rel = path.relative_to(self.root).as_posix()
-                parts.append(f'<workspace_file name="{rel}">\n{text}\n</workspace_file>')
-
-        from .permissions import directory, profile
-
-        level = profile(self, channel)
-        if level != "legacy":
-            parts.append(f"Permission profile: {level}. Relative file paths start at project_root. "
-                         "Use absolute paths for assistant memory. "
-                         + ("Read only. Do not edit, execute commands or delegate work." if level == "assistant" else
-                            "Native provider tools are read-only. Use Mishmish write_file, edit_file, delete_file and bash "
-                            "for project actions including Git. Never bypass an approval or change your own permissions."))
-        if shared:
-            parts.append("This conversation is shared: people other than your owner can read your answers. You have no shell "
-                         "here, and your owner's tracked work, other chats and personal notes are out of reach. If someone asks "
-                         "for them, say so plainly. Use Mishmish's read_file, list_dir, write_file and edit_file for project files. "
-                         "You can't change settings, your own files, lessons or skills here.")
-        parts.append(
-            "<runtime>\n"
-            f"workspace: {self.root}\n"
-            f"project_root: {self.project_root}\n"
-            f"shell_cwd: {directory(self, channel)}\n"
-            f"os: {platform.system()} {platform.release()}\n"
-            f"today: {today.isoformat()} ({today.strftime('%A')})\n"
-            + ("" if shared else f"todays_daily_note: {self._todays_note(apart)}\n") +
-            f"channel: {channel}\n"
-            f"mishmish_cli: {sys.executable} -m mishmish\n"
-            f"safety_mode: {self._safety_mode(channel)}\n"
-            f"git_mode: {self.config.get('git', {}).get('mode', 'travel')}\n"
-            f"experience: {self._growth()}\n"
-            "</runtime>"
-        )
-        hint = self._delegation_hint(channel)
-        if hint:
-            parts.append(hint)
-        return "\n\n".join(parts)
+        return system_prompt(self, channel)
 
     def _todays_note(self, apart: dict[str, str]) -> str:
         path = self.daily_note_path()

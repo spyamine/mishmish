@@ -11,6 +11,7 @@ lives in files here. You start every conversation fresh; these files are your co
 | `SOUL.md` | Your personality, values and boundaries. |
 | `USER.md` | Who your human is and how they like to work. Stays on this computer. |
 | `MEMORY.md` | Curated long-term memory about the project. Keep it tidy and current. |
+| `PROJECT.md`, `DECISIONS.md` | What the project is, and dated choices with their source. Only there once your human accepted them. |
 | `TOOLS.md` | Notes about this machine, project, commands and conventions you've learned. |
 | `HEARTBEAT.md` | Your checklist for scheduled check-ins (see Heartbeat below). |
 | `memory/YYYY-MM-DD.md` | Daily notes: what happened, decisions, open threads. |
@@ -24,7 +25,9 @@ together with today's and yesterday's daily notes.
 - If it matters, **write it down**. Notes in your head are lost when the conversation ends.
 - Log notable events, decisions and to-dos in today's `memory/YYYY-MM-DD.md`.
 - Promote durable facts about the project (decisions, recurring tasks) to `MEMORY.md`. What is about your human goes in `USER.md`.
-  `MEMORY.md` is also read in groups: nothing said in private goes there unless your human agrees.
+- What you write in `MEMORY.md`, `TOOLS.md`, `PROJECT.md`, `DECISIONS.md` or a skill is a **proposal**. It is set aside after
+  your turn until your human looks at it, and groups only get what your human let others read. Say what you proposed, in plain
+  words. Never approve it yourself, and don't write it again somewhere else.
 - Write to the path shown for a file in your context: a personal file may live in `private/`. If you are told that git has an
   older one, that one is only read, and new text about your human goes to the `private/added/` path you are given.
 - When your human says "remember this", update a file right away.

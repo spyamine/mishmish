@@ -40,6 +40,9 @@ src/mishmish/
 ├── builtin_skills/    skills every mishmish has, in every project (voice-messages)
 ├── voice.py           voice messages: Whisper picked for the device, one-time setup, /voice, transcribe_audio
 ├── voice_worker.py    records and transcribes, inside voice's own Python (~/.mishmish-voice/env)
+├── knowledge.py       what it knows: catalog, approvals, proposals, correct / forget / promote
+├── context.py         the one place prompts are assembled, for a named audience
+├── discovery.py       read-only look at the project, proposes PROJECT.md and DECISIONS.md
 ├── experience.py      lessons, auto-recall, the hive, XP and levels
 ├── dashboard.py       `mishmish dashboard`: local web UI + JSON API (assets/dashboard.html)
 ├── help.py            the built-in guide
@@ -138,14 +141,36 @@ ignored `experience/private/` with `review: pending`. Such a lesson is recalled 
 of shared conversations, git, the hive, exports, skills and helper briefs until `experience.review`. `experience.record` is for
 what the owner wrote or chose. Facts saved by `new_chat` go to `USER.md`, never by themselves to `MEMORY.md`, which travels.
 
+### What it knows (`knowledge.py`)
+
+Markdown stays the source. `knowledge.catalog` reads it each time and splits it into items with an id, a view, an author, an
+origin and dates. There is no index: nothing measured so far calls for one. `private/knowledge.json` records what the owner
+approved, as a hash of the exact text, so an edit by anyone else needs a new look.
+
+- **Trust and visibility are separate.** `trust` says the owner checked it. `promote` also lets others read it. Missing or
+  contradictory marks mean owner only. A new source must declare a visibility, or loading it fails.
+- **A brain proposes.** `knowledge.Guard` runs around each turn. What a brain writes in a portable file or a skill is moved to
+  `private/proposed/`. The file tools refuse the records, and the commands refuse to run from inside a turn.
+- **Forgetting sticks.** The hash of a rejected item stays in `private/`, so look-backs, history review and imports skip it.
+- **Discovery** (`discovery.py`) reads file names, manifests and docs, without a brain. It proposes `PROJECT.md` and
+  `DECISIONS.md` as a diff. Each line names its source, and lines the owner edited are kept.
+
+The commands, `/knowledge` and the Knowledge page call the same functions.
+
 ### Prompt assembly
 
-On **every step** of every turn, `Workspace.system_prompt()` rebuilds the system prompt from:
+On **every step** of every turn, `Workspace.system_prompt()` asks `context.py` for the prompt. It is the only assembly path:
+main brains, step-by-step brains, Legume mode, helpers, look-backs and tracked workers all get their knowledge there.
 
-1. a short fixed preamble ("you are a mishmish living in a project…"),
-2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `HEARTBEAT`, `BOOTSTRAP`),
-3. yesterday's and today's daily notes (for these and `USER.md`, both parts when there are two),
-4. a `<runtime>` block: paths, OS, date, current channel, and how to call its own CLI.
+1. **Who reads it.** An `Audience` (project, person, conversation access) is required. Without one, nothing personal is given.
+2. **Filter first.** `gather` drops what this audience may not read before anything is ranked, counted, cut or compared, so a
+   hidden item can't show in results or in diagnostics.
+3. **Then fit.** Identity and operating files always go in. Facts, notes and skills share `context.max_chars` (60,000). What is
+   left out is named to the owner by `/knowledge context`, without its text.
+4. **Check again.** The audience is checked once more just before sending. If access changed, nothing is sent.
+
+Order: a short fixed preamble, the workspace files (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `PROJECT`, `DECISIONS`, `MEMORY`,
+`HEARTBEAT`, `BOOTSTRAP`), daily notes, skills, then a `<runtime>` block: paths, OS, date, channel, and how to call its own CLI.
 
 Because it's rebuilt each step, when the mishmish edits `MEMORY.md` mid-task, the very next step already sees it.
 The fixed order keeps the prompt prefix stable, which keeps prompt caching effective.

@@ -201,6 +201,13 @@ class TelegramBot:
             for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return
+        if command == "/knowledge":
+            from .. import knowledge
+
+            reply = knowledge.command(self.ws, text, "telegram", (msg.get("from") or {}).get("id"), msg["chat"]["type"] == "private")
+            for chunk in split_message(reply):
+                self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+            return
         if command == "/whatsnew":
             from ..whatsnew import command_text
 

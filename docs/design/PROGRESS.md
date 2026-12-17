@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — commit, then run CI on sections 01 and 02 to close their gates**, then [03A · Catalog existing sources](plans/project-intelligence/03-knowledge.md#03a--catalog-existing-sources).
+**Next up — run CI on sections 01 to 03 to close their gates**, then [04A · Version the task store](plans/project-intelligence/04-recovery.md#04a--version-the-task-store).
 
-**8 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**12 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 and 02 are built and pass locally, with the follow-ups to the reviews of ebc3453 and 8ce0e24 done. Their gates stay pending until Linux and Windows CI have run. The full suite passes locally on macOS with Section 02 complete. Counts track accepted work items, not estimated effort.
+Sections 01, 02 and 03 are built and pass locally on macOS. Their gates stay pending until Linux and Windows CI have run. The full suite last ran with Section 02; Section 03 ran the related test files only. Counts track accepted work items, not estimated effort.
 
 ## Section board
 
@@ -14,7 +14,7 @@ Sections 01 and 02 are built and pass locally, with the follow-ups to the review
 |---|---:|---|---|
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
-| [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 0/4 | Pending | 2 |
+| [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 0/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
@@ -41,10 +41,10 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 03 · Knowledge and project understanding
 
-- [ ] [03A · Catalog existing sources](plans/project-intelligence/03-knowledge.md#03a--catalog-existing-sources)
-- [ ] [03B · Build bounded context](plans/project-intelligence/03-knowledge.md#03b--build-bounded-context)
-- [ ] [03C · Give the owner control](plans/project-intelligence/03-knowledge.md#03c--give-the-owner-control)
-- [ ] [03D · Offer project discovery](plans/project-intelligence/03-knowledge.md#03d--offer-project-discovery)
+- [x] [03A · Catalog existing sources](plans/project-intelligence/03-knowledge.md#03a--catalog-existing-sources)
+- [x] [03B · Build bounded context](plans/project-intelligence/03-knowledge.md#03b--build-bounded-context)
+- [x] [03C · Give the owner control](plans/project-intelligence/03-knowledge.md#03c--give-the-owner-control)
+- [x] [03D · Offer project discovery](plans/project-intelligence/03-knowledge.md#03d--offer-project-discovery)
 
 ### 04 · Durable work and verified recovery
 
@@ -186,6 +186,24 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
   - Without git installed, only the rules in `.mishmish/.gitignore` are checked.
   - Text that git already has stays in its history.
 - **Next exact action** — commit, run CI on all platforms, record it here and close gates 01 and 02. Then 03A.
+
+### 2026-12-17 · Section 03 · 03A to 03D done, gate pending · from 7ef6ddb
+
+- **Delivered** — 03A: `knowledge.py`, a catalog read from the Markdown each time, with visibility, trust and origin kept apart. 03B: `context.py`, the one assembly path, which needs an audience, filters first, then fits `context.max_chars`, and checks access again before sending. 03C: list, show, correct, forget, trust, promote, take back and undo, the same in `mishmish knowledge`, `/knowledge` and the Knowledge page. 03D: `discovery.py` proposes `PROJECT.md` and `DECISIONS.md` as a diff.
+- **Also touched** — prompts of main brains, Codex, Claude Code, Legume mode, helpers, look-backs and workers; lessons, skills, learning, history review, file tools, dashboard, three channels, help, README, architecture, changelog.
+- **Tests** — new: `test_knowledge.py` and `test_discovery.py`. Final run, macOS, Python 3.10, related files only: 37 files, 1263 passed, 1 skipped. Full suite and CI (Linux, Windows, Python 3.13): not run.
+- **Tests that changed** — `test_growth.py`: a skill made by a brain is now a proposal, and an installed one needs approval before sharing. `test_learning.py` and `test_delegation.py`: they now say who is talking, because a prompt without an audience gets nothing personal.
+- **Demo of 01 to 03** — temporary project, real commands, headless browser: corrected a preference, looked at its source, forgot it, and an old chat could not bring it back. Promoted a fact from the preview and it appeared in a group prompt. Skipped, accepted and refreshed discovery; the owner's line was kept and `.env` never appeared. No console errors. One real workspace was catalogued read-only, with no file changed. Not tried with real brains or live chat apps.
+- **Compatibility** — project notes, skills and lessons from before are owner only in groups until approved once. The owner's own chats still use them. Nothing is rewritten or moved. Old commands work.
+- **Rulings** — Accepting discovery marks lines as checked, and does not let groups read them. Installed or imported skills and lessons work for the owner, and wait for approval before others get them. Text edited outside Mishmish in a portable file needs a new approval for groups. The owner's commands are refused while a turn runs. No index, since no measurement asks for one. Tests were written after the code, not before.
+- **Rollback** — 7ef6ddb ignores `private/knowledge.json` and reads all of `MEMORY.md` and the skills in groups again. Proposals stay in `private/proposed/` and must be copied by hand.
+- **Remaining risks** —
+  - A brain with a full shell runs as the same user, so it could remove the marker that says a turn is running and act after it ends.
+  - What the owner types in a portable file in another editor during a turn becomes a proposal.
+  - Two processes with a turn at the same moment may take each other's text for their own.
+  - Forgetting does not reach open chats, old chat logs, backups, git history or copies in the hive. The message says so.
+  - Project notes nobody approved still go in git with their file, as before. Only what a brain writes from now on is held back.
+- **Next exact action** — run CI on all platforms and close gates 01 to 03. Then 04A.
 
 ### Template for the next update
 

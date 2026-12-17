@@ -987,6 +987,7 @@ def cmd_skills(args) -> int:
                 return 1
             for name in skills.install(ws, args.target, overwrite=args.force):
                 print(f"{garden.paint('✓', 'leaf')} installed {name}")
+            print(garden.dim("   You can use it now. Groups and the hive get it once you look at it: mishmish knowledge review"))
         elif args.action == "remove":
             print(f"Removed {skills.remove(ws, args.target or '')}")
         elif args.action == "share":
@@ -1001,10 +1002,20 @@ def cmd_skills(args) -> int:
                 where = garden.dim(f" ({s.source})") if s.source != "own" else ""
                 print(f"  {garden.paint('✿', 'leaf')} {s.name:<{width}}  {s.description}{where}")
             print(garden.dim("\n   mishmish skills show NAME · new · install · share · remove"))
-    except skills.SkillError as e:
+    except (ValueError, OSError) as e:
         print(f"✗ {e}")
         return 1
     return 0
+
+
+def cmd_knowledge(args) -> int:
+    """The same words, and the same answers, as /knowledge in the chat."""
+    from . import knowledge, policy
+
+    ws = _load(args)
+    reply = knowledge.command(ws, " ".join(["/knowledge", args.action, *args.words]), "cli")
+    print(reply.replace("/knowledge", "mishmish knowledge"))
+    return 1 if reply.startswith("✗") or not policy.knowledge(ws, "cli").allowed else 0
 
 
 def cmd_experience(args) -> int:
@@ -1029,8 +1040,12 @@ def cmd_experience(args) -> int:
             lessons, new_skills = xp.import_from(ws, args.ids[0])
             print(f"{garden.paint('✓', 'leaf')} learned {lessons} lesson(s)"
                   + (f" and {len(new_skills)} skill(s): {', '.join(new_skills)}" if new_skills else ""))
+            if lessons or new_skills:
+                print(garden.dim("   Only you see them until you look at them: mishmish knowledge review"))
         elif args.action == "search":
-            hits = xp.search(ws, " ".join(args.ids))
+            from . import context
+
+            hits = xp.search(ws, " ".join(args.ids), who=context.at_this_computer(ws))
             if not hits:
                 print("No lessons match.")
             for score, lesson in hits:
@@ -1084,7 +1099,7 @@ def cmd_experience(args) -> int:
             hive = len(xp.hive_lessons(ws))
             print(garden.dim(f"\n   hive: {xp.hive_root(ws)} ({hive} shared lesson(s))"))
             print(garden.dim("   mishmish experience search WORDS · share · export [FILE] · import SOURCE · forget ID"))
-    except (xp.ExperienceError, OSError) as e:
+    except (ValueError, OSError) as e:
         print(f"✗ {e}")
         return 1
     return 0
@@ -1729,6 +1744,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--description", help="for `new`: what it does and when to use it")
     s.add_argument("--force", action="store_true", help="for `install`: replace a skill with the same name")
     s.set_defaults(func=cmd_skills)
+
+    from .knowledge import ACTIONS
+
+    s = sub.add_parser("knowledge", help="what it knows, where it came from and who can read it: list, show, correct, forget, promote…")
+    s.add_argument("action", nargs="?", choices=ACTIONS, default="list")
+    s.add_argument("words", nargs="*", help="an id from the list, your new text, or words to search for")
+    s.set_defaults(func=cmd_knowledge)
 
     s = sub.add_parser("experience", help="lessons learned and level: search, share, export, import, forget")
     s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review", "learn", "about", "unlearn"),

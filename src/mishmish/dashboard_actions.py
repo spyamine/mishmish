@@ -791,6 +791,59 @@ def forget_preference(ws: Workspace, trait: str) -> dict:
     return {"preferences": preferences_view(ws)}
 
 
+# ----------------------------------------------------------------------------- what it knows
+def knowledge_view(ws: Workspace, view: str = "", query: str = "") -> dict:
+    """Everything, as it is on disk now. `review`: only what waits for you."""
+    from . import discovery, knowledge
+
+    found = knowledge.catalog(ws, view if view in knowledge.VIEWS else "", query)
+    waiting = [i for i in found if i.needs_review]
+    rows = waiting if view == "review" else found
+    return {"items": [{**i.as_dict(), "text": i.text[:600]} for i in rows[:300]], "total": len(rows), "waiting": len(waiting),
+            "offer": discovery.offered(ws)}
+
+
+def _page_words(text: str) -> str:
+    """The same message, pointing at the page's buttons instead of commands."""
+    for command, button in (("/knowledge take-back ID", "Make it only mine"), ("/knowledge undo", "Undo my last change"),
+                            ("/knowledge review", "To review"), ("/knowledge discover", "Look around"), ("/knowledge forget ID", "Forget")):
+        text = text.replace(command, f"“{button}”")
+    return re.sub(r"/knowledge promote \S+( \S+\.md)*", "choose “To review” in the list", text)
+
+
+def knowledge_action(ws: Workspace, body: dict) -> dict:
+    """What you press on the page. It is you: the page opens only with your private link."""
+    from . import knowledge
+
+    action, item, ids = str(body.get("action", "")), str(body.get("id", "")), [str(i) for i in body.get("ids") or []]
+    version, code = str(body.get("version") or ""), str(body.get("code") or "")
+    does = {"correct": lambda: knowledge.correct(ws, item, str(body.get("text", "")), version), "forget": lambda: knowledge.forget(ws, item, version),
+            "trust": lambda: knowledge.trust(ws, ids, code), "promote": lambda: knowledge.promote(ws, ids, code),
+            "take-back": lambda: knowledge.take_back(ws, item), "undo": lambda: knowledge.undo(ws)}.get(action)
+    allowed = policy.knowledge(ws, "dashboard")
+    if not allowed.allowed:
+        raise PermissionError(allowed.reason)
+    if does is None:
+        raise ValueError(f"Unknown action: {action}")
+    try:
+        return {"message": _page_words(does())}
+    except knowledge.KnowledgeError as e:
+        raise type(e)(_page_words(str(e))) from e
+
+
+def discovery_action(ws: Workspace, body: dict) -> dict:
+    from . import discovery
+
+    allowed = policy.knowledge(ws, "dashboard")
+    if not allowed.allowed:
+        raise PermissionError(allowed.reason)
+    if body.get("action") == "skip":
+        return {"message": _page_words(discovery.skip(ws))}
+    if body.get("action") == "accept":
+        return {"message": _page_words(discovery.accept(ws, str(body.get("code") or "")))}
+    raise ValueError("Choose accept or skip.")
+
+
 def learn_task(ws: Workspace, say, factory=None) -> bool:
     """Read the project's docs and past chats with the real brain: for a project that worked for a while before it could learn."""
     spec = learning.main_spec(ws)
@@ -828,6 +881,25 @@ def import_lessons(ws: Workspace, body: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- what needs you
+def _knowledge_waiting(ws: Workspace) -> list[dict]:
+    from . import discovery, knowledge
+
+    found = []
+    try:
+        waiting = [i for i in knowledge.catalog(ws) if i.needs_review and i.kind in ("fact", "skill")]
+        new = [i for i in waiting if i.trust == knowledge.UNREVIEWED]
+        old = [i for i in waiting if i.trust != knowledge.UNREVIEWED and i.trust != knowledge.QUARANTINED]
+        if new:
+            found.append({"text": f"{len(new)} fact(s) or skill(s) your mishmish wrote wait for you to look at them.", "tab": "knowledge"})
+        if old and any((ws.config.get(name) or {}).get("enabled") for name in ("telegram", "discord")):
+            found.append({"text": f"{len(old)} project fact(s) or skill(s) aren't used in groups until you say others may read them.", "tab": "knowledge"})
+        if discovery.offered(ws):
+            found.append({"text": "Your mishmish can look around this project and propose notes about it.", "tab": "knowledge"})
+    except Exception:  # a note must never stop the page from showing
+        pass
+    return found
+
+
 def attention(ws: Workspace) -> list[dict]:
     """Things the terminal would have asked or warned about. Here they wait on the first page."""
     items: list[dict] = []
@@ -854,6 +926,7 @@ def attention(ws: Workspace) -> list[dict]:
     waiting = [l for l in experience.own_lessons(ws) if experience.unreviewed(l)]
     if waiting:
         add(f"{len(waiting)} lesson(s) from chats or helpers are private until you check them.", "experience")
+    items += _knowledge_waiting(ws)
     if owner.notice(ws):
         add("Some chat accounts were never reviewed. Say which ones are you.", "channels")
     for name in ws.pending_channel_import():

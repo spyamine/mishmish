@@ -89,6 +89,7 @@ Terminal:
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
+  /knowledge      what it knows, where that came from and who can read it (see: /help knowledge)
   /learning [verbose|quiet|off]   hear about what it learns about you and the work (or learn silently, or not at all)
   /whatsnew [all] what changed in mishmish
   /alias [add|remove] NAME [project]   other names to type instead of mishmish (see: /help aliases)
@@ -307,7 +308,33 @@ Everything the mishmish is lives in .mishmish/ as plain files. You can read and 
   memory/YYYY-MM-DD.md  daily notes       inbox/      files sent on Telegram
   sessions/     conversation history      config.json / credentials.json
 
-Say "remember ..." and it writes it down. Conversations are per channel; memory is shared."""),
+Say "remember ..." and it writes it down. Conversations are per channel; what others may read is up to you
+(see: help knowledge)."""),
+
+    "knowledge": ("What it knows, and who can read it", """\
+Everything it knows is in four groups: identity, personal (you), project and expertise (lessons and skills).
+Each thing has two separate marks: whether you checked it, and who can read it.
+
+  mishmish knowledge                    everything (add a group or words to narrow it; same in chat: /knowledge)
+  mishmish knowledge review             what waits for you to look at
+  mishmish knowledge show ID            one thing in full: its file, who wrote it, who can read it
+  mishmish knowledge correct ID TEXT    fix it
+  mishmish knowledge forget ID          remove it; what was said before won't teach it again
+  mishmish knowledge trust ID           you checked it, and only you can read it
+  mishmish knowledge promote ID         let others read it: shows all of it first, then asks for a code
+  mishmish knowledge take-back ID       make it yours alone again
+  mishmish knowledge undo               undo your last correction, trust or forgetting
+  mishmish knowledge context            what goes in a prompt, and what was left out
+  mishmish knowledge discover           look around the project and propose PROJECT.md and DECISIONS.md
+
+Groups and other people only get project facts, lessons and skills you said they may read, in the exact words you saw.
+If the words change later, you are asked again. What it writes by itself in MEMORY.md, TOOLS.md, PROJECT.md,
+DECISIONS.md or a skill is a proposal until you look at it.
+
+Only you can do this, in a private chat, the terminal or the dashboard. It can't do it for itself.
+Forgetting doesn't reach old chats, backups, git history or copies in the hive; it says which ones may remain.
+A file name works instead of an id, for everything in that file: mishmish knowledge promote MEMORY.md
+How much goes in a prompt: mishmish config context.max_chars 60000"""),
 
     "config": ("Configuration", """\
   mishmish config                                show everything
@@ -463,7 +490,7 @@ ALIASES = {
     "getting-started": "start", "init": "start", "onboarding": "start",
     "cli": "commands", "login": "auth", "oauth": "auth", "signin": "auth", "chatgpt": "auth",
     "claude": "auth", "codex": "auth", "api": "auth", "key": "auth", "telegram": "channels", "discord": "channels", "channel": "channels",
-    "files": "memory", "workspace": "memory", "settings": "config",
+    "files": "memory", "workspace": "memory", "know": "knowledge", "facts": "knowledge", "forget": "knowledge", "discover": "knowledge", "discovery": "knowledge", "project": "knowledge", "settings": "config",
     "accounts": "owner", "link": "owner", "identity": "owner", "group": "owner", "groups": "owner",
     "approval": "safety", "approve": "safety", "ask": "safety", "permissions": "safety", "rules": "safety",
     "modes": "safety", "careful": "safety", "strict": "safety", "secure": "security", "schedule": "heartbeat", "travel": "git", "privacy": "git", "personal": "git", "gitignore": "git", "clone": "git", "cron": "heartbeat", "reminders": "heartbeat", "faq": "troubleshooting", "problems": "troubleshooting",
