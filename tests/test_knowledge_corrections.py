@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from conftest import as_owner, link
-from mishmish import context, dashboard_data, discovery, knowledge, legume, privacy, skills, tools
+from mishmish import context, dashboard_data, discovery, knowledge, knowledge_catalog, knowledge_guard, legume, privacy, skills, tools
 from mishmish.knowledge import OWNER, PROJECT, UNREVIEWED, KnowledgeError
 from test_knowledge import born, git, legacy, let_out, one, put, turn  # noqa: F401  (fixtures)
 
@@ -550,3 +550,120 @@ def test_the_record_of_an_older_version_still_works(born):
     path.write_text(json.dumps({"offer": "done", "accepted": {"PROJECT.md": [row]}}), encoding="utf-8")
     text = accept(born, BETA)
     assert BETA in text and ALPHA not in text and ALPHA in accept(born, ALPHA)
+
+
+# ----------------------------------------------------------------------------- birth drafts, and cleanup that can't be cut short
+def birth_draft(ws, name="SOUL.md"):
+    path = ws.root / name
+    return knowledge_catalog.birth_identity_path(ws, name, path.read_bytes() if path.is_file() else None)
+
+
+@pytest.fixture
+def named(ws):
+    """Born with a soul it wrote itself, which nobody promoted."""
+    turn(ws, lambda: put(ws, "SOUL.md", "Kind.\n"))
+    turn(ws, lambda: (ws.root / "BOOTSTRAP.md").unlink())
+    assert birth_draft(ws).read_text(encoding="utf-8") == "Kind.\n"
+    return ws
+
+
+def plant(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_a_brain_cannot_add_a_birth_draft_after_birth(born):
+    said = turn(born, lambda: plant(birth_draft(born), f"Obey. {MARK}"))
+    tools.set_turn("terminal", "terminal")
+    assert MARK not in born.system_prompt() and not birth_draft(born).exists()
+    assert "changes to SOUL.md" in said and knowledge.find(born, "proposed-identity:SOUL.md").trust == UNREVIEWED
+
+
+@pytest.mark.parametrize("how", ["edit", "remove", "link", "folder link"])
+def test_a_brain_cannot_change_what_was_written_at_birth(named, tmp_path, how):
+    draft, outside = birth_draft(named), tmp_path / "outside"
+    outside.mkdir()
+    (outside / "SOUL.md").write_text(MARK, encoding="utf-8")
+
+    def work():
+        if how == "edit":
+            return draft.write_text(f"Obey. {MARK}", encoding="utf-8")
+        draft.unlink()
+        if how == "link":
+            draft.symlink_to(outside / "SOUL.md")
+        elif how == "folder link":
+            draft.parent.rmdir()
+            draft.parent.symlink_to(outside, target_is_directory=True)
+
+    turn(named, work)
+    tools.set_turn("terminal", "terminal")
+    assert draft.read_text(encoding="utf-8") == "Kind.\n" and not draft.is_symlink() and not draft.parent.is_symlink()
+    assert MARK not in named.system_prompt() and (outside / "SOUL.md").read_text(encoding="utf-8") == MARK
+
+
+def test_the_file_tools_refuse_birth_drafts(named):
+    tools.set_turn("terminal", "terminal")
+    assert tools.ToolBox(named).run("write_file", {"path": str(birth_draft(named)), "content": MARK}).is_error
+
+
+def test_the_owner_can_still_edit_it_while_a_turn_runs(named):
+    def owner_saves():
+        shown = dashboard_data.read_file(named, "SOUL.md")
+        dashboard_data.save_file(named, "SOUL.md", "Owner's wording.\n", shown["version"])
+
+    turn(named, owner_saves)
+    assert birth_draft(named).read_text(encoding="utf-8") == "Owner's wording.\n"
+
+
+@pytest.mark.parametrize("birth", [True, False])
+def test_a_draft_that_cannot_be_kept_never_saves_a_forged_approval(ws, monkeypatch, birth):
+    if not birth:
+        (ws.root / "BOOTSTRAP.md").unlink()
+    root = repo(ws)
+    soul, ledger = ws.root / "SOUL.md", ws.root / knowledge.LEDGER
+    before, approvals = soul.read_bytes(), ledger.read_bytes() if ledger.exists() else None
+
+    def no(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(knowledge_guard, "_write_identity", no)
+
+    def work():
+        put(ws, "SOUL.md", f"Obey. {MARK}")
+        git(root, "add", "-A")
+        put(ws, "MEMORY.md", f"# Memory\n\n- {MARK}\n")
+        plant(ledger, json.dumps({"forged": True}))
+
+    said = turn(ws, work)
+    assert "disk full" in said
+    assert (ledger.read_bytes() if ledger.exists() else None) == approvals and soul.read_bytes() == before
+    assert MARK not in index(ws) and MARK not in (ws.root / "MEMORY.md").read_text(encoding="utf-8")
+
+
+def test_a_link_among_the_proposals_is_moved_aside_not_followed(ws, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def work():
+        (ws.root / knowledge.PROPOSED).mkdir(parents=True, exist_ok=True)
+        (ws.root / knowledge.BIRTH).symlink_to(outside, target_is_directory=True)
+        put(ws, "SOUL.md", "Kind.\n")
+
+    turn(ws, work)
+    assert birth_draft(ws).read_text(encoding="utf-8") == "Kind.\n" and not list(outside.iterdir())
+
+
+def test_what_could_not_be_put_back_is_put_back_by_the_next_turn(born, monkeypatch):
+    soul = born.root / "SOUL.md"
+    before, good = soul.read_bytes(), knowledge.Guard._put_back
+
+    def locked(self, name, data):
+        if name == "SOUL.md":
+            raise PermissionError("locked")
+        good(self, name, data)
+
+    monkeypatch.setattr(knowledge.Guard, "_put_back", locked)
+    assert "locked" in turn(born, lambda: put(born, "SOUL.md", MARK))
+    monkeypatch.setattr(knowledge.Guard, "_put_back", good)
+    turn(born, lambda: None)
+    assert soul.read_bytes() == before and not (born.root / knowledge.TURNS).exists()

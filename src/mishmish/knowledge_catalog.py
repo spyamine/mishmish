@@ -308,10 +308,13 @@ def shipped(name: str) -> str:
 _shipped: dict[str, str] = {}
 
 
+BIRTH = f"{PROPOSED}/birth"  # what your mishmish wrote about itself during birth. Afterwards only you change it (see Guard)
+
+
 def birth_identity_path(ws: Workspace, name: str, baseline: bytes | None) -> Path:
     """Use the birth draft alongside the original version. An owner's later file edit takes precedence."""
     version = hashlib.sha256(baseline).hexdigest() if baseline is not None else "absent"
-    return ws.root / PROPOSED / "birth" / version / name
+    return ws.root / BIRTH / version / name
 
 
 def identity_path(ws: Workspace, path: Path) -> Path:

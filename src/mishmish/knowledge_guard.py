@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from . import gitsetup, privacy
-from .knowledge_catalog import (DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, TURNS, UNDO, Item,
+from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, TURNS, UNDO, Item,
                                 KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, birth_identity_path, blocks,
                                 identity_path, note_origin, text_items)
 from .workspace import PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
@@ -54,6 +54,11 @@ def owner_wrote(ws: Workspace, *names: str) -> None:
     with _lock:
         for guard in _guards(ws):
             for name in names:
+                if name.startswith(f"{BIRTH}/"):
+                    guard.drafts.pop(name, None)
+                    if (data := _bytes(ws.root / name)) is not None:
+                        guard.drafts[name] = data
+                    continue
                 gone = [known for known in guard.before if known == name or known.startswith(f"{name}/")]
                 for known in gone:
                     del guard.before[known]
@@ -138,13 +143,22 @@ def _portable_name(ws: Workspace, path: Path) -> str | None:
 
 def refuse_records(ws: Workspace, path: Path) -> None:
     """Your approvals, what you had it forget and the undo copies are never written by a brain's tools."""
-    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, TURNS):
+    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, TURNS, BIRTH):
         record = (ws.root / name).resolve()
         if path.resolve() == record or path.resolve().is_relative_to(record):
             raise KnowledgeError(f"{name} holds your human's own decisions. Only they can change them.")
 
 
+def _clear_way(ws: Workspace, path: Path) -> None:
+    """Move aside whatever stands where a proposal's folder or file goes, so nothing is written through a link."""
+    place = ws.root / PROPOSED
+    for part in (place, *(place / p for p in reversed(path.relative_to(place).parents) if p != Path(".")), path):
+        if part.is_symlink() or (part.is_dir() if part == path else part.exists() and not part.is_dir()):
+            shutil.move(str(part), str(privacy._shelf(ws, part.name)))
+
+
 def _write_identity(ws: Workspace, path: Path, text: str) -> None:
+    _clear_way(ws, path)
     privacy.keep_here(ws, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -242,8 +256,11 @@ class Guard(privacy.Watch):
                 else:
                     if snapshot:
                         self._load_snapshot(snapshot)
-                        self.said.extend(self._finish())
-                        self.said.append("recovered a turn that was cut off")
+                        try:
+                            self.said.extend(self._finish())
+                            self.said.append("recovered a turn that was cut off")
+                        except Exception as error:  # this turn still needs its guard
+                            self.said.append(f"what is left of a turn that was cut off ({error})")
                     path.unlink(missing_ok=True)
             self._load_snapshot(saved)
             self._save_snapshot()
@@ -256,13 +273,17 @@ class Guard(privacy.Watch):
         return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
                 "ledger": base64.b64encode(self.ledger).decode("ascii") if self.ledger is not None else None,
                 "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
-                "birth": self.birth, "modes": self.modes, "staged_changes": sorted(self.staged_changes)}
+                "birth": self.birth, "modes": self.modes, "staged_changes": sorted(self.staged_changes),
+                "drafts": {name: base64.b64encode(data).decode("ascii") for name, data in self.drafts.items()}}
 
     def _load_snapshot(self, saved: dict) -> None:
         ws = self.ws
         self.before = {name: base64.b64decode(data) for name, data in saved["before"].items()} if saved else self._now()
         self.ledger = (base64.b64decode(saved["ledger"]) if saved["ledger"] is not None else None) if saved else _bytes(ws.root / LEDGER)
         self.forgotten = saved["forgotten"] if saved else _read(ws, FORGOTTEN).get("items") or []
+        self.drafts = ({name: base64.b64decode(data) for name, data in saved["drafts"].items()} if "drafts" in saved
+                       else {name: data for name, path in self._birth_files().items() if (data := _bytes(path)) is not None})
+        self.unfinished = False
         self.pending = self._pending()
         self.stage = saved["stage"] if saved else self._index()
         self.moves = saved["moves"] if saved else len(self._head_moves())
@@ -313,7 +334,7 @@ class Guard(privacy.Watch):
             return False
         return self._run_git("hash-object", "--path=" + self.base + name, "--stdin", data=original).strip().decode("ascii") == oid
 
-    def _clean_index(self) -> list[str]:
+    def _clean_index(self, errors: list[Exception]) -> list[str]:
         if self.root is None:
             return []
         current = self._index()
@@ -336,40 +357,11 @@ class Guard(privacy.Watch):
             repairs.append((name, len((entries or original)[0].split()[1])))
             if not entries or owner_blob:
                 continue
-            mode, oid, stage = entries[0].split()
-            if self._private(name) or mode not in ("100644", "100755") or stage != "0" or oid == self.committed.get(name):
-                continue
-            # Prefer any later working-tree edit when both versions are present.
-            data = self._run_git("cat-file", "blob", oid)
-            if data == _bytes(self.ws.root / name):
-                continue
-            if name in PORTABLE_FILES:
-                previous = self.before.get(name) or b""
-                if _propose_text(self.ws, name, previous.decode("utf-8", "replace"), data.decode("utf-8", "replace")):
-                    said.append(f"staged additions to {name}")
-            elif name in IDENTITY_FILES:
-                text = data.decode("utf-8", "replace")
-                if self.birth and name in IDENTITY_FILES[:3]:
-                    _write_identity(self.ws, birth_identity_path(self.ws, name, self.before.get(name)), text)
-                else:
-                    _propose_identity(self.ws, name, text)
-                said.append(f"staged changes to {name}")
-            elif name.startswith("skills/") and len(Path(name).parts) > 2:
-                _, skill, rest = name.split("/", 2)
-                target = self.ws.root / PROPOSED_SKILLS / skill
-                source = self.ws.root / "skills" / skill
-                if not target.exists() and source.is_dir():
-                    _keep_skill(self.ws, source, skill)
-                path = target / rest
-                if not path.resolve().is_relative_to(target.resolve()):
-                    continue
-                privacy.keep_here(self.ws, path)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-                said.append(f"staged changes to {name}")
-            elif name.startswith("experience/") and name.endswith(".md"):
-                _propose_lesson(self.ws, data.decode("utf-8", "replace"), Path(name).name)
-                said.append(f"staged changes to {name}")
+            try:  # git is put right below, whether or not this could be kept
+                if kept := self._keep_staged(name, *entries[0].split()):
+                    said.append(kept)
+            except Exception as error:
+                errors.append(error)
         if repairs:
             updates = []
             for name, width in repairs:
@@ -381,6 +373,84 @@ class Guard(privacy.Watch):
             except OSError as error:
                 raise privacy.NotPrivate(f"Git still has unreviewed staged changes. Check git restore --staged before you commit: {error}") from error
         return said
+
+    def _keep_staged(self, name: str, mode: str, oid: str, stage: str) -> str | None:
+        """Make what was staged a proposal. Returns what to say about it."""
+        if self._private(name) or mode not in ("100644", "100755") or stage != "0" or oid == self.committed.get(name):
+            return None
+        # Prefer any later working-tree edit when both versions are present.
+        data = self._run_git("cat-file", "blob", oid)
+        if data == _bytes(self.ws.root / name):
+            return None
+        text = data.decode("utf-8", "replace")
+        if name in PORTABLE_FILES:
+            previous = self.before.get(name) or b""
+            return f"staged additions to {name}" if _propose_text(self.ws, name, previous.decode("utf-8", "replace"), text) else None
+        if name in IDENTITY_FILES:
+            self._keep_identity(name, text)
+        elif name.startswith("skills/") and len(Path(name).parts) > 2:
+            _, skill, rest = name.split("/", 2)
+            target = self.ws.root / PROPOSED_SKILLS / skill
+            source = self.ws.root / "skills" / skill
+            if not target.exists() and source.is_dir():
+                _keep_skill(self.ws, source, skill)
+            path = target / rest
+            if not path.resolve().is_relative_to(target.resolve()):
+                return None
+            privacy.keep_here(self.ws, path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        elif name.startswith("experience/") and name.endswith(".md"):
+            _propose_lesson(self.ws, text, Path(name).name)
+        else:
+            return None
+        return f"staged changes to {name}"
+
+    def _keep_identity(self, name: str, text: str) -> bool:
+        """During birth it is who your mishmish is. Afterwards it is a proposal, and this is True."""
+        if self.birth and name in IDENTITY_FILES[:3]:
+            _write_identity(self.ws, birth_identity_path(self.ws, name, self.before.get(name)), text)
+            return False
+        _propose_identity(self.ws, name, text)
+        return True
+
+    def _birth_files(self) -> dict[str, Path]:
+        place = self.ws.root / BIRTH
+        if any(part.is_symlink() for part in (place, place.parent)) or not place.is_dir():
+            return {}
+        return {p.relative_to(self.ws.root).as_posix(): p for p in sorted(place.rglob("*")) if p.is_file() and not p.is_symlink()}
+
+    def _restore_birth(self) -> list[str]:
+        """What was written during birth speaks for your mishmish without a yes from you, so nothing is added to it later."""
+        place = self.ws.root / BIRTH
+        there = self._birth_files()
+        now = {name: _bytes(path) for name, path in there.items()}
+        links = [p for p in (place.parent, place, *(place.rglob("*") if there or place.is_dir() else ())) if p.is_symlink()]
+        if self.birth or (now == self.drafts and not links):
+            return []
+        changed = []
+        try:
+            for name in IDENTITY_FILES[:3]:
+                path = birth_identity_path(self.ws, name, self.before.get(name)).relative_to(self.ws.root).as_posix()
+                if now.get(path) is not None and now[path] != self.drafts.get(path):
+                    changed.append((name, now[path].decode("utf-8", "replace")))
+        finally:
+            if place.parent.is_symlink():
+                shutil.move(str(place.parent), str(privacy._shelf(self.ws, place.parent.name)))
+            if place.is_symlink() or place.exists():
+                shutil.move(str(place), str(privacy._shelf(self.ws, place.name)))
+            for name, data in self.drafts.items():
+                self._put_back(name, data)
+        for name, text in changed:
+            _propose_identity(self.ws, name, text)
+        return [f"changes to {name}" for name, _ in changed] or ["changes to what was written during birth, which I undid"]
+
+    def _rescue(self, name: str, data: bytes) -> None:
+        """It couldn't become a proposal, and it can't stay where it is."""
+        try:
+            privacy._shelf(self.ws, name).write_bytes(data)
+        except OSError:
+            pass
 
     def _check_commits(self) -> None:
         if self.root is None:
@@ -445,6 +515,11 @@ class Guard(privacy.Watch):
                 return self.said
             finally:
                 _GUARDS.get(str(self.ws.root), [self]).remove(self)
+                if self.unfinished and not _guards(self.ws):  # the next turn puts back what couldn't be now, once
+                    try:
+                        self.marker.replace(self.marker.with_name(f"0-{self.marker.name.split('-')[1]}"))
+                    except OSError:
+                        pass
                 self.marker.unlink(missing_ok=True)
                 try:
                     self.marker.parent.rmdir()
@@ -452,8 +527,38 @@ class Guard(privacy.Watch):
                     pass
 
     def _finish(self) -> list[str]:
-        said = self._clean_index()
-        self._restore_records()
+        """Your approvals come first, and one thing that fails never keeps the rest from being put back."""
+        errors: list[Exception] = []
+        said: list[str] = []
+        self.unfinished = False
+        for restore in (self._restore_records, self._restore_birth):
+            try:
+                said.extend(restore() or [])
+            except Exception as error:
+                errors.append(error)
+                self.unfinished = True
+        for step in (lambda: self._clean_index(errors), lambda: self._separate(errors), self._check_commits):
+            try:
+                said.extend(step() or [])
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            self.said.extend(said)
+            if len(errors) == 1:
+                raise errors[0]
+            raise privacy.NotPrivate(" ".join(dict.fromkeys(str(error) for error in errors)))
+        return said
+
+    def _return(self, name: str, data: bytes | None, errors: list[Exception]) -> None:
+        try:
+            self._put_back(name, data)
+        except OSError as error:
+            errors.append(error)
+            self.unfinished = True
+
+    def _separate(self, errors: list[Exception]) -> list[str]:
+        """Turn what is new in the files that travel into proposals, and put the files back."""
+        said: list[str] = []
         now, changed_skills = self._now(), set()
         for name in IDENTITY_FILES:
             path = self.ws.root / name
@@ -465,13 +570,13 @@ class Guard(privacy.Watch):
             if len(self._head_moves()) != self.moves and not self._committed_here(name) and not self._changed("HEAD", name=name):
                 continue
             if data is not None:
-                text = data.decode("utf-8", "replace")
-                if self.birth and name in IDENTITY_FILES[:3]:
-                    _write_identity(self.ws, birth_identity_path(self.ws, name, self.before.get(name)), text)
-                else:
-                    _propose_identity(self.ws, name, text)
-                    said.append(f"changes to {name}")
-            self._put_back(name, self.before.get(name))
+                try:
+                    if self._keep_identity(name, data.decode("utf-8", "replace")):
+                        said.append(f"changes to {name}")
+                except Exception as error:
+                    errors.append(error)
+                    self._rescue(name, data)
+            self._return(name, self.before.get(name), errors)
         for name, data in now.items():
             if data == self.before.get(name):
                 continue
@@ -482,24 +587,32 @@ class Guard(privacy.Watch):
                 changed_skills.add(name.split("/")[1])
                 continue
             old, path = self._before(name), self.ws.root / name
-            if name in PORTABLE_FILES:
-                new = _propose_text(self.ws, name, (old or b"").decode("utf-8", "replace"), data.decode("utf-8", "replace"))
-                if not new:
-                    continue  # only taken out
-                said.append(f"{len(new)} addition(s) to {name}")
-            else:
-                _propose_lesson(self.ws, data.decode("utf-8", "replace"), path.name)
-                said.append(f"the lesson {path.stem}")
-            self._put_back(name, old)
+            try:
+                if name in PORTABLE_FILES:
+                    new = _propose_text(self.ws, name, (old or b"").decode("utf-8", "replace"), data.decode("utf-8", "replace"))
+                    if not new:
+                        continue  # only taken out
+                    said.append(f"{len(new)} addition(s) to {name}")
+                else:
+                    _propose_lesson(self.ws, data.decode("utf-8", "replace"), path.name)
+                    said.append(f"the lesson {path.stem}")
+            except Exception as error:
+                errors.append(error)
+                self._rescue(name, data)
+            self._return(name, old, errors)
         for skill in sorted(changed_skills):
-            _keep_skill(self.ws, self.ws.root / "skills" / skill, skill)
+            try:
+                _keep_skill(self.ws, self.ws.root / "skills" / skill, skill)
+            except Exception as error:
+                errors.append(error)
+                for name in (n for n in now if n.startswith(f"skills/{skill}/")):
+                    self._rescue(name, now[name])
             for name in {n for n in (*now, *self.before) if n.startswith(f"skills/{skill}/")}:
-                self._put_back(name, self._before(name))
+                self._return(name, self._before(name), errors)
             for folder in sorted((self.ws.root / "skills").rglob("*"), reverse=True):
                 if folder.is_dir() and not any(folder.iterdir()):
                     folder.rmdir()
             said.append(f"the skill {skill}")
-        self._check_commits()
         return said
 
     def _before(self, name: str) -> bytes | None:

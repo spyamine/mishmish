@@ -228,6 +228,13 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Rollback** — 7cefdb2 can list and resume tasks in an upgraded store, but can't start one. Put the backup back only if nothing was added since.
 - **Next exact action** — 04B.
 
+### 2026-12-17 · Section 03 birth drafts and cleanup · from 4d32396
+
+- A security review of 7cefdb2 found two gaps. A brain with a shell could write a birth draft after birth, and it was then used as who the mishmish is. A draft that couldn't be saved stopped the cleanup before your approvals were put back.
+- Birth drafts are now fixed once birth is over. What a brain changes there becomes a proposal. Approvals are put back first, each file is put back even when its proposal can't be saved, and what couldn't be put back is tried once more at the next turn.
+- **Remaining** — a draft planted by a brain before this fix can't be told from a real one. Look at it with /knowledge.
+- **Verification** — macOS, Python 3.10, related files only: 338 passed. CI not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

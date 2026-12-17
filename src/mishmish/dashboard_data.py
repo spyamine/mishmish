@@ -204,7 +204,7 @@ def save_file(ws: Workspace, name: str, content: str, version: str | None = None
     path.write_bytes(raw)
     if was_shared:
         knowledge.approve(ws, knowledge.find(ws, f"identity:{name}"))
-    knowledge.owner_wrote(ws, name)
+    knowledge.owner_wrote(ws, name, *([path.relative_to(ws.root).as_posix()] if path.is_relative_to(ws.root / knowledge.BIRTH) else []))
     return {"saved": name, "version": _version(raw)}
 
 

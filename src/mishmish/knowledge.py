@@ -28,7 +28,7 @@ from pathlib import Path
 from . import gitsetup, privacy
 # This module is the one the rest of mishmish uses. The catalog and the guard are its parts, and nobody else imports them.
 from .knowledge_catalog import (  # noqa: F401
-    DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED,
+    BIRTH, DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED,
     REVIEWED, SOURCES, TURNS, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
     _cut, _digest, _insert, _lock, _read, _rel, _skill_files, _template, _text, _write, blocks, catalog, find, judged_skill, lesson_item,
     lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable, strictest,
@@ -159,7 +159,7 @@ class _Change:
                 return
             if not names:
                 return
-            owner_wrote(self.ws, *(n for n in names if not n.startswith(PRIVATE_DIR)))
+            owner_wrote(self.ws, *(n for n in names if not n.startswith(PRIVATE_DIR) or n.startswith(BIRTH)))
             folder = self.ws.root / UNDO / f"{time.time_ns():020d}"
             privacy.keep_here(self.ws, folder / "change.json")
             folder.mkdir(parents=True)
@@ -207,7 +207,7 @@ def undo(ws: Workspace) -> str:
                 raise KnowledgeError(f"{name} changed since ({change['what']}), so undoing would lose something. Nothing was changed.")
         for name, entry in change["files"].items():
             _restore(ws, name, (folder / entry["before"]).read_bytes() if entry["before"] is not None else None)
-        owner_wrote(ws, *(n for n in change["files"] if not n.startswith(PRIVATE_DIR)))
+        owner_wrote(ws, *(n for n in change["files"] if not n.startswith(PRIVATE_DIR) or n.startswith(BIRTH)))
         for guard in _guards(ws):
             guard.ledger = _bytes(ws.root / LEDGER)
             guard.forgotten = _read(ws, FORGOTTEN).get("items") or []
