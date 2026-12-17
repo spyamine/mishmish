@@ -8,6 +8,8 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **What it learns by itself is private until you say so.** Lessons from your chats and your project's files used to travel with the project and be read in groups. New ones wait for you in `mishmish experience review` or on the Lessons page. You still get them as hints. Lessons you already have stay as they are: look through them once if groups use your mishmish.
 - **Facts saved when a chat closes go in `USER.md`.** They used to go in `MEMORY.md`, which travels and is read in groups. Move over what others may read.
 - **Requests you queued in private wait for you.** They aren't finished in a chat that other people can read by then.
+- **A saved request never gains rights.** What somebody asked before you linked their account, or before you loosened a setting, waits for your yes: `/brain queue` says why, and `/brain queue adopt ID` (or the button on the Brains page) makes it yours. Requests saved before this update wait too. A request that was stopped or cut off partway stays on the list instead of disappearing.
+- **New notes about you stay out of git, even in an older mishmish.** If git already has your `USER.md`, `PREFERENCES.md` or a daily note, the old file is only read from now on, and everything new goes in `.mishmish/private/added/`. Both are read together. If there's no private place to write to, nothing is written and you are told.
 
 ## 2026-12-16 · Your private things stay yours
 

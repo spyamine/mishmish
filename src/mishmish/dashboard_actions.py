@@ -116,7 +116,8 @@ def brains_view(ws: Workspace) -> dict:
         "usage_refreshing": quota_refresh.refresh_if_stale(ws),
         "known": known, "blocked": blocked, "prefer": cfg.get("prefer"), "free_checkins": bool(cfg.get("free_checkins")),
         "pending_consent": [{"program": p, "label": brains.LABELS[p]} for p in brains.pending_consent(ws)],
-        "queue": [safety.printable(item["request"]) for item in legume.queued(ws)],
+        "queue": [{"id": legume.request_id(item), "text": safety.printable(item["request"]), "held": legume.held(ws, item)}
+                  for item in legume.queued(ws)],
         "accounts": {kind: [{"name": name, "current": name == accounts.current(ws, kind), "summary": accounts.summary(kind, name),
                              "email": brain_cli.identity(ws, kind, name).get("email"), "plan": brain_cli.identity(ws, kind, name).get("plan")}
                             for name in accounts.all_accounts(kind)] for kind in brains.PROGRAMS},
@@ -190,6 +191,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.set_models(ws, name, body.get("everyday") or None, body.get("strong") or None, body.get("chat") or None)
     elif action == "checkins":
         message = brain_cli.set_checkins(ws, bool(body.get("on")))
+    elif action == "queue-adopt":
+        message = legume.adopt(ws, str(body.get("id") or ""), channel="dashboard", session="dashboard")
     elif action == "queue-clear":
         message = brain_cli.queue_text(ws, clear=True)
     elif action == "account-rename":
@@ -840,7 +843,8 @@ def attention(ws: Workspace) -> list[dict]:
         add(f"{brains.LABELS[program]} is installed. May it be used as a backup?", "brains")
     queued = legume.queued(ws)
     if queued:
-        add(f"{len(queued)} request(s) are waiting for a real brain.", "brains")
+        held = sum(1 for item in queued if legume.held(ws, item))
+        add(f"{len(queued)} request(s) are waiting for a real brain" + (f", {held} of them for your yes." if held else "."), "brains")
     try:
         better = legume.upgrade_offer(ws)
         if better:

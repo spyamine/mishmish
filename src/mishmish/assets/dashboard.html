@@ -849,7 +849,8 @@ function showFile(f) {
   else if (f.kind === "too_large") other.replaceChildren(el("div", { class: "empty" }, `This file is too large to show here (${sizeText(f.size)}).`));
   else other.replaceChildren();
   const extra = f.exists === false ? "It's empty so far: what you save creates it." : f.editable ? "" : "Read-only here.";
-  $("file-hint").textContent = [FILE_HINTS[f.name] || (/^memory\//.test(f.name) ? "A daily note." : ""), extra].filter(Boolean).join(" ");
+  $("file-hint").textContent = [FILE_HINTS[f.name] || (/^memory\//.test(f.name) ? "A daily note." : /^private\/added\//.test(f.name) ? "What I wrote since, kept out of git. I read it together with the older file." : ""),
+    f.in_git ? "⚠ Git has this file or would take it: what you type here travels with the project. What I learn goes to .mishmish/private/added/." : "", extra].filter(Boolean).join(" ");
   document.querySelectorAll("#files button").forEach((b) => b.classList.toggle("on", b.dataset.name === f.name));
 }
 async function openMemory(name) {
@@ -1062,7 +1063,8 @@ async function loadBrains() {
     d.known.every((k) => k.in_chain || d.blocked.includes(k.name)) ? hint("Every kind of brain is already in the chain.") : null));
   parts.push(card("Accounts", hint("Several accounts can stay signed in. Only you ever change which one is used."), ...d.programs.map(accountRows)));
   parts.push(card("Models", ...d.kinds.filter((k) => k !== "ollama").map(modelForm)));
-  parts.push(card("Saved for a real brain", ...(d.queue.length ? [el("ol", {}, d.queue.map((q) => el("li", {}, q))),
+  parts.push(card("Saved for a real brain", ...(d.queue.length ? [el("ol", {}, d.queue.map((q) => el("li", {}, q.text, q.held ? el("div", { class: "small" }, `⏸ Waits for your yes: ${q.held}. `,
+      el("button", { class: "btn small", onclick: act(() => api("/api/brains/queue-adopt", { id: q.id })) }, "Take it on with my rights")) : null))),
     el("div", { class: "row" },
       el("button", { class: "btn small primary", onclick: act(async () => { const r = await api("/api/brains/queue-run", {}); show("chat"); if (r && r.job) follow(r.job); }) }, "Finish them now"),
       el("button", { class: "btn small danger", onclick: () => confirm("Remove every queued request?") && act(() => api("/api/brains/queue-clear", {}))() }, "Clear the queue"))] : [hint("Nothing is queued. Legume mode saves requests here when no real brain can do them.")])));

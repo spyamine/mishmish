@@ -65,8 +65,15 @@ def _file_lock():
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def update(change: Callable[[dict], Any]) -> Any:
+@contextlib.contextmanager
+def alone():
+    """One mishmish at a time on this computer, for a few quick file operations. Don't nest it, nor call `update` inside."""
     with _guard, _file_lock():
+        yield
+
+
+def update(change: Callable[[dict], Any]) -> Any:
+    with alone():
         data = read()
         result = change(data)
         path = _state_path()

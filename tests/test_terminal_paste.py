@@ -167,7 +167,10 @@ class Chat:
 
     def close(self):
         self.process.kill()
-        self.process.wait()
+        deadline = time.monotonic() + 10
+        while self.process.poll() is None and time.monotonic() < deadline:
+            self.pump()  # macOS keeps it from ending until what it printed last is read, as a real terminal does
+        self.process.wait(1)
         os.close(self.master)
 
 

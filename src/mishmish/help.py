@@ -165,7 +165,8 @@ when the repo is cloned on another computer or shared with a teammate.
   mishmish git --local         the whole mishmish stays on this computer
   mishmish init --travel|--local   choose up front
 
-An older mishmish may have notes about you in git. Nothing is moved unless you say so:
+An older mishmish may have notes about you in git. Those old files are only read: what it writes about you from now on
+goes to .mishmish/private/added/, which git ignores, and both are read together. The old text isn't moved unless you say so:
 
   mishmish privacy                  what is about you, and whether git has it (changes nothing)
   mishmish privacy copy USER.md     copy it to .mishmish/private/, with a backup. The old one stays in use
@@ -211,6 +212,7 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
   mishmish brain doctor [--prove]    check every brain, for free (--prove tests Claude Code against a malicious project)
   mishmish brain drill               test each backup with one tiny real message
   mishmish brain queue [--clear]     requests legume mode saved for a real brain (/brain queue run finishes them now)
+  mishmish brain queue adopt ID      take on one that waits for your yes (/brain queue adopt ID in a chat)
 
 You can also just ask, in any chat: "use bberry first", "strong level", "switch by yourself". mishmish changes its own
 settings at once and says how to undo it, but never which program runs, where data goes, who can talk to it, or safety.
@@ -224,7 +226,8 @@ Setting it up offers to install Ollama (Homebrew on a Mac, the official script o
 this computer's memory, graphics and free disk, and proposes the biggest model it carries comfortably. Existing users
 are offered a better model once when one fits. Work a brain ran out on is saved, and when a brain has its allowance
 back mishmish asks you before finishing it (ask), finishes it by itself with risky steps still needing you (auto), or
-leaves it for /brain queue run (off).
+leaves it for /brain queue run (off). A saved request never gets more rights than it was asked with: if its account was
+linked since, or settings got looser, it waits in the queue until you adopt it.
 
 mishmish never hops between accounts by itself. When one runs out, it continues on the next brain and offers you the
 others with a button each. Your choice stays until you change it.

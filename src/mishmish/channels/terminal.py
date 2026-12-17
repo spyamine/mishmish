@@ -755,8 +755,10 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if text == "/brain queue run":
             from .. import legume
 
-            if not legume.queued(ws):
-                print("  Nothing is queued.")
+            try:
+                legume.check_can_run(ws)
+            except ValueError as why:
+                print(f"  {why}")
                 continue
             ws.update_brain_state({"queue_asked": 0})  # this turn asks you before anything runs
             start_turn(legume.FINISH_PROMPT)

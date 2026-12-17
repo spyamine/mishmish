@@ -65,9 +65,10 @@ TIGHTEN_ONLY = {("safety", "mode"), ("safety", "channels"), ("codex", "bypass_sa
 BRAIN_STATE_FILE = "brain-state.json"
 PRIVATE_DIR = "private"  # where personal files go when an older workspace had them in git, with backups (privacy.py)
 MOVED_FILE = f"{PRIVATE_DIR}/moved.json"
+ADDED_DIR = f"{PRIVATE_DIR}/added"  # what is written about you when git has, or would take, the file it belongs in
 PRIVATE_PATTERNS = [CREDENTIALS_FILE, LOCAL_CONFIG_FILE, "sessions/", "inbox/", "experience/stats.json", "*.tmp",
                     BRAIN_STATE_FILE, "queue.jsonl", "experience/routing.jsonl", "skills-quarantine/", "settings-changes.jsonl",
-                    "tasks/", "private/", "experience/private/"]
+                    "tasks/", "private/", "experience/private/", "history-suggestions.json"]
 # What is about you rather than the project. New workspaces keep it on this computer too. An older workspace may have
 # committed some of it, so there you decide, file by file (see privacy.py).
 PERSONAL_PATTERNS = ["USER.md", "PREFERENCES.md", "memory/"]
@@ -306,6 +307,15 @@ def write_private_gitignore(root: Path, personal: bool = False) -> Path:
     kept = [line for line in before if line.strip() and line != header and line.strip() not in ours]
     path.write_text("\n".join([header, *ours, *kept]) + "\n", encoding="utf-8")
     return path
+
+
+def _without_repeats(text: str, before: str) -> str:
+    """`text` without the paragraphs and list items that `before` has too."""
+    blocks = lambda value: [b.strip() for b in re.split(r"\n\s*\n", value) if b.strip()]  # noqa: E731
+    known = set(blocks(before))
+    items = {line.strip() for line in before.splitlines() if line.lstrip().startswith(("- ", "* "))}
+    kept = ["\n".join(line for line in block.splitlines() if line.strip() not in items) for block in blocks(text) if block not in known]
+    return "\n\n".join(block for block in kept if block.strip())
 
 
 def find_workspace(start: Path | None = None) -> Path | None:
@@ -732,10 +742,27 @@ class Workspace:
         return data if isinstance(data, dict) else {}
 
     def personal_path(self, name: str) -> Path:
-        """Where a personal file lives: its usual place, or private/ once you moved it there. Never both, so it's read once."""
+        """Where a personal file lives: its usual place, or private/ once you moved it there. Never both, so it's read once.
+        This is for reading, and for what you edit yourself. New text goes to `privacy.place`, which checks git first."""
         entry = self.moved().get(name.split("/")[0])
         moved = isinstance(entry, dict) and entry.get("state") == "in use"
         return self.root / PRIVATE_DIR / name if moved else self.root / name
+
+    def added_path(self, name: str) -> Path:
+        """The second part of a personal file: what was written since, kept apart because git has the first."""
+        return self.root / ADDED_DIR / name
+
+    def personal_parts(self, name: str) -> list[tuple[Path, str]]:
+        """Both parts of a personal file, oldest first, without what the second one only repeats."""
+        parts = []
+        personal = name in PERSONAL_PATTERNS or f"{name.split('/')[0]}/" in PERSONAL_PATTERNS
+        for path in (self.personal_path(name), *([self.added_path(name)] if personal else [])):
+            try:
+                text = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+            except (OSError, UnicodeDecodeError):
+                text = ""
+            parts.append((path, _without_repeats(text, parts[0][1]) if parts else text))
+        return [(path, text) for path, text in parts if text]
 
     def daily_note_path(self, day: dt.date | None = None) -> Path:
         day = day or dt.date.today()
@@ -777,16 +804,27 @@ class Workspace:
                 "Onboarding may already be under way in another channel (e.g. the terminal): check IDENTITY.md "
                 "and USER.md for what's already decided and continue from there instead of starting over."
             )
+        from . import privacy
+
+        apart = {} if shared else privacy.apart(self)
         for name in TEMPLATE_FILES:
-            if shared and name in PERSONAL_PATTERNS:
+            if name in PERSONAL_PATTERNS:
+                if shared:
+                    continue
+                for path, text in self.personal_parts(name):
+                    shown = path.relative_to(self.root).as_posix()  # where to write it, too
+                    parts.append(f'<workspace_file name="{shown}">\n{text}\n</workspace_file>')
+                if not self.personal_parts(name) and not self.is_bootstrapping:
+                    parts.append('<workspace_file name="USER.md">\nNot written yet on this computer: notes about a person stay with '
+                                 "them and don't come with the project. Write it as you get to know your human.\n</workspace_file>")
                 continue
             content = self._read(name)
             if content is not None:
                 shown = self.personal_path(name).relative_to(self.root).as_posix()  # where to write it, too
                 parts.append(f'<workspace_file name="{shown}">\n{content.strip()}\n</workspace_file>')
-            elif name == "USER.md" and not self.is_bootstrapping:
-                parts.append('<workspace_file name="USER.md">\nNot written yet on this computer: notes about a person stay with '
-                             "them and don't come with the project. Write it as you get to know your human.\n</workspace_file>")
+        if apart:
+            parts.append("Git has, or would take, some of your older files about your human, so those are only read. Write anything "
+                         "new here instead, never in the old file:\n" + "\n".join(f"- {old} → {new}" for old, new in apart.items()))
 
         from . import skills
 
@@ -802,10 +840,9 @@ class Workspace:
 
         today = dt.date.today()
         for day in () if shared else (today - dt.timedelta(days=1), today):
-            note = self.daily_note_path(day)
-            if note.is_file():
-                rel = note.relative_to(self.root).as_posix()
-                parts.append(f'<workspace_file name="{rel}">\n{note.read_text(encoding="utf-8").strip()}\n</workspace_file>')
+            for path, text in self.personal_parts(f"memory/{day.isoformat()}.md"):
+                rel = path.relative_to(self.root).as_posix()
+                parts.append(f'<workspace_file name="{rel}">\n{text}\n</workspace_file>')
 
         from .permissions import directory, profile
 
@@ -828,7 +865,7 @@ class Workspace:
             f"shell_cwd: {directory(self, channel)}\n"
             f"os: {platform.system()} {platform.release()}\n"
             f"today: {today.isoformat()} ({today.strftime('%A')})\n"
-            + ("" if shared else f"todays_daily_note: {self.daily_note_path(today).relative_to(self.root).as_posix()}\n") +
+            + ("" if shared else f"todays_daily_note: {self._todays_note(apart)}\n") +
             f"channel: {channel}\n"
             f"mishmish_cli: {sys.executable} -m mishmish\n"
             f"safety_mode: {self._safety_mode(channel)}\n"
@@ -840,6 +877,10 @@ class Workspace:
         if hint:
             parts.append(hint)
         return "\n\n".join(parts)
+
+    def _todays_note(self, apart: dict[str, str]) -> str:
+        path = self.daily_note_path()
+        return apart.get(f"memory/{path.name}") or path.relative_to(self.root).as_posix()
 
     def _delegation_hint(self, channel: str) -> str:
         from .delegate import prompt_hint

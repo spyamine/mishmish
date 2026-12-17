@@ -14,6 +14,7 @@ the queue is finished: after asking you (the default), by itself, or not at all 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import platform
@@ -23,12 +24,14 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from . import tools as tools_module
 from . import brains as brains_module
+from . import homestore
 from .brains import BrainSpec, Health, describe_health, ollama_url, resolve_chain, health as brain_health
 from .net import http_json
 from .tools import Tool, ToolBox, ToolResult, _schema
@@ -94,8 +97,9 @@ def _note(ws: Workspace, args: dict) -> str:
     text = str(args["text"]).strip()
     if not text:
         raise ValueError("Nothing to write.")
-    path = ws.daily_note_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from . import privacy
+
+    path = privacy.place(ws, f"memory/{ws.daily_note_path().name}")
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n- ({time.strftime('%H:%M')}, legume mode) {text}\n")
     return f"Noted in {path.relative_to(ws.root)}."
@@ -184,13 +188,9 @@ def system_prompt(ws: Workspace, channel: str) -> str:
     for name, limit in (("IDENTITY.md", 600), ("SOUL.md", 800), ("USER.md", 800), ("MEMORY.md", 1500)):
         if shared and name == "USER.md":
             continue
-        path = ws.personal_path(name)
-        try:
-            text = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-        except OSError:
-            text = ""
-        if text:
-            keep.append(f'<workspace_file name="{name}">\n{text[:limit]}\n</workspace_file>')
+        for path, text in ws.personal_parts(name):
+            text = text[-limit:] if path == ws.added_path(name) else text[:limit]  # what was added last is at its end
+            keep.append(f'<workspace_file name="{name}">\n{text}\n</workspace_file>')
     announce = [] if channel == "heartbeat" else ["Before you use a tool, say in a few words, in your own voice, what you're doing."]
     return "\n\n".join([
         "You are a mishmish in legume mode: the real brains are out, and you are a small local stand-in. Be brief and "
@@ -219,7 +219,10 @@ def _queue_path(ws: Workspace) -> Path:
 
 
 def add_to_queue(ws: Workspace, request: str, session: str | None = None, channel: str | None = None) -> None:
-    """Remembers where it was asked, so the answer can go back there once it is done."""
+    """Remembers where it was asked, so the answer can go back there once it is done, and what could be done from there,
+    so it's never done with more."""
+    from .policy import OWNER, rights
+
     ws.ensure_private_patterns()
     item = {"ts": time.time(), "request": request[:4000]}
     session = session or getattr(tools_module.RUNTIME, "session", None)
@@ -228,40 +231,171 @@ def add_to_queue(ws: Workspace, request: str, session: str | None = None, channe
         item["session"] = str(session)
     if channel:
         item["channel"] = str(channel)
-    if getattr(tools_module.RUNTIME, "channel", None) == channel:  # so it's finished with the rights it was asked with, no more
+    if getattr(tools_module.RUNTIME, "channel", None) == channel:
         item["person"], item["private"] = getattr(tools_module.RUNTIME, "person", ""), bool(getattr(tools_module.RUNTIME, "private", False))
-    item["shared"] = _is_shared(ws, item)
-    with _queue_path(ws).open("a", encoding="utf-8") as handle:
+    item["rights"] = sorted(rights(ws, channel, item.get("person", ""), item.get("private") is True))
+    item["shared"] = OWNER not in item["rights"]
+    with homestore.alone(), _queue_path(ws).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(item, ensure_ascii=False) + "\n")
 
 
-def _is_shared(ws: Workspace, item: dict) -> bool:
-    """Can others than you read the conversation this came from, as things are now?"""
-    from .policy import is_shared
-
-    return is_shared(ws, item.get("channel"), item.get("person", ""), item.get("private") is True)
-
-
 def _was_shared(item: dict) -> bool:
-    """Could they when it was asked? Older entries don't say: only a group's surely was."""
+    """Could others than you read it where it was asked? Older entries don't say: only a group's surely was."""
     from .policy import CHATS
 
     said = item.get("shared")
     return said if isinstance(said, bool) else item.get("channel") in CHATS and item.get("private") is not True
 
 
-def queued(ws: Workspace) -> list[dict]:
+def asked_by_owner(item: dict) -> bool:
+    """Was it yours when it was asked? Whose account it is now says nothing about that. Not knowing counts as no."""
+    from .owner import LOCAL
+
+    return item["shared"] is False if "shared" in item else item.get("channel") in LOCAL
+
+
+def _rights_then(item: dict) -> frozenset[str] | None:
+    """What could be done from where it was asked, or None for an older entry, which doesn't say."""
+    from .policy import OWNER
+
+    names = item.get("rights")
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return None
+    return frozenset(names) if asked_by_owner(item) else frozenset(names) - {OWNER}
+
+
+def request_id(item: dict) -> str:
+    """The same for as long as it waits, and for older entries too."""
+    facts = [item.get(key) for key in ("ts", "request", "session", "channel", "person")]
+    return hashlib.sha256(json.dumps(facts, default=str).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def held(ws: Workspace, item: dict) -> str | None:
+    """Why a saved request can't be finished by itself where it was asked, or None. It never gets more than it was asked
+    with, nor more than that place may do now: if those don't fit, it waits for your yes."""
+    from .policy import OWNER, rights
+
+    if item.get("interrupted"):
+        return "it was started, and stopped partway"
+    then = _rights_then(item)
+    now = rights(ws, item.get("channel") or "terminal", item.get("person", ""), item.get("private") is True)
+    if OWNER in now and not asked_by_owner(item):
+        return f"it was asked on {item.get('channel') or 'an unknown channel'} when that account wasn't linked to you"
+    if then is None:
+        return "it was saved by an older mishmish, which didn't note what it may do"
+    if OWNER in then and OWNER not in now:
+        return "others than you can read the chat it was asked in by now"
+    return None if now <= then else "more is allowed there now than when it was asked"
+
+
+# The file has one request per line. One being worked on stays in it, marked with who does, until it is done: a mishmish
+# that is killed meanwhile loses nothing. Lines that can't be read are left alone.
+def _parse(line: str) -> dict | None:
+    try:
+        item = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return item if isinstance(item, dict) and item.get("request") else None
+
+
+def _lines(ws: Workspace) -> list[str]:
     path = _queue_path(ws)
+    return [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()] if path.is_file() else []
+
+
+def _change_queue(ws: Workspace, change: Callable[[dict], dict | None]) -> None:
+    """Put every request through `change`: what it returns stays in its place, and None takes it off."""
+    with homestore.alone():
+        kept = []
+        for line in _lines(ws):
+            item = _parse(line)
+            after = change(item) if item else None
+            if item is None or after is not None:
+                kept.append(line if item is None or after == item else json.dumps(after, ensure_ascii=False))
+        path = _queue_path(ws)
+        if not kept:
+            path.unlink(missing_ok=True)
+            return
+        temp = path.with_suffix(f".{os.getpid()}.tmp")
+        temp.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        homestore._windows_retry(lambda: os.replace(temp, path))
+
+
+_HERE = uuid.uuid4().hex  # this run of the program: a number can be given to another one later
+
+
+def _worked_on(item: dict) -> bool:
+    from .tasks import _alive
+
+    run = item["run"] if isinstance(item.get("run"), dict) else {}
+    pid = run.get("pid")
+    if pid == os.getpid():
+        return run.get("by") == _HERE
+    return isinstance(pid, int) and _alive(pid)
+
+
+def queued(ws: Workspace) -> list[dict]:
+    """What waits. Not what is being worked on right now, but what a program that is gone had started."""
     items = []
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
+    for item in filter(None, map(_parse, _lines(ws))):
+        if "run" in item:
+            if _worked_on(item):
                 continue
-            if isinstance(item, dict) and item.get("request"):
-                items.append(item)
+            item = {**{k: v for k, v in item.items() if k != "run"}, "interrupted": True}
+        items.append(item)
     return items
+
+
+def claim(ws: Workspace, items: list[dict]) -> list[dict]:
+    """Take these on, unless somebody else just did. Each must be given back with `settle` or `release`."""
+    wanted, taken = {request_id(item) for item in items}, []
+
+    def take(item: dict) -> dict:
+        if request_id(item) not in wanted or ("run" in item and _worked_on(item)):
+            return item
+        taken.append(item)
+        return {**item, "run": {"pid": os.getpid(), "by": _HERE}}
+
+    _change_queue(ws, take)
+    return taken
+
+
+def settle(ws: Workspace, items: list[dict]) -> None:
+    """Done: off the queue."""
+    if items:
+        clear_queue(ws, items)
+
+
+def release(ws: Workspace, items: list[dict], interrupted: bool = False) -> None:
+    """Not done: they wait again. `interrupted`: something may have been done already, so they aren't repeated by themselves."""
+    wanted = {request_id(item) for item in items}
+
+    def back(item: dict) -> dict:
+        if request_id(item) not in wanted:
+            return item
+        item = {k: v for k, v in item.items() if k != "run"}
+        return {**item, "interrupted": True} if interrupted else item
+
+    if wanted:
+        _change_queue(ws, back)
+
+
+def adopt(ws: Workspace, wanted: str, *, channel: str = "terminal", session: str = "terminal", person: object = "",
+          private: bool = False) -> str:
+    """Your explicit yes to one saved request: from now on it is yours, asked here, with what you may do here."""
+    from .policy import is_shared, rights
+
+    if is_shared(ws, channel, person, private):
+        raise PermissionError("Only the owner can take on a saved request.")
+    found = next((item for item in queued(ws) if request_id(item) == wanted.strip().lower()), None)
+    if found is None:
+        raise ValueError(f"No saved request has the id {wanted!r}. See them: mishmish brain queue")
+    mine = {"ts": found.get("ts"), "request": found["request"], "session": session, "channel": channel, "person": str(person or ""),
+            "private": bool(private), "rights": sorted(rights(ws, channel, person, private)), "shared": False,
+            "adopted": {"at": time.time(), "from": {k: found.get(k) for k in ("session", "channel", "person", "private", "shared", "rights")}}}
+    _change_queue(ws, lambda item: mine if request_id(item) == request_id(found) else item)
+    ws.update_brain_state({"queue_asked": 0})
+    return f"It's yours now, and will be finished with what you may do here: {found['request'][:200]}"
 
 
 def queued_here(ws: Workspace) -> list[dict]:
@@ -276,22 +410,36 @@ def queued_here(ws: Workspace) -> list[dict]:
 
 
 def queued_for_turn(ws: Workspace) -> list[dict]:
-    """What may become part of this turn. In yours, only what you asked: a guest's request is finished as theirs (finish_queue)."""
-    from .policy import shared_now
+    """What you may be asked about, to make it part of this turn. In yours, what was yours when it was asked: your yes there
+    is what lets it use your rights of today. In a guest's, only what needs no more than it was asked with, because they
+    can't allow more. A guest's request never becomes part of your turn: you take it on first, by name (`adopt`)."""
+    from .policy import rights, shared_now
 
+    here = [getattr(tools_module.RUNTIME, key, None) for key in ("channel", "person", "private")]
     items = queued_here(ws)
-    if shared_now(ws, getattr(tools_module.RUNTIME, "channel", None)):
-        return items
-    return [item for item in items if item.get("shared") is False or not _is_shared(ws, item)]
+    if not shared_now(ws, here[0]):
+        return [item for item in items if asked_by_owner(item)]
+    now = rights(ws, here[0], here[1] or "", bool(here[2]))
+    return [item for item in items if _rights_then(item) is not None and now <= _rights_then(item)]
+
+
+def check_can_run(ws: Workspace) -> None:
+    """For "finish them now": is there anything your next turn could ask you about? Says what to do when there isn't."""
+    items = queued(ws)
+    if not items:
+        raise ValueError("Nothing is queued.")
+    if not any(map(asked_by_owner, items)):
+        raise ValueError("What is saved wasn't asked by you, so it needs your yes first. See why, and how: /brain queue "
+                         "(then /brain queue adopt ID)")
 
 
 def clear_queue(ws: Workspace, items: list[dict] | None = None) -> None:
     """Empty the queue, or take only these requests off it."""
-    left = [] if items is None else [item for item in queued(ws) if item not in items]
-    if not left:
+    if items is None:
         _queue_path(ws).unlink(missing_ok=True)
         return
-    _queue_path(ws).write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in left), encoding="utf-8")
+    gone = {request_id(item) for item in items}
+    _change_queue(ws, lambda item: None if request_id(item) in gone else item)
 
 
 # ----------------------------------------------------------------------------- Ollama
@@ -640,30 +788,46 @@ def ready_brain(agent) -> BrainSpec | None:
 
 
 def finish_queue(agent, notify: Callable[[str], None]) -> int:
-    """Run what was queued, in the conversation it was asked in, with nobody to approve risky steps (as in a check-in).
-    What you asked in a chat that others can read by now stays queued, for you to finish at your computer."""
+    """Run what was queued, in the conversation it was asked in, with nobody to approve risky steps (as in a check-in), and
+    with no more rights than it was asked with. What needs more stays queued until you take it on (see `held`)."""
+    from . import policy
+
     ws = agent.ws
-    items = [item for item in queued(ws) if _was_shared(item) or not _is_shared(ws, item)]
+    now = Workspace(ws.root)  # what is on disk: an account may have been linked from another window
+    items = claim(ws, [item for item in queued(ws) if held(now, item) is None])
     if not items:
         return 0
-    clear_queue(ws, items)
     ws.update_brain_state({"queue_asked": 0})
     groups: dict[tuple, list[dict]] = {}
     for item in items:
         groups.setdefault((item.get("session") or "terminal", item.get("channel") or "terminal", item.get("person") or "",
-                           bool(item.get("private"))), []).append(item)
-    for (session, channel, person, private), group in groups.items():
+                           bool(item.get("private")), _rights_then(item)), []).append(item)
+    for (session, channel, person, private, allowed), group in groups.items():
         listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(group, 1))
         text = ("[A real brain is back. Your human asked for these while none could do them, and they were saved. "
                 f"Finish them now and say briefly what you did:]\n{listing}")
+        turns = getattr(agent, "last_turns", {})
+        turns.pop(session, None)
+        back = {"interrupted": True}  # unless we learn better below: nothing that started is dropped or repeated unasked
         try:
-            reply = agent.run(text, session_id=session, channel=channel, approver=None, person=person, private=private)
-        except Exception as e:  # put them back as they were: nothing is lost, nor who asked
-            with _queue_path(ws).open("a", encoding="utf-8") as handle:
-                handle.writelines(json.dumps(item, ensure_ascii=False) + "\n" for item in group)
+            with policy.at_most(allowed) as limit:
+                reply = agent.run(text, session_id=session, channel=channel, approver=None, person=person, private=private)
+            last = turns.get(session) or {}
+            if limit.broken:
+                notify(f"{len(group)} saved request(s) stopped, because permissions changed meanwhile. They wait for you: /brain queue")
+            elif last.get("stopped"):
+                notify(f"Stopped. {len(group)} saved request(s) may be partly done, so they wait for you: /brain queue")
+            elif last.get("floor") or last.get("legume"):
+                back = {}
+                notify("Couldn't finish the queued work yet: no real brain could do it.")
+            else:
+                back = None
+                notify(f"✅ Finished {len(group)} queued request(s):\n{reply}")
+        except Exception as e:
+            back = {}
             notify(f"Couldn't finish the queued work yet: {str(e)[:200]}")
-            continue
-        notify(f"✅ Finished {len(group)} queued request(s):\n{reply}")
+        finally:
+            settle(ws, group) if back is None else release(ws, group, **back)
     return len(items)
 
 
@@ -689,17 +853,25 @@ class Comeback:
         spec = ready_brain(self.agent)
         if spec is None:
             return None
-        if mode == "auto":
+        now = Workspace(ws.root)
+        waiting = [item for item in items if held(now, item)]
+        if mode == "auto" and len(waiting) < len(items):
             if getattr(self.agent, "_running", None):
                 return None  # it's busy: try again next time
             finish_queue(self.agent, self.notify)
             return "finished"
-        stamp = f"{spec.key}:{len(items)}"
+        stamp = f"{spec.key}:{len(items)}:{len(waiting)}"
         if self._told == stamp:
             return None
         self._told = stamp
-        self.notify(f"🌿 {spec.label} is back. {len(items)} request(s) saved in legume mode are waiting: send any message "
-                    "and I'll ask before finishing them, or say /brain queue run.")
+        ready, said = len(items) - len(waiting), [f"🌿 {spec.label} is back."]
+        if ready:
+            said.append(f"{ready} request(s) saved in legume mode are waiting: send any message and I'll ask before finishing "
+                        "them, or say /brain queue run.")
+        if waiting:
+            said.append(f"{len(waiting)} saved request(s) need your yes first, because permissions changed since they were asked, or "
+                        "they stopped partway. See them: /brain queue")
+        self.notify(" ".join(said))
         return "told"
 
     def start(self) -> "Comeback":

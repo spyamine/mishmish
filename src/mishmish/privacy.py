@@ -10,20 +10,27 @@ this module only looks, until you choose, one step at a time:
 
 The old file is never changed or deleted, and nothing here runs a git command that changes anything: what git already has
 stays in its history, and only you can stop tracking it (the report says how).
+
+None of that has to happen first for new text to stay here. Everything the mishmish writes about you goes where `place` says:
+the usual file if git ignores it and doesn't have it, else a second part in private/added/, read together with the old one.
+If neither is private, nothing is written. `Watch` does the same for what a brain writes with tools of its own.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import hashlib
 import json
 import os
 import shutil
+import subprocess
+import threading
 import uuid
 from pathlib import Path
 
 from . import gitsetup
-from .workspace import MOVED_FILE, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
+from .workspace import ADDED_DIR, MOVED_FILE, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
 
 NAMES = tuple(pattern.rstrip("/") for pattern in PERSONAL_PATTERNS)
 BACKUPS = f"{PRIVATE_DIR}/backups"
@@ -37,6 +44,204 @@ ABOUT = {  # everything a mishmish keeps, and whom it is about
 
 class Conflict(ValueError):
     """Going on would lose or hide something newer."""
+
+
+class NotPrivate(ValueError):
+    """There is no place for this that stays on this computer, so it wasn't written."""
+
+
+# ----------------------------------------------------------------------------- where new text goes
+def _ask_git(root: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
+    """What git says, or an OSError when it can't: no answer is never taken for a good one."""
+    try:
+        proc = gitsetup._git(root, *args)
+    except subprocess.SubprocessError as e:
+        raise OSError(str(e)) from None
+    if proc.returncode not in ok:
+        raise OSError(proc.stderr.strip()[:200] or f"git stopped with {proc.returncode}")
+    return proc.stdout
+
+
+def travels(ws: Workspace, *names: str) -> dict[str, str]:
+    """Which of these (relative to the workspace) git has or would take, and why. Without git, the rules it will find in
+    .mishmish/.gitignore one day are what counts."""
+    found = {}
+    for name in names:
+        path = ws.root / name
+        if any(p.is_symlink() for p in (path, *path.parents) if p != ws.root and p.is_relative_to(ws.root)):
+            found[name] = "it is a link to somewhere else"
+    asked = [name for name in names if name not in found]
+    if not asked:
+        return found
+    root = gitsetup.git_root(ws.root)
+    if root is None:
+        if shutil.which("git") and any((folder / ".git").is_file() or (folder / ".git" / "HEAD").exists()
+                                         for folder in (ws.root, *ws.root.parents)):
+            return {**found, **{name: "git can't say whether it has it" for name in asked}}
+        try:
+            rules = {line.strip() for line in (ws.root / ".gitignore").read_text(encoding="utf-8").splitlines()}
+        except OSError:
+            rules = set()
+        covered = lambda name: any(name == rule or (rule.endswith("/") and name.startswith(rule)) for rule in rules)  # noqa: E731
+        return {**found, **{name: "git would take it" for name in asked if not covered(name)}}
+    rel = {(ws.root / name).relative_to(root).as_posix(): name for name in asked}
+    try:
+        has = set(_ask_git(root, "--literal-pathspecs", "ls-files", "-z", "--", *rel).split("\0"))
+        ignored = set(_ask_git(root, "-c", "core.quotePath=false", "check-ignore", "--no-index", "--", *rel, ok=(0, 1)).splitlines())
+    except OSError as e:
+        return {**found, **{name: f"git can't say whether it has it ({e})" for name in asked}}
+    for path, name in rel.items():
+        if path in has:
+            found[name] = "git has it"
+        elif path not in ignored:
+            found[name] = "git would take it"
+    return found
+
+
+def place(ws: Workspace, name: str) -> Path:
+    """The file new text for this personal one goes to, checked with git each time. Raises NotPrivate rather than guess."""
+    usual, added = ws.personal_path(name), ws.added_path(name)
+    if not added.is_file() and not travels(ws, usual.relative_to(ws.root).as_posix()):  # once there is a second part, it's the one
+        usual.parent.mkdir(parents=True, exist_ok=True)
+        return usual
+    ws.ensure_private_patterns()
+    why = travels(ws, f"{ADDED_DIR}/{name}").get(f"{ADDED_DIR}/{name}")
+    if why:
+        raise NotPrivate(f"{name} has no private place to be written in, so nothing was written: .mishmish/{ADDED_DIR}/{name} can't be "
+                         f"used, because {why}. See: mishmish privacy")
+    added.parent.mkdir(parents=True, exist_ok=True)
+    return added
+
+
+def keep_here(ws: Workspace, path: Path) -> None:
+    """For private files with a place of their own, such as lessons: stop if git has this one or would take it."""
+    ws.ensure_private_patterns()
+    name = path.relative_to(ws.root).as_posix()
+    why = travels(ws, name).get(name)
+    if why:
+        raise NotPrivate(f"{name} must stay private, and {why}, so nothing was written. See: mishmish git")
+
+
+def _personal_name(ws: Workspace, path: Path) -> str | None:
+    """"USER.md", "memory/2026-12-17.md"…, when that is the old place of a personal file."""
+    try:
+        name = Path(os.path.abspath(path)).relative_to(ws.root).as_posix()
+    except ValueError:
+        return None
+    first = name.split("/")[0]
+    return name if any(first == p.rstrip("/") and (p.endswith("/") or name == p) for p in PERSONAL_PATTERNS) else None
+
+
+def _today(ws: Workspace) -> str:
+    return f"memory/{ws.daily_note_path().name}"
+
+
+def apart(ws: Workspace) -> dict[str, str]:
+    """Personal files that get their new text elsewhere, and where. For the instructions a brain gets."""
+    names = {name: ws.personal_path(name).relative_to(ws.root).as_posix() for name in (*(p for p in PERSONAL_PATTERNS if not p.endswith("/")), _today(ws))}
+    exposed = travels(ws, *names.values())
+    return {name: f"{ADDED_DIR}/{name}" for name, usual in names.items() if usual in exposed or ws.added_path(name).is_file()}
+
+
+def refuse_old_place(ws: Workspace, path: Path) -> None:
+    """For the file tools: new text never goes into a personal file that git has or would take."""
+    for candidate in dict.fromkeys((path, path.resolve())):
+        name = _personal_name(ws, candidate)
+        if name and ws.personal_path(name) == ws.root / name and name in travels(ws, name):
+            target = place(ws, name).relative_to(ws.root).as_posix()
+            raise NotPrivate(f"{name} is about your human and git has it, or would take it, so it is only read now. Nothing was "
+                             f"written. Put the new text in {target} ({ws.root / target}): both are read together.")
+
+
+# ----------------------------------------------------------------------------- what a brain writes with its own tools
+_sweeping = threading.Lock()
+
+
+class Watch:
+    """Claude Code, Codex and the shell write files without asking us. Made before a turn, `finish` looks afterwards: new text
+    in a personal file that git has, or would take, moves to private/added/ and the file is as before, with a backup of what
+    was there. What git itself put there (a pull, a checkout) is left alone, and so are lines that were only removed."""
+
+    def __init__(self, ws: Workspace):
+        self.ws = ws
+        self.before = {name: (ws.root / name).read_bytes() for name in self._exposed()}
+        self.committed = self._committed(*self.before)
+
+    def _exposed(self) -> list[str]:
+        root, names = self.ws.root, []
+        for pattern in PERSONAL_PATTERNS:
+            path = root / pattern.rstrip("/")
+            files = sorted(path.rglob("*")) if path.is_dir() and not path.is_symlink() else [path]
+            names += [p.relative_to(root).as_posix() for p in files if p.is_file() and not p.is_symlink()]
+        found = travels(self.ws, *names) if names else {}
+        return [name for name in names if name in found]
+
+    def _git(self, *args: str, names: tuple[str, ...]) -> str:
+        """About these files, or "" where there is no git, or no commit yet."""
+        root = gitsetup.git_root(self.ws.root)
+        if root is None or not names:
+            return ""
+        try:
+            return _ask_git(root, "--literal-pathspecs", *args, "--", *((self.ws.root / name).relative_to(root).as_posix() for name in names))
+        except OSError:
+            return ""
+
+    def _committed(self, *names: str) -> dict[str, str]:
+        """The committed version of each, so that a file git changed can be told from one a brain wrote in. What is only
+        staged doesn't count: a brain can do that too."""
+        found = {}
+        for name in names:
+            row = self._git("ls-tree", "-z", "HEAD", names=(name,)).split("\0")[0]
+            if "\t" in row:
+                found[name] = row.split("\t")[0].split()[2]
+        return found
+
+    def _earlier(self, name: str) -> bytes | None:
+        """What the file goes back to: how it was, or the committed version if that changed meanwhile."""
+        now = self._committed(name).get(name)
+        if now is None or now == self.committed.get(name):
+            return self.before.get(name)
+        return subprocess.run(["git", "-C", str(self.ws.root), "cat-file", "blob", now], capture_output=True, timeout=30, check=True).stdout
+
+    def finish(self) -> list[str]:
+        """Plain lines saying what was moved."""
+        said = []
+        with _sweeping:
+            for name in self._exposed():
+                path = self.ws.root / name
+                now = path.read_bytes()
+                if now == self.before.get(name):
+                    continue
+                if self._committed(name) and not self._git("diff", "--name-only", "HEAD", names=(name,)):
+                    continue  # a pull or a checkout: it is as committed
+                earlier = self._earlier(name)
+                new = _new_lines((earlier or b"").decode("utf-8", "replace"), now.decode("utf-8", "replace"))
+                if not new.strip():
+                    continue
+                target = place(self.ws, name)
+                _keep(self.ws, path, name, _files(path))
+                append(target, new)
+                if earlier is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(earlier)
+                staged = self._git("diff", "--name-only", names=(name,))  # what is staged isn't what the file says any more
+                said.append(f"{name} → {target.relative_to(self.ws.root).as_posix()}" + (
+                    f" (it was staged too. To take it out of the next commit: git restore --staged {staged.strip()})" if staged else ""))
+        return said
+
+
+def _new_lines(before: str, now: str) -> str:
+    old, new = before.splitlines(), now.splitlines()
+    changes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return "\n".join(line for tag, _, _, start, end in changes if tag in ("insert", "replace") for line in new[start:end])
+
+
+def append(path: Path, text: str) -> None:
+    """After what is there, with an empty line between."""
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+    path.write_text(existing + sep + text.strip("\n").rstrip() + "\n", encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- looking
@@ -103,6 +308,12 @@ def exposed(ws: Workspace) -> list[dict]:
             (row["git"] in ("tracked", "mixed") or (row["git"] == "not committed yet" and row["state"] != IN_USE))]
 
 
+def added(ws: Workspace) -> list[str]:
+    """Personal files whose newer text is kept apart, in private/added/."""
+    folder = ws.root / ADDED_DIR
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".tmp")) if folder.is_dir() else []
+
+
 def untrack_hint(ws: Workspace, name: str) -> str:
     root = gitsetup.git_root(ws.project_root)
     rel = (ws.root.resolve() / name).relative_to(root).as_posix() if root else name
@@ -120,6 +331,9 @@ def text(ws: Workspace) -> str:
             lines.append(f"    ⚠ {row['problem']}")
         elif row["state"] == IN_USE and row["tracked"]:
             lines.append(f"    ⚠ {untrack_hint(ws, row['name'])}")
+    newer = added(ws)
+    if newer:
+        lines.append(f"  New text stays here, in .mishmish/{ADDED_DIR}/, and is read with the old: {', '.join(newer)}")
     return "\n".join(lines) or "  Nothing yet."
 
 

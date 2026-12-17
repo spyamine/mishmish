@@ -15,7 +15,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from . import brains, handoff
-from .workspace import CONTEXT_FILES, PRIVATE_DIR, Workspace
+from .workspace import ADDED_DIR, CONTEXT_FILES, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
 
 EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
 DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")
@@ -34,6 +34,9 @@ SESSION_LABELS = {"terminal": "Terminal", "dashboard": "Dashboard", "heartbeat":
                   "telegram": "Telegram", "discord": "Discord"}
 
 
+PERSONAL_FILES = {name for name in PERSONAL_PATTERNS if not name.endswith("/")}
+
+
 class Conflict(Exception):
     """The file changed after you opened it, so saving would overwrite someone else's work."""
 
@@ -49,6 +52,7 @@ def _is_secret(rel: str) -> bool:
 
 
 def _can_edit(rel: str) -> bool:
+    rel = rel.removeprefix(f"{ADDED_DIR}/")
     parts = rel.split("/")
     return Path(rel).suffix.lower() in EDITABLE_SUFFIXES and parts[0].lower() not in NOT_NOTES_DIRS and len(parts) <= 2
 
@@ -95,6 +99,12 @@ def list_files(ws: Workspace) -> list[dict]:
             continue
         if ws.personal_path(rel) != path:
             continue  # the old copy of something you moved: `mishmish privacy` shows it, so it isn't edited by mistake
+        if rel.startswith(f"{ADDED_DIR}/"):  # under its own name when there's an older part too, so you see which is which
+            usual = rel.removeprefix(f"{ADDED_DIR}/")
+            name = rel if ws.personal_path(usual).is_file() else usual
+            rows[name] = {"name": name, "exists": True, "group": "notes" if name == rel else _group(name), "editable": _can_edit(name),
+                          "size": stat.st_size, "modified": stat.st_mtime}
+            continue
         shown = rel.removeprefix(f"{PRIVATE_DIR}/")
         if shown != rel and ws.personal_path(shown) != path:
             continue  # copied but not in use yet, or a backup: the Personal files card shows those
@@ -120,6 +130,11 @@ def file_path(ws: Workspace, name: str, writing: bool = False) -> Path:
         raise PermissionError(f"{name!r} can't be opened from the dashboard.")
     rel = PurePosixPath(*parts).as_posix()
     path = ws.personal_path(rel)  # a personal file you moved to private/ keeps its name on the page
+    if rel in PERSONAL_FILES or rel.startswith("memory/"):
+        from . import privacy
+
+        if not path.is_file():  # new text about you, so it goes where git doesn't see it
+            path = ws.added_path(rel) if ws.added_path(rel).is_file() or not writing else privacy.place(ws, rel)
     if _is_elsewhere(rel) or _is_secret(rel) or not _reachable(ws, path):
         raise PermissionError(f"{name!r} can't be opened from the dashboard.")
     if writing:
@@ -127,6 +142,15 @@ def file_path(ws: Workspace, name: str, writing: bool = False) -> Path:
         if not allowed:
             raise PermissionError(f"{name!r} is read-only here.")
     return path
+
+
+def _in_git(ws: Workspace, rel: str, path: Path) -> bool:
+    """Is it about you, and something git has or would take? What you type there yourself travels, so the page says so."""
+    from . import privacy
+
+    if rel not in PERSONAL_FILES and not rel.startswith("memory/"):
+        return False
+    return bool(privacy.travels(ws, path.relative_to(ws.root).as_posix()))
 
 
 def _version(raw: bytes | None) -> str:
@@ -140,7 +164,7 @@ def read_file(ws: Workspace, name: str) -> dict:
     if not path.is_file():
         return {**info, "kind": "text", "content": "", "version": "", "exists": False, "size": 0}
     size = path.stat().st_size
-    info.update(exists=True, size=size)
+    info.update(exists=True, size=size, in_git=_in_git(ws, rel, path))
     suffix = path.suffix.lower()
     if suffix in IMAGE_TYPES:
         if size > MAX_IMAGE:

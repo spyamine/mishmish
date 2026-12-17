@@ -210,13 +210,6 @@ def _items(value, limit: int = MAX_ITEMS) -> list[str]:
     return [" ".join(str(v).split())[:ITEM_CHARS] for v in (value or []) if str(v).strip()][:limit]
 
 
-def _append(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
-    sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
-    path.write_text(existing + sep + text.rstrip() + "\n", encoding="utf-8")
-
-
 def carry_over(ws: Workspace, args: dict) -> list[str]:
     """Write what must outlive the chat into the right files. Returns plain lines saying what was saved."""
     title = " ".join(str(args.get("title") or "").split())[:120] or "a closed chat"
@@ -233,22 +226,29 @@ def carry_over(ws: Workspace, args: dict) -> list[str]:
         raise ChatError("Say what this chat was about, what's done and what's left, so the next chat can pick it up.")
     now = dt.datetime.now()
     saved: list[str] = []
+    from . import privacy
+
+    try:  # both, before anything is written: it's all saved or none of it
+        daily = privacy.place(ws, f"memory/{now:%Y-%m-%d}.md")
+        person = privacy.place(ws, "USER.md") if memory or about_human else None
+    except privacy.NotPrivate as error:
+        raise ChatError(str(error)) from None
+    shown = lambda path: path.relative_to(ws.root).as_posix()  # noqa: E731
 
     note = [f"## {now:%H:%M} · Closed chat: {title}", summary]
     if next_steps:
         note += ["Still to do:", *(f"- {s}" for s in next_steps)]
     note.append("(The whole chat is kept in History on the dashboard, `/history` in the terminal.)")
-    _append(ws.daily_note_path(), "\n".join(note))
-    saved.append(f"summary and next steps in memory/{now:%Y-%m-%d}.md")
+    privacy.append(daily, "\n".join(note))
+    saved.append(f"summary and next steps in {shown(daily)}")
 
     heading = f"### From a closed chat ({now:%Y-%m-%d}): {title}"
     if memory:  # MEMORY.md travels with the project and is read in groups, so nothing from a private chat goes there by itself
-        _append(ws.personal_path("USER.md"), "\n".join([f"{heading} (facts; move what others may read to MEMORY.md)",
-                                                       *(f"- {m}" for m in memory)]))
-        saved.append(f"{len(memory)} fact(s) in USER.md, which stays private")
+        privacy.append(person, "\n".join([f"{heading} (facts; move what others may read to MEMORY.md)", *(f"- {m}" for m in memory)]))
+        saved.append(f"{len(memory)} fact(s) in {shown(person)}, which stays private")
     if about_human:
-        _append(ws.personal_path("USER.md"), "\n".join([heading, *(f"- {m}" for m in about_human)]))
-        saved.append(f"{len(about_human)} note(s) about your human in USER.md")
+        privacy.append(person, "\n".join([heading, *(f"- {m}" for m in about_human)]))
+        saved.append(f"{len(about_human)} note(s) about your human in {shown(person)}")
 
     from . import experience
 

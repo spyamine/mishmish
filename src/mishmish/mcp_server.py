@@ -87,6 +87,10 @@ class MCPServer:
     def _set_turn(self, approver) -> None:
         tools.set_turn(self.channel, getenv("SESSION"), approver, getenv("PERSON") or "", bool(getenv("PRIVATE")))
         tools.RUNTIME.access = getenv("ACCESS") or ""
+        if getenv("LIMIT"):  # work that was asked for earlier, with the rights it was asked with
+            from .policy import Limit
+
+            tools.RUNTIME.limit = Limit(frozenset(json.loads(getenv("LIMIT"))))
         if getenv("TASK"):  # the attempt the main process started, so a yes given here is only good for that one
             tools.RUNTIME.task, tools.RUNTIME.attempt = getenv("TASK"), getenv("ATTEMPT") or ""
 

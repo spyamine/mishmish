@@ -279,6 +279,7 @@ class Agent:
     def _open_conversation(self, session_id: str, channel: str, emit: EventHandler) -> None:
         """Go on with this conversation only if the people who can read it now are those it was kept for. Otherwise it moves
         to History as it is, and an empty one starts: no thread, message, note or proposal of it reaches the next prompt."""
+        self._check_access(channel)  # before the old conversation is touched: work saved earlier may not be for this one any more
         now = tools.RUNTIME.access = policy.access(self.ws, channel)
         with self._steer_guard:
             self._readers[session_id] = (channel, tools.RUNTIME.person, tools.RUNTIME.private, now == policy.SHARED)
@@ -296,11 +297,19 @@ class Agent:
 
     def _check_access(self, channel: str) -> None:
         """Before anything goes to a brain: settings can change while a turn runs."""
-        if policy.access_changed(self.ws, channel):
-            raise policy.AccessChanged()
+        ended = policy.stopped(self.ws, channel)
+        if ended:
+            raise policy.AccessChanged(ended)
 
     def _for_its_readers(self, channel: str, emit: EventHandler, work: Callable[[], str]) -> str:
-        """The answer, unless people who weren't there when the turn started would read it."""
+        """The answer, unless people who weren't there when the turn started would read it. What was written about you
+        meanwhile is kept out of git."""
+        from . import privacy
+
+        try:
+            notes = privacy.Watch(self.ws)
+        except OSError:
+            notes = None
         try:
             reply = work()
             self._check_access(channel)
@@ -308,6 +317,19 @@ class Agent:
         except policy.AccessChanged as changed:
             emit(Event("text", {"text": str(changed), "final": True}))
             return str(changed)
+        finally:
+            self._keep_notes_private(notes, channel, emit)
+
+    def _keep_notes_private(self, notes, channel: str, emit: EventHandler) -> None:
+        if notes is None:
+            return
+        try:
+            moved = notes.finish()
+            said = f"🔒 Git has these, so I kept what's new about you on this computer: {', '.join(moved)}" if moved else ""
+        except Exception as error:  # it must not cost you the answer, but you must hear of it
+            said = f"⚠ New notes about you may show up in git: {error} See: mishmish privacy"
+        if said and not policy.shared_now(self.ws, channel):
+            emit(Event("brain", {"text": said}))
 
     def _with_experience(self, text: str) -> str:
         """Add lessons from past work that match this message (see experience.auto_recall)."""
@@ -451,6 +473,13 @@ class Agent:
                 turn.partial = True  # once it has acted, repeating the message could repeat the action
             emit(event)
 
+        try:
+            return self._try_brains(turn, text, raw_text, session_id, channel, emit, approver, required, used, tracked)
+        finally:
+            legume.release(self.ws, turn.saved, interrupted=turn.partial)  # what a brain answered is off the list by now
+
+    def _try_brains(self, turn: Turn, text: str, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver,
+                    required: str | None, used: list[str], tracked: EventHandler) -> str:
         while True:
             brain = self._choose(turn)
             if brain is None:
@@ -480,6 +509,11 @@ class Agent:
                 if self.router.on_failure(brain, failure, turn) == "next":
                     handoff.append(self.ws, session_id, "assistant", str(failure), spec.session_key, used, "failed")
                 continue
+            if self._was_cancelled(session_id):
+                turn.partial = True  # you stopped it: what was saved goes back on the list
+            elif brain.spec.is_real:
+                legume.settle(self.ws, turn.saved)
+                turn.saved = []
             reply = self._finish(brain, reply, session_id, channel, used, turn)
             self._keep_for_later(brain, raw_text, session_id, channel, used, turn, emit)
             self._offer_accounts(turn)
@@ -492,6 +526,8 @@ class Agent:
         Unless it queued the job itself, save it, so it is finished when a real brain gets its allowance back."""
         if not brain.is_legume or channel == "heartbeat" or "queue_request" in used:
             return
+        if getattr(tools.RUNTIME, "limit", None):
+            return  # it came from the queue, and goes back there as it was
         if turn.failure is None and not getattr(brain.toolbox, "blocked", None):
             return  # just a chat while the brains are out
         note = "(A real brain started this and ran out partway: check what is already done first.) " if turn.partial else ""
@@ -865,6 +901,10 @@ class Agent:
         """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
         if not brain.spec.is_real:
             return text
+        if turn.saved:  # you said yes, and the brain before this one couldn't
+            return self._with_saved(turn.saved, text)
+        if getattr(tools.RUNTIME, "limit", None):
+            return text  # this turn is the queue being finished
         items = legume.queued_for_turn(self.ws)  # a group never hears what was asked elsewhere, and can't ask with your rights
         if not items:
             return text
@@ -872,19 +912,28 @@ class Agent:
         if state.get("queue_asked") == len(items):
             return text
         self.ws.update_brain_state({"queue_asked": len(items)})
-        listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(items, 1))
+        why = [legume.held(self.ws, item) for item in items]
+        listing = "\n".join(f"{i}. {item['request']}" + (f"\n   (your yes is needed: {reason})" if reason else "")
+                            for i, (item, reason) in enumerate(zip(items, why), 1))
         if turn.approver is None or len(listing) > MAX_QUESTION_CHARS or not is_plain(listing):  # you must see all you approve
             turn.emit(f"📋 {len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
             return text
-        request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now")
+        request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now, and a yes lets them use "
+                                   "what this chat may do now")
         try:
             answer = turn.approver(request)
         except Exception:
             return text
         if answer not in (ALLOW, ALWAYS):
             return text
-        legume.clear_queue(self.ws, items)
+        turn.saved = legume.claim(self.ws, items)
         self.ws.update_brain_state({"queue_asked": 0})
+        return self._with_saved(turn.saved, text) if turn.saved else text
+
+    @staticmethod
+    def _with_saved(items: list[dict], text: str) -> str:
+        listing = "\n".join(f"{i}. {item['request']}" + (" (started before, and stopped partway: check what is already done first)"
+                                                         if item.get("interrupted") else "") for i, item in enumerate(items, 1))
         return f"[Your human approved these requests, queued earlier. Handle them too:]\n{listing}\n\n{text}"
 
     def _floor(self, turn: Turn, session_id: str, emit: EventHandler) -> str:
@@ -903,7 +952,8 @@ class Agent:
         seen[spec.session_key] = log_size
         self.sessions.update_meta(session_id, seen=seen)
         blocked = list(getattr(brain.toolbox, "blocked", []))
-        self.last_turns[session_id] = {"brain": spec.session_key, "floor": False, "legume": brain.is_legume, "blocked": blocked}
+        self.last_turns[session_id] = {"brain": spec.session_key, "floor": False, "legume": brain.is_legume, "blocked": blocked,
+                                       "stopped": self._was_cancelled(session_id)}
         if channel != "heartbeat":
             self._leave_last_words(brain, session_id, channel)
             if brain.is_legume and reply:

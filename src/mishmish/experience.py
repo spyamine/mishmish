@@ -169,9 +169,14 @@ def _store(ws: Workspace, lesson: Lesson) -> Lesson:
     """Write a lesson where its privacy says. Becoming private, or being reviewed, moves the file."""
     folder = private_dir(ws) if lesson.private else own_dir(ws)
     folder.mkdir(parents=True, exist_ok=True)
-    if lesson.private:
-        ws.ensure_private_patterns()
     before, lesson.path = lesson.path, folder / f"{lesson.id}.md"
+    if lesson.private:
+        from . import privacy
+
+        try:
+            privacy.keep_here(ws, lesson.path)
+        except privacy.NotPrivate as error:
+            raise ExperienceError(str(error)) from None
     lesson.path.write_text(lesson.to_markdown(), encoding="utf-8")
     if before is not None and before != lesson.path:
         before.unlink(missing_ok=True)

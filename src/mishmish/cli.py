@@ -1505,6 +1505,10 @@ def cmd_brain(args) -> int:
         elif action == "drill":
             print("This pretends your main brain died. Each backup gets one very small real message, which uses a little allowance.")
             return 0 if brain_cli.drill(ws) else 1
+        elif action == "queue" and names[:1] == ["adopt"]:
+            from . import legume
+
+            print(legume.adopt(ws, names[1] if len(names) > 1 else ""))
         elif action == "queue":
             print(brain_cli.queue_text(ws, args.clear))
         elif action == "legume":
@@ -1651,7 +1655,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "enable", "disable", "order", "chain", "level", "login", "doctor",
                             "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename", "usage", "refresh"))
-    s.add_argument("names", nargs="*", help="brain names, or auto/ask/off for `mode`")
+    s.add_argument("names", nargs="*", help="brain names, auto/ask/off for `mode`, or adopt ID for `queue`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")
     s.add_argument("--account", help="which account to use")

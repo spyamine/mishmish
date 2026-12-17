@@ -195,7 +195,9 @@ class TelegramBot:
 
             reply = chat_command(self.ws, text, private=msg["chat"]["type"] == "private",
                                  send=lambda line: self.api.call("sendMessage", chat_id=chat_id, text=line),
-                                 shared=self._shared(msg))
+                                 shared=self._shared(msg),
+                                 asker={"channel": "telegram", "session": f"telegram-{chat_id}", "person": (msg.get("from") or {}).get("id"),
+                                        "private": msg["chat"]["type"] == "private"})
             for chunk in split_message(reply):
                 self.api.call("sendMessage", chat_id=chat_id, text=chunk)
             return

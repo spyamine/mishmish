@@ -16,7 +16,8 @@ import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import owner
@@ -85,13 +86,22 @@ def shared_now(ws: Workspace, channel: str | None) -> bool:
 OWNER, SHARED = "owner", "shared"  # who can read a conversation. Each one has the same readers for its whole life.
 ACCESS_CHANGED = ("Who can read this chat changed while I was working, so I stopped here. What was said before is kept for the "
                   "owner. Send your message again to start fresh.")
+LIMIT_CHANGED = ("This was asked when this place had other permissions, so I stopped here. It stays saved until the owner decides "
+                 "(mishmish brain queue).")
 
 
 class AccessChanged(Exception):
     """Nothing from this conversation may go to a brain any more."""
 
-    def __init__(self):
-        super().__init__(ACCESS_CHANGED)
+    def __init__(self, text: str = ACCESS_CHANGED):
+        super().__init__(text)
+
+
+def stopped(ws: Workspace, channel: str | None) -> str | None:
+    """Why this turn may not go on, or None."""
+    if not access_changed(ws, channel):
+        return None
+    return LIMIT_CHANGED if over_limit(ws, channel) else ACCESS_CHANGED
 
 
 def access(ws: Workspace, channel: str | None) -> str:
@@ -104,7 +114,58 @@ def access_changed(ws: Workspace, channel: str | None) -> bool:
     from .tools import RUNTIME
 
     started = getattr(RUNTIME, "access", "")
-    return bool(started) and started != access(ws, channel)
+    return bool(started) and started != access(ws, channel) or over_limit(ws, channel)
+
+
+# ----------------------------------------------------------------------------- work that was asked for earlier
+def rights(ws: Workspace, channel: str | None, person: object = "", private: bool = False) -> frozenset[str]:
+    """What a conversation may do right now, as names. One that has all the names of another may do at least as much, so
+    "no more than before" is a question of sets, and what can't be compared counts as more."""
+    from .permissions import profile
+    from .safety import MODES, mode_for, rules, safe_commands
+
+    safety, codex = ws.config["safety"], ws.config["codex"]
+    found = set() if is_shared(ws, channel, person, private) else {OWNER}
+    found |= {f"mode:{name}" for name in MODES[MODES.index(mode_for(ws, channel)):]}  # from free to strict: each has the next ones too
+    found |= {"assistant": set(), "developer": {"profile:developer"}, "autonomous": {"profile:developer", "profile:autonomous"},
+              "legacy": {"profile:legacy"}}[profile(ws, channel)]
+    found |= {f"rule:{json.dumps(rule, sort_keys=True, default=str)}" for rule in rules(ws)}
+    found |= {f"safe:{command}" for command in safe_commands(ws)} | {f"read:{path}" for path in safety.get("read_paths") or []}
+    found |= {"home": {"reach:home"}, "everything": {"reach:home", "reach:everything"}}.get(str(safety.get("reach")), set())
+    box = "danger-full-access" if codex.get("bypass_sandbox") else codex.get("sandbox") or "workspace-write"
+    found |= {"read-only": set(), "workspace-write": {"codex:write"}}.get(box, {"codex:write", "codex:everything"})
+    return frozenset(found | {f"codex:{arg}" for arg in codex.get("extra_args") or []})
+
+
+@dataclass
+class Limit:
+    """The most that what runs under it may do, and whether it stopped because it could have done more."""
+    rights: frozenset[str]
+    broken: bool = field(default=False, compare=False)
+
+
+@contextmanager
+def at_most(allowed):
+    """Hold everything this thread runs to the rights a request was made with. Turns started inside can't lift it. If the
+    conversation may do more by then, or others can read it, the turn stops: it is never carried on with other rights."""
+    from .tools import RUNTIME
+
+    before, RUNTIME.limit = getattr(RUNTIME, "limit", None), Limit(frozenset(allowed))
+    try:
+        yield RUNTIME.limit
+    finally:
+        RUNTIME.limit = before
+
+
+def over_limit(ws: Workspace, channel: str | None) -> bool:
+    from .tools import RUNTIME
+
+    limit = getattr(RUNTIME, "limit", None)
+    if not limit:
+        return False
+    now = rights(ws, channel, getattr(RUNTIME, "person", ""), bool(getattr(RUNTIME, "private", False)))
+    limit.broken = limit.broken or not now <= limit.rights or (OWNER in limit.rights) != (OWNER in now)
+    return limit.broken
 
 
 def grants(ws: Workspace, channel: str | None) -> str:

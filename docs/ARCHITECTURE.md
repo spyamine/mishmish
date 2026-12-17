@@ -82,8 +82,24 @@ that hide the folder, explains other blocking rules (`git check-ignore -v`), fla
 `PERSONAL_PATTERNS` (`USER.md`, `PREFERENCES.md`, `memory/`) is ignored only in new ones: an older workspace may have them in
 git, and ignoring a tracked file does nothing. `privacy.py` reports them, copies what the owner picks to `private/` (checked,
 all or nothing, with a backup), and switches over only on a second command. `private/moved.json` records it, and
-`Workspace.personal_path()` is the one place that says which copy is read and written, so a note is never read twice. It never
+`Workspace.personal_path()` is the one place that says which copy is read, so a note is never read twice. It never
 edits the old file or runs a git command that changes anything.
+
+*Reading and writing are separate questions.* New text about the owner goes where `privacy.place()` says. It asks git each time,
+with `ls-files` as well as `check-ignore`, because an ignored file that is tracked still shows its changes. The usual file is used
+if it is ignored and untracked, else `private/added/NAME`, checked the same way. If neither is private, or git can't say, it raises
+`NotPrivate` and nothing is written. Without a repository, the rules in `.mishmish/.gitignore` decide. Once an added part exists it
+keeps getting the new text. `Workspace.personal_parts()` reads both, without paragraphs or list items the second only repeats;
+`learning.preferences()` merges them by trait, and forgetting an old trait leaves a `(forgotten)` line in the new part.
+
+| Who writes | How it is kept private |
+|---|---|
+| `new_chat`, learning, history review, legume notes, new notes on the dashboard | `privacy.place` |
+| private lessons, history suggestions | `privacy.keep_here` |
+| `write_file`, `edit_file` | refused for a personal file that isn't private, with the right path (`refuse_old_place`) |
+| Claude Code, Codex and the shell | `privacy.Watch` around each turn: new lines move to the added part, the file goes back, a backup stays |
+
+`Watch` compares with the last commit, so a pull or a checkout is left alone. It can't undo a commit, or what is staged: it says so.
 
 ### Who may do what (`policy.py`, `owner.py`)
 
@@ -103,9 +119,19 @@ from the public internet (`net.open_public`), no "always allow" rules, nothing s
 turn, `Agent._open_conversation` compares that with now. If it changed, the conversation moves to History unchanged, with its
 access, and an empty one starts, so no provider thread, stored message, handoff note, proposal or file of requests crosses over.
 A record that doesn't say counts as the owner's. `recall_chats` in a shared conversation finds only its own chats saved as
-`shared`, and the queue remembers the access each request was asked with. If access changes while a turn runs, nothing more goes
+`shared`. If access changes while a turn runs, nothing more goes
 to a brain, tools are refused and the reply is withheld. Learning skips conversations guests wrote in,
 and chat-app records that don't say.
+
+**Work asked for earlier.** `policy.rights()` names everything a conversation may do (owner, safety mode, profile, always-allow
+rules, safe commands, reach, Codex sandbox) as a set, so "no more than then" is a subset test and what can't be compared counts as
+more. Each queued request keeps the set it was asked with. `legume.held()` says why one can't run by itself: its place may do more
+or is read by others by now, it wasn't the owner's then, it was cut off partway, or it is older and doesn't say. Those wait for
+`legume.adopt()`, which only the owner can call and which gives them the rights of the place where it is called. In a turn of
+theirs the owner is asked about their own requests only. `finish_queue` runs the rest under `policy.at_most()`: the limit stays
+on the thread through `set_turn`, reaches the approval bridge and the MCP process, and is checked before every brain step and tool, so
+a link or setting read after the first check ends the turn instead of widening it. A request being worked on is marked in
+`queue.jsonl` and removed only when a real brain has answered, so a crash, a stop or an empty chain puts it back.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out
@@ -118,7 +144,7 @@ On **every step** of every turn, `Workspace.system_prompt()` rebuilds the system
 
 1. a short fixed preamble ("you are a mishmish living in a project…"),
 2. each workspace file in a fixed order (`AGENTS`, `SOUL`, `IDENTITY`, `USER`, `TOOLS`, `MEMORY`, `HEARTBEAT`, `BOOTSTRAP`),
-3. yesterday's and today's daily notes,
+3. yesterday's and today's daily notes (for these and `USER.md`, both parts when there are two),
 4. a `<runtime>` block: paths, OS, date, current channel, and how to call its own CLI.
 
 Because it's rebuilt each step, when the mishmish edits `MEMORY.md` mid-task, the very next step already sees it.

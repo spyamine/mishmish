@@ -157,7 +157,9 @@ class MishmishBot(discord.Client):
             reply = await asyncio.to_thread(
                 chat_command, self.agent.ws, text.strip(), isinstance(message.channel, discord.DMChannel),
                 lambda line: asyncio.run_coroutine_threadsafe(message.channel.send(line[:MAX_LEN]), brain_loop),
-                shared=policy.is_shared(self.agent.ws, "discord", message.author.id, isinstance(message.channel, discord.DMChannel)))
+                shared=policy.is_shared(self.agent.ws, "discord", message.author.id, isinstance(message.channel, discord.DMChannel)),
+                asker={"channel": "discord", "session": f"discord-{message.channel.id}", "person": message.author.id,
+                       "private": isinstance(message.channel, discord.DMChannel)})
             for chunk in split_message(reply):
                 await message.channel.send(chunk)
             return

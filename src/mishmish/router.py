@@ -57,6 +57,7 @@ class Turn:
     required: str | None = None
     partial: bool = False
     out_account: BrainSpec | None = None  # an account that ran out this turn
+    saved: list = field(default_factory=list)  # queued requests you said yes to, until a real brain has answered
 
 
 def one_shot_request(summary: str, detail: str, reason: str) -> ApprovalRequest:

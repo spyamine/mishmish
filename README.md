@@ -139,6 +139,7 @@ checks your `.gitignore` with git itself, and offers fixes (it asks first and ne
 
 A mishmish made before December 2026 may have your notes in git. `mishmish privacy` (or Settings → Personal files on the
 dashboard) shows it and helps you keep them here. It copies only what you pick, keeps a backup, and never touches git.
+Either way, what it writes about you from now on stays out of git: it goes in `.mishmish/private/added/` and is read with the old.
 
 Clone the project on another computer, or share it with a teammate, and the **same mishmish** shows up. Run
 `mishmish auth` there (keys never travel), then `mishmish chat`. When someone new talks to it, it asks who they are.
@@ -443,7 +444,8 @@ Switch   ask
 **Legume mode** is the last resort: a small local model that replies, reads project files, keeps notes, notifies you and
 queues bigger requests. It can't run commands, change project files or browse, and that limit is enforced in code. Set
 it up with `mishmish brain add legume`, which recommends a model for your computer and asks before downloading. When
-a real brain returns, it lists what's queued and asks before running anything.
+a real brain returns, it lists what's queued and asks before running anything. A saved request never gets more rights than it
+was asked with: if its account was linked since, or settings got looser, it waits until you adopt it (`mishmish brain queue`).
 
 Below that sits **the floor**: a plain reply, with no model and no network, saying what's out, when it should return and
 what to run. Your channels stay up, and a mishmish starts even with no working brain at all.

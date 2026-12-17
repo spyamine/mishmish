@@ -60,6 +60,7 @@ class Learned:
     preferences: list[tuple[str, str]] = field(default_factory=list)  # (trait, evidence), new ones only
     lessons: list[experience.Lesson] = field(default_factory=list)
     say: str = ""  # the brain's own announcement, in its own voice
+    problem: str = ""  # why something wasn't kept
 
     def __bool__(self) -> bool:
         return bool(self.preferences or self.lessons)
@@ -100,28 +101,47 @@ class Preference:
     learned: str = ""
 
 
+FORGOTTEN = "(forgotten)"  # in the newer part: you had me forget this one, and the older part is only read
+
+
 def preferences_path(ws: Workspace) -> Path:
+    """Where they were first written. New ones may go to a second part (see privacy.place)."""
     return ws.personal_path(PREFERENCES_FILE)
 
 
-def preferences(ws: Workspace) -> list[Preference]:
+def _stored(path: Path) -> list[Preference]:
     try:
-        text = preferences_path(ws).read_text(encoding="utf-8")
-    except OSError:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
         return []
-    found = []
-    for line in text.splitlines():
-        match = STORED_RE.match(line.strip())
-        if match:
-            found.append(Preference(match.group(1), match.group(2), match.group(3) or ""))
-    return found
+    matches = (STORED_RE.match(line.strip()) for line in text.splitlines())
+    return [Preference(m.group(1), m.group(2), m.group(3) or "") for m in matches if m]
+
+
+def preferences(ws: Workspace) -> list[Preference]:
+    """Both parts as one list: for the same trait, what was learned later counts."""
+    found = _stored(preferences_path(ws))
+    for newer in _stored(ws.added_path(PREFERENCES_FILE)):
+        same = next((i for i, p in enumerate(found) if p.trait.lower() == newer.trait.lower()), None)
+        if same is None:
+            found.append(newer)
+        else:
+            found[same] = newer
+    return [p for p in found if p.detail != FORGOTTEN]
 
 
 def _save_preferences(ws: Workspace, items: list[Preference]) -> None:
+    from . import privacy
+
+    path, items = privacy.place(ws, PREFERENCES_FILE), items[-MAX_PREFERENCES:]
+    if path != preferences_path(ws):  # only what is different from the older part, which stays as it is
+        older = _stored(preferences_path(ws))
+        left = {p.trait.lower() for p in items}
+        items = [p for p in items if p not in older]
+        items += [Preference(p.trait, FORGOTTEN) for p in older if p.trait.lower() not in left]
     lines = ["# What I've learned about my human", "",
              "Written by me from our conversations. They can change or remove any line.", ""]
-    lines += [f"- {p.trait}: {p.detail}" + (f" [{p.learned}]" if p.learned else "") for p in items[-MAX_PREFERENCES:]]
-    path = preferences_path(ws)
+    lines += [f"- {p.trait}: {p.detail}" + (f" [{p.learned}]" if p.learned else "") for p in items]
     tmp = path.with_suffix(".tmp")
     tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -245,11 +265,16 @@ def parse(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]],
 
 def save(ws: Workspace, text: str, tag: str = "learned-from-chat", preferences_too: bool = True) -> Learned:
     """Keep what a reflection found, and only what is new."""
+    from . import privacy
+
     prefs, lessons, say = parse(text)
     result = Learned(say=say)
-    for trait, detail in prefs if preferences_too else ():
-        if add_preference(ws, trait, detail):
-            result.preferences.append((_clean(trait), _clean(detail)))
+    try:
+        for trait, detail in prefs if preferences_too else ():
+            if add_preference(ws, trait, detail):
+                result.preferences.append((_clean(trait), _clean(detail)))
+    except privacy.NotPrivate as error:
+        result.problem = str(error)
     for kind, title, body in lessons:
         known = {l.title.lower() for l in experience.own_lessons(ws)}
         if " ".join(title.split()).lower() in known:
@@ -285,6 +310,8 @@ REVIEW_HINT = "lessons stay private until you review them: `mishmish experience 
 
 def announcement(ws: Workspace, learned: Learned) -> str | None:
     """What to show after a reflection. The brain's own words come first, then exactly what was saved."""
+    if learned.problem and not learned:
+        return f"⚠ {learned.problem}"
     if mode(ws) != "verbose" or not learned:
         return None
     head = learned.say or "I picked something up."
@@ -300,7 +327,7 @@ def announcement(ws: Workspace, learned: Learned) -> str | None:
 def summary(learned: Learned) -> str:
     """For someone who asked to catch up: always shown, whatever the mode, since they asked."""
     if not learned:
-        return "Nothing new to learn from those chats."
+        return f"⚠ {learned.problem}" if learned.problem else "Nothing new to learn from those chats."
     lines = [learned.say or "Here is what I picked up."]
     lines += [f"• about you: {trait}: {detail}" for trait, detail in learned.preferences]
     lines += [f"• lesson: {lesson.title}" for lesson in learned.lessons]
@@ -356,6 +383,7 @@ def _add(total: Learned, found: Learned) -> Learned:
     total.preferences += found.preferences
     total.lessons += found.lessons
     total.say = found.say or total.say
+    total.problem = found.problem or total.problem
     return total
 
 

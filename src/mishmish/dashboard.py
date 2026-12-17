@@ -66,7 +66,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "accounts": "/api/brains", "list": "/api/brains", "model": "/api/brains/model", "checkins": "/api/brains/checkins",
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
-              "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear"},
+              "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear", "adopt": "/api/brains/queue-adopt"},
     "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
@@ -463,8 +463,7 @@ class DashboardApp:
         """Finish what legume mode saved, as a chat message: you approve the list on the page before anything runs."""
         from . import legume
 
-        if not legume.queued(self.ws):
-            raise ValueError("Nothing is queued.")
+        legume.check_can_run(self.ws)
         self.ws.update_brain_state({"queue_asked": 0})
         return self.chat(legume.FINISH_PROMPT)
 
@@ -698,7 +697,7 @@ class DashboardApp:
             ("POST", "/api/whatsnew/seen"): lambda q, b: (mark_seen(), {"ok": True})[1],
         }
         for action in ("mode", "use", "order", "chain", "level", "block", "unblock", "enable", "disable", "remove", "consent", "add", "model", "checkins",
-                       "queue-clear", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename",
+                       "queue-clear", "queue-adopt", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename",
                        "settings-undo"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table

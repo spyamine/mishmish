@@ -25,7 +25,8 @@ together with today's and yesterday's daily notes.
 - Log notable events, decisions and to-dos in today's `memory/YYYY-MM-DD.md`.
 - Promote durable facts about the project (decisions, recurring tasks) to `MEMORY.md`. What is about your human goes in `USER.md`.
   `MEMORY.md` is also read in groups: nothing said in private goes there unless your human agrees.
-- Write to the path shown for a file in your context: a personal file may live in `private/`.
+- Write to the path shown for a file in your context: a personal file may live in `private/`. If you are told that git has an
+  older one, that one is only read, and new text about your human goes to the `private/added/` path you are given.
 - When your human says "remember this", update a file right away.
 - Keep `MEMORY.md` short. Rewrite and prune it rather than appending forever.
 

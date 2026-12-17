@@ -27,6 +27,7 @@ RUNTIME.person = ""  # the chat account asking, and whether only they can read t
 RUNTIME.private = False
 RUNTIME.task = ""  # the tracked task being worked on, if any
 RUNTIME.attempt = ""  # which turn this is, or which attempt at the task: an approval is never good for another one
+RUNTIME.limit = None  # policy.Limit: the most this thread may do, for work asked earlier. set_turn never touches it
 RUNTIME.access = ""  # who could read this conversation when the turn started (see policy.access_changed)
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
 SECRET_PROMPT: Callable[[str], str] | None = None
@@ -45,6 +46,8 @@ def turn_env(channel: str | None) -> dict[str, str]:
         return {}
     env = {"MISHMISH_PERSON": str(getattr(RUNTIME, "person", "")), "MISHMISH_PRIVATE": "1" if getattr(RUNTIME, "private", False) else "",
            "MISHMISH_ACCESS": str(getattr(RUNTIME, "access", "")), "MISHMISH_TASK": str(getattr(RUNTIME, "task", ""))}
+    if getattr(RUNTIME, "limit", None):
+        env["MISHMISH_LIMIT"] = json.dumps(sorted(RUNTIME.limit.rights))
     return {**env, "MISHMISH_ATTEMPT": str(RUNTIME.attempt)} if env["MISHMISH_TASK"] else env
 
 
@@ -89,7 +92,10 @@ def _read_file(ws: Workspace, args: dict) -> str:
 
 
 def _write_file(ws: Workspace, args: dict) -> str:
+    from . import privacy
+
     path = ws.resolve(args["path"])
+    privacy.refuse_old_place(ws, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if args.get("append"):
         with path.open("a", encoding="utf-8") as f:
@@ -103,6 +109,10 @@ def _edit_file(ws: Workspace, args: dict) -> str:
     path = ws.resolve(args["path"])
     text = path.read_text(encoding="utf-8")
     old, new = args["old_text"], args["new_text"]
+    if new.strip():  # removing is fine
+        from . import privacy
+
+        privacy.refuse_old_place(ws, path)
     count = text.count(old)
     if count == 0:
         raise ValueError("old_text not found in file")

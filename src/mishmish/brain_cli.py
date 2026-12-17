@@ -619,6 +619,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain enable|disable NAME[@ACCOUNT]   change which brains this project can use\n"
               "/brain unblock NAME       allow it again\n"
               "/brain queue [clear|run]  requests saved for a real brain; run finishes them now\n"
+              "/brain queue adopt ID     take on a saved request that waits for your yes\n"
               "/brain legume [N|off]     this computer, and which local model legume mode uses (/legume)\n"
               "/brain resume ask|auto|off  what happens to the queue when a real brain is back\n"
               "/brain everywhere         use these brain settings in every project on this computer\n"
@@ -631,9 +632,11 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain drill              test the backups (uses a little allowance)")
 
 
-def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print, *, shared: bool = False) -> str:
+def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[[str], None] = print, *, shared: bool = False,
+                 asker: dict | None = None) -> str:
     """Handles `/brain ...` in the terminal, Telegram and Discord, for people those channels let in. `shared`: others than
-    the owner can write here and read the answer, so it only says how the brains are doing."""
+    the owner can write here and read the answer, so it only says how the brains are doing. `asker`: channel, session, person and
+    private of a chat app, so what you take on there gets that chat's rights and not the terminal's."""
     from . import quota_refresh
 
     if shared:
@@ -689,10 +692,11 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
         if action == "doctor":
             return "\n".join(doctor_lines(ws)) or "No brains."
         if action == "queue" and args[:1] == ["run"]:
-            if not legume.queued(ws):
-                return "Nothing is queued."
+            legume.check_can_run(ws)
             ws.update_brain_state({"queue_asked": 0})  # so the next message asks again
             return "Send me any message (for example “go on”) and I'll ask before finishing what's queued."
+        if action == "queue" and args[:1] == ["adopt"]:
+            return legume.adopt(ws, args[1] if len(args) > 1 else "", **(asker or {}))
         if action == "queue":
             return queue_text(ws, args[:1] == ["clear"])
         if action == "legume" and args:
@@ -717,7 +721,7 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             drill(ws, lines.append)
             return "\n".join(lines)
         return CHAT_USAGE
-    except ValueError as e:
+    except (ValueError, PermissionError) as e:
         return str(e)
 
 
@@ -728,7 +732,14 @@ def queue_text(ws: Workspace, clear: bool = False) -> str:
         return f"Cleared {len(items)} queued request(s)."
     if not items:
         return "Nothing is queued."
-    return "\n".join(f"{i}. {printable(item['request'])}" for i, item in enumerate(items, 1))
+    lines = []
+    for i, item in enumerate(items, 1):
+        lines.append(f"{i}. {printable(item['request'])}")
+        why = legume.held(ws, item)
+        if why:
+            lines.append(f"   ⏸ Waits for your yes: {why}. To do it with your own rights: mishmish brain queue adopt "
+                         f"{legume.request_id(item)} (/brain queue adopt ... in a chat)")
+    return "\n".join(lines)
 
 
 # ----------------------------------------------------------------------------- models and check-ins

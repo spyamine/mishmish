@@ -40,6 +40,12 @@ Strengthens 02A–C. No new work item. A conversation keeps one audience for lif
 
 **Pass** — a marker said in a private chat never returns after revocation through provider threads, stored messages, handoff notes, queued requests, recall, or background learning. The owner can still read it in History. Unreviewed lessons stay out of Git, sharing, exports, skills and shared prompts. An approval for an ended attempt does nothing.
 
-**Tests** — test_access_change.py and test_learned_privacy.py, with test_project_permissions.py, test_safe_defaults.py, test_safety.py, test_account_safety.py, test_gitsetup.py, test_workspace.py and new test_privacy_migration.py.
+### Follow-up to the review of 8ce0e24
+
+Strengthens 02B–D. No new work item. A request that waits keeps the rights it was asked with. It never runs with more than those, or more than its place has now; more takes an explicit adoption by the owner. New text about the owner goes only to a place git ignores and doesn't track, apart from the older files, which are only read.
+
+**Pass** — a request queued by an unlinked account, then linked, reaches no owner turn and isn't run. It is neither elevated nor lost across linking, unlinking, setting changes, older entries, crashes and stops. With USER.md, PREFERENCES.md and a daily note tracked, closing a chat and learning a preference leave `git diff` empty, and each text is in the prompt once.
+
+**Tests** — test_queue_authority.py, test_private_writes.py, test_access_change.py and test_learned_privacy.py, with test_project_permissions.py, test_safe_defaults.py, test_safety.py, test_account_safety.py, test_gitsetup.py, test_workspace.py and new test_privacy_migration.py.
 
 **Rollback** — keep the stricter restrictions and ignored paths. Restore content from a private backup only after checking for newer edits.

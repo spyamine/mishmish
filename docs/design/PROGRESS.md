@@ -6,14 +6,14 @@
 
 **8 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 and 02 are built and pass locally, with the follow-up to the review of ebc3453 done. Their gates stay pending until Linux and Windows CI have run. Section 02 also still needs a full-suite run: only the files it affects were run. Counts track accepted work items, not estimated effort.
+Sections 01 and 02 are built and pass locally, with the follow-ups to the reviews of ebc3453 and 8ce0e24 done. Their gates stay pending until Linux and Windows CI have run. The full suite passes locally on macOS with Section 02 complete. Counts track accepted work items, not estimated effort.
 
 ## Section board
 
 | Section | Items done | Gate | Depends on |
 |---|---:|---|---|
 | [01 · Shared work across interfaces](plans/project-intelligence/01-work.md) | 4/4 | Pending (local passed, CI not run) | Ready |
-| [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (targeted tests passed, full suite and CI not run) | 1 |
+| [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 0/4 | Pending | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 0/4 | Pending | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
@@ -165,6 +165,27 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Old chat-app records** that don't say who could read them were still learned from. They are skipped now.
 - **Tests** — all new cases failed first. The same 36 files, eight at a time, macOS, Python 3.10: **1562 passed, 1 skipped**. One public page was fetched for real. Full suite and CI: not run.
 - **Remaining risks** — `web_fetch` in a group doesn't work on a computer that needs a proxy. A guest can still edit ordinary docs such as `README.md`: learning takes only lessons from those, and they wait for review. Preferences learned from agent files written by anyone else with access to the project are still saved without review (03C).
+
+### 2026-12-17 · Section 02 · Follow-up to the review of 8ce0e24 · Done, gate still pending, uncommitted
+
+- **Starting point** — 04833c3, one commit after the 8ce0e24 the review names. No Section 03 work, and no new item: 8 of 32 stands.
+- **Issue 1, confirmed and fixed** — a queued request was judged by who owns the account today, so one asked by an unlinked account ran as the owner's after linking. Each request now keeps the rights it was asked with (`policy.rights`), runs under that limit (`policy.at_most`) and is held when its place allows more by now (`legume.held`). Only `legume.adopt` gives it more: `mishmish brain queue adopt ID`, `/brain queue adopt ID` or the button on the Brains page.
+- **Also covered** — unlinking, also halfway. Looser mode, profile, always-allow rules, Codex sandbox and reach. A link made in another window just before the turn starts. Entries without a record of their rights. Crash, stop and no brain left: a request leaves the file only once a real brain has answered, and one cut off partway isn't repeated without the owner. This closes the earlier risk "the request is not put back".
+- **Issue 2, confirmed and fixed** — one function said both where a personal file is read and where it is written. New text now goes where `privacy.place` says, checked with `git ls-files` and `git check-ignore` each time: the usual file, else `private/added/`, else nothing is written and the owner is told. Old files are only read. Both parts are read together, without repeats.
+- **Also covered** — legume notes, history suggestions (they were not ignored), private lessons, new notes on the dashboard, the file tools, and what Claude Code, Codex or a shell writes by itself, which is moved after the turn with a backup. Copy, use and restore work as before. Nothing is untracked and no history is rewritten.
+- **Tests** — new: `test_queue_authority.py` (28) and `test_private_writes.py` (24). 41 of the first 47 failed before the change. Five more cases came from checking the diff, and failed first too. **Full suite, macOS, Python 3.10, one process per file, eight at a time: 48 files, 1934 passed, 1 skipped. CI (Linux, Windows, Python 3.13): not run.**
+- **Both reports repeated by separate scripts** — with 04833c3, the guest's request ran with the owner's rights, and `git add -A` would have committed four private lines. With this change, the request stays queued and nobody runs it, `git diff` is empty, nothing private is staged, and each text is in the prompt once.
+- **Demo** — temporary project, real commands, headless browser: the held request shows why, the button adopts it, and the page warns that git has `USER.md`. No console errors. Not tried with real brains or chat apps.
+- **Test that changed** — closing the fake terminal in `test_terminal_paste.py` could hang on macOS: a killed program doesn't end until its last output is read. The git check after a turn made it likelier (3 of 17 runs, before 0 of 17). The helper now reads while it waits: 0 of 36.
+- **Compatibility** — requests saved by an older version wait for a yes once. `queue` in `/api/brains` is now a list of objects (id, text, held). Saved requests, old files and the migration record are not rewritten.
+- **Rollback** — 04833c3 ignores the new fields and would elevate held requests again, so clear or finish the queue first. It doesn't read `private/added/`: copy those lines by hand.
+- **Remaining risks** —
+  - A brain with a shell that writes in an old file and commits it in the same turn has put it in git. If it is only staged, the owner is told the command to take it out.
+  - What the owner types in an old file while a turn runs is moved too. It is announced and backed up.
+  - What the owner types in a tracked file on the dashboard travels. The page says so.
+  - Without git installed, only the rules in `.mishmish/.gitignore` are checked.
+  - Text that git already has stays in its history.
+- **Next exact action** — commit, run CI on all platforms, record it here and close gates 01 and 02. Then 03A.
 
 ### Template for the next update
 

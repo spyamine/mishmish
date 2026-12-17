@@ -340,8 +340,9 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     settings it was given under still hold. `min_mode` is the loosest mode this brain may run in (a local worker)."""
     from . import policy
 
-    if policy.access_changed(ws, channel):
-        return policy.ACCESS_CHANGED
+    ended = policy.stopped(ws, channel)
+    if ended:
+        return ended
 
     def decide(place: Workspace):
         return policy.tool(place, tool, args, channel, min_mode=min_mode, safe=safe)
@@ -372,7 +373,7 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     try:
         stale = (policy.stale(grant, decision, decide(ws), policy.grant(ws, tool, args, until))
                  or policy.stale(grant, saved, decide(Workspace(ws.root)), grant) or policy.attempt_over(ws, grant)
-                 or (policy.ACCESS_CHANGED if policy.access_changed(ws, channel) else None))
+                 or policy.stopped(ws, channel))
     except Exception as e:
         stale = f"Your settings couldn't be read again after the answer, so nothing was done ({e})."
     if stale:
