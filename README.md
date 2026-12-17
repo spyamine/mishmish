@@ -520,7 +520,22 @@ their report, changed files and worktree, and buttons to stop or resume. In a te
 /delegate approve ID ATTEMPT REQUEST yes|no
 /delegate resume ID
 /delegate resume ID codex
+/delegate check ID ATTEMPT
+/delegate accept ID ATTEMPT
 ```
+
+**Done means checked.** A worker saying it finished is a report, not proof. Add the commands that must pass, and the task is
+completed only when they do, in its own copy of your project:
+
+```text
+/delegate codex fix the flaky tests --done-when pytest -q --done-when ruff check
+```
+
+The Work page has the same field, and shows the worker's report, each check's output and your acceptance separately. A check
+that fails or can't run leaves the task open to resume, and the next worker is told what failed. If the files change after a
+check, its result is marked out of date. Without `--done-when`, you review the work yourself. Either way nothing is merged for
+you. A check runs the code the worker just wrote, with your computer's rights and without your API keys, so attach one only
+if you'd run that code yourself. Commands your `/permissions` forbid don't run.
 
 To have a worker only read your folder and report, use `/delegate review codex TASK`. It changes nothing and needs no Git.
 

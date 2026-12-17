@@ -2,8 +2,10 @@
 
 import http.client
 import json
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -438,3 +440,24 @@ def test_work_can_be_looked_at_while_no_brain_can_think(tracked, ws, monkeypatch
     _wait(port, begun["job"], lambda s: s["done"])
     monkeypatch.setattr(DashboardApp, "agent", None)
     assert _look(port, ws, begun["task"])["state"] == "completed"
+
+
+def test_a_check_and_acceptance_work_from_the_page(tracked, ws):
+    app, port, worker = tracked
+    passes = f'"{sys.executable}" -c "import pathlib, sys; sys.exit(0 if pathlib.Path(\'good.txt\').exists() else 1)"'
+    worker.release.set()
+    begun = _begin(port, ws, check=passes)[1]
+    _wait(port, begun["job"], lambda s: s["done"])
+    seen = _look(port, ws, begun["task"])
+    assert (seen["state"], seen["verification"], seen["checks"][0]["outcome"]) == ("failed", "failed", "failed")
+    body = {"project": str(ws.root), "id": begun["task"], "attempt": seen["run"]}
+    assert call(port, "POST", "/api/work/accept", body)[0] == 400
+
+    (Path(seen["worktree"]) / "good.txt").write_text("", encoding="utf-8")
+    status, again = call(port, "POST", "/api/work/check", body)
+    assert status == 200
+    _wait(port, again["job"], lambda s: s["done"])
+    assert _look(port, ws, begun["task"])["verification"] == "passed"
+    assert call(port, "POST", "/api/work/accept", body)[0] == 200
+    assert _look(port, ws, begun["task"])["accepted"] == "yes"
+    assert call(port, "POST", "/api/work/check", {**body, "project": "/elsewhere"})[0] == 409

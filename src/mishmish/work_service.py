@@ -13,13 +13,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from . import delegate, execution, policy, tasks
+from . import delegate, execution, policy, tasks, verify
 from .brains import BrainSpec
 from .workspace import Workspace
 
 READS = policy.READS
 STARTS = ("start", "review")  # change a separate copy, or only read the folder
-OPERATIONS = (*READS, *STARTS, "resume", "once", *tasks.CONTROLS)
+OPERATIONS = (*READS, *STARTS, "resume", "once", *tasks.CONTROLS, *tasks.DECISIONS)
 
 
 class WorkRefused(ValueError):
@@ -45,6 +45,7 @@ class WorkRequest:
     attempt: int = 0
     approval_id: str = ""
     rights: tuple[str, ...] | None = None
+    checks: tuple[str, ...] = ()  # what must pass before a new task counts as done
 
     @property
     def key(self) -> str | None:
@@ -75,13 +76,27 @@ class WorkResult:
 def read_command(request: WorkRequest, action: str, text: str) -> WorkRequest:
     """`/delegate ACTION TEXT` as a request. Raises WorkRefused with the usage when it doesn't make sense."""
     words = text.split()
+    checks: tuple[str, ...] = ()
+    if request.operation in ("start", "once", "review"):
+        text, *found = re.split(r"(?:^|\s)--done-when(?=\s|$)", text)
+        checks = tuple(command.strip() for command in found)
+        if checks:
+            if request.operation != "start" or not request.private:
+                raise WorkRefused("--done-when works with tracked tasks only, started in private.")
+            if not all(checks):
+                raise WorkRefused("Write the command that must pass after --done-when.")
+            text = text.strip()
+    if request.operation in tasks.DECISIONS:
+        if len(words) != 2 or not re.fullmatch(r"[1-9][0-9]{0,17}", words[1]):
+            raise WorkRefused(tasks.HELP)
+        return replace(request, task_id=words[0], attempt=int(words[1]))
     if request.operation in ("once", "review"):
         parts = text.split(None, 1)
         if len(parts) != 2:
             raise WorkRefused(f"/delegate {request.operation} codex|claude_code TASK")
         return replace(request, program=parts[0], goal=parts[1])
     if request.operation == "start":
-        return replace(request, program=action, goal=text)
+        return replace(request, program=action, goal=text, checks=checks)
     if request.operation in tasks.CONTROLS:
         parts = text.split(None, 2)
         if len(parts) != (2 if request.operation == "stop" else 3):
@@ -140,12 +155,15 @@ class WorkService:
         if not request.private or request.operation not in (*STARTS, "resume"):
             raise WorkRefused("Only work started in private can be tracked.")
         if request.operation in STARTS:
+            if request.checks and request.operation != "start":
+                raise WorkRefused("A read-only review changes nothing, so only tracked changes take checks.")
             spec = delegate.helper_spec(self.ws, request.program)
             review = request.operation == "review"
             task_id, created = self.store.create(
                 request.goal, request.key, kind="review" if review else delegate.task_kind(request.goal),
                 strategy=execution.REVIEW if review else execution.WORKTREE, origin=request.origin, session=request.actor,
-                ceiling=policy.attempt_mode(Workspace(self.ws.root), request.origin))
+                ceiling=policy.attempt_mode(Workspace(self.ws.root), request.origin),
+                requirements=[command.strip()[:2000] for command in request.checks if command.strip()])
             return Accepted(request, task_id, spec, duplicate=not created)
         task, previous = self.store.get(request.task_id)
         self.store.check_strategy(task["strategy"])
@@ -181,6 +199,36 @@ class WorkService:
         return WorkResult(reply=self.store.control(request.operation, request.task_id, request.attempt,
                           tasks.printable(request.goal.strip())[:4000], request.key, lambda: self.authorize(request)))
 
+    def decide(self, request: WorkRequest, *, stop_check: Callable[[], bool] = lambda: False) -> WorkResult:
+        """Run a finished task's checks again, or accept its result. Neither one merges anything."""
+        self.authorize(request)
+        if request.operation not in tasks.DECISIONS or type(request.attempt) is not int or not 0 < request.attempt < 10**18:
+            raise WorkRefused(tasks.HELP)
+        if request.operation == "accept":
+            status = self.store.details(request.task_id)
+            if status["verification"] not in (verify.PASSED, "manual"):
+                what = "It changed since the check" if status["verification"] == "stale" else "It is not completed"
+                raise tasks.TaskError(f"{what}. See /delegate status {request.task_id}.")
+            task, _ = self.store.get(request.task_id)
+            revision = verify.fingerprint(self.store, task)
+            if revision is None:
+                raise tasks.TaskError("The task's files couldn't be read, so nothing was accepted.")
+            self.store.accept_result(request.task_id, request.attempt, revision)
+        else:
+            def stop() -> bool:
+                return stop_check() or self.store.stop_requested(request.task_id, request.attempt)
+
+            task, run = self.store.reclaim(request.task_id, request.attempt)
+            state, reason = "interrupted", "The check didn't finish."
+            try:
+                state, reason = verify.check_task(self.store, task, request.attempt, self.store.prepare(task, create=False),
+                                                  request.origin, stop)
+            except tasks.TaskError as error:
+                state, reason = "blocked", str(error)
+            finally:
+                self.store.finish(request.attempt, state, run["report"] or "", reason)
+        return WorkResult(task=self.store.details(request.task_id))
+
     def dispatch(self, accepted: Accepted, *, helper_factory=None, read_usage=None, emit=None, cancelled=lambda: False,
                  claimed=None) -> str:
         from .work_runner import WorkRunner
@@ -195,13 +243,16 @@ class WorkService:
         return WorkResult(reply=self.dispatch(self.accept(request), **runner_options))
 
     def handle(self, request: WorkRequest, *, lock: AbstractContextManager, tracked: Callable[[Accepted], str],
-               once: Callable[[WorkRequest], str]) -> WorkResult:
+               once: Callable[[WorkRequest], str], checking: Callable[[WorkRequest], WorkResult] | None = None) -> WorkResult:
         """Do all of it while the caller waits. `tracked` and `once` run the worker."""
         self.authorize(request)
         if request.operation in READS:
             return self.view(request)
         if request.operation in tasks.CONTROLS:
             return self.control(request)
+        if request.operation in tasks.DECISIONS:
+            with lock:
+                return checking(request) if checking and request.operation == "check" else self.decide(request)
         if request.operation == "once" or not request.private:
             return WorkResult(reply=once(request))  # a group has no private record to keep, so its work is one-off
         with lock:

@@ -25,6 +25,7 @@ src/mishmish/
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
 ├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
+├── verify.py          the checks a finished job must pass, and whether their evidence still holds
 ├── delegate.py        handing a job to another program, and learning from what it did
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
 ├── providers/         brains: Claude, OpenAI(-compatible), Codex (ChatGPT sign-in), Claude Code (subscription)
@@ -142,8 +143,13 @@ Stop any older instance that still writes the file before upgrading.
 **Tracked work.** `WorkService` authorizes each request and `WorkRunner` can execute it without an Agent. The task and its
 worker attempts have separate records. SQLite transactions pair state changes with ordered events. Stop, checkpoint notes
 and one-time approvals use task and attempt IDs. The worker acknowledges a stop after it stops. Approval consumption checks
-the exact action, expiry, live permissions and attempt in the same transaction. This stores the worker's outcome.
-Independent verification of the worker's report is planned in 04D.
+the exact action, expiry, live permissions and attempt in the same transaction.
+
+**Done means checked.** The worker's report, the check result and the owner's acceptance are stored apart. `verify.py` runs
+the commands attached at creation in the task's checkout after the worker returns, and the task is completed only if they
+pass. Each result carries a fingerprint of that checkout (base, tracked diff and unignored new files), compared again on
+every read, so a later edit makes it stale. A check is the owner's command and runs with their rights: `/permissions` denials
+still apply and provider keys are left out of its environment, but the code it runs is the worker's.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

@@ -88,6 +88,8 @@ Terminal:
   /delegate NAME TASK   start a tracked coding job with codex or claude_code
   /delegate review NAME TASK   have it read this folder and report, changing nothing (no Git needed)
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
+  /delegate NAME TASK --done-when COMMAND   only done if the command passes
+  /delegate check ID ATTEMPT | accept ID ATTEMPT   check again, or accept the result
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
   /knowledge      what it knows, where that came from and who can read it (see: /help knowledge)
@@ -237,6 +239,9 @@ others with a button each. Your choice stays until you change it.
 Handing a job to another program: `/delegate claude_code fix the flaky tests` (or `mishmish delegate ...`). Use
 `/delegate status ID` to see the worktree and the worker's report, or `/delegate resume ID [NAME]` to continue an
 interrupted task. `/delegate review claude_code look for bugs` only reads your folder and reports, and needs no Git.
+A worker saying it finished isn't proof: add `--done-when pytest -q` and the task is only completed if that passes in
+its copy. If the files change afterwards, the result is out of date until `/delegate check ID ATTEMPT` runs it again.
+`/delegate accept ID ATTEMPT` records that you accept it. Nothing is merged for you.
 `mishmish work` lists the same tasks in a terminal, and so does the dashboard's Work page, where you can
 start (choose Tracked or Read only in the chat), stop and resume them. A brain can also propose a one-off delegation. If you approve it, the main brain reports back and
 the helper's lessons stay private until you check them with `mishmish experience review`.

@@ -670,7 +670,7 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             notice(result)
             continue
         parts = text.split(None, 2)
-        if len(parts) >= 2 and parts[0] == "/delegate" and parts[1] in ("list", "status", "stop", "steer", "approve"):
+        if len(parts) >= 2 and parts[0] == "/delegate" and parts[1] in ("list", "status", "stop", "steer", "approve", "accept"):
             notice(agent.delegate_command(parts[1], parts[2] if len(parts) == 3 else ""))
             continue
         if busy():

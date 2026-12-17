@@ -203,7 +203,7 @@ class MishmishBot(discord.Client):
             parts = text.strip().split(None, 2)
             program = parts[1] if len(parts) > 1 else ""
             task = parts[2] if len(parts) > 2 else ""
-            if program in ("list", "status", "stop", "steer", "approve"):
+            if program in ("list", "status", "stop", "steer", "approve", "accept"):
                 reply = await asyncio.to_thread(self.agent.delegate_command, program, task, f"discord-{message.channel.id}", "discord", request_id=message.id, **asking)
                 for chunk in split_message(reply):
                     await message.channel.send(chunk)

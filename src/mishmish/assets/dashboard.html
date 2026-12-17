@@ -245,6 +245,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
           <label><input type="radio" name="delegate-mode" value="tracked"><span>Tracked: in a separate copy, which you can stop, find and resume later</span></label>
           <label><input type="radio" name="delegate-mode" value="review"><span>Read only: looks at your folder and reports, changes nothing</span></label>
         </fieldset>
+        <input class="text" id="delegate-check" aria-label="Command that must pass" placeholder="Optional: a command that must pass, e.g. pytest -q" hidden>
         <p class="small muted" id="delegate-where" aria-live="polite" style="margin:0"></p>
         <button class="btn" id="delegate-send">Hand it off</button>
       </div>
@@ -751,6 +752,7 @@ const delegateMode = () => document.querySelector('input[name="delegate-mode"]:c
 // Says where the changes will land before you send it. The mode is yours: it never changes by itself.
 async function drawWhere() {
   const mode = delegateMode(), tracked = mode === "tracked";
+  $("delegate-check").hidden = !tracked; // only tracked changes can be checked
   let text = mode === "review" ? "It reads your folder as it is now, with edits you haven't committed. It changes nothing, and works without Git." : "Changes land directly in your folder, next to your own edits.";
   if (tracked) {
     try {
@@ -769,8 +771,9 @@ $("delegate-send").addEventListener("click", async () => {
   if (!task) return toast("Say what you want done.");
   $("delegate-send").disabled = true; // until it's answered: a second click must not send it twice
   try {
-    const r = mode !== "once" ? await deliver(`${mode} ${program} ${task}`, mode === "review" ? "/api/work/review" : "/api/work", { program, goal: task }) : await api("/api/delegate", { program, task });
-    $("delegate-task").value = ""; $("delegate-box").open = false;
+    const check = mode === "tracked" ? $("delegate-check").value.trim() : "";
+    const r = mode !== "once" ? await deliver(`${mode} ${program} ${task} ${check}`, mode === "review" ? "/api/work/review" : "/api/work", { program, goal: task, check }) : await api("/api/delegate", { program, task });
+    $("delegate-task").value = ""; $("delegate-check").value = ""; $("delegate-box").open = false;
     if (r.duplicate) { toast("That was already sent. Here it is."); openWork = r.task; return show("work"); }
     $("msgs").append(bubble({ role: "user", text: `🤝 ${program}: ${task}` }));
     follow(r.job);
@@ -805,6 +808,8 @@ async function loadWork() {
   } catch (e) { fail(e); }
 }
 const CHANGES = { "?": "new", A: "new", M: "changed", D: "deleted", T: "changed" }; // git's letters
+const VERIFICATION = { manual: "No automatic check, so review it yourself", passed: "Checks passed", failed: "A check failed",
+  "not run": "Not checked", stale: "Out of date: the files changed since the check" };
 const changeWords = (text) => text.split("\n").map((line) => line.replace(/^(\S)\t/, (all, letter) => CHANGES[letter] ? `${CHANGES[letter]}  ` : all)).join("\n");
 function drawTask(t) {
   if (!t) return $("work-detail").replaceChildren(el("div", { class: "empty" }, "Hand a job over in the Chat page and choose Tracked. It will be here while it runs, and after."));
@@ -818,7 +823,19 @@ function drawTask(t) {
       await loadWork();
     } catch (e) { fail(e); }
   };
-  const active = ["running", "waiting for approval"].includes(t.state);
+  const active = ["running", "waiting for approval", "verifying"].includes(t.state);
+  const decide = async (operation) => {
+    try {
+      const address = operation === "accept" ? "/api/work/accept" : "/api/work/check";
+      const result = await api(address, { id: t.id, attempt: t.run, project: PROJECT });
+      if (result.job) { toast("Checking…"); await poll(); }
+      else toast("Accepted. Nothing is merged for you.");
+      await loadWork();
+    } catch (e) { fail(e); }
+  };
+  if (!active && t.checks?.length) acts.push(el("button", { class: "btn small", onclick: () => decide("check") }, "Check again"));
+  if (t.state === "completed" && t.accepted !== "yes" && ["passed", "manual"].includes(t.verification))
+    acts.push(el("button", { class: "btn small primary", onclick: () => decide("accept") }, "Accept result"));
   const pendingStop = t.controls?.some((line) => line.endsWith("stop requested."));
   if (active && !pendingStop) {
     acts.push(el("button", { class: "btn small danger", onclick: () => control("stop") }, "Request stop"));
@@ -843,9 +860,12 @@ function drawTask(t) {
       el("button", { class: "btn small", onclick: () => control("approve", { approval: a.id, goal: "no" }) }, "Deny"),
     ] : [])));
   $("work-detail").replaceChildren(
-    el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state), el("span", { class: "spacer" }), acts),
+    el("div", { class: "row" }, el("b", {}, `Task ${t.id}`), stateChip(t.state),
+      t.state === "completed" && t.verification === "stale" ? el("span", { class: "chip warn" }, "out of date") : null, el("span", { class: "spacer" }), acts),
     el("p", { class: "help-text", style: "margin:10px 0" }, t.goal),
     ...(t.recovery ? [hint(`Review these unresolved actions before resuming: ${t.recovery}`)] : []),
+    ...(t.run && t.verification ? [el("h3", {}, "Verification"), el("p", { class: "help-text" }, VERIFICATION[t.verification] + (t.accepted === "yes" ? " · accepted by you" : t.accepted === "no" ? "" : " · you accepted an earlier version")),
+      ...(t.checks || []).map((c) => el("div", {}, el("p", { class: "paths small" }, `${c.outcome}: ${c.command} · files ${c.revision.slice(0, 12)} · ${new Date(c.at * 1000).toLocaleString()}`), el("pre", { class: "paths small" }, c.evidence)))] : []),
     ...approvals,
     ...(t.controls || []).map((line) => hint(line)),
     ...(note ? [el("div", { class: "row" }, note, el("button", { class: "btn small", onclick: () => {

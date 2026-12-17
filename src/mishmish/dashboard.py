@@ -67,7 +67,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear", "adopt": "/api/brains/queue-adopt"},
-    "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume", "review": "/api/work/review"},
+    "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume", "review": "/api/work/review",
+                 "accept": "/api/work/accept", "check": "/api/work/check"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
@@ -420,7 +421,8 @@ class DashboardApp:
             raise Conflict("Say which project this is for.")
         return WorkRequest(operation, Path(project), CHANNEL, SESSION_ID, True, task_id=str(body.get("id") or ""),
                            goal=str(body.get("goal") or "").strip(), program=str(body.get("program") or ""),
-                           delivery=str(body.get("delivery") or ""), attempt=body.get("reviewed", 0))
+                           delivery=str(body.get("delivery") or ""), attempt=body.get("reviewed", 0),
+                           checks=tuple(line.strip() for line in str(body.get("check") or "").splitlines() if line.strip()))
 
     @staticmethod
     def _work(ask: Callable[[], Any]) -> Any:
@@ -448,6 +450,23 @@ class DashboardApp:
         if not valid_delivery(request.delivery):
             raise ValueError("Reload the page to send a new delivery ID.")
         return {"reply": self._work(lambda: WorkService(self.ws).control(request)).text()}
+
+    def decide_work(self, operation: str, body: dict) -> dict:
+        """Accept a finished task's result, or run its checks again."""
+        from dataclasses import replace
+
+        with self._work_lock:
+            request = replace(self._work_request(operation, body), attempt=body.get("attempt"))
+            service = WorkService(self.ws)
+            self._work(lambda: service.authorize(request))
+            if operation == "accept":
+                return {"reply": self._work(lambda: service.decide(request)).text()}
+            if type(request.attempt) is not int:
+                raise ValueError("Reload the page: it doesn't say which attempt to check.")
+            self._refuse_if_busy()
+            agent = self._thinking_agent()
+            return {"job": self._start_job(lambda on_event: agent.delegate_command(
+                "check", f"{request.task_id} {request.attempt}", SESSION_ID, CHANNEL, on_event), task=request.task_id)}
 
     def start_work(self, operation: str, body: dict) -> dict:
         """Answers as soon as the work is on record, so a lost answer or a closed page never loses it."""
@@ -700,6 +719,8 @@ class DashboardApp:
             ("POST", "/api/work/stop"): lambda q, b: self.control_work("stop", b),
             ("POST", "/api/work/steer"): lambda q, b: self.control_work("steer", b),
             ("POST", "/api/work/approve"): lambda q, b: self.control_work("approve", b),
+            ("POST", "/api/work/accept"): lambda q, b: self.decide_work("accept", b),
+            ("POST", "/api/work/check"): lambda q, b: self.decide_work("check", b),
             ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
             ("POST", "/api/reset"): lambda q, b: self.reset(b),
             ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},

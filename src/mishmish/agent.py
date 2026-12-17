@@ -680,7 +680,25 @@ class Agent:
             request, lock=self._lock(request.actor),
             tracked=lambda accepted: self._run_accepted(accepted, on_event, on_status),
             once=lambda job: self.delegate(job.program, job.goal, job.actor, job.origin, on_event, approver, on_status=on_status,
-                                           person=job.person, private=job.private))
+                                           person=job.person, private=job.private),
+            checking=self._check_again)
+
+    def _check_again(self, request: WorkRequest) -> work_service.WorkResult:
+        """A check can take a while, so it shows as running and Stop reaches it, like the work it checks."""
+        tools.set_turn(request.origin, request.actor, None, request.person, request.private)
+        with self._steer_guard:
+            self._running.add(request.actor)
+            self._delegate_tasks[request.actor] = request.task_id
+            self._delegate_attempts[request.actor] = request.attempt
+            self._cancelled.discard(request.actor)
+        try:
+            return WorkService(self.ws).decide(request, stop_check=lambda: self._was_cancelled(request.actor))
+        finally:
+            with self._steer_guard:
+                self._running.discard(request.actor)
+                self._delegate_tasks.pop(request.actor, None)
+                self._delegate_attempts.pop(request.actor, None)
+                self._cancelled.discard(request.actor)
 
     def run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None = None,
                      on_status: EventHandler | None = None) -> str:

@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-17 · Done means checked
+
+- **Say what has to pass.** Add `--done-when pytest -q` to `/delegate`, or fill in the command on the dashboard. The job is only "completed" if it passes in the worker's copy, whatever the worker says about itself.
+- **You see the proof.** The command, its output and which version of the files it ran against, next to the worker's report. Change a file and it says the result is out of date. Check again with `/delegate check ID ATTEMPT`.
+- **Accepting is your call.** `/delegate accept ID ATTEMPT`, or "Accept result" on the Work page. Nothing is merged for you.
+- **A check runs real code.** It runs what the worker wrote, with your computer's rights. Attach one only if you'd run that code yourself.
+
 ## 2026-12-17 · Have a job done by only reading
 
 - **A read-only review.** `/delegate review codex look for bugs`, or "Read only" on the dashboard. The worker reads your folder as it is, reports, and changes nothing. It works without Git, and you can find and resume it like other tracked work.
