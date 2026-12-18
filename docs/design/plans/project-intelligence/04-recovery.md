@@ -42,6 +42,12 @@ Attach criteria at task creation. Run permitted checks against the correct workt
 
 **Pass** — a successful worker response with a failing test does not complete the task. Modifying a verified artifact invalidates stale evidence. A quota handoff finishes the same task and shows the owner proof.
 
-**Tests** — test_delegation.py, test_legume_mode.py, test_brain_survival.py, test_brain_chain.py and new test_work_migrations.py and test_recovery.py.
+**Consolidation before 05** (from the [section 04 review](../../reviews/2026-12-17-section-04.md)) — one task model
+including saved requests, one transition table, a scheduled origin without a conversation, owner notices for approvals,
+review before retrying unobserved actions, and acceptance bound to the checked revision. Kept for later: interface text
+in `tasks.py`, the Agent's per-conversation stop tables, the `safety`/`work_approval` coupling, `Journal` living in
+`handoff.py`, and `tools.RUNTIME` as the carrier that the older tools still read.
+
+**Tests** — test_work_consolidation.py, test_delegation.py, test_legume_mode.py, test_brain_survival.py, test_brain_chain.py and new test_work_migrations.py and test_recovery.py.
 
 **Rollback** — stop writers, preserve post-migration events and compare them with the backup. Use a compatible reader or reconcile newer changes before restoring. Never run both queue consumers.

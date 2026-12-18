@@ -6,7 +6,7 @@ import json
 import time
 from dataclasses import asdict
 
-from . import policy
+from . import notices, policy
 from .safety import printable
 from .tasks import TaskError, Tasks
 from .workspace import Workspace
@@ -74,6 +74,7 @@ def wait(ws, request, decision, decide, wanted, notify=None) -> str | None:
                    (request.id, grant.project, task, number, grant.action, scope,
                     printable(f"{request.reason}\n{request.detail}")[:4000], grant.expires_at))
         store._transition(db, task, number, "waiting for approval", f"Approval {request.id} requested.")
+    notices.approval_requested(ws, task, number, request.id)
     if notify:
         notify(request)
     while True:

@@ -109,12 +109,15 @@ class Journal:
         with self.store._db() as db:
             return db.execute("SELECT * FROM work_actions WHERE scope = ? ORDER BY id", (self.scope,)).fetchall()
 
-    def evidence(self, folder: Path, *, reconcile_files: bool = True) -> tuple[str, str]:
+    def evidence(self, folder: Path, *, reconcile_files: bool = True, retry: bool = True) -> tuple[str, str]:
+        """(confirmed, unresolved). A worker saying it succeeded doesn't settle what couldn't be observed, so before anything
+        is repeated (`retry`) such actions still count as unresolved."""
         actions = self.actions()
         files = {row["path"]: row for row in actions if row["kind"] == "file change" and row["path"] is not None
                  and row["state"] != "reviewed"} if reconcile_files else {}
         unresolved = [row["kind"] + (f" ({row['path']})" if row["path"] else "")
-                      for row in actions if row["state"] == "pending"]
+                      for row in actions if row["state"] == "pending"
+                      or retry and row["state"] == "reported" and row["kind"] == "opaque provider action"]
         for path, row in files.items():
             if row["state"] != "received":
                 continue

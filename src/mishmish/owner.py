@@ -8,6 +8,7 @@ config.local.json. They never come from the project, and no chat or brain can ma
 
 from __future__ import annotations
 
+from .execution import SCHEDULED
 from .workspace import LOCAL_CONFIG_FILE, LOCAL_SECTIONS as CHANNELS, Workspace
 
 LOCAL = ("terminal", "cli", "dashboard")  # you, at this computer
@@ -59,7 +60,7 @@ def unreviewed(ws: Workspace) -> list[dict]:
 
 def is_you(ws: Workspace, channel: str | None, person: object) -> bool:
     """Is this person the owner? A link someone just revoked stops counting at once, even for a turn already running."""
-    if channel in LOCAL:
+    if channel in LOCAL or (channel == SCHEDULED and not person):  # scheduled work is set up by you, for you
         return True
     person = _id(person)
     if channel not in CHANNELS or not person or person not in _allowed(ws, channel):

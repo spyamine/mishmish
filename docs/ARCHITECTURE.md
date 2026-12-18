@@ -25,6 +25,7 @@ src/mishmish/
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
 ├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
+├── notices.py         telling the owner's linked private chats that tracked work needs them
 ├── verify.py          the checks a finished job must pass, and whether their evidence still holds
 ├── delegate.py        handing a job to another program, and learning from what it did
 ├── tools.py           built-in tools (files, shell, web, notify, channel setup)
@@ -136,12 +137,25 @@ or is read by others by now, it wasn't the owner's then, it was cut off partway,
 theirs the owner is asked about their own requests only. `finish_queue` runs the rest under `policy.at_most()`: the limit stays
 on the thread through `set_turn`, reaches the approval bridge and the MCP process, and is checked before every brain step and tool, so
 a link or setting read after the first check ends the turn instead of widening it. Deferred requests and their claims are
-stored in the project SQLite database. A request is retired only when a real brain answers or the owner clears it. The
+tasks in the project SQLite database (strategy `turn`: a chat turn carries them out, so no delegate worker claims them, and
+`/delegate` doesn't list them). Each claim is an attempt in `runs`. A request is retired only when a real brain answers or the owner clears it. The
 upgrade imports `queue.jsonl` in a single transaction, keeps the original file, and holds imported requests for review.
 Stop any older instance that still writes the file before upgrading.
 
 **Tracked work.** `WorkService` authorizes each request and `WorkRunner` can execute it without an Agent. The task and its
-worker attempts have separate records. SQLite transactions pair state changes with ordered events. Stop, checkpoint notes
+worker attempts have separate records. `tasks.TRANSITIONS` lists where each state may go, and `Tasks._transition` is the only
+writer: it checks the move and the attempt number and records the ordered event in the same transaction, so an older attempt
+changes nothing.
+
+**Work nobody is chatting about.** `WorkRequest.scheduled` has the origin `scheduled`, no conversation and no chat account.
+It is the owner's, may only start, resume and read, is refused from a brain's process, and is never looser than unattended
+work. No scheduler calls it yet.
+
+**Notices.** A pending approval is also sent to each private chat linked to the owner (`notices.py`), once per account, after
+the link and the request are checked again. The answer comes back as `/delegate approve`, through the usual checks.
+
+**Uncertain actions.** A worker reporting success doesn't settle what couldn't be observed (a shell, an opaque provider
+tool). A completed task stands, but retrying one needs the owner to review those first. Stop, checkpoint notes
 and one-time approvals use task and attempt IDs. The worker acknowledges a stop after it stops. Approval consumption checks
 the exact action, expiry, live permissions and attempt in the same transaction.
 
@@ -150,7 +164,8 @@ the commands attached at creation in the task's checkout after the worker return
 pass. Each result carries a fingerprint of that checkout (base, tracked diff and unignored new files), compared again on
 every read, so a later edit makes it stale. A round of checks that changes the files is run once more, and a check that
 still rewrites them fails. Nothing a brain or helper starts can attach a check, accept, re-check, approve, steer or clear a recovery review. A check is the owner's command and runs with their rights: `/permissions` denials
-still apply and provider keys are left out of its environment, but the code it runs is the worker's.
+still apply and provider keys are left out of its environment, but the code it runs is the worker's. Accepting a checked
+result is refused unless the files still match the revision the checks saw; with no check, it binds to the files as they are.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

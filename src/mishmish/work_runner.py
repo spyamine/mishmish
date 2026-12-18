@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import brains, delegate, execution, handoff, policy, tasks, tools, verify
+from . import brains, delegate, execution, handoff, notices, policy, tasks, tools, verify
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -65,6 +65,7 @@ class WorkRunner:
             if approval_id in noticed:
                 return
             noticed.add(approval_id)
+            notices.approval_requested(self.ws, task_id, number, approval_id)  # also covers one asked in another process
             send("brain", {"text": f"Task {task_id} · attempt {number} needs approval {approval_id}. "
                                    f"See /delegate status {task_id}."})
 
@@ -132,7 +133,8 @@ class WorkRunner:
                     report += f"\nLast worker update (unverified)\n{last_worker_text}"
                 if last_failed_check:
                     report += f"\nLast tool error\n{last_failed_check}"
-            _, unresolved = journal.evidence(folder, reconcile_files=outcome != "completed")
+            _, unresolved = journal.evidence(folder, reconcile_files=outcome != "completed",
+                                             retry=outcome != "completed")
             if unresolved:
                 if outcome != "stopped":
                     outcome = "paused"

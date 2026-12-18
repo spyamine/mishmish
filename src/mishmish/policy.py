@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import owner
+from .execution import SCHEDULED
 from .workspace import CHANNEL_ID_KEYS, PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
 
 ALLOW, ASK, DENY = "allow", "ask", "deny"
@@ -387,7 +388,9 @@ def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant
     from .tools import RUNTIME
 
     action = hashlib.sha256(json.dumps([tool_name, args], sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
-    return Grant(str(ws.root), str(getattr(RUNTIME, "task", "")), str(getattr(RUNTIME, "attempt", "")), action, expires_at)
+    context = getattr(RUNTIME, "execution", None)  # tracked work says for itself what it is
+    task, attempt = (context.task, context.attempt) if context else (getattr(RUNTIME, "task", ""), getattr(RUNTIME, "attempt", ""))
+    return Grant(str(ws.root), str(task), str(attempt), action, expires_at)
 
 
 def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:
@@ -450,6 +453,8 @@ def work(ws: Workspace, operation: str, *, project: object, origin: str, person:
         return no(WRONG_PROJECT)
     if operation not in (*READS, "stop") and profile(ws, origin) == "assistant":
         return no("Delegation is disabled in the assistant profile.")
+    if origin == SCHEDULED and (person or from_a_turn() or operation not in (*READS, "start", "review", "resume")):
+        return no("Scheduled work can only start or resume tasks, and never from a brain or a chat account.")
     if origin == "heartbeat" or helper:
         return no("Only a human in an interactive channel can start or inspect a delegate task.")
     if operation in ("accept", "check") and from_a_turn():

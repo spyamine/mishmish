@@ -19,6 +19,8 @@ TRACKED_HELPER = "tracked"  # the value of MISHMISH_HELPER in a tracked worker's
 OWNER_REF = "local"  # the one local owner (see owner.py). Chat accounts are links to them, and are never saved with a task.
 WORKTREE, REVIEW = "worktree", "review"
 STRATEGIES = (WORKTREE, REVIEW)  # isolated Git changes, or reading the project folder and changing nothing
+DEFERRED = "turn"  # a saved request: a chat turn carries it out, so no delegate worker can claim it
+SCHEDULED = "scheduled"  # an origin with no conversation behind it: work the owner set up to start by itself
 CEILINGS = ("careful", "strict")
 REVIEW_TOOLS = ("read_file", "list_dir")
 WORKTREE_TOOLS = (*REVIEW_TOOLS, "write_file", "edit_file")
@@ -46,10 +48,13 @@ class ExecutionContext:
     def __post_init__(self):
         from .policy import CHATS, OWNER
 
+        unattended = self.channel == SCHEDULED
         for name in ("project", "owner", "conversation", "access", "channel", "task", "attempt", "strategy", "folder", "ceiling"):
             value = getattr(self, name)
-            if not isinstance(value, str) or not value:
+            if not isinstance(value, str) or (not value and not (unattended and name == "conversation")):
                 raise ExecutionError(f"The task's context has no {name}, so nothing was done.")
+        if unattended and (self.conversation or self.person):
+            raise ExecutionError("Scheduled work has no conversation or chat account, so nothing was done.")
         if not isinstance(self.person, str) or (self.channel in CHATS and not self.person):
             raise ExecutionError("The task's context doesn't say who asked, so nothing was done.")
         if self.rights is not None and not (isinstance(self.rights, tuple) and all(isinstance(r, str) for r in self.rights)):

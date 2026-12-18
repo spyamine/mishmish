@@ -19,7 +19,7 @@ def selected(ws):
 
 
 def profile(ws, channel):
-    if channel not in LOCAL:
+    if channel not in (*LOCAL, "scheduled"):  # scheduled work gets the same ceiling as work you start here
         return "legacy"
     value = selected(ws)
     cfg = ws.config["safety"]

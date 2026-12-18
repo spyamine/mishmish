@@ -47,9 +47,14 @@ class WorkRequest:
     rights: tuple[str, ...] | None = None
     checks: tuple[str, ...] = ()  # what must pass before a new task counts as done
 
+    @classmethod
+    def scheduled(cls, project: Path, operation: str = "start", **fields) -> WorkRequest:
+        """Work for the owner that no conversation asked for. A scheduler passes `delivery` so a slot runs once."""
+        return cls(operation, project, execution.SCHEDULED, "", True, **fields)
+
     @property
     def key(self) -> str | None:
-        return f"{self.actor}:{self.delivery}" if self.delivery else None
+        return f"{self.actor or self.origin}:{self.delivery}" if self.delivery else None
 
 
 @dataclass(frozen=True)
@@ -167,7 +172,7 @@ class WorkService:
                 ceiling=policy.attempt_mode(Workspace(self.ws.root), request.origin),
                 requirements=[command.strip()[:2000] for command in request.checks if command.strip()])
             return Accepted(request, task_id, spec, duplicate=not created)
-        if request.attempt and policy.from_a_turn():  # saying the uncertain actions were reviewed
+        if request.attempt and (policy.from_a_turn() or request.origin == execution.SCHEDULED):  # saying the uncertain actions were reviewed
             raise WorkRefused(policy.OWNER_DECIDES)
         task, previous = self.store.get(request.task_id)
         self.store.check_strategy(task["strategy"])
@@ -216,11 +221,7 @@ class WorkService:
             if status["verification"] not in (verify.PASSED, "manual"):
                 what = "It changed since the check" if status["verification"] == "stale" else "It is not completed"
                 raise tasks.TaskError(f"{what}. See /delegate status {request.task_id}.")
-            task, _ = self.store.get(request.task_id)
-            revision = verify.fingerprint(self.store, task)
-            if revision is None:
-                raise tasks.TaskError("The task's files couldn't be read, so nothing was accepted.")
-            self.store.accept_result(request.task_id, request.attempt, revision)
+            self.store.accept_result(request.task_id, request.attempt)
         else:
             def stop() -> bool:
                 return stop_check() or self.store.stop_requested(request.task_id, request.attempt)

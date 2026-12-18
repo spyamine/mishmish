@@ -295,6 +295,14 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Before 05A** — one work model (legume requests become tasks), one table of permitted transitions, a scheduled origin without a conversation, and a work-engine notification port that reaches linked private chats.
 - No new item and no change to the 04 checkboxes. Gate 04 stays pending.
 
+### 2026-12-18 · Section 04 · Consolidation · from 026d0fc
+
+- **Built** — schema 5: saved (legume) requests are tasks, their claims are attempts, and the `deferred` table is migrated and dropped. One transition table enforced in `Tasks._transition`. `WorkRequest.scheduled` (no scheduler). `notices.py` sends pending approvals to linked private chats. An unobserved action now needs review before a retry, even after a successful reply. Acceptance re-compares the checked revision inside the transaction. `policy.grant` takes task and attempt from `ExecutionContext`.
+- **Tests** — `test_work_consolidation.py` (9). macOS: 271 work tests, then 745 policy, safety, dashboard, brain and privacy tests, all passed. **Full suite and CI: not run.** No real Telegram or Discord send.
+- **Rollback** — the store is copied to `tasks.sqlite3.v4.bak` first. An older Mishmish refuses the upgraded store. Stop older instances before upgrading.
+- **Limits** — notices cover approvals only, and a failed send isn't retried by itself. A check-less task has no verified revision. The other review points are recorded in 04-recovery.md.
+- **Next exact action** — full suite and CI, close gates 01 to 04, then 05A.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

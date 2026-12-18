@@ -135,7 +135,7 @@ def mode_for(ws: Workspace, channel: str | None) -> str:
         mode = cfg.get("mode") or "careful"
         # A stolen chat account could otherwise run commands here. Heartbeats count too: they run unattended, from a
         # checklist a chat can change. All of them stay careful until you choose a mode on this computer.
-        if channel in GUARDED_CHANNELS and mode == "free" and not ws.safety_mode_chosen():
+        if channel in (*GUARDED_CHANNELS, "scheduled") and mode == "free" and not ws.safety_mode_chosen():
             mode = "careful"
     from .permissions import profile
 
@@ -261,7 +261,7 @@ def needs_approval(ws: Workspace, tool: str, args: dict, mode: str, channel: str
     if tool in (*FILE_WRITE_TOOLS, "delete_file"):  # checked before "always allow" rules: a rule can't pre-approve these
         if _own_file(ws, args, CONTROL_FILES):
             return "changes the mishmish's own settings or keys"
-        if channel in GUARDED_CHANNELS and _own_file(ws, args, STEERING_FILES):
+        if channel in (*GUARDED_CHANNELS, "scheduled") and _own_file(ws, args, STEERING_FILES):
             return "changes instructions that later turns will follow"
     if any(rule_matches(ws, r, tool, args) for r in rules(ws)):
         return None

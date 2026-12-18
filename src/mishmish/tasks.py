@@ -12,7 +12,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from .execution import OWNER_REF, REVIEW, STRATEGIES, WORKTREE
+from .execution import DEFERRED, OWNER_REF, REVIEW, STRATEGIES, WORKTREE
 from .safety import printable
 from .workspace import Workspace
 
@@ -25,7 +25,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 4  # 0 is the store from before it had a version
+SCHEMA = 5  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -80,7 +80,30 @@ VERIFY_STATEMENTS = (
     "ALTER TABLE tasks ADD COLUMN accepted_revision TEXT",  # what the owner accepted, apart from what any check found
     "ALTER TABLE tasks ADD COLUMN accepted_at REAL",
 )
+NOTICE_STATEMENTS = (
+    "ALTER TABLE tasks ADD COLUMN payload TEXT",  # a request saved for later: what was asked, from where, with what rights
+    """CREATE TABLE work_notices (
+        approval TEXT NOT NULL, channel TEXT NOT NULL, person TEXT NOT NULL, at REAL NOT NULL,
+        PRIMARY KEY (approval, channel, person))""",
+)
 RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
+RETIRED = ("completed", "stopped")  # a saved request in one of these is off the queue
+# Every state a task can be in, and where it may go from there. `_transition` is the only writer of a task's state.
+_ENDED = {"waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
+_WAITING = {"running", "verifying", "stopped"}  # claimed again, checked again, or a saved request discarded
+TRANSITIONS = {
+    "queued": {"queued", "running", "stopped"},
+    "running": {"running", "waiting for approval", "verifying", "queued", *_ENDED},
+    "waiting for approval": {"waiting for approval", "running", *_ENDED},
+    "verifying": {"verifying", "running", "completed", *_ENDED},
+    "completed": {"verifying"},
+    "waiting for quota": _WAITING,
+    "blocked": _WAITING,
+    "paused": _WAITING,
+    "interrupted": {*_WAITING, "queued"},  # "queued": the owner took a saved request on again
+    "stopped": {"running", "verifying"},
+    "failed": _WAITING,
+}
 
 
 class TaskError(ValueError):
@@ -125,11 +148,42 @@ def migrate(path: Path) -> None:
             if version < 4:
                 for statement in VERIFY_STATEMENTS:
                     db.execute(statement)
+            if version < 5:
+                for statement in NOTICE_STATEMENTS:
+                    db.execute(statement)
+                _adopt_deferred(db)
             db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
             raise
+
+
+def add_deferred(db, identity: str, item: dict, state: str = "queued") -> None:
+    """A saved request is a task like any other. It is carried out by a chat turn, not by a delegate worker."""
+    db.execute("""INSERT INTO tasks (id, goal, kind, strategy, owner, created_at, origin, session, state, payload)
+                  VALUES (?, ?, 'request', ?, ?, ?, ?, ?, ?, ?)""",
+               (identity, str(item.get("request") or ""), DEFERRED, OWNER_REF, item.get("ts"), item.get("channel"),
+                item.get("session"), state, json.dumps(item)))
+
+
+def _adopt_deferred(db) -> None:
+    """Version 5: move the separate queue table into tasks, in the same order and under the same ids."""
+    for row in db.execute("SELECT id, payload, retired FROM deferred ORDER BY position").fetchall():
+        identity, item, retired = row[0], json.loads(row[1]), row[2]
+        if retired:
+            last = db.execute("SELECT state FROM work_events WHERE task = ? ORDER BY sequence DESC LIMIT 1", (identity,)).fetchone()
+            state = "completed" if last and last[0] == "completed" else "stopped"
+        elif isinstance(item.get("run"), dict):  # being worked on while the store is upgraded
+            state = "running"
+            number = db.execute("""INSERT INTO runs (task, program, account, mode, state, owner, started_at)
+                                   VALUES (?, ?, '', '', 'running', ?, ?)""",
+                                (identity, DEFERRED, item["run"].get("pid"), time.time())).lastrowid
+            item = {**item, "attempt": number}
+        else:
+            state = "interrupted" if item.get("interrupted") else "queued"
+        add_deferred(db, identity, item, state)
+    db.execute("DROP TABLE deferred")
 
 
 def _backup(path: Path, version: int) -> None:
@@ -227,7 +281,7 @@ class Tasks:
             if not created:
                 task_id = db.execute("SELECT id FROM tasks WHERE request = ?", (request,)).fetchone()["id"]
             else:
-                self._transition(db, task_id, None, "queued", "Request accepted.")
+                self._event(db, task_id, None, "queued", "Request accepted.")
         return task_id, bool(created)
 
     @staticmethod
@@ -245,8 +299,26 @@ class Tasks:
         return db.execute("SELECT * FROM runs WHERE task = ? ORDER BY number DESC LIMIT 1", (task_id,)).fetchone()
 
     def _transition(self, db, task: str, attempt: int | None, state: str, reason: str) -> None:
+        """Change a task's state and record it, both or neither. An older attempt can't change anything."""
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        current = self._get(db, task)["state"]
+        if attempt is not None:
+            latest = self._latest(db, task)
+            if latest is None or latest["number"] != attempt:
+                raise TaskError("That attempt is out of date. Open the current task status.")
+        if state not in TRANSITIONS.get(current, ()):
+            raise TaskError(f"Task {task} cannot go from {current} to {state}.")
         db.execute("UPDATE tasks SET state = ?, reason = ? WHERE id = ?", (state, reason, task))
         self._event(db, task, attempt, state, reason)
+
+    def end_attempt(self, db, task: str, number: int, state: str, reason: str) -> None:
+        """Close a saved request's attempt. Its task follows, through the same steps as any other."""
+        db.execute("UPDATE runs SET state = ?, ended_at = ? WHERE number = ?",
+                   ("released" if state == "queued" else state, time.time(), number))
+        if state == "completed":
+            self._transition(db, task, number, "verifying", "Worker reply received.")
+        self._transition(db, task, number, state, reason)
 
     @staticmethod
     def _event(db, task: str, attempt: int | None, state: str, reason: str) -> None:
@@ -288,7 +360,8 @@ class Tasks:
             return []
         with self._db() as db:
             found = []
-            for row in db.execute("SELECT * FROM tasks ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall():
+            for row in db.execute("SELECT * FROM tasks WHERE strategy != ? ORDER BY rowid DESC LIMIT ?",
+                                  (DEFERRED, limit)).fetchall():
                 run = self._latest(db, row["id"])
                 found.append({"id": row["id"], "state": self._status(row, run), "goal": printable(row["goal"]),
                               "program": run["program"] if run else None, "account": run["account"] if run else None})
@@ -331,7 +404,7 @@ class Tasks:
                 if previous is None or previous["number"] != reviewed:
                     raise TaskError("That checkpoint is out of date. Open the current task status.")
                 db.execute("""UPDATE work_actions SET state = CASE WHEN state = 'received' THEN 'accepted' ELSE 'reviewed' END
-                              WHERE scope = ? AND attempt <= ? AND (state = 'pending' OR
+                              WHERE scope = ? AND attempt <= ? AND (state IN ('pending', 'reported') OR
                               (kind = 'file change' AND state = 'received'))""", (task_id, reviewed))
                 self._event(db, task_id, reviewed, "reviewed", "Owner reviewed the unresolved handoff checkpoint.")
             if state == "interrupted":
@@ -360,12 +433,20 @@ class Tasks:
 
     def verifying(self, task: str, number: int) -> None:
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run = db.execute("SELECT state FROM runs WHERE number = ?", (number,)).fetchone()
+            if run is None or run["state"] != "running":
+                raise TaskError("That attempt is over. Open the current task status.")
             self._transition(db, task, number, "verifying", "Checking the work.")
 
     def record_checks(self, task: str, number: int, results: list) -> None:
         """One set of results per round. Earlier rounds stay as history."""
         now = time.time()
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = self._latest(db, task)
+            if latest is None or latest["number"] != number:
+                raise TaskError("That attempt is out of date. Open the current task status.")
             db.executemany("""INSERT INTO work_checks (task, attempt, command, outcome, revision, evidence, at)
                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
                            [(task, number, command, outcome, revision, evidence, now)
@@ -400,14 +481,25 @@ class Tasks:
             self._transition(db, task_id, number, "verifying", "Checking the work again.")
             return task, run
 
-    def accept_result(self, task_id: str, number: int, revision: str) -> None:
+    def accept_result(self, task_id: str, number: int) -> None:
+        """Bind the owner's yes to exactly what the checks saw. With no check, to what is there now."""
+        from .verify import PASSED, fingerprint
+
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             run = self._latest(db, task_id)
             if run is None or run["number"] != number:
                 raise TaskError("That attempt is out of date. Open the current task status.")
-            if self._get(db, task_id)["state"] != "completed":
+            task = self._get(db, task_id)
+            if task["state"] != "completed":
                 raise TaskError(f"Task {task_id} is not completed, so there is nothing to accept.")
+            revision = fingerprint(self, task)
+            if revision is None:
+                raise TaskError("The task's files couldn't be read, so nothing was accepted.")
+            wanted, checks = self.requirements(task), self._checks(db, task_id, number)
+            if wanted and (len(checks) < len(wanted) or any(
+                    check["outcome"] != PASSED or check["revision"] != revision for check in checks)):
+                raise TaskError(f"It changed since the check. See /delegate status {task_id}.")
             db.execute("UPDATE tasks SET accepted_revision = ?, accepted_at = ? WHERE id = ?", (revision, time.time(), task_id))
             self._event(db, task_id, number, "accepted", "The owner accepted the result.")
 
@@ -421,6 +513,10 @@ class Tasks:
             if run is None or run["state"] != "running":
                 return
             task = run["task"]
+            if self._latest(db, task)["number"] != number:  # a newer attempt owns the task now
+                db.execute("UPDATE runs SET state = 'interrupted', ended_at = ? WHERE number = ?", (time.time(), number))
+                self._close_requests(db, task, number, stopped=False, expired=True)
+                return
             child = run["child"] if _alive(run["child"]) else None
             if state == "completed" and self._get(db, task)["state"] != "verifying":
                 self._transition(db, task, number, "verifying", "Worker report received.")
