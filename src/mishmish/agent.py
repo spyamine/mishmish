@@ -518,7 +518,12 @@ class Agent:
         tools.RUNTIME.checkpoint, tools.RUNTIME.recovering = scope, False
         try:
             return self._try_brains(turn, text, raw_text, session_id, channel, emit, approver, required, used, tracked, journal)
+        except BaseException:
+            turn.partial = True  # how far it got is unknown: a saved request waits for review, never for a retry
+            raise
         finally:
+            if session_id in self.last_turns:
+                self.last_turns[session_id]["partial"] = turn.partial
             tools.RUNTIME.checkpoint, tools.RUNTIME.recovering = before
             legume.release(self.ws, turn.saved, interrupted=turn.partial)  # what a brain answered is off the list by now
 
@@ -939,6 +944,8 @@ class Agent:
             return self._with_saved(turn.saved, text)
         if getattr(tools.RUNTIME, "limit", None):
             return text  # this turn is the queue being finished
+        if turn.saved:  # approved already, and now another brain takes the turn over
+            return self._with_saved(turn.saved, text)
         if not manual and legume.resume_mode(self.ws) == "off":
             return text
         items = legume.queued_for_turn(self.ws)  # a group never hears what was asked elsewhere, and can't ask with your rights
@@ -948,6 +955,7 @@ class Agent:
         if state.get("queue_asked") == len(items):
             return text
         self.ws.update_brain_state({"queue_asked": len(items)})
+        later, items = len(items) - 1, items[:1]  # one reply can only vouch for one request
         why = [legume.held(self.ws, item) for item in items]
         listing = "\n".join(f"{i}. {item['request']}" + (f"\n   (your yes is needed: {reason})" if reason else "")
                             for i, (item, reason) in enumerate(zip(items, why), 1))
@@ -976,7 +984,12 @@ class Agent:
         turn.saved = legume.claim(self.ws, items, authorize=still_allowed,
                                   consent=(request.id, request.grant, json.dumps(sorted(allowed))))
         self.ws.update_brain_state({"queue_asked": 0})
-        return self._with_saved(turn.saved, text) if turn.saved else text
+        if not turn.saved:
+            return text
+        tools.RUNTIME.task, tools.RUNTIME.attempt = turn.saved[0]["queue_id"], str(turn.saved[0]["attempt"])
+        if later:
+            turn.emit(f"📋 {later} more saved request(s) wait. I'll ask about the next one with your next message.")
+        return self._with_saved(turn.saved, text)
 
     @staticmethod
     def _with_saved(items: list[dict], text: str) -> str:

@@ -32,7 +32,7 @@ from typing import Callable
 from . import tools as tools_module
 from . import brains as brains_module
 from .brains import BrainSpec, Health, describe_health, ollama_url, resolve_chain, health as brain_health
-from .deferred import Deferred
+from .deferred import Deferred, acting_for
 from .net import http_json
 from .tools import Tool, ToolBox, ToolResult, _schema
 from .workspace import Workspace
@@ -755,46 +755,62 @@ def ready_brain(agent) -> BrainSpec | None:
 
 def finish_queue(agent, notify: Callable[[str], None]) -> int:
     """Run what was queued, in the conversation it was asked in, with nobody to approve risky steps (as in a check-in), and
-    with no more rights than it was asked with. What needs more stays queued until you take it on (see `held`)."""
+    with no more rights than it was asked with. What needs more stays queued until you take it on (see `held`).
+
+    Each request is claimed, run and closed by itself, so one reply only ever completes one of them."""
+    ws = agent.ws
+    now = Workspace(ws.root)  # what is on disk: an account may have been linked from another window
+    waiting = [item for item in queued(ws) if held(now, item) is None]
+    done, stopped, started = [], None, 0
+    for item in waiting:
+        claimed = claim(ws, [item], authorize=lambda: held(Workspace(ws.root), item) is None)
+        if not claimed:
+            continue
+        ws.update_brain_state({"queue_asked": 0})
+        started += 1
+        reply, stopped = _finish_one(agent, claimed[0])
+        if stopped:
+            break
+        done.append(reply)
+    if done:
+        notify(f"✅ Finished {len(done)} queued request(s):\n" + "\n\n".join(done))
+    if stopped:
+        notify(stopped)
+    return started
+
+
+def _finish_one(agent, item: dict) -> tuple[str, str | None]:
+    """The conversation strategy for one claimed request: (reply, None) when it is done, else ("", what to tell)."""
     from . import policy
 
     ws = agent.ws
-    now = Workspace(ws.root)  # what is on disk: an account may have been linked from another window
-    items = claim(ws, [item for item in queued(ws) if held(now, item) is None])
-    if not items:
-        return 0
-    ws.update_brain_state({"queue_asked": 0})
-    groups: dict[tuple, list[dict]] = {}
-    for item in items:
-        groups.setdefault((item.get("session") or "terminal", item.get("channel") or "terminal", item.get("person") or "",
-                           bool(item.get("private")), _rights_then(item)), []).append(item)
-    for (session, channel, person, private, allowed), group in groups.items():
-        listing = "\n".join(f"{i}. {item['request']}" for i, item in enumerate(group, 1))
-        text = ("[A real brain is back. Your human asked for these while none could do them, and they were saved. "
-                f"Finish them now and say briefly what you did:]\n{listing}")
-        turns = getattr(agent, "last_turns", {})
-        turns.pop(session, None)
-        back = {"interrupted": True}  # unless we learn better below: nothing that started is dropped or repeated unasked
-        try:
-            with policy.at_most(allowed) as limit:
-                reply = agent.run(text, session_id=session, channel=channel, approver=None, person=person, private=private)
-            last = turns.get(session) or {}
-            if limit.broken:
-                notify(f"{len(group)} saved request(s) stopped, because permissions changed meanwhile. They wait for you: /brain queue")
-            elif last.get("stopped"):
-                notify(f"Stopped. {len(group)} saved request(s) may be partly done, so they wait for you: /brain queue")
-            elif last.get("floor") or last.get("legume"):
-                back = {}
-                notify("Couldn't finish the queued work yet: no real brain could do it.")
-            else:
-                back = None
-                notify(f"✅ Finished {len(group)} queued request(s):\n{reply}")
-        except Exception as e:
+    session = item.get("session") or "terminal"
+    text = ("[A real brain is back. Your human asked for this while none could do it, and it was saved. "
+            f"Finish it now and say briefly what you did:]\n{item['request']}")
+    turns = getattr(agent, "last_turns", {})
+    turns.pop(session, None)
+    back = {"interrupted": True}  # unless we learn better below: nothing that started is dropped or repeated unasked
+    try:
+        with policy.at_most(_rights_then(item)) as limit, acting_for(item):
+            reply = agent.run(text, session_id=session, channel=item.get("channel") or "terminal", approver=None,
+                              person=item.get("person") or "", private=bool(item.get("private")))
+        last = turns.get(session) or {}
+        if limit.broken:
+            return "", "A saved request stopped, because permissions changed meanwhile. It waits for you: /brain queue"
+        if last.get("stopped"):
+            return "", "Stopped. A saved request may be partly done, so it waits for you: /brain queue"
+        if last.get("floor") or last.get("legume"):
+            if last.get("partial"):
+                return "", ("A real brain started a saved request and ran out partway, so it waits for you: /brain queue")
             back = {}
-            notify(f"Couldn't finish the queued work yet: {str(e)[:200]}")
-        finally:
-            settle(ws, group) if back is None else release(ws, group, **back)
-    return len(items)
+            return "", "Couldn't finish the queued work yet: no real brain could do it."
+        back = None
+        return reply, None
+    except Exception as e:
+        return "", (f"Couldn't finish a saved request, and it may be partly done, so it waits for you: /brain queue "
+                    f"({str(e)[:200]})")
+    finally:
+        settle(ws, [item]) if back is None else release(ws, [item], **back)
 
 
 class Comeback:

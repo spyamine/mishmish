@@ -303,6 +303,12 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Limits** — notices cover approvals only, and a failed send isn't retried by itself. A check-less task has no verified revision. The other review points are recorded in 04-recovery.md.
 - **Next exact action** — full suite and CI, close gates 01 to 04, then 05A.
 
+### 2026-12-18 · Section 04 · Corrective pass · from d53b43c
+
+- **Built** — one saved request per attempt and per turn (`deferred.acting_for`). An exception, or a brain running out after acting, leaves it interrupted for review. A failover brain keeps the same request. A turn the owner approves now takes one request; the rest are asked about on later messages. Checks that pass without a readable fingerprint give `blocked` (unverified), recovered with `/delegate check`. Read-only and manual-review tasks are unchanged.
+- **Tests** — 5 added to `test_work_consolidation.py`, each failed first. `.venv`: 769 work, queue, policy, safety, brain and dashboard tests passed. **Full suite and CI: not run.**
+- **Next exact action** — unchanged: full suite and CI, close gates 01 to 04, then 05A.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

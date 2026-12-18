@@ -7,12 +7,14 @@ from contextlib import closing
 import pytest
 
 from conftest import link
-from mishmish import legume, notices, policy, tasks
+from mishmish.failures import BrainFailure
+from mishmish import legume, notices, policy, safety, tasks, tools, verify
 from mishmish.deferred import Deferred
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
+from test_brain_survival import FakeBackend
 from test_delegation import Helper, _committed_project, world  # noqa: F401
-from test_verification import CHECK, Writes, repo, request, start  # noqa: F401
+from test_verification import CHECK, Writes, act, repo, request, start  # noqa: F401
 
 
 def test_the_old_queue_table_becomes_tasks_in_order_and_nothing_starts(ws):
@@ -155,3 +157,73 @@ def test_acceptance_is_refused_when_the_files_left_the_checked_revision(repo):  
     with pytest.raises(tasks.TaskError, match="changed since the check"):
         service.store.accept_result(task_id, number)
     assert service.store.details(task_id)["accepted"] == "no"
+
+
+def test_each_saved_request_is_its_own_attempt_and_turn(world, ws):
+    agent, main, _, _ = world
+    legume.add_to_queue(ws, "first-job", "terminal", "terminal")
+    legume.add_to_queue(ws, "second-job", "terminal", "terminal")
+    ids = [item["queue_id"] for item in legume.queued(ws)]
+    seen = []
+
+    def turn(prompt, state, channel, emit):
+        seen.append((tools.RUNTIME.task, tools.RUNTIME.attempt, "first-job" in prompt.rsplit("\n", 1)[-1]))
+        return "done"
+
+    main.run_turn = turn
+    legume.finish_queue(agent, lambda text: None)
+    assert seen == [(ids[0], "1", True), (ids[1], "2", False)]
+    assert legume.queued(ws) == []
+
+
+def test_an_exception_never_makes_a_saved_request_retry_itself(world, ws, monkeypatch):
+    agent, _, _, _ = world
+    legume.add_to_queue(ws, "first-job", "terminal", "terminal")
+    legume.add_to_queue(ws, "second-job", "terminal", "terminal")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("lost the connection")
+
+    monkeypatch.setattr(agent, "run", boom)
+    legume.finish_queue(agent, lambda text: None)
+    first, second = legume.queued(ws)
+    assert first["interrupted"] and legume.held(ws, first)
+    assert not second.get("interrupted") and not second.get("attempt")  # never started
+
+
+def test_one_reply_in_a_turn_completes_only_one_saved_request(world, ws):
+    agent, _, _, _ = world
+    legume.add_to_queue(ws, "first-job", "terminal", "terminal")
+    legume.add_to_queue(ws, "second-job", "terminal", "terminal")
+    asked = []
+    agent.run("hi", approver=lambda r: asked.append(r.detail) or safety.ALLOW)
+    assert "first-job" in asked[0] and "second-job" not in asked[0]
+    assert [item["request"] for item in legume.queued(ws)] == ["second-job"]
+
+
+def test_checks_without_a_fingerprint_do_not_verify_completion(repo, monkeypatch):
+    monkeypatch.setattr(verify, "fingerprint", lambda store, task: None)
+    service, task_id, reply = start(repo, Writes("good"))
+    found = service.store.details(task_id)
+    assert found["state"] == "blocked" and "/delegate check" in found["reason"]
+    monkeypatch.undo()
+    act(service, repo, "check", task_id)
+    assert service.store.details(task_id)["state"] == "completed"
+
+
+def test_a_brain_that_takes_over_gets_the_same_saved_request(world, ws, monkeypatch):
+    agent = world[0]
+    legume.add_to_queue(ws, "first-job", "terminal", "terminal")
+    legume.add_to_queue(ws, "second-job", "terminal", "terminal")
+    prompts = []
+
+    def turn(self, prompt, *args):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            raise BrainFailure("limit", "out of usage")
+        return "done"
+
+    monkeypatch.setattr(FakeBackend, "run_turn", turn)
+    agent.run("hi", approver=lambda r: safety.ALLOW)
+    assert len(prompts) > 1 and all("first-job" in said and "second-job" not in said for said in prompts[:2])
+    assert [item["request"] for item in legume.queued(ws)] == ["second-job"]

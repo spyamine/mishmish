@@ -448,7 +448,7 @@ Switch   ask
 **Legume mode** is the last resort: a small local model that replies, reads project files, keeps notes, notifies you and
 queues bigger requests. It can't run commands, change project files or browse, and that limit is enforced in code. Set
 it up with `mishmish brain add legume`, which recommends a model for your computer and asks before downloading. When
-a real brain returns, it lists what's queued and asks before running anything. A saved request never gets more rights than it
+a real brain returns, it lists what's queued and asks before running anything, one request per message. A saved request never gets more rights than it
 was asked with: if its account was linked since, or settings got looser, it waits until you adopt it (`mishmish brain queue`).
 
 Below that sits **the floor**: a plain reply, with no model and no network, saying what's out, when it should return and

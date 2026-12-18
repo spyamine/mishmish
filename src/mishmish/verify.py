@@ -137,6 +137,9 @@ def check_task(store: tasks.Tasks, task, number: int, folder: Path, channel: str
         for command, outcome, _ in results:
             if outcome == wanted:
                 return state, f"{label}: {command}"
+    if revision is None:  # nothing says which files passed, so nothing is verified
+        return "blocked", (f"Unverified: the checks passed, but the task's files couldn't be read to record which ones. "
+                           f"Repair the worktree, then run /delegate check {task['id']} {number}")
     return "completed", ""
 
 

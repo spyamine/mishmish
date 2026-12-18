@@ -32,6 +32,7 @@ RUNTIME.task = ""  # the tracked task being worked on, if any
 RUNTIME.attempt = ""  # which turn this is, or which attempt at the task: an approval is never good for another one
 RUNTIME.objective = ""  # what was asked, to choose what goes in the prompt when not everything fits (see context.py)
 RUNTIME.limit = None  # policy.Limit: the most this thread may do, for work asked earlier. set_turn never touches it
+RUNTIME.saved = None  # (task, attempt) of the saved request the turns on this thread carry out (deferred.acting_for)
 RUNTIME.execution = None  # execution.ExecutionContext while an attempt at a tracked task runs: task, attempt and access come from it
 RUNTIME.access = ""  # who could read this conversation when the turn started (see policy.access_changed)
 # Set by the terminal channel: prompts the human for a secret without echo (e.g. getpass).
@@ -43,6 +44,8 @@ def set_turn(channel: str | None, session: str | None = None, approver=None, per
     RUNTIME.channel, RUNTIME.session, RUNTIME.approver = channel, session, approver
     RUNTIME.person, RUNTIME.private, RUNTIME.attempt = str(person or ""), bool(private), uuid.uuid4().hex
     RUNTIME.task = RUNTIME.access = RUNTIME.objective = ""
+    if getattr(RUNTIME, "saved", None):
+        RUNTIME.task, RUNTIME.attempt = RUNTIME.saved
     RUNTIME.execution = None
     RUNTIME.checkpoint = ""
     RUNTIME.recovering = False

@@ -13,6 +13,20 @@ from .execution import DEFERRED
 from .tasks import RETIRED, Tasks, add_deferred
 
 
+@contextmanager
+def acting_for(item: dict):
+    """The conversation strategy's execution context: turns started inside belong to this request's claimed attempt, so
+    a yes is good for that attempt only. It gives no rights (see policy.at_most for those)."""
+    from .tools import RUNTIME
+
+    before = getattr(RUNTIME, "saved", None)
+    RUNTIME.saved = item["queue_id"], str(item["attempt"])
+    try:
+        yield
+    finally:
+        RUNTIME.saved = before
+
+
 class Deferred:
     def __init__(self, ws):
         self.store = Tasks(ws)

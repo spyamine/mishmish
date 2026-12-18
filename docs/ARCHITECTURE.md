@@ -136,7 +136,10 @@ or is read by others by now, it wasn't the owner's then, it was cut off partway,
 `legume.adopt()`, which only the owner can call and which gives them the rights of the place where it is called. In a turn of
 theirs the owner is asked about their own requests only. `finish_queue` runs the rest under `policy.at_most()`: the limit stays
 on the thread through `set_turn`, reaches the approval bridge and the MCP process, and is checked before every brain step and tool, so
-a link or setting read after the first check ends the turn instead of widening it. Deferred requests and their claims are
+a link or setting read after the first check ends the turn instead of widening it. The conversation strategy's execution
+context is `deferred.acting_for()`: each turn carries one request's task and attempt, so one reply can complete only one of
+them, both in `finish_queue` and in a turn the owner approved (the rest are asked about one per message). After an exception,
+or a brain running out after it acted, the request is marked interrupted and is never retried by itself. Deferred requests and their claims are
 tasks in the project SQLite database (strategy `turn`: a chat turn carries them out, so no delegate worker claims them, and
 `/delegate` doesn't list them). Each claim is an attempt in `runs`. A request is retired only when a real brain answers or the owner clears it. The
 upgrade imports `queue.jsonl` in a single transaction, keeps the original file, and holds imported requests for review.
