@@ -309,6 +309,11 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Tests** — 5 added to `test_work_consolidation.py`, each failed first. `.venv`: 769 work, queue, policy, safety, brain and dashboard tests passed. **Full suite and CI: not run.**
 - **Next exact action** — unchanged: full suite and CI, close gates 01 to 04, then 05A.
 
+### 2026-12-18 · Section 04 · Corrective pass 2 · from b00045c
+
+- **Built** — `_finish_one` no longer settles a request when the turn returned with `failed` (an action needs owner review) or never started. It stays interrupted.
+- **Tests** — 1 added, failed first. Consolidation, queue, legume-mode, recovery and brain-survival tests passed. **Full suite and CI: not run.**
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

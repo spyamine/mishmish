@@ -799,6 +799,8 @@ def _finish_one(agent, item: dict) -> tuple[str, str | None]:
             return "", "A saved request stopped, because permissions changed meanwhile. It waits for you: /brain queue"
         if last.get("stopped"):
             return "", "Stopped. A saved request may be partly done, so it waits for you: /brain queue"
+        if last.get("failed") or last.get("started") is False:  # it returned, but the work isn't known to be done
+            return "", "Couldn't finish a saved request, so it waits for your review: /brain queue"
         if last.get("floor") or last.get("legume"):
             if last.get("partial"):
                 return "", ("A real brain started a saved request and ran out partway, so it waits for you: /brain queue")

@@ -227,3 +227,19 @@ def test_a_brain_that_takes_over_gets_the_same_saved_request(world, ws, monkeypa
     agent.run("hi", approver=lambda r: safety.ALLOW)
     assert len(prompts) > 1 and all("first-job" in said and "second-job" not in said for said in prompts[:2])
     assert [item["request"] for item in legume.queued(ws)] == ["second-job"]
+
+
+def test_an_unresolved_action_never_completes_a_saved_request(world, ws):
+    agent, main, _, _ = world
+    legume.add_to_queue(ws, "first-job", "terminal", "terminal")
+
+    def acts_then_runs_out(prompt, state, channel, emit):
+        emit("tool_call", {"name": "bash", "input": {"command": "deploy"}})
+        raise BrainFailure("limit", "out of usage")
+
+    main.run_turn = acts_then_runs_out
+    told = []
+    legume.finish_queue(agent, told.append)
+    assert agent.last_turns["terminal"]["failed"]  # it returned normally
+    [item] = legume.queued(ws)
+    assert item["interrupted"] and legume.held(ws, item) and "Finished" not in "".join(told)
