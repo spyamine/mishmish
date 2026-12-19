@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — finish platform CI for sections 01 to 04 and start [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission).**
+**Next up — [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks). Platform CI for sections 01 to 04 is still open.**
 
-**16 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**17 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions and spending limits are next.
+Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined and approved, not run.
 
 ## Section board
 
@@ -16,7 +16,7 @@ Sections 01 to 04 are built. Their gates still require the platform CI matrix. M
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
-| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 0/4 | Pending | 4 |
+| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 1/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
@@ -55,7 +55,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 05 · Missions and spending limits
 
-- [ ] [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission)
+- [x] [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission)
 - [ ] [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks)
 - [ ] [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets)
 - [ ] [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress)
@@ -313,6 +313,16 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - **Built** — `_finish_one` no longer settles a request when the turn returned with `failed` (an action needs owner review) or never started. It stays interrupted.
 - **Tests** — 1 added, failed first. Consolidation, queue, legume-mode, recovery and brain-survival tests passed. **Full suite and CI: not run.**
+
+### 2026-12-19 · 05A · Done · from cc764f6
+
+- **Built** — `missions.py` (`Missions.define`, `edit`, `preview`, `approve`, and `preview_text`), schema 6 (`missions`, `mission_plans`, `mission_approvals`) and one policy operation, `plan`. Circles, missing references, unknown fields and contradictory limits are refused. Every edit is a new revision and needs a new approval, even when it restores an older plan.
+- **Tests** — new `test_missions.py`, written first: a release plan through storage, refused plans, obsolete approvals, changed permissions, guests, a brain trying to approve, and the upgrade from schema 5. With the work, policy, steering, parity and Git setup files next to it, macOS, Python 3.10: 607 passed. **Full suite and CI: not run.**
+- **Decisions** — Tasks stay in the plan until they start, so `/delegate` can't claim one before approval. Each worker task names its worker, and attempts and minutes are required. A deadline carries a UTC offset, not a timezone name. Publishing can't be allowed: it is a `decision` task for the owner. A brain may draft, never approve. An approval keeps the stricter of the approver's permissions and those for unattended work.
+- **Limits** — No interface offers missions (05D), so there is no changelog or help entry. Nothing runs them (05B), and the budget is saved but not measured (05C).
+- **To decide in 05B** — each changing task works in its own copy from the project's latest commit, so a task doesn't see the changes of the one it waits for. Pass them on, or share one copy per mission.
+- **Rollback** — the change only adds tables, and the store is copied to `tasks.sqlite3.v5.bak` first. An older Mishmish refuses the upgraded store.
+- **Next exact action** — 05B.
 
 ### Template for the next update
 

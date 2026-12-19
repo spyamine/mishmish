@@ -25,7 +25,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 5  # 0 is the store from before it had a version
+SCHEMA = 6  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -85,6 +85,17 @@ NOTICE_STATEMENTS = (
     """CREATE TABLE work_notices (
         approval TEXT NOT NULL, channel TEXT NOT NULL, person TEXT NOT NULL, at REAL NOT NULL,
         PRIMARY KEY (approval, channel, person))""",
+)
+MISSION_TABLES = (
+    """CREATE TABLE missions (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, origin TEXT, session TEXT, request TEXT UNIQUE, created_at REAL NOT NULL)""",
+    # Plans are only added, never changed, so an approval always points at exactly what was approved.
+    """CREATE TABLE mission_plans (
+        mission TEXT NOT NULL, revision INTEGER NOT NULL, plan TEXT NOT NULL, at REAL NOT NULL,
+        PRIMARY KEY (mission, revision))""",
+    """CREATE TABLE mission_approvals (
+        mission TEXT NOT NULL, revision INTEGER NOT NULL, ceiling TEXT NOT NULL, origin TEXT, at REAL NOT NULL,
+        PRIMARY KEY (mission, revision))""",
 )
 RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
 RETIRED = ("completed", "stopped")  # a saved request in one of these is off the queue
@@ -152,6 +163,9 @@ def migrate(path: Path) -> None:
                 for statement in NOTICE_STATEMENTS:
                     db.execute(statement)
                 _adopt_deferred(db)
+            if version < 6:
+                for statement in MISSION_TABLES:
+                    db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
         except BaseException:

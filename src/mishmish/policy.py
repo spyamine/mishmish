@@ -28,7 +28,8 @@ ALLOW, ASK, DENY = "allow", "ask", "deny"
 CHATS = tuple(CHANNEL_ID_KEYS)  # telegram, discord
 
 READS = ("list", "status")
-WORK = (*READS, "start", "review", "resume", "once", "stop", "steer", "approve", "accept", "check")
+WORK = (*READS, "start", "review", "resume", "once", "stop", "steer", "approve", "accept", "check",
+        "plan")  # "plan": draft or edit a mission, which runs nothing until the owner approves it
 
 FILE_TOOLS = ("read_file", "list_dir", "write_file", "edit_file", "delete_file")
 WRITES = ("write_file", "edit_file", "delete_file")

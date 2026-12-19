@@ -24,6 +24,7 @@ src/mishmish/
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
 ├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
+├── missions.py        a goal, its tasks and its limits: checked, previewed and approved. Nothing runs one yet
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
 ├── notices.py         telling the owner's linked private chats that tracked work needs them
 ├── verify.py          the checks a finished job must pass, and whether their evidence still holds
@@ -169,6 +170,13 @@ every read, so a later edit makes it stale. A round of checks that changes the f
 still rewrites them fails. Nothing a brain or helper starts can attach a check, accept, re-check, approve, steer or clear a recovery review. A check is the owner's command and runs with their rights: `/permissions` denials
 still apply and provider keys are left out of its environment, but the code it runs is the worker's. Accepting a checked
 result is refused unless the files still match the revision the checks saw; with no check, it binds to the files as they are.
+
+**Missions.** `missions.py` saves a plan: an objective, success criteria, tasks and what each waits for, allowed actions, a
+budget, a deadline with its UTC offset, and reasons to stop. Missing fields, unknown fields and circles are refused. The tasks
+stay inside the plan until they start, so `/delegate` can't pick one up early. Every edit is a new revision that is never
+changed, and an approval belongs to one revision and to the permissions its preview showed (`token`). A brain may draft a
+plan, but only the owner approves it. Publishing is never an allowed action: it is a `decision` task, which no worker gets. No
+interface offers missions yet, and nothing runs them.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out
