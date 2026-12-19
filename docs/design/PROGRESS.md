@@ -338,6 +338,11 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Rollback** — the store is copied to `tasks.sqlite3.v6.bak` first. An older Mishmish refuses the upgraded store.
 - **Next exact action** — 05C.
 
+### 2026-12-19 · 05B · Security review of 76fbfb7
+
+- **Fixed** — a stop or pause recorded just before Mishmish died was lost, so an unattended resume could continue the mission. It now counts as stopped or paused until the owner resumes. The new test failed first. `test_mission_runs.py` and `test_missions.py` passed. Full suite and CI: not run.
+- **Left for 05C** — the review also noted that the approved attempts and minutes aren't enforced, and that the deadline isn't checked during an attempt. Both belong to 05C, which must land before any interface offers missions.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

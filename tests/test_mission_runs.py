@@ -317,6 +317,26 @@ def test_a_restart_keeps_what_was_done_and_never_repeats_uncertain_work(repo):
     assert "partial.txt" in crew.seen["join"] and (crew.ran.count("top"), crew.ran.count("join")) == (1, 1)
 
 
+@pytest.mark.parametrize("operation, state", [("stop", "stopped"), ("pause", "paused")])
+def test_a_stop_survives_a_crash_that_came_before_it_was_obeyed(repo, operation, state):
+    def killed(folder, stop_check):
+        raise KeyboardInterrupt
+
+    crew, mission = Crew(top=killed), approved(repo, *DIAMOND, task("other"))
+    with pytest.raises(KeyboardInterrupt):
+        run(repo, mission, crew)
+    crash(repo, mission, "top")
+    with Missions(repo).store._db() as db:
+        db.execute("UPDATE missions SET wanted = ? WHERE id = ?", (operation, mission))
+
+    assert Missions(repo).progress(asking(repo), mission)["state"] == state
+    with pytest.raises(MissionError, match="Only the owner"):
+        run(repo, mission, crew, WorkRequest.scheduled(repo.root, "resume"))
+    assert crew.ran == ["top"]
+    run(repo, mission, crew)  # the owner resuming is what takes it back
+    assert crew.ran == ["top", "other"]
+
+
 def test_a_worker_that_outlived_its_mishmish_holds_the_mission(repo):
     def killed(folder, stop_check):
         raise KeyboardInterrupt

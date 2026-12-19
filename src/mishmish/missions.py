@@ -207,10 +207,13 @@ class Missions:
                             WHERE m.id = ? ORDER BY p.revision DESC LIMIT 1""", (mission,)).fetchone()
         if row is None:
             raise MissionError(f"No mission {mission} in this project.")
+        state = row["state"]
+        if state == "running" and not tasks._alive(row["runner"]):  # a stop or pause it never got to obey still counts
+            state = CONTROLS.get(row["wanted"], "interrupted")
         return {"id": row["id"], "owner": row["owner"], "origin": row["origin"], "session": row["session"],
                 "created_at": row["created_at"], "revision": row["revision"], "plan": json.loads(row["plan"]),
                 "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"],
-                "state": "interrupted" if row["state"] == "running" and not tasks._alive(row["runner"]) else row["state"],
+                "state": state,
                 "reason": row["reason"], "base": row["base"], "wanted": row["wanted"]}
 
     @staticmethod
