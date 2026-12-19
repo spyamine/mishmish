@@ -10,11 +10,12 @@ import json
 import math
 from pathlib import Path
 
-from . import budgets, tasks, verify
+from . import budgets, policy, tasks, verify
 from .brains import PROGRAMS
 from .compat import getenv
+from .execution import WORKTREE
 from .missions import ACTIONS as ALLOWED
-from .missions import CONTROLS, DECISION, HOW, STOPS, MissionError, Missions, preview_text
+from .missions import CONTROLS, DECISION, HOW, STOPS, MissionError, Missions, in_order, preview_text
 from .safety import printable
 from .tools import RUNTIME, Tool, _schema
 from .work_service import WorkRefused, WorkRequest
@@ -48,10 +49,21 @@ def _item(store: tasks.Tasks, plan: dict, step: dict) -> dict:
 
 
 def _allowance(limits: dict, spent: dict) -> dict:
-    used = {"attempts": spent["attempts"], "minutes": math.ceil(spent["seconds"] / 60), "usage": spent["usage"]}
+    used = {"attempts": spent["attempts"], "minutes": math.ceil(spent["seconds"] / 60), "usage": round(spent["usage"], 1)}
     return {**{name: None if limits[name] is None else
-               {"limit": limits[name], "used": used[name], "left": max(0, limits[name] - used[name])} for name in budgets.AMOUNTS},
+               {"limit": limits[name], "used": used[name], "left": round(max(0, limits[name] - used[name]), 1)} for name in budgets.AMOUNTS},
             "deadline": limits["deadline"], "unknown": spent["unknown"]}
+
+
+def _awaited(item: dict, items: list[dict]) -> bool:
+    """Will a task that hasn't been set up yet start from this one's files?"""
+    reached, following = {item["id"]}, False
+    for other in in_order({"tasks": items}):
+        if reached.intersection(other["after"]):
+            following = following or other["strategy"] != DECISION and not other["task"] and other["state"] != "skipped"
+            if other["strategy"] != WORKTREE:  # a review or a decision passes on what it was given
+                reached.add(other["id"])
+    return following
 
 
 def _next(found: dict, refusal: str) -> dict:
@@ -87,6 +99,10 @@ def _next(found: dict, refusal: str) -> dict:
     asking = next((item for item in items if item["state"] == "needs you"), None)
     if asking:
         return say("decide", f"Decide: {' '.join(asking['goal'].split())}", f"/mission decide {mission} {asking['id']} yes|no")
+    edited = next((item for item in items if item["state"] == "completed" and item["verification"] == "stale" and _awaited(item, items)), None)
+    if edited:
+        return say("check", f"The files of '{edited['id']}' changed after their check. Check them again, then resume.",
+                   f"/delegate check {edited['task']} {edited['attempt']}")
     if found["shown_state"] == "ended":
         declined = next(item["id"] for item in items if item["state"] == "skipped")
         return say("ended", "Nothing is left to do. You can still change your no to a yes.", f"/mission decide {mission} {declined} yes")
@@ -262,8 +278,10 @@ def _draft(ws: Workspace, args: dict) -> str:
     if isinstance(found, list) and any(isinstance(step, dict) and step.get("checks") for step in found):
         raise WorkRefused("Only your human can add checks: they are commands that run on their computer. Leave them out, and say "
                           "in your reply which checks you suggest.")
-    request = WorkRequest("plan", ws.root, getattr(RUNTIME, "channel", None) or "", getattr(RUNTIME, "session", None) or "",
-                          bool(getattr(RUNTIME, "private", False)), person=getattr(RUNTIME, "person", "") or "")
+    channel = getattr(RUNTIME, "channel", None) or ""
+    request = WorkRequest("plan", ws.root, channel, getattr(RUNTIME, "session", None) or "",
+                          not policy.shared_now(ws, channel),  # a turn on this computer is private without saying so
+                          person=getattr(RUNTIME, "person", "") or "")
     if getattr(RUNTIME, "execution", None) or getenv("HELPER"):
         raise WorkRefused("A worker can't draft a mission.")
     missions, mission = Missions(ws), str(args.get("mission") or "")

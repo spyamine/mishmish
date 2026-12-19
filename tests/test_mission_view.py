@@ -1,6 +1,9 @@
 """Following a mission from each interface: what is shown, who may see it, and how it is paused, stopped and resumed."""
 
 import json
+import os
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -8,8 +11,10 @@ import pytest
 from mishmish import budgets, cli, mission_view, policy
 from mishmish.dashboard import Conflict, DashboardApp
 from mishmish.missions import Missions
-from mishmish.tools import ToolBox, set_turn
-from mishmish.work_service import WorkRefused, WorkRequest
+from mishmish.tools import ToolBox, set_turn, turn_env
+from mishmish.work_service import WorkRefused, WorkRequest, WorkService
+
+from conftest import link
 
 from test_delegation import _committed_project, world  # noqa: F401
 from test_mission_runs import Crew, approved, crash, fails, repo, run, task  # noqa: F401
@@ -131,6 +136,24 @@ def test_a_result_that_changed_or_has_no_check_is_not_counted_as_verified(repo):
     (Missions(repo).store.worktree(checked["task"]) / "more.txt").write_text("edited", encoding="utf-8")
     found = look(repo, mission)
     assert found["counts"]["verified"] == 1 and "out of date" in mission_view.text(found)
+
+
+def test_a_changed_result_is_checked_again_before_going_on(repo):  # noqa: F811
+    mission = approved(repo, task("one", checks=["true"]), task("ask", "one", strategy="decision"), task("two", "ask"))
+    run(repo, mission, Crew())
+    one = item(look(repo, mission), "one")
+    (Missions(repo).store.worktree(one["task"]) / "more.txt").write_text("edited", encoding="utf-8")
+    Missions(repo).decide(asking(repo), mission, "ask", True)
+    following = look(repo, mission)["next"]
+    assert following["kind"] == "check" and following["command"] == f"/delegate check {one['task']} {one['attempt']}"
+    WorkService(repo).decide(WorkRequest("check", repo.root, "cli", "cli", True, task_id=one["task"], attempt=one["attempt"]))
+    assert look(repo, mission)["next"]["kind"] == "resume"
+
+
+def test_usage_is_shown_in_round_numbers():
+    shown = mission_view._allowance({"attempts": 3, "minutes": 5, "usage": 10, "deadline": None},
+                                    {"attempts": 1, "seconds": 61, "usage": 2.5000000001, "unknown": []})
+    assert shown["usage"] == {"limit": 10, "used": 2.5, "left": 7.5} and shown["minutes"]["left"] == 3
 
 
 def test_what_is_left_of_the_limits_and_how_to_extend_them(repo, monkeypatch):  # noqa: F811
@@ -292,6 +315,34 @@ def test_a_brain_drafts_a_mission_and_can_neither_approve_nor_add_checks(repo): 
     assert not edited.is_error and Missions(repo).get(mission)["revision"] == 2
     set_turn("telegram", "telegram-9", None, "7", False)
     assert box.run("draft_mission", {"plan": plan}).is_error
+
+
+@pytest.mark.parametrize("channel, asking_as, allowed", [
+    ("terminal", {}, True), ("cli", {}, True), ("dashboard", {}, True), ("telegram", {"private": True, "person": "7"}, True),
+    ("telegram", {"private": False, "person": "7"}, False), ("telegram", {"private": True, "person": "8"}, False), ("heartbeat", {}, False)])
+def test_a_goal_said_in_a_real_chat_can_be_drafted(world, ws, channel, asking_as, allowed):  # noqa: F811
+    agent, main, *_ = world
+    link(ws)
+    plan = {"objective": "A goal", "criteria": ["Done"], "actions": ["read"], "budget": {"attempts": 2, "minutes": 5},
+            "tasks": [{"id": "read", "goal": "Read it", "strategy": "review", "program": "codex"}]}
+    said = []
+
+    def turn(*args, **kwargs):
+        said.append(ToolBox(ws).run("draft_mission", {"plan": plan}))  # a brain we call step by step
+        server = subprocess.run([sys.executable, "-m", "mishmish", "--home", str(ws.root), "mcp"],  # and a program
+                                input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                                    "name": "draft_mission", "arguments": {"plan": plan}}}) + "\n",
+                                capture_output=True, text=True, timeout=60, env={**os.environ, **turn_env(channel), "MISHMISH_CHANNEL": channel})
+        answer = json.loads(server.stdout.splitlines()[0])
+        said.append(answer)
+        return "Drafted."
+
+    main.run_turn = turn
+    agent.run("Prepare the release", "telegram-5" if channel == "telegram" else channel, channel, **asking_as)
+    assert said[0].is_error is not allowed
+    refused = "error" in said[1] or bool(said[1]["result"].get("isError"))
+    assert refused is not allowed, said[1]
+    assert len(Missions(ws).listed(asking(ws))) == (2 if allowed else 0)
 
 
 def test_a_brains_shell_cannot_start_a_mission(repo, agent, monkeypatch):  # noqa: F811

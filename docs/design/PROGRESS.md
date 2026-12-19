@@ -366,6 +366,11 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - A goal written by a brain could carry hidden characters into the terminal and the Work page, next to the question you answer. The mission view cut a long approval at 600 characters without saying so. Plan text is now made visible wherever a mission is shown, and an approval is shown whole. Two tests, which failed first. `test_mission_view.py` and `test_missions.py` passed. CI: not run.
 
+### 2026-12-19 · 05D · Own check of d53192c · Fixed
+
+- Drafting a mission was refused in the terminal and on the dashboard: turns there don't say they are private, and the first test had said it for them. The next step offered to resume when a result edited after its check had to be checked again. Usage wasn't rounded. Each has a test that failed first, and drafting is now tested through real turns, in Mishmish's process and through its MCP server, for each channel. Open reports staying open was tried in the browser.
+- **Tests** — `test_mission_view.py`, `test_missions.py`, `test_mission_runs.py`, `test_dashboard_parity.py` and `test_steering.py`. CI and a real provider: not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.
