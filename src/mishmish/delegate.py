@@ -244,6 +244,7 @@ class HelperResult:
     after: float | None = None
     used_tools: list[str] = field(default_factory=list)
     failure_kind: str | None = None
+    launched: bool = False  # did the program get the job at all?
 
 
 def build_brief(ws: Workspace, task: str, who: context.Audience | None = None) -> str:
@@ -374,6 +375,7 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         if attempt is not None and stop_check():
             result.stopped = True
             return result
+        result.launched = True
         result.reply = backend.run_turn(brief, session, channel, tracked) or ""
         result.stopped = stop_check()
         result.ok = not result.stopped

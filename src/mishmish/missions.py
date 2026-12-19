@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import brains, delegate, policy, tasks
+from . import brains, budgets, delegate, policy, tasks
 from .execution import OWNER_REF, REVIEW, SCHEDULED, WORKTREE
 from .safety import is_plain, printable
 from .work_service import WorkRefused, WorkRequest, WrongProject
@@ -26,17 +26,9 @@ HOW = {REVIEW: "reads the project folder, changes nothing", WORKTREE: "works in 
        DECISION: "waits for you"}
 ACTIONS = {"read": "read the project", "change": "change files in separate Git copies", "check": "run the checks listed here"}
 STOPS = {"task failed": "a task fails", "approval needed": "a worker needs your approval"}
-BUDGET = ("attempts", "minutes")
+BUDGET = ("attempts", "minutes")  # always set; a limit on `usage` is a choice
 CONTROLS = {"pause": "paused", "stop": "stopped"}  # pausing lets the current task finish, stopping ends it too
 MAX_TASKS, MAX_TEXT, MAX_LIMIT = 50, 4000, 1_000_000
-
-
-def _now() -> float:
-    return time.time()
-
-
-def past_deadline(plan: dict) -> bool:
-    return bool(plan["deadline"]) and datetime.fromisoformat(plan["deadline"]).timestamp() <= _now()
 
 
 def in_order(plan: dict) -> list[dict]:
@@ -77,6 +69,10 @@ def _choices(value: object, known: dict, what: str, hint: str = "") -> list[str]
         if not isinstance(name, str) or name not in known:
             raise MissionError(f"'{printable(str(name))[:80]}' isn't one of the {what}: {', '.join(known)}.{hint}")
     return [name for name in known if name in chosen]
+
+
+def _amount(value: object) -> bool:
+    return type(value) is int and 0 < value <= MAX_LIMIT
 
 
 def _deadline(value: object) -> str | None:
@@ -161,14 +157,15 @@ def validated(value: object) -> dict:
         if users and action not in actions:
             raise MissionError(f"Task '{users[0]['id']}' needs '{action}', which isn't among the allowed actions.")
 
-    budget = _fields(plan.get("budget"), BUDGET, "budget")
-    for name in BUDGET:
-        if type(budget.get(name)) is not int or not 0 < budget[name] <= MAX_LIMIT:
+    budget = _fields(plan.get("budget"), budgets.AMOUNTS, "budget")
+    amounts = [name for name in budgets.AMOUNTS if name in BUDGET or name in budget]
+    for name in amounts:
+        if not _amount(budget.get(name)):
             raise MissionError(f"The budget needs a whole number of {name}, more than 0.")
     if budget["attempts"] < len(workers):
         raise MissionError(f"{budget['attempts']} attempts can't cover {len(workers)} tasks: each needs at least one.")
     return {"objective": objective, "criteria": criteria, "tasks": steps, "actions": actions,
-            "budget": {name: budget[name] for name in BUDGET}, "deadline": _deadline(plan.get("deadline")),
+            "budget": {name: budget[name] for name in amounts}, "deadline": _deadline(plan.get("deadline")),
             "stop_when": _choices(plan.get("stop_when", []), STOPS, "reasons to stop")}
 
 
@@ -214,7 +211,7 @@ class Missions:
                 "created_at": row["created_at"], "revision": row["revision"], "plan": json.loads(row["plan"]),
                 "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"],
                 "state": state,
-                "reason": row["reason"], "base": row["base"], "wanted": row["wanted"]}
+                "reason": row["reason"], "base": row["base"], "wanted": row["wanted"], "limits": budgets.limits(db, mission)}
 
     @staticmethod
     def _save_plan(db, mission: str, revision: int, plan: dict) -> None:
@@ -273,7 +270,7 @@ class Missions:
             except tasks.TaskError:
                 blockers.append(f"These tasks need a Git project with a first commit: {', '.join(changing)}. Set Git up, or "
                                 f"make them '{REVIEW}' to only read.")
-        if past_deadline(plan):
+        if budgets.passed(current["limits"]["deadline"]):
             blockers.append("The deadline has passed. Choose a later one.")
         for program in dict.fromkeys(step["program"] for step in plan["tasks"] if step["program"]):
             try:
@@ -343,10 +340,45 @@ class Missions:
         return [found[step["id"]] for step in current["plan"]["tasks"]]
 
     def progress(self, request: WorkRequest, mission: str) -> dict:
-        """The mission and where each of its tasks stands, as facts."""
+        """The mission, where each of its tasks stands, and what it has used of its limits, as facts."""
         self._authorize(request, "status")
         current = self.get(mission)
-        return {**current, "steps": self.steps(current)}
+        steps = self.steps(current)
+        with self.store._db() as db:
+            return {**current, "steps": steps, "spent": budgets.spent(db, mission)}
+
+    def extend(self, request: WorkRequest, mission: str, *, deadline: str | None = None, **more) -> dict:
+        """Allow a started mission more than its plan does: so many more attempts, minutes or points of usage, or a later
+        deadline. It starts nothing. More usage also accepts that what some attempts used so far is unknown."""
+        self._authorize(request, "approve")
+        _fields(more, budgets.AMOUNTS, "extension")
+        if not more and deadline is None:
+            raise MissionError("Say what to extend: " + ", ".join((*budgets.AMOUNTS, "deadline")) + ".")
+        for name, value in more.items():
+            if not _amount(value):
+                raise MissionError(f"Extend by a whole number of {name}, more than 0.")
+        later = _deadline(deadline)
+        self._check_id(mission)
+        with self.store._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._authorize(request, "approve")  # the wait for the lock may have been long
+            current = self._read(db, mission)
+            if request.key and db.execute("SELECT 1 FROM mission_extensions WHERE request = ?", (request.key,)).fetchone():
+                return current
+            if current["state"] in ("draft", "completed"):
+                raise MissionError("This mission hasn't started, so change its plan instead." if current["state"] == "draft" else
+                                   "This mission is complete.")
+            for name in (*more, *(["deadline"] if later else [])):
+                if current["limits"][name] is None:
+                    raise MissionError(f"This mission has no limit on {name}, so there is nothing to extend.")
+            if later and (budgets.passed(later) or
+                          datetime.fromisoformat(later) <= datetime.fromisoformat(current["limits"]["deadline"])):
+                raise MissionError("Choose a later deadline than the current one, and not in the past.")
+            db.execute("""INSERT INTO mission_extensions (mission, attempts, minutes, usage, deadline, seen, origin, request, at)
+                          VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(number), 0) FROM runs WHERE clock IS NULL
+                                  AND task IN (SELECT task FROM mission_steps WHERE mission = ?)), ?, ?, ?)""",
+                       (mission, *(more.get(name, 0) for name in budgets.AMOUNTS), later, mission, request.origin, request.key, time.time()))
+            return self._read(db, mission)
 
     def control(self, request: WorkRequest, mission: str, operation: str) -> dict:
         """Pause or stop. Whatever was made so far stays, and the owner can resume either one."""
@@ -395,7 +427,7 @@ def _line(text: str) -> str:
 
 
 def preview_text(shown: dict) -> str:
-    plan, budget = shown["plan"], shown["plan"]["budget"]
+    plan, limits = shown["plan"], shown["limits"]
     lines = [f"Mission {shown['id']} · version {shown['revision']}", _line(plan["objective"]), "", "Done when:",
              *(f"- {_line(item)}" for item in plan["criteria"]), "", "Tasks:"]
     changed: set[str] = set()  # the tasks whose result holds changes
@@ -416,8 +448,11 @@ def preview_text(shown: dict) -> str:
         lines += [f"  Check: {printable(command)}" for command in step["checks"]]
         if step["strategy"] == WORKTREE and not step["checks"]:
             lines.append("  No automatic check, so you review the result.")
-    deadline = datetime.fromisoformat(plan["deadline"]).isoformat(" ", "minutes") if plan["deadline"] else ""
-    lines += ["", "Limits:", f"- At most {budget['attempts']} attempts and {budget['minutes']} minutes of work.",
+    deadline = datetime.fromisoformat(limits["deadline"]).isoformat(" ", "minutes") if limits["deadline"] else ""
+    lines += ["", "Limits:", f"- At most {limits['attempts']} attempts and {limits['minutes']} minutes of work, whichever brain does it.",
+              (f"- At most {limits['usage']} points (%) of your subscriptions' longest limits, added up. They are read after each "
+               "attempt, so one attempt can go past it. This is not a limit on money." if limits["usage"] is not None else
+               "- No limit on subscription usage."),
               f"- Deadline: {deadline[:16]} {deadline[16:]}" if deadline else "- No deadline.",
               f"- Allowed: {', '.join(ACTIONS[action] for action in plan['actions']) or 'nothing without you'}.",
               "- Permissions: " + ("asks before everything but reading" if shown["ceiling"] == "strict" else "asks before risky actions") + ".",

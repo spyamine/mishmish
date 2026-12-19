@@ -18,6 +18,7 @@ from . import homestore
 TAIL_BYTES = 512 * 1024
 MAX_FILES = 6
 UNKNOWN_RESET_RECHECK = 30 * 60
+SAME_RESET = 60 * 60  # reported reset times of one window drift a little
 CLAUDE_WINDOWS = {"five_hour": 300, "seven_day": 10080, "seven_day_sonnet": 10080, "seven_day_opus": 10080}
 
 
@@ -205,6 +206,36 @@ def live_windows(reading: dict | None, now: float | None = None, *, model: str |
 def highest(reading: dict | None, now: float | None = None, *, model: str | None = None) -> dict | None:
     windows = live_windows(reading, now, model=model)
     return max(windows, key=lambda w: w["used_percent"]) if windows else None
+
+
+def newest(spec) -> dict | None:
+    """The newest usage this account has reported. Costs nothing."""
+    if spec.kind == "codex":
+        from . import accounts
+
+        return codex_account_reading(spec.account, codex_home(accounts.env_for(spec.kind, spec.account) or None))
+    return homestore.usage(spec.key)
+
+
+def longest(windows: list[dict]) -> list[dict]:
+    """The limits that take longest to start over, usually the weekly ones."""
+    most = max((w.get("window_minutes") or 0 for w in windows), default=0)
+    return [w for w in windows if most and w.get("window_minutes") == most]
+
+
+def points_used(before: dict | None, after: dict | None, since: float, model: str | None = None) -> float | None:
+    """How many percentage points of its account's longest limit went by between two readings, other work on that account
+    included. None when they don't tell: no reading since the work began, or a limit that started over in between."""
+    if not before or not after or (after.get("checked_at") or 0) < since:
+        return None
+    earlier = {w["name"]: w for w in before.get("windows") or []}
+    points = []
+    for window in longest([w for w in after.get("windows") or [] if _window_applies(w["name"], model)]):
+        old = earlier.get(window["name"])
+        if not old or abs((old.get("resets_at") or 0) - (window.get("resets_at") or 0)) > SAME_RESET:
+            return None
+        points.append(window["used_percent"] - old["used_percent"])
+    return max(points) if points and min(points) >= 0 else None
 
 
 def percent_left(used: float) -> int:

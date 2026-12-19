@@ -25,6 +25,7 @@ src/mishmish/
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
 ├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
 ├── missions.py        a goal, its tasks and its limits: checked, previewed and approved, then where each task stands
+├── budgets.py         what a mission may use and has used: attempts, time, subscription limits and its deadline
 ├── mission_runner.py  carries out an approved mission, one worker at a time, and passes results from task to task
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
 ├── notices.py         telling the owner's linked private chats that tracked work needs them
@@ -190,7 +191,19 @@ the approved ceiling. A started plan can't be edited.
 A task starts from the results before it. `snapshot` commits a finished checkout through a separate index, on no branch, and
 `combined` merges several in a temporary worktree. A conflict, or files that changed since their check, blocks the task. A
 review that follows changes reads a copy that has them; any other review reads the project folder. Ignored files aren't passed on.
-The budget isn't enforced yet.
+
+**Budgets.** `budgets.py` keeps no counter: a mission's attempts (`runs`) are the account, so a change of brain, a restart or
+`/delegate resume` on one of its tasks can't start the count again. `Tasks.claim` refuses an attempt (`LimitReached`) in the
+transaction that would start it. While one runs, `Tasks.overrun` ends it when the minutes or the deadline are reached. It is
+then `paused`, its partial changes stay, and actions with an unknown outcome need your review first. An attempt counts from
+its claim, and is given back if no worker was started. Time is settled when the attempt ends, checks included, or up to its last sign
+of life (`seen_at`) after a crash. Checking a result again counts for nothing.
+
+A limit on `usage` is optional. It is in percentage points of each account's longest limit, read before and after an attempt
+(`usage.points_used`) and added up across brains. It includes whatever else used that account meanwhile, and it can't
+interrupt an attempt, so one can go past it. It isn't a cap on money, and no such cap is offered. When an account reports nothing, or an
+attempt couldn't be measured, the mission pauses rather than guess. `Missions.extend` is the only way past a limit: the owner
+adds to it, and the approved plan stays unchanged. Extending usage also accepts the attempts whose usage is unknown so far.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

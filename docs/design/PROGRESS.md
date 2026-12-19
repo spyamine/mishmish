@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets). Platform CI for sections 01 to 04 is still open.**
+**Next up — [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress). Platform CI for sections 01 to 04 is still open.**
 
-**18 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**19 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined, approved and run from code. Their budget isn't enforced and no interface offers them.
+Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined, approved and run from code, within enforced limits. No interface offers them.
 
 ## Section board
 
@@ -16,7 +16,7 @@ Sections 01 to 04 are built. Their gates still require the platform CI matrix. M
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
-| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 2/4 | Pending | 4 |
+| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 3/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
@@ -57,7 +57,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - [x] [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission)
 - [x] [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks)
-- [ ] [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets)
+- [x] [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets)
 - [ ] [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress)
 
 ### 06 · Watches and optional background runtime
@@ -342,6 +342,15 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - **Fixed** — a stop or pause recorded just before Mishmish died was lost, so an unattended resume could continue the mission. It now counts as stopped or paused until the owner resumes. The new test failed first. `test_mission_runs.py` and `test_missions.py` passed. Full suite and CI: not run.
 - **Left for 05C** — the review also noted that the approved attempts and minutes aren't enforced, and that the deadline isn't checked during an attempt. Both belong to 05C, which must land before any interface offers missions.
+
+### 2026-12-19 · 05C · Done · from d077f31
+
+- **Built** — `budgets.py` (`limits`, `spent`, `refusal`, `overrun`), `Missions.extend`, `usage.points_used`, and schema 8 (`mission_extensions`, and time, charge and usage on `runs`). `Tasks.claim` refuses an attempt past a limit, also one resumed with `/delegate`. The minutes and the deadline now end a running attempt. `progress` gives the limits and what is used.
+- **Tests** — new `test_budgets.py`, written first, with a fake clock and fake quotas: a brain switch, empty allowances, timeouts with uncertain effects, checks cut short, crashes, unknown usage, extensions and the upgrade from schema 7. With 20 related files, macOS, Python 3.10: 967 passed, 1 skipped. **Full suite and CI: not run.** No real provider run.
+- **Decisions** — The attempts themselves are the account, so there is no counter to reset. A limit on usage is optional, in points of each account's longest limit, and the preview says it isn't a limit on money. With one set, usage that can't be measured pauses the mission until the owner extends it. An attempt whose worker never started is given back. A crash is charged up to its last sign of life. Checking again costs nothing. Extensions are the owner's only, and leave the approved plan as it was. No separate backoff: nothing retries by itself, and each resumed attempt counts.
+- **Limits** — Usage is read after an attempt, so one attempt can go past its limit. Accounts report rounded percentages, so a small attempt can read as 0, and other work on the same account counts too. Time runs while the computer sleeps. The time of a worker that outlives Mishmish counts only as far as someone looked. An unattended run that waits between retries belongs to 06. No interface (05D), so no changelog or help entry.
+- **Rollback** — the store is copied to `tasks.sqlite3.v7.bak` first. An older Mishmish refuses the upgraded store.
+- **Next exact action** — 05D. Its interfaces need a way to extend a limit, since messages tell the owner to.
 
 ### Template for the next update
 

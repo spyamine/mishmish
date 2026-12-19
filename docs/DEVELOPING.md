@@ -91,6 +91,7 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | delegating and learning from helpers | `src/mishmish/delegate.py` |
 | tracked work, the same from every interface | `src/mishmish/work_service.py`, `src/mishmish/tasks.py` |
 | missions: plans, limits and their approval | `src/mishmish/missions.py` |
+| missions: attempts, time and usage limits | `src/mishmish/budgets.py` |
 | missions: order, results passed on, pause and stop | `src/mishmish/mission_runner.py` |
 | what `mishmish serve` prints | `src/mishmish/activity.py` |
 | the built-in help | `src/mishmish/help.py` |

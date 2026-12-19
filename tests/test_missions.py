@@ -60,6 +60,13 @@ def approve(ws, mission, **fields):
     return store.approve(asking(ws, **fields), mission, store.preview(asking(ws, **fields), mission)["token"])
 
 
+def without_budgets(db):
+    """Take version 8 out of a store, to see an older one being upgraded."""
+    db.execute("DROP TABLE mission_extensions")
+    for column in ("seconds", "clock", "seen_at", "charged", "used"):
+        db.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+
+
 # ----------------------------------------------------------------------------- saving
 def test_a_release_plan_comes_back_from_storage_as_it_was_written(repo):
     mission = define(repo)
@@ -89,6 +96,7 @@ def test_an_existing_store_gains_missions_and_keeps_its_tasks(repo):
     store = tasks.Tasks(repo)
     task, _ = store.create("Earlier work")
     with closing(sqlite3.connect(store.path)) as db, db:
+        without_budgets(db)
         for table in ("mission_steps", "mission_approvals", "mission_plans", "missions"):
             db.execute(f"DROP TABLE {table}")
         db.execute("ALTER TABLE tasks DROP COLUMN background")

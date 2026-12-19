@@ -11,9 +11,9 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import delegate, handoff, policy, tasks, verify
+from . import budgets, delegate, handoff, policy, tasks, verify
 from .execution import REVIEW, SCHEDULED, WORKTREE
-from .missions import CONTROLS, DECISION, MissionError, Missions, past_deadline
+from .missions import CONTROLS, DECISION, MissionError, Missions
 from .work_service import WorkRefused, WorkRequest, WorkService
 from .workspace import Workspace
 
@@ -136,15 +136,16 @@ class MissionRunner:
             failed = [name for name in tried if here[name]["state"] == "failed"]
             if failed and "task failed" in stops:
                 return "blocked", f"'{failed[0]}' failed, and this mission stops there: {here[failed[0]]['reason']}"
-            if past_deadline(current["plan"]):
-                return "blocked", "The deadline has passed."
             chosen = next((step for step in current["plan"]["tasks"] if step["strategy"] != DECISION
                            and step["id"] not in tried and self._can_start(here[step["id"]], unattended)), None)
             if chosen is None:
                 return self._nothing_left(steps)
+            with self.store._db() as db:
+                limit = budgets.refusal(db, mission)  # before anything is prepared; the claim decides
+            halted = limit or self._attempt(current, chosen, here, emit, "approval needed" in stops)
+            if halted:
+                return "blocked", halted
             tried.add(chosen["id"])
-            if self._attempt(current, chosen, here, emit, "approval needed" in stops):
-                return "blocked", f"'{chosen['id']}' needed an approval, and this mission stops there."
 
     @staticmethod
     def _can_start(step: dict, unattended: bool) -> bool:
@@ -159,8 +160,8 @@ class MissionRunner:
         reasons += [f"'{step['id']}' isn't done: {step['reason']}" for step in steps if step["state"] == "failed"]
         return "waiting" if asking else "blocked", " ".join(reasons)
 
-    def _attempt(self, current: dict, step: dict, here: dict, emit, stop_at_approval: bool) -> bool:
-        """Give one task to its worker and wait. True when the mission must stop because an approval was needed."""
+    def _attempt(self, current: dict, step: dict, here: dict, emit, stop_at_approval: bool) -> str:
+        """Give one task to its worker and wait. Returns why the mission must stop there, or ""."""
         mission, asked = current["id"], []
 
         def guard(db) -> None:
@@ -182,11 +183,13 @@ class MissionRunner:
             service.dispatch(accepted, helper_factory=self.helper_factory, read_usage=self.read_usage, emit=emit,
                              cancelled=cancelled, claimed=numbers.append, guard=guard)
         except _Halted:
-            return False  # it never started; the loop sees why
+            return ""  # it never started; the loop sees why
+        except tasks.LimitReached as error:  # the mission's doing, not the task's
+            return str(error)
         except (tasks.TaskError, WorkRefused, delegate.DelegationError) as error:
             reason = str(error)
         self._note(mission, step["id"], task, reason)
-        return bool(asked)
+        return f"'{step['id']}' needed an approval, and this mission stops there." if asked else ""
 
     def _note(self, mission: str, step: str, task: str | None, reason: str = "") -> None:
         """`reason` is why it couldn't even start. What happened once it did is the task's own record."""

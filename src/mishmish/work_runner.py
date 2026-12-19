@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import brains, delegate, execution, handoff, notices, policy, tasks, tools, verify
+from . import brains, delegate, execution, handoff, notices, policy, tasks, tools, usage, verify
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ class WorkRunner:
         self.ws = ws
         self.store = tasks.Tasks(ws)
         self.helper_factory = helper_factory
-        self.read_usage = read_usage
+        self.read_usage = read_usage or usage.newest
 
     def run(self, accepted: Accepted, emit=None, cancelled=lambda: False, claimed=None, guard=None) -> str:
         store = self.store
@@ -27,7 +28,9 @@ class WorkRunner:
         task, latest = store.get(task_id)
         mode = policy.attempt_mode(Workspace(self.ws.root), channel, latest["mode"] if latest else None)
         number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel,
-                                             reviewed=request.attempt, guard=guard)
+                                             reviewed=request.attempt, guard=guard,
+                                             measurable=lambda: bool(usage.longest(usage.live_windows(
+                                                 self.read_usage(spec), model=spec.model))))
         if number is None:
             return store.status(task_id)
         state = {}
@@ -41,6 +44,8 @@ class WorkRunner:
         journal = handoff.Journal(self.ws, task_id, number)
         folder = None
         reason = ""
+        over = ""  # the mission's limit that ended this attempt
+        launched, used = False, None
 
         def send(kind: str, data: dict) -> None:
             nonlocal last_worker_text, last_failed_check
@@ -70,9 +75,13 @@ class WorkRunner:
                                    f"See /delegate status {task_id}."})
 
         def stop_check():
+            nonlocal over
             for approval_id in store.pending_approvals(task_id, number):
                 announce(approval_id)
-            return cancelled() or store.stop_requested(task_id, number)
+            if cancelled() or store.stop_requested(task_id, number):
+                return True
+            over = over or store.overrun(task_id, number)
+            return bool(over)
 
         worker = brains.key_label(spec.session_key)
         outcome, report = "interrupted", "The worker did not report an outcome. Review the worktree before resuming."
@@ -112,14 +121,18 @@ class WorkRunner:
             with execution.working_for(attempt):
                 tools.RUNTIME.approval_notice = lambda approval: announce(approval.id)
                 launch = journal.begin("provider run", observation=True)
+                launched, before, began = True, self.read_usage(spec), time.time()
                 result = delegate.run_helper(self.ws, spec.kind, brief, channel, send,
                                              stop_check, self.read_usage, self.helper_factory,
                                              attempt=attempt, state=state, on_spawn=lambda pid: store.child_started(number, pid),
                                              spec=spec, on_thread=lambda thread: store.thread_started(number, thread))
                 journal.received(launch)
+                launched, used = result.launched, usage.points_used(before, self.read_usage(spec), began, spec.model)
             if state.get("thread_id"):
                 store.thread_started(number, state["thread_id"])
-            if result.stopped:
+            if result.stopped and over:
+                outcome, report = "paused", over + ("" if review else " Partial changes are in the worktree.")
+            elif result.stopped:
                 outcome, report = "stopped", "Stopped by the user." + ("" if review else " Partial changes are in the worktree.")
             elif result.ok:
                 outcome, report = "completed", delegate._strip_section(result.reply) or "The worker returned no report."
@@ -139,9 +152,12 @@ class WorkRunner:
                 if outcome != "stopped":
                     outcome = "paused"
                 report += f"\n{handoff.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
+                reason = f"{over} {handoff.REVIEW_REQUIRED}" if over else ""
             if outcome == "completed":  # the worker's word isn't enough
                 outcome = "interrupted"  # what gets recorded if checking breaks off: never an unchecked "completed"
                 outcome, reason = verify.check_task(store, task, number, Path(attempt.folder), channel, stop_check)
+                if outcome == "stopped" and over:
+                    outcome, reason = "paused", f"{over} The work was not checked."
             journal.save(store.changes(task), handoff.REVIEW_REQUIRED if unresolved else
                          "Review the worker report." if outcome == "completed" else "Continue from the current checkout.",
                          "A tool reported an error." if last_failed_check else "")
@@ -150,7 +166,8 @@ class WorkRunner:
         except (tasks.TaskError, execution.ExecutionError) as error:
             outcome, report = "blocked", str(error)
         finally:
-            store.finish(number, outcome, handoff.redacted(self.ws, report, 4000), handoff.redacted(self.ws, reason, 500))
+            store.finish(number, outcome, handoff.redacted(self.ws, report, 4000), handoff.redacted(self.ws, reason, 500),
+                         launched=launched, used=used)
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": outcome, "task": task_id})
         return store.status(task_id)

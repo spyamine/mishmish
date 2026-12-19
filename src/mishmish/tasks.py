@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
+from . import budgets
 from .execution import DEFERRED, OWNER_REF, REVIEW, STRATEGIES, WORKTREE
 from .safety import printable
 from .workspace import Workspace
@@ -26,7 +27,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 7  # 0 is the store from before it had a version
+SCHEMA = 8  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -110,6 +111,16 @@ MISSION_RUN_STATEMENTS = (
         PRIMARY KEY (mission, step))""",
     "ALTER TABLE tasks ADD COLUMN background TEXT NOT NULL DEFAULT ''",  # what a worker is told besides the goal
 )
+BUDGET_STATEMENTS = (
+    budgets.TABLE,
+    "ALTER TABLE runs ADD COLUMN seconds REAL NOT NULL DEFAULT 0",  # how long it worked, once that is settled
+    "ALTER TABLE runs ADD COLUMN clock REAL",  # since when it has been working, until it is settled
+    "ALTER TABLE runs ADD COLUMN seen_at REAL",  # its last sign of life, for one that never reported its end
+    "ALTER TABLE runs ADD COLUMN charged INTEGER NOT NULL DEFAULT 1",  # 0: no worker was started after all
+    "ALTER TABLE runs ADD COLUMN used REAL",  # points of its account's longest limit, or NULL when nothing said so
+    "UPDATE runs SET seconds = MAX(0, ended_at - started_at) WHERE started_at IS NOT NULL AND ended_at IS NOT NULL",
+)
+SEEN_EVERY = 10  # seconds between two signs of life
 RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
 RETIRED = ("completed", "stopped")  # a saved request in one of these is off the queue
 # Every state a task can be in, and where it may go from there. `_transition` is the only writer of a task's state.
@@ -132,6 +143,10 @@ TRANSITIONS = {
 
 class TaskError(ValueError):
     pass
+
+
+class LimitReached(TaskError):
+    """The mission this task belongs to has used what it may. Nothing was started."""
 
 
 def _version(db) -> int:
@@ -181,6 +196,9 @@ def migrate(path: Path) -> None:
                     db.execute(statement)
             if version < 7:
                 for statement in MISSION_RUN_STATEMENTS:
+                    db.execute(statement)
+            if version < 8:
+                for statement in BUDGET_STATEMENTS:
                     db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
@@ -381,8 +399,15 @@ class Tasks:
         if run is not None and run["state"] == "running" and self._state(run) == "interrupted":
             number = run["number"]
             db.execute("UPDATE runs SET state = 'interrupted', ended_at = ? WHERE number = ?", (time.time(), number))
+            if run["clock"] is not None:  # nobody knows when it ended, only when it was last seen
+                self._settle(db, run, run["seen_at"])
             self._transition(db, task, number, "interrupted", "The worker process exited without recording an outcome.")
             self._close_requests(db, task, number, stopped=False, expired=True)
+
+    @staticmethod
+    def _settle(db, run, ended: float) -> None:
+        db.execute("UPDATE runs SET seconds = seconds + ?, clock = NULL WHERE number = ?",
+                   (max(0, ended - run["clock"]), run["number"]))
 
     def standing(self, task_id: str):
         """(task, latest attempt, is it being worked on), after recording an attempt whose process is gone."""
@@ -390,7 +415,10 @@ class Tasks:
             db.execute("BEGIN IMMEDIATE")
             self._recover(db, task_id, self._latest(db, task_id))
             run = self._latest(db, task_id)
-            return self._get(db, task_id), run, self._state(run) == "running"
+            active = self._state(run) == "running"
+            if active and run["clock"] is not None:  # also for a worker that outlived the process that would say so
+                db.execute("UPDATE runs SET seen_at = ? WHERE number = ?", (budgets.now(), run["number"]))
+            return self._get(db, task_id), run, active
 
     def summaries(self, limit: int = 20) -> list[dict]:
         """The newest tasks, enough of each to recognise it."""
@@ -427,8 +455,10 @@ class Tasks:
             raise TaskError(f"Task {task_id} cannot resume while it is {state}.")
 
     def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None,
-              origin: str | None = None, *, reviewed: int = 0, guard: Callable | None = None):
-        """`guard` gets the store while it is locked, and raises when the attempt may no longer start."""
+              origin: str | None = None, *, reviewed: int = 0, guard: Callable | None = None,
+              measurable: Callable[[], bool] | None = None):
+        """`guard` gets the store while it is locked, and raises when the attempt may no longer start. A mission's limits hold
+        here for any of its tasks, whoever resumes it. `measurable`: does the account this would use report its usage?"""
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             if guard:
@@ -441,6 +471,12 @@ class Tasks:
                 return None, previous, mode
             state = self._state(previous)
             self._refuse(task_id, state)
+            if state == "interrupted":
+                self._recover(db, task_id, previous)
+            mission = budgets.mission_of(db, task_id)
+            reason = budgets.refusal(db, mission, measurable) if mission else ""
+            if reason:
+                raise LimitReached(reason)
             if reviewed:
                 if previous is None or previous["number"] != reviewed:
                     raise TaskError("That checkpoint is out of date. Open the current task status.")
@@ -448,13 +484,12 @@ class Tasks:
                               WHERE scope = ? AND attempt <= ? AND (state IN ('pending', 'reported') OR
                               (kind = 'file change' AND state = 'received'))""", (task_id, reviewed))
                 self._event(db, task_id, reviewed, "reviewed", "Owner reviewed the unresolved handoff checkpoint.")
-            if state == "interrupted":
-                self._recover(db, task_id, previous)
             if strategy == REVIEW or task["ceiling"] == "strict" or previous and previous["mode"] == "strict":
                 mode = "strict"
-            row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request, origin, started_at)
-                                VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)""",
-                             (task_id, program, account, model, mode, os.getpid(), request, origin, time.time()))
+            row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request, origin, started_at, clock, seen_at)
+                                VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)""",
+                             (task_id, program, account, model, mode, os.getpid(), request, origin, time.time(),
+                              budgets.now(), budgets.now()))
             number = row.lastrowid
             self._transition(db, task_id, number, "running", "Worker claimed the attempt.")
             return number, previous, mode
@@ -544,8 +579,10 @@ class Tasks:
             db.execute("UPDATE tasks SET accepted_revision = ?, accepted_at = ? WHERE id = ?", (revision, time.time(), task_id))
             self._event(db, task_id, number, "accepted", "The owner accepted the result.")
 
-    def finish(self, number: int, state: str, report: str, reason: str = "") -> None:
-        """`report` is the worker's own account. `reason` says why the task isn't done when the report doesn't."""
+    def finish(self, number: int, state: str, report: str, reason: str = "", *, launched: bool = True,
+               used: float | None = None) -> None:
+        """`report` is the worker's own account. `reason` says why the task isn't done when the report doesn't.
+        `launched`: did a worker start at all? `used` is what it took of its account's limit, None when nothing said so."""
         if state not in (RESUMABLE - {"queued"}) | {"completed"}:
             raise TaskError(f"Invalid attempt outcome: {state}")
         with self._db() as db:
@@ -553,6 +590,10 @@ class Tasks:
             run = db.execute("SELECT * FROM runs WHERE number = ?", (number,)).fetchone()
             if run is None or run["state"] != "running":
                 return
+            if run["clock"] is not None:  # not for an attempt taken again only to check it: that one is settled
+                self._settle(db, run, budgets.now())
+                db.execute("UPDATE runs SET charged = ?, used = ? WHERE number = ?",
+                           (int(launched), used if launched else 0, number))
             task = run["task"]
             if self._latest(db, task)["number"] != number:  # a newer attempt owns the task now
                 db.execute("UPDATE runs SET state = 'interrupted', ended_at = ? WHERE number = ?", (time.time(), number))
@@ -589,6 +630,14 @@ class Tasks:
     def stop_requested(self, task: str, number: int) -> bool:
         with self._db() as db:
             return self._stop_requested(db, task, number)
+
+    def overrun(self, task: str, number: int) -> str:
+        """Why this attempt must end now, or "". Asked again and again while it works, so it also notes the sign of life."""
+        with self._db() as db:
+            moment = budgets.now()
+            db.execute("UPDATE runs SET seen_at = ? WHERE number = ? AND clock IS NOT NULL AND seen_at <= ?",
+                       (moment, number, moment - SEEN_EVERY))
+            return budgets.overrun(db, task)
 
     def pending_approvals(self, task: str, number: int) -> list[str]:
         with self._db() as db:

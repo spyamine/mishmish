@@ -5,13 +5,13 @@ import sys
 
 import pytest
 
-from mishmish import missions, tasks
+from mishmish import budgets, missions, tasks
 from mishmish.mission_runner import MissionRunner
 from mishmish.missions import MissionError, Missions
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
 from test_delegation import Helper, _committed_project, world  # noqa: F401
-from test_missions import asking
+from test_missions import asking, without_budgets
 
 
 def task(name, *after, strategy="worktree", **fields):
@@ -245,7 +245,7 @@ def test_a_passed_deadline_starts_nothing_more(repo, monkeypatch):
     mission = approved(repo, *DIAMOND, deadline="2999-01-01T00:00:00Z")
 
     def late(folder, stop_check):
-        monkeypatch.setattr(missions, "_now", lambda: 1e12)
+        monkeypatch.setattr(budgets, "now", lambda: 1e12)
 
     crew = Crew(top=late)
     found = run(repo, mission, crew)
@@ -429,6 +429,7 @@ def test_a_store_from_before_missions_ran_keeps_its_missions(repo):
 
     mission, store = approved(repo, *DIAMOND), tasks.Tasks(repo)
     with closing(sqlite3.connect(store.path)) as db, db:
+        without_budgets(db)
         db.execute("DROP TABLE mission_steps")
         for column in ("state", "reason", "base", "runner", "wanted"):
             db.execute(f"ALTER TABLE missions DROP COLUMN {column}")

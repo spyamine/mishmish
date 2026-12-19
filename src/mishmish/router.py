@@ -115,10 +115,7 @@ class Router:
 
     def read_usage(self, spec: BrainSpec) -> dict | None:
         """The newest usage this account has reported. Costs nothing."""
-        if spec.kind == "codex":
-            env = accounts.env_for(spec.kind, spec.account)
-            return usage.codex_account_reading(spec.account, usage.codex_home(env or None))
-        return homestore.usage(spec.key)
+        return usage.newest(spec)
 
     def _highest(self, spec: BrainSpec) -> dict | None:
         return usage.highest(self.read_usage(spec), self.clock(), model=spec.model)
