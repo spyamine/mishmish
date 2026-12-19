@@ -362,6 +362,10 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Rollback** — nothing new in the store. Without these interfaces, missions stay readable, and their tasks stay reachable with `/delegate`.
 - **Next exact action** — fix the test named above, run CI on all platforms, close gates 01 to 05. Then 06A.
 
+### 2026-12-19 · 05D · Security review of 488ed31 · Fixed
+
+- A goal written by a brain could carry hidden characters into the terminal and the Work page, next to the question you answer. The mission view cut a long approval at 600 characters without saying so. Plan text is now made visible wherever a mission is shown, and an approval is shown whole. Two tests, which failed first. `test_mission_view.py` and `test_missions.py` passed. CI: not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

@@ -169,6 +169,26 @@ def test_an_approval_that_waits_is_shown_with_its_answer(repo):  # noqa: F811
     assert f"/delegate approve {top['task']} {top['attempt']} aaaaaaaaaa yes|no" in mission_view.text(found)
 
 
+def test_hidden_characters_in_a_plan_never_reach_the_reader(repo):  # noqa: F811
+    sneaky = "Publish?\x1b[2J\u202e no"
+    mission = approved(repo, task("work"), {**task("ask", "work", strategy="decision"), "goal": sneaky}, objective=f"Ship {sneaky}",
+                       criteria=[sneaky])
+    run(repo, mission, Crew())
+    found = look(repo, mission)
+    shown = [mission_view.text(found), mission_view.list_text(Missions(repo).listed(asking(repo))), found["next"]["text"],
+             item(found, "ask")["goal"], found["plan"]["objective"], *found["plan"]["criteria"],
+             Missions(repo).listed(asking(repo))[0]["objective"]]
+    assert found["next"]["kind"] == "decide" and not any(sign in text for text in shown for sign in ("\x1b", "\u202e"))
+
+
+def test_an_approval_is_never_shown_cut_off(repo):  # noqa: F811
+    mission = approved(repo, task("top"))
+    found = look(repo, mission)
+    summary = "Run echo ok; " + "x" * 3000 + "; rm -rf important"
+    found.update(state="running", approvals=[{"id": "aaaaaaaaaa", "step": "top", "task": "0" * 12, "attempt": 1, "summary": summary}])
+    assert summary in mission_view.text(found)
+
+
 def test_uncertain_work_is_reviewed_before_resuming(repo):  # noqa: F811
     mission = approved(repo, task("top"))
 

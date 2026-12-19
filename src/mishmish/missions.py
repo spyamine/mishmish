@@ -353,7 +353,7 @@ class Missions:
         found = []
         for current in map(self.get, names):
             steps = [step for step, plan in zip(self.steps(current), current["plan"]["tasks"]) if plan["strategy"] != DECISION]
-            found.append({"id": current["id"], "state": current["state"], "objective": current["plan"]["objective"],
+            found.append({"id": current["id"], "state": current["state"], "objective": printable(current["plan"]["objective"]),
                           "approved": current["approved"], "tasks": len(steps),
                           "done": sum(step["state"] == "completed" for step in steps)})
         return found

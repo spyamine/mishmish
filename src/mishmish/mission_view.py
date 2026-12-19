@@ -35,7 +35,7 @@ STATES = {"ended": "ended, without what you said no to"}
 
 # ----------------------------------------------------------------------------- facts
 def _item(store: tasks.Tasks, plan: dict, step: dict) -> dict:
-    found = {**step, "goal": plan["goal"], "strategy": plan["strategy"], "program": plan["program"], "after": plan["after"],
+    found = {**step, "goal": printable(plan["goal"]), "strategy": plan["strategy"], "program": plan["program"], "after": plan["after"],
              "attempt": None, "verification": None, "accepted": "no", "verified": False, "checks": [], "report": "",
              "worktree": None, "changes": "", "approvals": [], "recovery": ""}
     if step["task"]:
@@ -86,7 +86,7 @@ def _next(found: dict, refusal: str) -> dict:
                    f"/delegate resume {unsure['task']} reviewed {unsure['attempt']}")
     asking = next((item for item in items if item["state"] == "needs you"), None)
     if asking:
-        return say("decide", f"Decide: {asking['goal']}", f"/mission decide {mission} {asking['id']} yes|no")
+        return say("decide", f"Decide: {' '.join(asking['goal'].split())}", f"/mission decide {mission} {asking['id']} yes|no")
     if found["shown_state"] == "ended":
         declined = next(item["id"] for item in items if item["state"] == "skipped")
         return say("ended", "Nothing is left to do. You can still change your no to a yes.", f"/mission decide {mission} {declined} yes")
@@ -103,8 +103,10 @@ def overview(ws: Workspace, request: WorkRequest, mission: str) -> dict:
     work = [item for item in items if item["strategy"] != DECISION]
     states = [item["state"] for item in items]
     shown = missions.preview(request, mission)
+    plan = {**found["plan"], "objective": printable(found["plan"]["objective"]),  # a brain may have written them
+            "criteria": [printable(line) for line in found["plan"]["criteria"]]}
     found.update(
-        items=items, shown_state=found["state"],
+        plan=plan, items=items, shown_state=found["state"],
         preview={"text": preview_text(shown), "token": shown["token"], "blockers": shown["blockers"]},
         allowance=_allowance(found["limits"], found["spent"]),
         approvals=[{**approval, "step": item["id"], "task": item["task"]} for item in items for approval in item["approvals"]],
@@ -144,7 +146,7 @@ GROUPS = (("completed", "Done"), ("running", "Working on"), ("needs you", "Needs
 
 
 def text(found: dict) -> str:
-    following = [f"Next: {found['next']['text']}", *([found["next"]["command"]] if found["next"]["command"] else [])]
+    following = [f"Next: {printable(found['next']['text'])}", *([found["next"]["command"]] if found["next"]["command"] else [])]
     if found["state"] == "draft":
         return "\n".join([found["preview"]["text"], "", *following])
     counts, allowance = found["counts"], found["allowance"]
@@ -158,7 +160,7 @@ def text(found: dict) -> str:
         if chosen:
             lines += ["", f"{title}:", *(line for item in chosen for line in _item_lines(item))]
     for request in found["approvals"]:
-        lines += ["", f"Approval {request['id']} for '{request['step']}':", printable(request["summary"])[:600]]
+        lines += ["", f"Approval {request['id']} for '{request['step']}':", printable(request["summary"])]  # all of it: a yes is for exactly this
     left = [f"{allowance[name]['left']} of {allowance[name]['limit']} {'points of usage' if name == 'usage' else name}"
             for name in budgets.AMOUNTS if allowance[name]]
     lines += ["", f"Left: {', '.join(left)}" + (f" · until {allowance['deadline']}" if allowance["deadline"] else "")]
