@@ -24,7 +24,8 @@ src/mishmish/
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
 ├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
-├── missions.py        a goal, its tasks and its limits: checked, previewed and approved. Nothing runs one yet
+├── missions.py        a goal, its tasks and its limits: checked, previewed and approved, then where each task stands
+├── mission_runner.py  carries out an approved mission, one worker at a time, and passes results from task to task
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
 ├── notices.py         telling the owner's linked private chats that tracked work needs them
 ├── verify.py          the checks a finished job must pass, and whether their evidence still holds
@@ -176,7 +177,20 @@ budget, a deadline with its UTC offset, and reasons to stop. Missing fields, unk
 stay inside the plan until they start, so `/delegate` can't pick one up early. Every edit is a new revision that is never
 changed, and an approval belongs to one revision and to the permissions its preview showed (`token`). A brain may draft a
 plan without checks, but only the owner adds checks or approves it. Approving a version again never loosens its permissions. Publishing is never an allowed action: it is a `decision` task, which no worker gets. No
-interface offers missions yet, and nothing runs them.
+interface offers missions yet.
+
+`mission_runner.py` carries out an approved one. A step becomes an ordinary tracked task the first time it can start, under the
+request key `mission:ID:STEP`, so a crash can't create it twice. One process at a time holds the mission (`missions.runner`).
+Ready tasks go in the order of the plan, each at most once per run: only the owner resuming is a retry. A failure blocks what
+depends on it, and the reason is worked out from the tasks on each read. A pause lets the current task finish, a stop ends it,
+and `Tasks.claim` checks both in the transaction that starts an attempt. After a restart, a mission waits for a worker that is
+still alive, and uncertain actions need the owner's review like those of any task. Attempts use the `scheduled` origin and
+the approved ceiling. A started plan can't be edited.
+
+A task starts from the results before it. `snapshot` commits a finished checkout through a separate index, on no branch, and
+`combined` merges several in a temporary worktree. A conflict, or files that changed since their check, blocks the task. A
+review that follows changes reads a copy that has them; any other review reads the project folder. Ignored files aren't passed on.
+The budget isn't enforced yet.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

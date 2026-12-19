@@ -239,13 +239,13 @@ class WorkService:
         return WorkResult(task=self.store.details(request.task_id))
 
     def dispatch(self, accepted: Accepted, *, helper_factory=None, read_usage=None, emit=None, cancelled=lambda: False,
-                 claimed=None) -> str:
+                 claimed=None, guard=None) -> str:
         from .work_runner import WorkRunner
 
         self.authorize(accepted.request)
         if accepted.duplicate:
             return self.store.status(accepted.task_id)
-        return WorkRunner(self.ws, helper_factory=helper_factory, read_usage=read_usage).run(accepted, emit, cancelled, claimed)
+        return WorkRunner(self.ws, helper_factory=helper_factory, read_usage=read_usage).run(accepted, emit, cancelled, claimed, guard)
 
     def submit(self, request: WorkRequest, **runner_options) -> WorkResult:
         """Accept and dispatch a job without an Agent or a conversational session."""

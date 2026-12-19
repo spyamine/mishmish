@@ -10,6 +10,7 @@ import subprocess
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Callable
 from uuid import uuid4
 
 from .execution import DEFERRED, OWNER_REF, REVIEW, STRATEGIES, WORKTREE
@@ -25,7 +26,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 6  # 0 is the store from before it had a version
+SCHEMA = 7  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -97,6 +98,18 @@ MISSION_TABLES = (
         mission TEXT NOT NULL, revision INTEGER NOT NULL, ceiling TEXT NOT NULL, origin TEXT, at REAL NOT NULL,
         PRIMARY KEY (mission, revision))""",
 )
+MISSION_RUN_STATEMENTS = (
+    "ALTER TABLE missions ADD COLUMN state TEXT NOT NULL DEFAULT 'draft'",
+    "ALTER TABLE missions ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE missions ADD COLUMN base TEXT",  # the commit its changes start from, chosen once
+    "ALTER TABLE missions ADD COLUMN runner INTEGER",  # the process carrying it out
+    "ALTER TABLE missions ADD COLUMN wanted TEXT NOT NULL DEFAULT ''",  # the owner's pause or stop, until the runner obeys
+    # What became of each task of the plan: the tracked task that does it, or the owner's answer to a decision.
+    """CREATE TABLE mission_steps (
+        mission TEXT NOT NULL, step TEXT NOT NULL, task TEXT, answer TEXT, reason TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (mission, step))""",
+    "ALTER TABLE tasks ADD COLUMN background TEXT NOT NULL DEFAULT ''",  # what a worker is told besides the goal
+)
 RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
 RETIRED = ("completed", "stopped")  # a saved request in one of these is off the queue
 # Every state a task can be in, and where it may go from there. `_transition` is the only writer of a task's state.
@@ -165,6 +178,9 @@ def migrate(path: Path) -> None:
                 _adopt_deferred(db)
             if version < 6:
                 for statement in MISSION_TABLES:
+                    db.execute(statement)
+            if version < 7:
+                for statement in MISSION_RUN_STATEMENTS:
                     db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA}")
             db.execute("COMMIT")
@@ -237,9 +253,9 @@ def _alive(pid: int | None) -> bool:
     return True
 
 
-def _git(cwd: Path, *args: str) -> str:
+def _git(cwd: Path, *args: str, extra: dict[str, str] | None = None) -> str:
     env = {key: value for key, value in os.environ.items()
-           if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+           if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")} | (extra or {})
     try:
         result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, *args], cwd=cwd,
                                 env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
@@ -272,13 +288,13 @@ class Tasks:
 
     def create(self, goal: str, request: str | None = None, *, kind: str = "coding", strategy: str = WORKTREE,
                origin: str | None = None, session: str | None = None, requirements: list | None = None,
-               ceiling: str = "careful") -> tuple[str, bool]:
-        """`kind` is what the task is for, `strategy` how it is carried out, `requirements` what must be checked at the end."""
+               ceiling: str = "careful", base: str | None = None, background: str = "") -> tuple[str, bool]:
+        """`kind` is what the task is for, `strategy` how it is carried out, `requirements` what must be checked at the end.
+        `base` is the commit to work from, when it isn't the project's latest. A review with one reads a copy of it."""
         if not goal.strip():
             raise TaskError("Tell the delegate what to do.")
         self.check_strategy(strategy)
-        base = None
-        if strategy == WORKTREE:
+        if strategy == WORKTREE and base is None:
             try:
                 base = self.head()
             except TaskError as error:
@@ -288,10 +304,10 @@ class Tasks:
         self.root.mkdir(mode=0o700, exist_ok=True)
         task_id = uuid4().hex[:12]
         with self._db() as db:
-            created = db.execute("""INSERT INTO tasks (id, goal, base, request, kind, strategy, owner, created_at, origin, session, requirements, ceiling)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request) DO NOTHING""",
+            created = db.execute("""INSERT INTO tasks (id, goal, base, request, kind, strategy, owner, created_at, origin, session, requirements, ceiling, background)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request) DO NOTHING""",
                                  (task_id, goal, base, request, kind, strategy, OWNER_REF, time.time(), origin, session,
-                                  json.dumps(requirements or []), ceiling)).rowcount
+                                  json.dumps(requirements or []), ceiling, background)).rowcount
             if not created:
                 task_id = db.execute("SELECT id FROM tasks WHERE request = ?", (request,)).fetchone()["id"]
             else:
@@ -368,6 +384,14 @@ class Tasks:
             self._transition(db, task, number, "interrupted", "The worker process exited without recording an outcome.")
             self._close_requests(db, task, number, stopped=False, expired=True)
 
+    def standing(self, task_id: str):
+        """(task, latest attempt, is it being worked on), after recording an attempt whose process is gone."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._recover(db, task_id, self._latest(db, task_id))
+            run = self._latest(db, task_id)
+            return self._get(db, task_id), run, self._state(run) == "running"
+
     def summaries(self, limit: int = 20) -> list[dict]:
         """The newest tasks, enough of each to recognise it."""
         if not self.path.is_file():
@@ -403,9 +427,12 @@ class Tasks:
             raise TaskError(f"Task {task_id} cannot resume while it is {state}.")
 
     def claim(self, task_id: str, program: str, account: str, model: str | None, mode: str, request: str | None = None,
-              origin: str | None = None, *, reviewed: int = 0):
+              origin: str | None = None, *, reviewed: int = 0, guard: Callable | None = None):
+        """`guard` gets the store while it is locked, and raises when the attempt may no longer start."""
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if guard:
+                guard(db)
             task = self._get(db, task_id)
             strategy = task["strategy"]
             self.check_strategy(strategy)
@@ -618,7 +645,7 @@ class Tasks:
     def prepare(self, task, *, create: bool = True) -> Path:
         """The folder the worker works in. Only the task's own strategy: there is no falling back to another."""
         self.check_strategy(task["strategy"])
-        if task["strategy"] == REVIEW:
+        if task["strategy"] == REVIEW and not task["base"]:
             folder = self.ws.project_root.resolve()
             if not folder.is_dir():
                 raise TaskError("The folder to review is missing.")

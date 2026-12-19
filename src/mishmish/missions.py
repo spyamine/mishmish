@@ -2,7 +2,7 @@
 
 A mission is a plan you approve before anything runs. Its tasks stay part of the plan until they start, so nothing can pick
 one up early. Each edit is a new revision, and an approval belongs to one revision: change the plan, and what you approved
-no longer counts. Nothing here runs a mission.
+no longer counts. Once it has started, its plan stays as you approved it. mission_runner.py carries it out.
 """
 
 from __future__ import annotations
@@ -27,7 +27,22 @@ HOW = {REVIEW: "reads the project folder, changes nothing", WORKTREE: "works in 
 ACTIONS = {"read": "read the project", "change": "change files in separate Git copies", "check": "run the checks listed here"}
 STOPS = {"task failed": "a task fails", "approval needed": "a worker needs your approval"}
 BUDGET = ("attempts", "minutes")
+CONTROLS = {"pause": "paused", "stop": "stopped"}  # pausing lets the current task finish, stopping ends it too
 MAX_TASKS, MAX_TEXT, MAX_LIMIT = 50, 4000, 1_000_000
+
+
+def _now() -> float:
+    return time.time()
+
+
+def past_deadline(plan: dict) -> bool:
+    return bool(plan["deadline"]) and datetime.fromisoformat(plan["deadline"]).timestamp() <= _now()
+
+
+def in_order(plan: dict) -> list[dict]:
+    """The tasks, each one after those it waits for."""
+    steps = {step["id"]: step for step in plan["tasks"]}
+    return [steps[name] for name in graphlib.TopologicalSorter({name: step["after"] for name, step in steps.items()}).static_order()]
 
 
 class MissionError(tasks.TaskError):
@@ -194,7 +209,9 @@ class Missions:
             raise MissionError(f"No mission {mission} in this project.")
         return {"id": row["id"], "owner": row["owner"], "origin": row["origin"], "session": row["session"],
                 "created_at": row["created_at"], "revision": row["revision"], "plan": json.loads(row["plan"]),
-                "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"]}
+                "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"],
+                "state": "interrupted" if row["state"] == "running" and not tasks._alive(row["runner"]) else row["state"],
+                "reason": row["reason"], "base": row["base"], "wanted": row["wanted"]}
 
     @staticmethod
     def _save_plan(db, mission: str, revision: int, plan: dict) -> None:
@@ -233,6 +250,8 @@ class Missions:
             current = self._read(db, mission)
             if checked == current["plan"]:
                 return current
+            if current["state"] != "draft":
+                raise MissionError("This mission has started, so its plan stays as you approved it. Define a new one to change it.")
             if revision != current["revision"]:
                 raise MissionError("This mission changed since you opened it. Open it again before editing.")
             self._save_plan(db, mission, current["revision"] + 1, checked)
@@ -251,7 +270,7 @@ class Missions:
             except tasks.TaskError:
                 blockers.append(f"These tasks need a Git project with a first commit: {', '.join(changing)}. Set Git up, or "
                                 f"make them '{REVIEW}' to only read.")
-        if plan["deadline"] and datetime.fromisoformat(plan["deadline"]).timestamp() <= time.time():
+        if past_deadline(plan):
             blockers.append("The deadline has passed. Choose a later one.")
         for program in dict.fromkeys(step["program"] for step in plan["tasks"] if step["program"]):
             try:
@@ -283,6 +302,89 @@ class Missions:
                           VALUES (?, ?, ?, ?, ?)""", (mission, shown["revision"], shown["ceiling"], request.origin, time.time()))
             return self._read(db, mission)
 
+    # ------------------------------------------------------------------------- once it runs
+    def steps(self, current: dict) -> list[dict]:
+        """Where each task of the plan stands, in the plan's order, worked out from the tracked tasks themselves."""
+        with self.store._db() as db:
+            rows = {row["step"]: row for row in db.execute("SELECT * FROM mission_steps WHERE mission = ?", (current["id"],))}
+        found: dict[str, dict] = {}
+        for step in in_order(current["plan"]):
+            row = rows.get(step["id"])
+            here = found[step["id"]] = {"id": step["id"], "task": row["task"] if row else None, "task_state": None, "reason": ""}
+            refused = row["reason"] if row else ""
+            if here["task"]:
+                task, run, active = self.store.standing(here["task"])
+                here["task_state"] = task["state"]
+                if active or task["state"] == "completed":
+                    here["state"] = "running" if active else "completed"
+                    continue
+                if run is not None:
+                    refused = refused or task["reason"] or f"It is {task['state']}."
+            elif row and row["answer"] == "yes":
+                here["state"] = "completed"
+                continue
+            elif row and row["answer"] == "no":
+                refused = "You said no."
+            before = [found[name] for name in step["after"]]
+            broken = next((other for other in before if other["state"] in ("failed", "blocked")), None)
+            if broken:
+                here["state"] = "blocked"
+                here["reason"] = (broken["reason"] if broken["state"] == "blocked" else
+                                  f"Waits for '{broken['id']}', which isn't done: {broken['reason']}")
+            elif any(other["state"] != "completed" for other in before):
+                here["state"] = "waiting"
+            elif refused:
+                here["state"], here["reason"] = "failed", refused
+            else:
+                here["state"] = "needs you" if step["strategy"] == DECISION else "ready"
+        return [found[step["id"]] for step in current["plan"]["tasks"]]
+
+    def progress(self, request: WorkRequest, mission: str) -> dict:
+        """The mission and where each of its tasks stands, as facts."""
+        self._authorize(request, "status")
+        current = self.get(mission)
+        return {**current, "steps": self.steps(current)}
+
+    def control(self, request: WorkRequest, mission: str, operation: str) -> dict:
+        """Pause or stop. Whatever was made so far stays, and the owner can resume either one."""
+        self._authorize(request, "stop")
+        if operation not in CONTROLS:
+            raise MissionError(f"Choose one of: {', '.join(CONTROLS)}.")
+        self._check_id(mission)
+        with self.store._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._read(db, mission)
+            if current["state"] in ("draft", "completed"):
+                raise MissionError("This mission hasn't started." if current["state"] == "draft" else "This mission is complete.")
+            if current["state"] == "running":
+                if current["wanted"] != "stop":  # a pause never takes a stop back
+                    db.execute("UPDATE missions SET wanted = ? WHERE id = ?", (operation, mission))
+            elif current["state"] != "stopped":
+                db.execute("UPDATE missions SET state = ?, reason = '', runner = NULL, wanted = '' WHERE id = ?",
+                           (CONTROLS[operation], mission))
+            return self._read(db, mission)
+
+    def decide(self, request: WorkRequest, mission: str, step: str, yes: bool) -> dict:
+        """Answer a decision task whose turn has come. A no can become a yes later. A yes may already have been acted on."""
+        self._authorize(request, "accept")
+        current = self.get(mission)
+        chosen = next((item for item in current["plan"]["tasks"] if item["id"] == step and item["strategy"] == DECISION), None)
+        if chosen is None:
+            raise MissionError(f"No decision '{printable(str(step))[:40]}' in this mission.")
+        if current["state"] == "draft":
+            raise MissionError(f"This mission hasn't started, so '{step}' isn't ready to decide: it comes "
+                               f"after {', '.join(chosen['after']) or 'the start'}.")
+        here = next(item for item in self.steps(current) if item["id"] == step)
+        if here["state"] == "completed":
+            raise MissionError(f"You already said yes to '{step}'.")
+        if here["state"] in ("waiting", "blocked"):
+            raise MissionError(f"'{step}' isn't ready to decide: it comes after {', '.join(chosen['after'])}.")
+        with self.store._db() as db:
+            db.execute("""INSERT INTO mission_steps (mission, step, answer) VALUES (?, ?, ?)
+                          ON CONFLICT(mission, step) DO UPDATE SET answer = excluded.answer WHERE answer != 'yes'""",
+                       (mission, step, "yes" if yes else "no"))
+        return self.progress(request, mission)
+
 
 # ----------------------------------------------------------------------------- in words
 def _line(text: str) -> str:
@@ -293,8 +395,19 @@ def preview_text(shown: dict) -> str:
     plan, budget = shown["plan"], shown["plan"]["budget"]
     lines = [f"Mission {shown['id']} · version {shown['revision']}", _line(plan["objective"]), "", "Done when:",
              *(f"- {_line(item)}" for item in plan["criteria"]), "", "Tasks:"]
+    changed: set[str] = set()  # the tasks whose result holds changes
+    follows: set[str] = set()  # the tasks that start from such a result
+    for step in in_order(plan):
+        if changed.intersection(step["after"]):
+            follows.add(step["id"])
+        if step["id"] in follows or step["strategy"] == WORKTREE:
+            changed.add(step["id"])
     for step in plan["tasks"]:
-        parts = [step["id"], step["program"], HOW[step["strategy"]] + (" (recommended)" if step["recommended"] else ""),
+        how = HOW[step["strategy"]]
+        if step["id"] in follows and step["strategy"] != DECISION:
+            how = ("reads a copy with the changes made before it, changes nothing" if step["strategy"] == REVIEW else
+                   f"{how} that starts with the changes made before it")
+        parts = [step["id"], step["program"], how + (" (recommended)" if step["recommended"] else ""),
                  f"after {', '.join(step['after'])}" if step["after"] else ""]
         lines += [f"- {' · '.join(part for part in parts if part)}", f"  {_line(step['goal'])}"]
         lines += [f"  Check: {printable(command)}" for command in step["checks"]]

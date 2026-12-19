@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks). Platform CI for sections 01 to 04 is still open.**
+**Next up — [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets). Platform CI for sections 01 to 04 is still open.**
 
-**17 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**18 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined and approved, not run.
+Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined, approved and run from code. Their budget isn't enforced and no interface offers them.
 
 ## Section board
 
@@ -16,7 +16,7 @@ Sections 01 to 04 are built. Their gates still require the platform CI matrix. M
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
-| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 1/4 | Pending | 4 |
+| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 2/4 | Pending | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
@@ -56,7 +56,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 05 · Missions and spending limits
 
 - [x] [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission)
-- [ ] [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks)
+- [x] [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks)
 - [ ] [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets)
 - [ ] [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress)
 
@@ -328,6 +328,15 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - After an approval under strict permissions, the preview said strict while approving again could store looser ones. A brain could put a check in a draft, and a check could hide part of its command. All fixed, each with a test that failed first: the stricter permissions stay, a brain's draft can't have checks, and a check must be fully visible.
 - **Tests** — `test_missions.py`, `test_policy.py` and `test_verification.py` passed. Full suite and CI: not run.
+
+### 2026-12-19 · 05B · Done · from 56d00ee
+
+- **Built** — `mission_runner.py` (`MissionRunner.run`), `Missions.steps`, `progress`, `control` (pause, stop) and `decide`, and schema 7 (mission state, `mission_steps`, `tasks.background`). `Tasks.claim` takes a guard, so a stop that arrives just before a task starts wins.
+- **Tests** — new `test_mission_runs.py`, written first: the diamond, results passed on, conflicts, failures, pause, stop, deadline, decisions, restarts and permissions. 16 related files, macOS, Python 3.10: 754 passed. **Full suite and CI: not run.** No real provider run.
+- **Decisions** — The question left by 05A: results are passed on. A task starts from a commit of the files before it, merged when there are several, rather than sharing one copy, where a failed task's leftovers would reach the others. Nothing retries by itself: the owner resuming is the retry. A stopped mission can be resumed. Once started, a plan can't be edited. Answering a decision is included here, since a mission couldn't get past one otherwise. A task without a check passes its result on before you review it.
+- **Limits** — The budget is shown but not enforced (05C), so no interface may offer missions before that. No interface (05D), so no changelog or help entry. The deadline is checked between tasks, not during one. Ignored files aren't passed on. A worker's files reach the next worker's copy, so an instruction file it writes there (`AGENTS.md`) could be read by the next one. Claude Code workers ignore a checkout's settings; Codex wasn't checked. After a crash during an attempt, the owner reviews it with `/delegate resume ID reviewed ATTEMPT`, then resumes the mission.
+- **Rollback** — the store is copied to `tasks.sqlite3.v6.bak` first. An older Mishmish refuses the upgraded store.
+- **Next exact action** — 05C.
 
 ### Template for the next update
 

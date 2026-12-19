@@ -19,7 +19,7 @@ class WorkRunner:
         self.helper_factory = helper_factory
         self.read_usage = read_usage
 
-    def run(self, accepted: Accepted, emit=None, cancelled=lambda: False, claimed=None) -> str:
+    def run(self, accepted: Accepted, emit=None, cancelled=lambda: False, claimed=None, guard=None) -> str:
         store = self.store
         request, task_id, spec = accepted.request, accepted.task_id, accepted.spec
         session_id, channel = request.actor, request.origin
@@ -27,7 +27,7 @@ class WorkRunner:
         task, latest = store.get(task_id)
         mode = policy.attempt_mode(Workspace(self.ws.root), channel, latest["mode"] if latest else None)
         number, previous, mode = store.claim(task_id, spec.kind, spec.account, spec.model, mode, request.key, channel,
-                                             reviewed=request.attempt)
+                                             reviewed=request.attempt, guard=guard)
         if number is None:
             return store.status(task_id)
         state = {}
@@ -95,7 +95,7 @@ class WorkRunner:
             where = "Follow it on the Work page." if channel == "dashboard" else f"Check progress with /delegate status {task_id}."
             send("brain", {"text": f"Task {task_id} · {spec.label} · "
                                    f"{'reading only' if review else 'worktree based on ' + task['base'][:8]}. {where}"})
-            brief = task["goal"]
+            brief = task["goal"] + (f"\n\n{task['background']}" if task["background"] else "")
             if store.requirements(task):
                 brief += "\n\nIt counts as done when these pass in your checkout: " + "; ".join(store.requirements(task))
             if previous:

@@ -89,8 +89,9 @@ def test_an_existing_store_gains_missions_and_keeps_its_tasks(repo):
     store = tasks.Tasks(repo)
     task, _ = store.create("Earlier work")
     with closing(sqlite3.connect(store.path)) as db, db:
-        for table in ("mission_approvals", "mission_plans", "missions"):
+        for table in ("mission_steps", "mission_approvals", "mission_plans", "missions"):
             db.execute(f"DROP TABLE {table}")
+        db.execute("ALTER TABLE tasks DROP COLUMN background")
         db.execute("PRAGMA user_version = 5")
 
     mission = define(repo)
