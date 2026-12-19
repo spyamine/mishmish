@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .. import garden, owner, policy, quota_refresh, safety
+from .. import garden, mission_view, owner, policy, quota_refresh, safety
 from ..compat import getenv
 from ..agent import Agent, Event
 from ..help import chat_help
@@ -241,6 +241,14 @@ class TelegramBot:
             if not task:
                 self.api.call("sendMessage", chat_id=chat_id, text="Usage: /delegate codex|claude_code TASK · /delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 return
+        handoff = None  # what carries the command out, when it isn't /delegate
+        if command == "/mission":
+            parts = [*text.split(None, 2), "", ""]
+            handoff, program, task = self.agent.mission_command, parts[1] or "list", parts[2]
+            if program not in mission_view.RUNS:
+                for chunk in split_message(handoff(program, task, f"telegram-{chat_id}", "telegram", request_id=msg.get("message_id"), **asking)):
+                    self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+                return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 
@@ -261,9 +269,9 @@ class TelegramBot:
         where = "private chat" if msg["chat"]["type"] == "private" else f"group {msg['chat'].get('title', chat_id)}"
         prompt = f"[Telegram, {where}] {user.get('first_name', '')} (id {user.get('id')}): {text}"
 
-        task_id = self.agent.running_delegate_task(f"telegram-{chat_id}")
-        if task_id:
-            self.api.call("sendMessage", chat_id=chat_id, text=f"Task {task_id} is running. Use /delegate status {task_id} or /stop.")
+        busy = self.agent.busy_with(f"telegram-{chat_id}")
+        if busy:
+            self.api.call("sendMessage", chat_id=chat_id, text=busy)
             return
         if program and self.agent.is_running(f"telegram-{chat_id}"):
             self.api.call("sendMessage", chat_id=chat_id, text="This chat is already running a turn. Use /delegate status ID or /stop.")
@@ -302,8 +310,8 @@ class TelegramBot:
         try:
             approver = self.approver_for(chat_id, int(user.get("id", 0)))
             if program:
-                reply = self.agent.delegate_command(program, task, f"telegram-{chat_id}", "telegram", on_event,
-                                                    approver, request_id=msg.get("message_id"), **asking)
+                reply = (handoff or self.agent.delegate_command)(program, task, f"telegram-{chat_id}", "telegram", on_event, approver,
+                                                    request_id=msg.get("message_id"), **asking)
             else:
                 reply = self.agent.run(prompt, f"telegram-{chat_id}", "telegram", on_event, approver=approver, **asking)
         except Exception as e:
@@ -428,6 +436,7 @@ class TelegramBot:
                 {"command": "new", "description": "Start a fresh conversation"},
                 {"command": "brain", "description": "Which brain I'm using, and how switching works"},
                 {"command": "delegate", "description": "Hand a coding job to Codex or Claude Code"},
+                {"command": "mission", "description": "Follow, pause or resume a mission"},
                 {"command": "stop", "description": "Stop what I'm doing"},
                 {"command": "voice", "description": "Voice messages: status, model, language, on/off"},
                 {"command": "whatsnew", "description": "What changed in mishmish"},

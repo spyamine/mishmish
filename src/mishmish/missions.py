@@ -323,21 +323,40 @@ class Missions:
             elif row and row["answer"] == "yes":
                 here["state"] = "completed"
                 continue
-            elif row and row["answer"] == "no":
-                refused = "You said no."
+            declined = bool(row and row["answer"] == "no")
             before = [found[name] for name in step["after"]]
             broken = next((other for other in before if other["state"] in ("failed", "blocked")), None)
-            if broken:
+            skipped = next((other for other in before if other["state"] == "skipped"), None)
+            if skipped:  # left out by your no, which nothing else can change
+                here["state"], here["reason"] = "skipped", skipped["reason"]
+            elif broken:
                 here["state"] = "blocked"
                 here["reason"] = (broken["reason"] if broken["state"] == "blocked" else
                                   f"Waits for '{broken['id']}', which isn't done: {broken['reason']}")
             elif any(other["state"] != "completed" for other in before):
                 here["state"] = "waiting"
+            elif declined:
+                here["state"], here["reason"] = "skipped", f"You said no to '{step['id']}'."
             elif refused:
                 here["state"], here["reason"] = "failed", refused
             else:
                 here["state"] = "needs you" if step["strategy"] == DECISION else "ready"
         return [found[step["id"]] for step in current["plan"]["tasks"]]
+
+    def listed(self, request: WorkRequest, limit: int = 20) -> list[dict]:
+        """The newest missions, enough of each to recognise it."""
+        self._authorize(request, "status")
+        if not self.store.path.is_file():
+            return []
+        with self.store._db() as db:
+            names = [row["id"] for row in db.execute("SELECT id FROM missions ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))]
+        found = []
+        for current in map(self.get, names):
+            steps = [step for step, plan in zip(self.steps(current), current["plan"]["tasks"]) if plan["strategy"] != DECISION]
+            found.append({"id": current["id"], "state": current["state"], "objective": current["plan"]["objective"],
+                          "approved": current["approved"], "tasks": len(steps),
+                          "done": sum(step["state"] == "completed" for step in steps)})
+        return found
 
     def progress(self, request: WorkRequest, mission: str) -> dict:
         """The mission, where each of its tasks stands, and what it has used of its limits, as facts."""
@@ -378,7 +397,13 @@ class Missions:
                           VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(number), 0) FROM runs WHERE clock IS NULL
                                   AND task IN (SELECT task FROM mission_steps WHERE mission = ?)), ?, ?, ?)""",
                        (mission, *(more.get(name, 0) for name in budgets.AMOUNTS), later, mission, request.origin, request.key, time.time()))
+            self._answered(db, mission)
             return self._read(db, mission)
+
+    @staticmethod
+    def _answered(db, mission: str) -> None:
+        """Why it last ended may be what the owner just settled, so it is no longer shown as the reason."""
+        db.execute("UPDATE missions SET reason = '' WHERE id = ? AND state != 'running'", (mission,))
 
     def control(self, request: WorkRequest, mission: str, operation: str) -> dict:
         """Pause or stop. Whatever was made so far stays, and the owner can resume either one."""
@@ -409,15 +434,16 @@ class Missions:
         if current["state"] == "draft":
             raise MissionError(f"This mission hasn't started, so '{step}' isn't ready to decide: it comes "
                                f"after {', '.join(chosen['after']) or 'the start'}.")
-        here = next(item for item in self.steps(current) if item["id"] == step)
-        if here["state"] == "completed":
+        states = {item["id"]: item["state"] for item in self.steps(current)}
+        if states[step] == "completed":
             raise MissionError(f"You already said yes to '{step}'.")
-        if here["state"] in ("waiting", "blocked"):
+        if any(states[name] != "completed" for name in chosen["after"]):
             raise MissionError(f"'{step}' isn't ready to decide: it comes after {', '.join(chosen['after'])}.")
         with self.store._db() as db:
             db.execute("""INSERT INTO mission_steps (mission, step, answer) VALUES (?, ?, ?)
                           ON CONFLICT(mission, step) DO UPDATE SET answer = excluded.answer WHERE answer != 'yes'""",
                        (mission, step, "yes" if yes else "no"))
+            self._answered(db, mission)
         return self.progress(request, mission)
 
 

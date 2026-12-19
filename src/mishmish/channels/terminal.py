@@ -25,7 +25,7 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
-from .. import garden, quota_refresh, safety, tools
+from .. import garden, mission_view, quota_refresh, safety, tools
 from ..agent import Agent, Event
 from ..help import topic as help_topic
 from ..narrate import describe, exact_command
@@ -62,6 +62,7 @@ _CHAT_COMMANDS = {
     "/learn history": "Review earlier chats for lessons",
     "/learning": "Control what mishmish learns and reports",
     "/legume": "Show or change the local model",
+    "/mission": "Follow, approve, start, pause or resume a mission",
     "/new": "Save this chat and start a fresh one",
     "/resume": "Continue a saved chat by number",
     "/status": "Show brain, channel and heartbeat status",
@@ -441,7 +442,7 @@ def terminal_approver(agent: Agent, spinner: "garden.Spinner", ask=None):
 
 
 def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = None,
-          questions: _Questions | None = None, program: str | None = None) -> None:
+          questions: _Questions | None = None, program: str | None = None, mission: bool = False) -> None:
     """Run one turn, or with `program`, hand it to that helper. With `live` it runs beside the prompt, so you can keep typing."""
     status = _Status(live, mood).start() if live else None
     spinner = status or garden.Spinner(mood).start()
@@ -480,7 +481,8 @@ def _turn(agent: Agent, text: str, mood: str = "working", live: _Live | None = N
     try:
         approver = terminal_approver(agent, spinner, ask=questions.ask if questions else None)
         if program:
-            reply = agent.delegate_command(program, text, SESSION, "terminal", on_event, approver, on_status=on_status)
+            run = agent.mission_command if mission else agent.delegate_command
+            reply = run(program, text, SESSION, "terminal", on_event, approver, on_status=on_status)
             if reply:
                 spinner.print_above(f"\n{_mishmish_prefix(agent)} {reply}\n")
         else:
@@ -629,13 +631,13 @@ def _chat(agent: Agent, live: _Live | None) -> None:
     def busy() -> bool:
         return worker is not None and worker.is_alive()
 
-    def start_turn(message: str, program: str | None = None) -> None:
+    def start_turn(message: str, program: str | None = None, mission: bool = False) -> None:
         nonlocal worker
         if not live:
-            _turn(agent, message, program=program)
+            _turn(agent, message, program=program, mission=mission)
             return
         live.delegate_attention = ""
-        worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions, program),
+        worker = threading.Thread(target=_turn, args=(agent, message, "working", live, questions, program, mission),
                                   daemon=True, name="mishmish-turn")
         worker.start()
 
@@ -673,6 +675,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
         if len(parts) >= 2 and parts[0] == "/delegate" and parts[1] in ("list", "status", "stop", "steer", "approve", "accept"):
             notice(agent.delegate_command(parts[1], parts[2] if len(parts) == 3 else ""))
             continue
+        if parts[0] == "/mission" and (len(parts) < 2 or parts[1] not in mission_view.RUNS):
+            notice(agent.mission_command(parts[1] if len(parts) > 1 else "list", parts[2] if len(parts) == 3 else ""))
+            continue
         if busy():
             if text in ("/stop", "/cancel"):
                 notice(agent.request_stop(SESSION, "terminal"))
@@ -706,9 +711,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
 
                 print(aliases.chat_command(ws, text))  # instant and needs no brain, so no need to wait
                 continue
-            task_id = agent.running_delegate_task(SESSION)
-            if task_id:
-                notice(f"  Task {task_id} is running. Use /delegate status {task_id} or /stop.")
+            occupied = agent.busy_with(SESSION)
+            if occupied:
+                notice(f"  {occupied}")
                 continue
             if text == "/voice" or text.startswith("/voice "):
                 from .. import voice
@@ -754,6 +759,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             from ..whatsnew import command_text
 
             print(command_text(text.endswith("all")))
+            continue
+        if parts[0] == "/mission":
+            start_turn(parts[2] if len(parts) == 3 else "", program=parts[1], mission=True)
             continue
         if text == "/delegate" or text.startswith("/delegate "):
             parts = text.split(None, 2)

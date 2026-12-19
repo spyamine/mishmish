@@ -17,7 +17,7 @@ import time
 
 import discord
 
-from .. import garden, owner, policy, quota_refresh
+from .. import garden, mission_view, owner, policy, quota_refresh
 from ..agent import Agent, Event
 from ..help import chat_help
 from ..narrate import describe
@@ -212,13 +212,23 @@ class MishmishBot(discord.Client):
                 await message.channel.send("Usage: /delegate codex|claude_code TASK · /delegate review codex|claude_code TASK · /delegate list · /delegate status ID · /delegate resume ID [worker]")
                 return
 
+        handoff = None  # what carries the command out, when it isn't /delegate
+        if lowered.split()[0] in ("/mission", "!mission"):
+            parts = [*text.strip().split(None, 2), "", ""]
+            handoff, program, task = self.agent.mission_command, parts[1] or "list", parts[2]
+            if program not in mission_view.RUNS:
+                reply = await asyncio.to_thread(handoff, program, task, f"discord-{message.channel.id}", "discord", request_id=message.id, **asking)
+                for chunk in split_message(reply):
+                    await message.channel.send(chunk)
+                return
+
         loop = asyncio.get_running_loop()
         channel = message.channel
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"
         prompt = f"[Discord, {where}] {message.author.display_name} (id {message.author.id}): {text}"
-        task_id = self.agent.running_delegate_task(f"discord-{channel.id}")
-        if task_id:
-            await channel.send(f"Task {task_id} is running. Use /delegate status {task_id} or /stop.")
+        busy = self.agent.busy_with(f"discord-{channel.id}")
+        if busy:
+            await channel.send(busy)
             return
         if program and self.agent.is_running(f"discord-{channel.id}"):
             await channel.send("This chat is already running a turn. Use /delegate status ID or /stop.")
@@ -286,8 +296,8 @@ class MishmishBot(discord.Client):
                 status.start()
             try:
                 if program:
-                    return self.agent.delegate_command(program, task, f"discord-{channel.id}", "discord", on_event,
-                                                       approve, request_id=getattr(message, "id", None), **asking)
+                    return (handoff or self.agent.delegate_command)(program, task, f"discord-{channel.id}", "discord", on_event, approve,
+                                   request_id=getattr(message, "id", None), **asking)
                 return self.agent.run(prompt, f"discord-{channel.id}", "discord", on_event, approver=approve, **asking)
             finally:
                 if status:

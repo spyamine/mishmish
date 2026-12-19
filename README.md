@@ -552,6 +552,35 @@ workspace's ignored `tasks/` directory. For a one-off job in your current checko
 use `/delegate once codex TASK`. Group chats and approved suggestions use one-off delegation. On the dashboard one-off is
 selected until you choose Tracked, and it never changes by itself.
 
+**It can carry out a goal with several tasks.** Tell your mishmish the goal and ask for a mission, or write the plan on the Work
+page. You read and approve the plan with its limits once. It then does one task at a time, passes results on, and stops when it
+is done, at a limit, or when it needs you. Publishing is always a question for you.
+
+```text
+/mission status ID
+/mission approve ID CODE
+/mission start ID
+/mission pause ID
+/mission resume ID
+/mission decide ID publish yes
+/mission extend ID attempts=3 minutes=30
+```
+
+The status shows the tasks verified out of the total, the next thing to do, waiting approvals, what is left of the limits, and
+where each result is. It tells apart what is blocked from what was skipped because you said no. It is the same in the terminal,
+on the Work page and in your linked private chats, and groups can't see it. Without Git, a mission can read, report and ask you.
+It works while mishmish is open, and you resume it after a restart. In a terminal you can also give it a plan as a JSON file,
+with `mishmish mission new plan.json`:
+
+```json
+{"objective": "Prepare release 1.4", "criteria": ["The tests pass"],
+ "tasks": [
+   {"id": "audit", "goal": "Look for unfinished work", "strategy": "review", "program": "codex"},
+   {"id": "version", "goal": "Bump the version", "strategy": "worktree", "program": "codex", "after": ["audit"], "checks": ["pytest -q"]},
+   {"id": "publish", "goal": "Publish it?", "strategy": "decision", "after": ["version"]}],
+ "actions": ["read", "change", "check"], "budget": {"attempts": 6, "minutes": 90}}
+```
+
 A brain can also propose a delegation when a task is big and usage is low, and it shows the numbers:
 
 ```text
@@ -772,6 +801,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
+| `mishmish mission [list\|status ID\|...]` | a goal with its tasks and limits: follow, approve, start, pause or resume it |
 | `mishmish work [list\|status ID]` | tracked coding jobs: what's running, what stopped, and what to do next |
 | `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |
 | `mishmish safety [free\|careful\|strict] [--channel C] [--timeout S] [--codex-full-access on\|off]` | ask before acting |

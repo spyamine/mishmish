@@ -2,6 +2,15 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-19 · Give it a goal, and come back to a result
+
+- **Missions.** Tell your mishmish a goal with several tasks and ask for a mission, or write one on the Work page. You read the plan, its checks and its limits, and approve it once. It then works through the tasks by itself.
+- **It stops where you decide.** A task like publishing is a question for you. Nothing after it runs before your yes, and nothing is merged or published for you.
+- **It keeps to its limits.** Attempts and minutes, and if you like a deadline and a share of your subscription. When one is reached it stops and asks. This is not a limit on money.
+- **You see where it stands.** Tasks verified out of the total, what it needs from you, what is blocked and what was skipped because you said no. Use `/mission` in the terminal and your private chats, or the Work page. Groups can't see any of it.
+- **It works while mishmish is open.** After closing it, resume the mission and it goes on from where it was.
+- **Your saved tasks are upgraded once.** An older mishmish can't open them afterwards. The old record is kept next to the new one.
+
 ## 2026-12-17 · Done means checked
 
 - **Say what has to pass.** Add `--done-when pytest -q` to `/delegate`, or fill in the command on the dashboard. The job is only "completed" if it passes in the worker's copy, whatever the worker says about itself.

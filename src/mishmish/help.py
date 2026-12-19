@@ -22,6 +22,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal, showing what it's doing
   mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
+  mishmish mission [list|status ID|...]   a goal with its tasks and limits (see: mishmish help missions)
   mishmish work [list|status ID]   tracked coding jobs, and what to do next with each
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
   mishmish permissions [assistant|developer|autonomous]   local project access, and who may do what
@@ -90,6 +91,7 @@ Terminal:
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
   /delegate NAME TASK --done-when COMMAND   only done if the command passes
   /delegate check ID ATTEMPT | accept ID ATTEMPT   check again, or accept the result
+  /mission        goals with several tasks and limits: follow, approve, pause or resume one (see: /help missions)
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
   /knowledge      what it knows, where that came from and who can read it (see: /help knowledge)
@@ -113,6 +115,7 @@ Telegram and Discord:
   /brain refresh  refresh subscription quotas now
   /delegate NAME TASK   start a tracked coding job in a paired DM
   /delegate list | status ID | resume ID [NAME]   follow the same tracked job from a DM
+  /mission list | status ID | pause ID | resume ID   follow your missions from a DM
   /stop           stop what it's doing, including a helper
   /whatsnew [all] what changed in mishmish
   /voice [status|model|language|engine|on|off|remove]   voice message settings, and freeing its disk space
@@ -248,6 +251,29 @@ the helper's lessons stay private until you check them with `mishmish experience
 
 Warnings come at 80%, and early if your pace would run out before the reset. Usage comes from what each brain has
 already reported, so checking it never spends any."""),
+
+    "missions": ("Missions", """\
+A mission is a goal with several tasks and limits. You approve the plan once, and it works until it is done, reaches a
+limit, or needs you. Nothing runs before you approve it, and nothing is merged or published for you.
+
+To start one, tell your mishmish the goal in a private chat and ask it to draft a mission, or write the plan on the
+dashboard's Work page (New mission). A brain can only draft: it can't approve, start, extend or add checks.
+
+  /mission list                       your missions
+  /mission status ID                  what is done and verified, what it needs from you, what is left of its limits
+  /mission plan ID                    the plan
+  /mission approve ID CODE            approve exactly the plan you read (status shows the code)
+  /mission start ID | resume ID       begin, or go on
+  /mission pause ID | stop ID         pause after the current task, or end it now. You can resume either one
+  /mission decide ID TASK yes|no      answer a task that asks you, like publishing
+  /mission extend ID attempts=N minutes=N usage=N deadline=TIME   allow it more
+  /mission new FILE | edit ID VERSION FILE   on this computer: read the plan from a JSON file
+
+The same words work after `mishmish mission`. Each task is an ordinary tracked job, so `/delegate status ID` shows it in full.
+"Verified" means its checks passed and still hold, or that you accepted it. "Blocked" means something went wrong before it.
+"Skipped" means you said no to something it needed; you can still change that to a yes.
+Without Git, a mission can read, report and ask you. Changing files needs a Git project with a first commit.
+It works while mishmish is open: after closing it, resume the mission. Missions are yours alone, so groups can't see them."""),
 
     "safety": ("Ask before acting", """\
 Choose how much your mishmish may do on its own:

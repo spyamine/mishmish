@@ -1569,6 +1569,24 @@ def cmd_delegate(args) -> int:
     return 0
 
 
+def cmd_mission(args) -> int:
+    """Only starting or resuming needs a brain."""
+    from . import mission_view
+    from .work_service import WorkRequest
+
+    ws, words = _load(args), " ".join(args.words)
+    if args.action not in mission_view.RUNS:
+        print(mission_view.command(ws, WorkRequest("status", ws.root, "cli", "cli", True), args.action, words))
+        return 0
+
+    def on_event(event) -> None:
+        if event.kind == "brain":
+            print(event.data["text"], file=sys.stderr)
+
+    print(_agent(ws).mission_command(args.action, words, "cli", "cli", on_event))
+    return 0
+
+
 def cmd_work(args) -> int:
     """Looking needs no brain, so this works signed out too."""
     from . import tasks
@@ -1584,6 +1602,13 @@ def cmd_work(args) -> int:
         print(f"✗ {error}", file=sys.stderr)
         return 1
     print(result.text())
+    if args.action == "list":
+        from . import mission_view
+        from .missions import Missions
+
+        missions = Missions(ws).listed(request)
+        if missions:
+            print(f"\nMissions (mishmish mission status ID):\n{mission_view.list_text(missions)}")
     if result.task:
         print(f"Next: {tasks.next_step(result.task)}")
     return 0
@@ -1689,6 +1714,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("program", choices=("codex", "claude_code", *DELEGATE_COMMANDS, "once"))
     s.add_argument("task", nargs="*", help="task text or task ID, with an optional worker for resume")
     s.set_defaults(func=cmd_delegate)
+
+    from .mission_view import ACTIONS as MISSION_ACTIONS
+
+    s = sub.add_parser("mission", help="a goal with its tasks and limits: follow, approve, start, pause, stop or resume it")
+    s.add_argument("action", nargs="?", default="list", choices=MISSION_ACTIONS)
+    s.add_argument("words", nargs="*", help="a mission ID, then what that action needs (see: mishmish help brains)")
+    s.set_defaults(func=cmd_mission)
 
     s = sub.add_parser("work", help="tracked coding tasks: list, or status ID")
     s.add_argument("action", nargs="?", default="list", choices=("list", "status"))

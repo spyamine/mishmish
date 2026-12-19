@@ -27,7 +27,7 @@ NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 # Every command, so a hint like "mishmish update" can name the command you typed. A test keeps this in step with the CLI.
 SUBCOMMANDS = ("init", "git", "auth", "chat", "setup", "serve", "telegram", "discord", "ask", "status", "config", "help",
-               "brain", "delegate", "work", "knowledge", "heartbeat", "owner", "privacy", "permissions", "doctor", "safety", "rules", "skills", "experience", "dashboard", "launcher",
+               "brain", "delegate", "mission", "work", "knowledge", "heartbeat", "owner", "privacy", "permissions", "doctor", "safety", "rules", "skills", "experience", "dashboard", "launcher",
                "whatsnew", "update", "mcp", "reset", "alias", "voice")
 _HINT = re.compile(r"(?<![\w./\\-])mishmish(?=(?:\s+(?:%s)\b|\s+--|`))" % "|".join(SUBCOMMANDS))
 

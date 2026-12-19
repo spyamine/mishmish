@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress). Platform CI for sections 01 to 04 is still open.**
+**Next up — [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting). Platform CI for sections 01 to 05 is still open.**
 
-**19 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**20 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 04 are built. Their gates still require the platform CI matrix. Missions (05) are underway: they can be defined, approved and run from code, within enforced limits. No interface offers them.
+Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
 ## Section board
 
@@ -16,7 +16,7 @@ Sections 01 to 04 are built. Their gates still require the platform CI matrix. M
 | [02 · Permissions and private state](plans/project-intelligence/02-trust.md) | 4/4 | Pending (full suite passed locally, CI not run) | 1 |
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
-| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 3/4 | Pending | 4 |
+| [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
@@ -58,7 +58,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - [x] [05A · Define a mission](plans/project-intelligence/05-missions.md#05a--define-a-mission)
 - [x] [05B · Execute eligible tasks](plans/project-intelligence/05-missions.md#05b--execute-eligible-tasks)
 - [x] [05C · Enforce budgets](plans/project-intelligence/05-missions.md#05c--enforce-budgets)
-- [ ] [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress)
+- [x] [05D · Present mission progress](plans/project-intelligence/05-missions.md#05d--present-mission-progress)
 
 ### 06 · Watches and optional background runtime
 
@@ -351,6 +351,16 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Limits** — Usage is read after an attempt, so one attempt can go past its limit. Accounts report rounded percentages, so a small attempt can read as 0, and other work on the same account counts too. Time runs while the computer sleeps. The time of a worker that outlives Mishmish counts only as far as someone looked. An unattended run that waits between retries belongs to 06. No interface (05D), so no changelog or help entry.
 - **Rollback** — the store is copied to `tasks.sqlite3.v7.bak` first. An older Mishmish refuses the upgraded store.
 - **Next exact action** — 05D. Its interfaces need a way to extend a limit, since messages tell the owner to.
+
+### 2026-12-19 · 05D · Done · from 85a78e8
+
+- **Built** — `mission_view.py` (`overview`, `text`, `command`, `draft_mission`), `Missions.listed`, `Agent.mission_command` and `busy_with`. `/mission` in the terminal, Telegram and Discord, `mishmish mission`, missions in `mishmish work`, and the Work page (`/api/missions`), with a form to write a plan. What follows your no is `skipped`, apart from `blocked`. Help, README and changelog.
+- **Tests** — new `test_mission_view.py`, written first. Every test file that mentions an interface, macOS, Python 3.10: 2297 passed, 1 skipped, 1 failed. `test_access_change.py::test_a_queue_that_could_not_be_finished_keeps_who_asked` fails the same way without this change. **CI: not run.** No real provider run.
+- **Demo** — fake worker, temporary Git project, headless browser: a release plan written, approved and started on the page, waiting at publishing, a no, then a yes, an extension, a resume, and a result accepted. No console errors. Found and fixed: the page still gave the old reason after an answer, and a refresh closed what was open. These fixes were tested, apart from the open details, which weren't tried again in the browser. The tests also resume from Telegram, with a fake connection.
+- **Decisions** — "Verified" means checks that still hold, or your acceptance, never the worker's word. Decisions aren't counted as tasks. A mission whose remaining tasks you said no to is shown as ended, and can go on if you change to a yes. Stopping the conversation that runs a mission stops the mission. A brain drafts without checks. Only this computer can read a plan from a file.
+- **Limits** — a mission runs in the conversation that started it, which can't chat meanwhile, and only while Mishmish is open (06). Nobody is told when it ends, only when a worker needs an approval (06D). Only the newest 20 missions are listed.
+- **Rollback** — nothing new in the store. Without these interfaces, missions stay readable, and their tasks stay reachable with `/delegate`.
+- **Next exact action** — fix the test named above, run CI on all platforms, close gates 01 to 05. Then 06A.
 
 ### Template for the next update
 

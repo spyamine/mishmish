@@ -17,7 +17,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, policy, tasks, usage, work_service
+from . import brains, chats, delegate, handoff, learning, legume, mission_view, policy, tasks, usage, work_service
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -25,6 +25,7 @@ from .providers import Provider
 from .router import Brain, Router, Turn, one_shot_request
 from .safety import ALLOW, ALWAYS, is_plain, mode_for
 from .tools import ToolBox
+from .mission_runner import MissionRunner
 from .work_service import WorkRequest, WorkService
 from .workspace import Workspace
 
@@ -139,6 +140,7 @@ class Agent:
         self._running: set[str] = set()
         self._delegate_tasks: dict[str, str] = {}
         self._delegate_attempts: dict[str, int] = {}
+        self._missions: dict[str, str] = {}  # the mission each conversation is carrying out
         self._readers: dict[str, tuple] = {}  # who each running turn is for: channel, person, private, shared
         self._steering: dict[str, list[str]] = {}
         self._cancelled: set[str] = set()
@@ -213,13 +215,21 @@ class Agent:
         with self._steer_guard:
             return self._delegate_tasks.get(session_id)
 
+    def busy_with(self, session_id: str) -> str | None:
+        """What to answer while this conversation runs work that can't read notes. None when it doesn't."""
+        with self._steer_guard:
+            mission, task = self._missions.get(session_id), self._delegate_tasks.get(session_id)
+        if mission:
+            return f"Mission {mission} is running. Use /mission status {mission}, /mission pause {mission} or /stop."
+        return f"Task {task} is running. Use /delegate status {task} or /stop." if task else None
+
     def steer(self, session_id: str, text: str) -> bool:
         """Hand a message to the turn that is running right now. False = nothing is running: send it normally."""
         readers = self._readers.get(session_id)
         if readers and policy.is_shared(self.ws, *readers[:3]) != readers[3]:
             return False  # who can read this chat changed, so it belongs to the next turn, in a conversation of its own
         with self._steer_guard:
-            if session_id not in self._running or session_id in self._delegate_tasks:
+            if session_id not in self._running or session_id in self._delegate_tasks or session_id in self._missions:
                 return False
             self._steering.setdefault(session_id, []).append(text)
             return True
@@ -236,6 +246,10 @@ class Agent:
         with self._steer_guard:
             task_id = self._delegate_tasks.get(session_id)
             number = self._delegate_attempts.get(session_id)
+            mission = self._missions.get(session_id)
+        if mission:
+            return mission_view.command(self.ws, WorkRequest("stop", self.ws.root, channel, session_id, private,
+                                                             person=str(person or "")), "stop", mission)
         if not task_id:
             return "✋ Stopping." if self.cancel(session_id) else "Nothing is running."
         if number is None:
@@ -677,6 +691,46 @@ class Agent:
             return self.do_work(work_service.read_command(request, action, text), on_event, approver, on_status=on_status).text()
         except (work_service.WorkRefused, tasks.TaskError, delegate.DelegationError) as error:
             return str(error)
+
+    def mission_command(self, action: str, text: str, session_id: str = "terminal", channel: str = "terminal",
+                        on_event: EventHandler | None = None, approver=None, *, private: bool = True, person: object = "",
+                        request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
+        """`/mission ...` from any interface. Starting or resuming returns when nothing more can be done without the owner."""
+        request = WorkRequest("status", self.ws.root, channel, session_id, private, person=str(person or ""),
+                              delivery=str(request_id or ""))
+        if action not in mission_view.RUNS:
+            return mission_view.command(self.ws, request, action, text)
+        try:
+            mission = mission_view.target(self.ws, request, action, text)
+            with self._lock(session_id):
+                return self._run_mission(request, mission, on_event, on_status)
+        except (work_service.WorkRefused, tasks.TaskError, delegate.DelegationError) as error:
+            return str(error)
+
+    def _run_mission(self, request: WorkRequest, mission: str, on_event: EventHandler | None, on_status: EventHandler | None) -> str:
+        tools.set_turn(request.origin, request.actor, None, request.person, request.private)
+        tools.RUNTIME.access = policy.access(self.ws, request.origin)
+        emit = self._watched(request.actor, on_event, on_status)
+
+        def work() -> str:
+            with self._steer_guard:
+                self._running.add(request.actor)
+                self._missions[request.actor] = mission
+                self._cancelled.discard(request.actor)
+            try:
+                MissionRunner(self.ws, helper_factory=self.helper_factory,
+                              read_usage=self.router.read_usage if self.router else None,
+                              stop_check=lambda: self._was_cancelled(request.actor)).run(
+                                  request, mission, lambda kind, data: emit(Event(kind, data)))
+                return mission_view.text(mission_view.overview(self.ws, request, mission))
+            finally:
+                with self._steer_guard:
+                    self._running.discard(request.actor)
+                    self._missions.pop(request.actor, None)
+                    self._cancelled.discard(request.actor)
+                    self._steering.pop(request.actor, None)
+        return self._watched_turn(request.actor, request.origin, lambda: self._for_its_readers(request.origin, emit, work),
+                                  doing=f"carrying out mission {mission}")
 
     def do_work(self, request: WorkRequest, on_event: EventHandler | None = None, approver=None, *,
                 on_status: EventHandler | None = None) -> work_service.WorkResult:

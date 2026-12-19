@@ -352,7 +352,7 @@ class Places:
         said = self.capsys.readouterr()
         return said.out + said.err
 
-    def telegram(self, action, text, kind="private"):
+    def telegram(self, action, text, kind="private", command="delegate"):
         from mishmish.channels.telegram_bot import TelegramBot
 
         self.messages += 1
@@ -361,10 +361,10 @@ class Places:
         bot.me = {"id": 999, "username": "mishmish_bot"}
         bot.approver_for = lambda *_: self._approver
         bot.handle({"message_id": self.messages, "chat": {"id": 5, "type": kind}, "from": {"id": 7, "first_name": "Sam"},
-                    "text": f"/delegate{'' if kind == 'private' else '@mishmish_bot'} {action} {text}".strip()})
+                    "text": f"/{command}{'' if kind == 'private' else '@mishmish_bot'} {action} {text}".strip()})
         return "\n".join(c.kwargs.get("text", "") for c in api.call.call_args_list if c.args[0] == "sendMessage")
 
-    def discord(self, action, text):
+    def discord(self, action, text, command="delegate"):
         import discord
 
         from mishmish.channels.discord_bot import MishmishBot
@@ -379,7 +379,7 @@ class Places:
             channel.typing.return_value = MagicMock(__aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False))
             await bot.on_message(SimpleNamespace(
                 author=SimpleNamespace(bot=False, id=7, display_name="Sam"), channel=channel, id=self.messages, attachments=[],
-                content=f"/delegate {action} {text}".strip(), mention_everyone=False))
+                content=f"/{command} {action} {text}".strip(), mention_everyone=False))
             await asyncio.sleep(0.05)
             return "\n".join(str(c.args[0]) for c in channel.send.call_args_list if c.args)
 

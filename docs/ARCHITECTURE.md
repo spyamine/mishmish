@@ -27,6 +27,7 @@ src/mishmish/
 ├── missions.py        a goal, its tasks and its limits: checked, previewed and approved, then where each task stands
 ├── budgets.py         what a mission may use and has used: attempts, time, subscription limits and its deadline
 ├── mission_runner.py  carries out an approved mission, one worker at a time, and passes results from task to task
+├── mission_view.py    what you see of a mission, the `/mission` commands, and the tool a brain drafts one with
 ├── execution.py       the fixed context of one attempt: who, where, how and the most it may do. Nothing tracked runs without it
 ├── notices.py         telling the owner's linked private chats that tracked work needs them
 ├── verify.py          the checks a finished job must pass, and whether their evidence still holds
@@ -204,6 +205,12 @@ A limit on `usage` is optional. It is in percentage points of each account's lon
 interrupt an attempt, so one can go past it. It isn't a cap on money, and no such cap is offered. When an account reports nothing, or an
 attempt couldn't be measured, the mission pauses rather than guess. `Missions.extend` is the only way past a limit: the owner
 adds to it, and the approved plan stays unchanged. Extending usage also accepts the attempts whose usage is unknown so far.
+
+**Showing missions.** `mission_view.overview` works out the facts each time from the tasks: what is verified, skipped or blocked, the
+waiting approvals, the allowance and one next step. Every interface shows these, as text (`text`) or on the Work page. `Missions`
+checks who is asking before any lookup, so a group gets the same refusal whether a mission exists or not. `Agent.mission_command`
+runs one in the conversation that asked, where Stop or Ctrl-C stops the mission, not only its current task. `draft_mission` lets a
+brain write a plan. It refuses checks itself, because some brains run in the owner's process, where nothing else marks them.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the
 ignored `experience/private/` with `review: pending`. Such a lesson is recalled for the owner as an unreviewed hint. It stays out

@@ -69,6 +69,10 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear", "adopt": "/api/brains/queue-adopt"},
     "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume", "review": "/api/work/review",
                  "accept": "/api/work/accept", "check": "/api/work/check"},
+    "mission": {"route": "/api/missions", "list": "/api/missions", "status": "/api/missions/one", "plan": "/api/missions/one",
+                "new": "/api/missions/save", "edit": "/api/missions/save", "approve": "/api/missions/approve",
+                "start": "/api/missions/run", "resume": "/api/missions/run", "pause": "/api/missions/control",
+                "stop": "/api/missions/control", "decide": "/api/missions/decide", "extend": "/api/missions/extend"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
@@ -105,7 +109,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 }
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/permissions": "/api/settings", "/doctor": "/api/chat", "/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
-                 "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/brain": "/api/brains", "/stop": "/api/chat/stop",
+                 "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/mission": "/api/missions", "/brain": "/api/brains", "/stop": "/api/chat/stop",
                  "/legume": "/api/brains/legume", "/alias": "/api/aliases", "/voice": "/api/voice",
                  "/knowledge": "/api/knowledge",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
@@ -282,7 +286,7 @@ class DashboardApp:
         """What the page polls: small, and enough to know when anything needs another look."""
         job = self._running_job()
         return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(), "project": str(self.ws.root),
-                "job": self.current_job if job else None, "task": job.get("task") if job else None}
+                "job": self.current_job if job else None, "task": (job.get("task") or job.get("mission")) if job else None}
 
     def files(self) -> list[dict]:
         return data.list_files(self.ws)
@@ -394,6 +398,8 @@ class DashboardApp:
         job = self._running_job()
         if job and job.get("task"):  # a tracked worker can't read notes, and the next message would silently wait for it
             return {"reply": f"Task {job['task']} is running. Follow it on the Work page, or press Stop."}
+        if job and job.get("mission"):
+            return {"reply": f"Mission {job['mission']} is running. Follow or pause it on the Work page, or press Stop."}
         agent = self._thinking_agent()
         if agent.steer(SESSION_ID, text):  # it's working: it reads this at its next step, as in the terminal
             return {"job": self.current_job, "steered": True}
@@ -494,6 +500,61 @@ class DashboardApp:
                                      task=accepted.task_id, delivery=request.delivery)
             return {"job": job_id, "task": accepted.task_id, "duplicate": False}
 
+    # ---------------------------------------------------------------- missions (the same ones as /mission)
+    def missions(self, body: dict) -> dict:
+        from .missions import Missions
+
+        return {"missions": self._work(lambda: Missions(self.ws).listed(self._work_request("status", body)))}
+
+    def mission(self, body: dict) -> dict:
+        from . import mission_view
+
+        request = self._work_request("status", body)
+        return self._work(lambda: mission_view.overview(self.ws, request, request.task_id))
+
+    def change_mission(self, operation: str, body: dict) -> dict:
+        """Everything that answers at once. Running one is `run_mission`."""
+        from .budgets import AMOUNTS
+        from .missions import Missions
+
+        request, missions = self._work_request("status", body), Missions(self.ws)
+        mission = request.task_id
+        if not valid_delivery(request.delivery):
+            raise ValueError("Reload the page to send a new delivery ID.")
+
+        def change() -> str:
+            if operation == "save":
+                if not mission:
+                    return missions.define(request, body.get("plan"))
+                missions.edit(request, mission, body.get("plan"), body.get("version"))
+            elif operation == "approve":
+                missions.approve(request, mission, str(body.get("token") or ""))
+            elif operation == "control":
+                missions.control(request, mission, str(body.get("operation") or ""))
+            elif operation == "decide":
+                if type(body.get("yes")) is not bool:
+                    raise ValueError("Answer yes or no.")
+                missions.decide(request, mission, str(body.get("step") or ""), body["yes"])
+            else:
+                missions.extend(request, mission, deadline=body.get("deadline") or None,
+                                **{name: body[name] for name in AMOUNTS if body.get(name)})
+            return mission
+
+        return {"id": self._work(change)}
+
+    def run_mission(self, body: dict) -> dict:
+        """Start or resume. It shows as work in the chat, and how it went is on the Work page."""
+        with self._work_lock:
+            found = self.mission(body)
+            if not found["approved"]:
+                raise ValueError("Read the plan and approve it first. Nothing was started.")
+            if found["state"] in ("running", "completed"):
+                raise ValueError(f"This mission is {'already running' if found['state'] == 'running' else 'complete'}.")
+            self._refuse_if_busy()
+            agent = self._thinking_agent()
+            return {"job": self._start_job(lambda on_event: agent.mission_command(
+                "resume", found["id"], SESSION_ID, CHANNEL, on_event), mission=found["id"])}
+
     def finish_queue(self) -> dict:
         """Finish what legume mode saved, as a chat message: you approve the list on the page before anything runs."""
         from . import legume
@@ -503,7 +564,7 @@ class DashboardApp:
         return self.chat(legume.FINISH_PROMPT)
 
     def stop_chat(self) -> dict:
-        if self._agent is not None and self._agent.running_delegate_task(SESSION_ID):
+        if self._agent is not None and self._agent.busy_with(SESSION_ID):
             return {"reply": self._agent.request_stop(SESSION_ID, CHANNEL)}
         return {"stopped": bool(self._agent is not None and self._agent.cancel(SESSION_ID))}
 
@@ -711,6 +772,14 @@ class DashboardApp:
             ("POST", "/api/chat/new"): lambda q, b: new_chat(b),
             ("POST", "/api/chat/stop"): lambda q, b: self.stop_chat(),
             ("POST", "/api/delegate"): lambda q, b: self.delegate(str(b.get("program", "")), str(b.get("task", ""))),
+            ("GET", "/api/missions"): lambda q, b: self.missions({"project": q("project")}),
+            ("GET", "/api/missions/one"): lambda q, b: self.mission({"project": q("project"), "id": q("id")}),
+            ("POST", "/api/missions/save"): lambda q, b: self.change_mission("save", b),
+            ("POST", "/api/missions/approve"): lambda q, b: self.change_mission("approve", b),
+            ("POST", "/api/missions/control"): lambda q, b: self.change_mission("control", b),
+            ("POST", "/api/missions/decide"): lambda q, b: self.change_mission("decide", b),
+            ("POST", "/api/missions/extend"): lambda q, b: self.change_mission("extend", b),
+            ("POST", "/api/missions/run"): lambda q, b: self.run_mission(b),
             ("GET", "/api/work"): lambda q, b: self.work({"project": q("project")}),
             ("GET", "/api/work/task"): lambda q, b: self.work_task({"project": q("project"), "id": q("id")}),
             ("POST", "/api/work"): lambda q, b: self.start_work("start", b),

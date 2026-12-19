@@ -69,11 +69,12 @@ def combined(store: tasks.Tasks, commits: list[str]) -> str:
 
 # ----------------------------------------------------------------------------- the runner
 class MissionRunner:
-    def __init__(self, ws: Workspace, *, helper_factory=None, read_usage=None):
+    def __init__(self, ws: Workspace, *, helper_factory=None, read_usage=None, stop_check=lambda: False):
         self.ws = ws
         self.missions = Missions(ws)
         self.store = self.missions.store
         self.helper_factory, self.read_usage = helper_factory, read_usage
+        self.stop_check = stop_check  # the conversation that runs it was cancelled, which stops the mission too
 
     def run(self, request: WorkRequest, mission: str, emit=None) -> dict:
         """Start or continue, and return when nothing more can be done without the owner."""
@@ -130,6 +131,8 @@ class MissionRunner:
                 return "completed", ""
             if current["wanted"]:
                 return CONTROLS[current["wanted"]], ""
+            if self.stop_check():
+                return CONTROLS["stop"], ""
             for step in steps:  # left over from before a restart, or resumed by the owner: still one worker at a time
                 if step["state"] == "running":
                     return "blocked", f"'{step['id']}' is still being worked on (task {step['task']}). Resume when it has ended."
@@ -158,6 +161,8 @@ class MissionRunner:
         asking = [step["id"] for step in steps if step["state"] == "needs you"]
         reasons = [f"Needs your decision: {', '.join(asking)}."] if asking else []
         reasons += [f"'{step['id']}' isn't done: {step['reason']}" for step in steps if step["state"] == "failed"]
+        skipped = [step["id"] for step in steps if step["state"] == "skipped"]
+        reasons += [f"Skipped because you said no: {', '.join(skipped)}."] if skipped else []
         return "waiting" if asking else "blocked", " ".join(reasons)
 
     def _attempt(self, current: dict, step: dict, here: dict, emit, stop_at_approval: bool) -> str:
@@ -166,13 +171,13 @@ class MissionRunner:
 
         def guard(db) -> None:
             now = self.missions._read(db, mission)
-            if now["wanted"] or now["state"] != "running" or not now["approved"]:
+            if self.stop_check() or now["wanted"] or now["state"] != "running" or not now["approved"]:
                 raise _Halted("The mission was paused or stopped.")
 
         def cancelled() -> bool:
             if stop_at_approval and numbers and self.store.pending_approvals(task, numbers[-1]):
                 asked.append(True)
-            return bool(asked) or self.missions.get(mission)["wanted"] == "stop"
+            return bool(asked) or self.stop_check() or self.missions.get(mission)["wanted"] == "stop"
 
         numbers: list[int] = []
         task, reason = here[step["id"]]["task"], ""
