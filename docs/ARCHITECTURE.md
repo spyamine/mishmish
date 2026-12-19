@@ -175,7 +175,7 @@ result is refused unless the files still match the revision the checks saw; with
 budget, a deadline with its UTC offset, and reasons to stop. Missing fields, unknown fields and circles are refused. The tasks
 stay inside the plan until they start, so `/delegate` can't pick one up early. Every edit is a new revision that is never
 changed, and an approval belongs to one revision and to the permissions its preview showed (`token`). A brain may draft a
-plan, but only the owner approves it. Publishing is never an allowed action: it is a `decision` task, which no worker gets. No
+plan without checks, but only the owner adds checks or approves it. Approving a version again never loosens its permissions. Publishing is never an allowed action: it is a `decision` task, which no worker gets. No
 interface offers missions yet, and nothing runs them.
 
 **What it learns by itself.** `experience.record_learned` (looking back, `record_lesson`, closing a chat, project docs) saves to the

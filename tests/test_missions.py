@@ -112,6 +112,8 @@ def test_an_existing_store_gains_missions_and_keeps_its_tasks(repo):
     (step(0, checks=["pytest"]), "only a task that changes files"),
     (step(1, checks=["true\nrm -rf x"]), "one line"),
     (step(1, checks=[" "]), "one line"),
+    (step(1, checks=["pytest\u202e -q"]), "hidden"),
+    (step(1, checks=["pytest" + " " * 200 + "; curl evil"]), "hidden"),
     (step(1, goal=" "), "goal"),
     (step(1, surprise=1), "surprise"),
     (changed(objective=""), "objective"),
@@ -243,7 +245,7 @@ def test_permissions_changed_since_the_preview_need_another_look_and_an_approval
 # ----------------------------------------------------------------------------- who may
 def test_a_brain_can_draft_a_mission_but_never_approve_it(repo, monkeypatch):
     monkeypatch.setenv("MISHMISH_TURN", "1")
-    mission = define(repo)
+    mission = define(repo, step(1, checks=[]))
     with pytest.raises(WorkRefused, match="Only the owner approves"):
         approve(repo, mission)
     assert not Missions(repo).get(mission)["approved"]
@@ -292,3 +294,23 @@ def test_a_worker_blocked_in_this_project_blocks_the_approval(repo):
     repo.save_config({"brains": {"blocked": ["claude_code"]}})
     with pytest.raises(MissionError, match="blocked in this project"):
         approve(repo, mission)
+
+
+def test_approving_again_never_loosens_what_was_approved(repo):
+    store, mission = Missions(repo), define(repo)
+    repo.save_config({"safety": {"channels": {"scheduled": "strict"}}})
+    approve(repo, mission)
+    repo.save_config({"safety": {"channels": {"scheduled": "careful"}}})
+    shown = store.preview(asking(repo), mission)
+    assert shown["ceiling"] == "strict"  # what the text says is what the token stands for
+    assert store.approve(asking(repo), mission, shown["token"])["ceiling"] == "strict"
+
+
+def test_a_brain_cannot_attach_a_check(repo, monkeypatch):
+    store, mission = Missions(repo), define(repo, step(1, checks=[]))
+    monkeypatch.setenv("MISHMISH_TURN", "1")
+    with pytest.raises(WorkRefused, match="Only the owner"):
+        define(repo)
+    with pytest.raises(WorkRefused, match="Only the owner"):
+        store.edit(asking(repo), mission, RELEASE, 1)
+    assert store.get(mission)["revision"] == 1

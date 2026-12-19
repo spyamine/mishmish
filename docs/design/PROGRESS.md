@@ -324,6 +324,11 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Rollback** — the change only adds tables, and the store is copied to `tasks.sqlite3.v5.bak` first. An older Mishmish refuses the upgraded store.
 - **Next exact action** — 05B.
 
+### 2026-12-19 · 05A · Security review of b36a5bb · Fixed
+
+- After an approval under strict permissions, the preview said strict while approving again could store looser ones. A brain could put a check in a draft, and a check could hide part of its command. All fixed, each with a test that failed first: the stricter permissions stay, a brain's draft can't have checks, and a check must be fully visible.
+- **Tests** — `test_missions.py`, `test_policy.py` and `test_verification.py` passed. Full suite and CI: not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

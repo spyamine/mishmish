@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from . import brains, delegate, policy, tasks
 from .execution import OWNER_REF, REVIEW, SCHEDULED, WORKTREE
-from .safety import printable
+from .safety import is_plain, printable
 from .work_service import WorkRefused, WorkRequest, WrongProject
 from .workspace import Workspace
 
@@ -99,6 +99,8 @@ def _task(value: object) -> dict:
     for command in checks:
         if not isinstance(command, str) or not command.strip() or len(command) > 2000 or len(command.splitlines()) != 1:
             raise MissionError(f"Write each check of task '{name}' as one line, in at most 2000 characters.")
+        if not is_plain(command.strip(), max_lines=1):
+            raise MissionError(f"A check of task '{name}' has hidden characters or long gaps, so you couldn't see all of it.")
     return {"id": name, "goal": _text(task.get("goal"), f"goal of task '{name}'"), "strategy": chosen,
             "recommended": strategy is None, "program": program, "after": _list(task.get("after", []), f"tasks before '{name}'"),
             "checks": [command.strip() for command in checks]}
@@ -171,6 +173,14 @@ class Missions:
         if operation == "approve" and policy.from_a_turn():
             raise WorkRefused(policy.OWNER_DECIDES)
 
+    @staticmethod
+    def _checked(plan: object) -> dict:
+        """A check is a command run with the owner's rights, so nothing a brain starts can write one, not even in a draft."""
+        checked = validated(plan)
+        if policy.from_a_turn() and any(step["checks"] for step in checked["tasks"]):
+            raise WorkRefused(policy.OWNER_DECIDES)
+        return checked
+
     def _check_id(self, mission: str) -> None:
         if not re.fullmatch(r"[a-f0-9]{12}", str(mission)) or not self.store.path.is_file():
             raise MissionError(f"No mission {printable(str(mission))[:40]} in this project.")
@@ -200,7 +210,7 @@ class Missions:
     def define(self, request: WorkRequest, plan: object) -> str:
         """Save a mission as a draft and return its ID. A repeated message gets the same one."""
         self._authorize(request, "plan")
-        checked = validated(plan)
+        checked = self._checked(plan)
         self.ws.ensure_private_patterns()
         self.store.root.mkdir(mode=0o700, exist_ok=True)
         mission = uuid4().hex[:12]
@@ -216,7 +226,7 @@ class Missions:
     def edit(self, request: WorkRequest, mission: str, plan: object, revision: int) -> dict:
         """Replace the plan you were looking at. Any change needs a new approval, and saving the same plan changes nothing."""
         self._authorize(request, "plan")
-        checked = validated(plan)
+        checked = self._checked(plan)
         self._check_id(mission)
         with self.store._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -231,7 +241,8 @@ class Missions:
     def _preview(self, current: dict, origin: str) -> dict:
         fresh, plan = Workspace(self.ws.root), current["plan"]
         # It will run with nobody watching, so it gets no more than unattended work does, whoever approves it.
-        ceiling = policy.attempt_mode(fresh, SCHEDULED, policy.attempt_mode(fresh, origin))
+        # Approving the same version again never gives it more than the first approval did.
+        ceiling = policy.attempt_mode(fresh, SCHEDULED, policy.attempt_mode(fresh, origin, current["ceiling"]))
         blockers = []
         changing = [step["id"] for step in plan["tasks"] if step["strategy"] == WORKTREE]
         if changing:
@@ -248,7 +259,7 @@ class Missions:
             except delegate.DelegationError as error:
                 blockers.append(str(error))
         shown = json.dumps([str(fresh.root.resolve()), current["id"], current["revision"], plan, ceiling], sort_keys=True)
-        return {**current, "approved_ceiling": current["ceiling"], "ceiling": ceiling, "blockers": blockers,
+        return {**current, "ceiling": ceiling, "blockers": blockers,
                 "token": hashlib.sha256(shown.encode()).hexdigest()}
 
     def preview(self, request: WorkRequest, mission: str) -> dict:
@@ -289,12 +300,11 @@ def preview_text(shown: dict) -> str:
         lines += [f"  Check: {printable(command)}" for command in step["checks"]]
         if step["strategy"] == WORKTREE and not step["checks"]:
             lines.append("  No automatic check, so you review the result.")
-    ceiling = shown["approved_ceiling"] or shown["ceiling"]  # once approved, what you approved is what counts
     deadline = datetime.fromisoformat(plan["deadline"]).isoformat(" ", "minutes") if plan["deadline"] else ""
     lines += ["", "Limits:", f"- At most {budget['attempts']} attempts and {budget['minutes']} minutes of work.",
               f"- Deadline: {deadline[:16]} {deadline[16:]}" if deadline else "- No deadline.",
               f"- Allowed: {', '.join(ACTIONS[action] for action in plan['actions']) or 'nothing without you'}.",
-              "- Permissions: " + ("asks before everything but reading" if ceiling == "strict" else "asks before risky actions") + ".",
+              "- Permissions: " + ("asks before everything but reading" if shown["ceiling"] == "strict" else "asks before risky actions") + ".",
               *(f"- Stops if {STOPS[reason]}." for reason in plan["stop_when"]),
               "- Nothing is merged or published.", ""]
     lines += [f"To fix first: {blocker}" for blocker in shown["blockers"]]
