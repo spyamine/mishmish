@@ -9,6 +9,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **It keeps to its limits.** Attempts and minutes, and if you like a deadline and a share of your subscription. When one is reached it stops and asks. This is not a limit on money.
 - **You see where it stands.** Tasks verified out of the total, what it needs from you, what is blocked and what was skipped because you said no. Use `/mission` in the terminal and your private chats, or the Work page. Groups can't see any of it.
 - **Finished isn't the same as checked.** A mission is "completed" once every result passed its check or you accepted it. Until then it says "needs your review" and what to look at next.
+- **A redone task carries through.** If a finished result fails a later check and you resume, the tasks after it are done again too, and you are asked again what you had decided from it.
 - **It works while mishmish is open.** After closing it, resume the mission and it goes on from where it was.
 - **Your saved tasks are upgraded once.** An older mishmish can't open them afterwards. The old record is kept next to the new one.
 

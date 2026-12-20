@@ -26,9 +26,15 @@ def passed(deadline: str | None) -> bool:
     return bool(deadline) and datetime.fromisoformat(deadline).timestamp() <= now()
 
 
+def tasks_of(mission: str) -> str:
+    """Matches the request key of every task the mission ever made, also one that was done again since as another task."""
+    return f"mission:{mission}:%"
+
+
 def mission_of(db, task: str) -> str | None:
-    row = db.execute("SELECT mission FROM mission_steps WHERE task = ?", (task,)).fetchone()
-    return row["mission"] if row else None
+    row = db.execute("""SELECT m.id FROM tasks t JOIN missions m ON t.request LIKE 'mission:' || m.id || ':%'
+                        WHERE t.id = ?""", (task,)).fetchone()
+    return row["id"] if row else None
 
 
 def limits(db, mission: str) -> dict:
@@ -47,7 +53,7 @@ def limits(db, mission: str) -> dict:
 def spent(db, mission: str) -> dict:
     """`unknown` lists the attempts whose usage couldn't be measured, so `usage` is the least it can have been."""
     rows = db.execute("""SELECT number, state, seconds, clock, charged, used FROM runs
-                         WHERE task IN (SELECT task FROM mission_steps WHERE mission = ?) ORDER BY number""", (mission,)).fetchall()
+                         WHERE task IN (SELECT id FROM tasks WHERE request LIKE ?) ORDER BY number""", (tasks_of(mission),)).fetchall()
     return {"attempts": sum(row["charged"] for row in rows),
             "seconds": sum(row["seconds"] + (max(0, now() - row["clock"]) if row["clock"] is not None else 0) for row in rows),
             "usage": sum(row["used"] or 0 for row in rows), "unknown": [row["number"] for row in rows if row["used"] is None]}

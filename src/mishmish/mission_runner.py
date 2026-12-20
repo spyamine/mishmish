@@ -211,11 +211,21 @@ class MissionRunner:
         base = combined(self.store, commits) if commits else current["base"] if step["strategy"] == WORKTREE else None
         review = step["strategy"] == REVIEW
         task, _ = self.store.create(
-            step["goal"], f"mission:{current['id']}:{step['id']}", kind="review" if review else delegate.task_kind(step["goal"]),
+            step["goal"], self._key(current, step, here), kind="review" if review else delegate.task_kind(step["goal"]),
             strategy=step["strategy"], origin=SCHEDULED, requirements=step["checks"], ceiling=current["ceiling"], base=base,
             background=self._background(current, step, here))
         self._note(current["id"], step["id"], task)
         return task
+
+    def _key(self, current: dict, step: dict, here: dict) -> str:
+        """One task for each set of results it can start from: they are told apart by the latest attempt among them."""
+        plan = {item["id"]: item for item in current["plan"]["tasks"]}
+        before, latest = list(step["after"]), 0
+        for name in before:  # grows while it is read
+            before += [other for other in plan[name]["after"] if other not in before]
+            if here[name]["task"]:
+                latest = max(latest, self.store.get(here[name]["task"])[1]["number"])
+        return f"mission:{current['id']}:{step['id']}" + (f":{latest}" if latest else "")
 
     def _results(self, current: dict, step: dict, here: dict, seen: dict) -> list[str]:
         """The commits this task starts from. A review or a decision changes nothing, so it passes on what it was given."""

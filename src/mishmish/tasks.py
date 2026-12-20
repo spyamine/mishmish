@@ -484,6 +484,10 @@ class Tasks:
                               WHERE scope = ? AND attempt <= ? AND (state IN ('pending', 'reported') OR
                               (kind = 'file change' AND state = 'received'))""", (task_id, reviewed))
                 self._event(db, task_id, reviewed, "reviewed", "Owner reviewed the unresolved handoff checkpoint.")
+            if mission and previous:
+                from .missions import redo_later
+
+                redo_later(self, db, mission, task_id)
             if strategy == REVIEW or task["ceiling"] == "strict" or previous and previous["mode"] == "strict":
                 mode = "strict"
             row = db.execute("""INSERT INTO runs (task, program, account, model, mode, state, owner, request, origin, started_at, clock, seen_at)

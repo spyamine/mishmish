@@ -376,7 +376,8 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - A mission read "completed" with nothing verified. It now reads "needs your review", with the result to accept or check next, until each is checked or accepted. Results whose copy you removed no longer ask. Later tasks still start from unchecked results, as decided in 05B.
 - A finished mission whose result failed a later check stayed "completed" and couldn't be resumed. It is now blocked until resumed or the check passes.
 - "Stop if a task fails" was lost if Mishmish died right after the failure, so an unattended resume went on. It now holds until the owner resumes.
-- **Limits** — the list of missions doesn't notice files edited after their check, only the mission itself does. Resuming a task that failed later doesn't repeat the finished tasks that started from its earlier result.
+- The list of missions now also notices files edited after their check. Doing a task again also repeats the tasks, and asks again the decisions, that came after it. Earlier results stay on disk and still count in the budget. Nothing new in the store.
+- **Limits** — if you edit a finished task's files yourself and its check passes, the tasks that started from the earlier files aren't repeated.
 - **Tests** — each failed first. The mission, budget, parity, steering and delegation files passed. Full suite, CI and a real provider: not run.
 
 ### Template for the next update

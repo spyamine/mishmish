@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import brains, budgets, delegate, policy, tasks
+from . import brains, budgets, delegate, policy, tasks, verify
 from .execution import OWNER_REF, REVIEW, SCHEDULED, WORKTREE
 from .safety import is_plain, printable
 from .work_service import WorkRefused, WorkRequest, WrongProject
@@ -36,6 +36,34 @@ def in_order(plan: dict) -> list[dict]:
     """The tasks, each one after those it waits for."""
     steps = {step["id"]: step for step in plan["tasks"]}
     return [steps[name] for name in graphlib.TopologicalSorter({name: step["after"] for name, step in steps.items()}).static_order()]
+
+
+def later(plan: dict, names: list[str]) -> list[str]:
+    """Every task that comes after one of these, directly or not, in the plan's order."""
+    reached = set(names)
+    for step in in_order(plan):
+        if reached.intersection(step["after"]):
+            reached.add(step["id"])
+    return [step["id"] for step in plan["tasks"] if step["id"] in reached and step["id"] not in names]
+
+
+def redo_later(store: tasks.Tasks, db, mission: str, task: str) -> None:
+    """A task is about to be done again, so whatever was made or decided from its earlier result is to be done again too. Those
+    tasks keep their files and their cost, but no longer count for the mission. Called in the transaction that claims it."""
+    row = db.execute("SELECT step FROM mission_steps WHERE mission = ? AND task = ?", (mission, task)).fetchone()
+    if row is None:
+        return
+    plan = json.loads(db.execute("SELECT plan FROM mission_plans WHERE mission = ? ORDER BY revision DESC LIMIT 1",
+                                 (mission,)).fetchone()["plan"])
+    again = later(plan, [row["step"]])
+    for name in again:
+        used = db.execute("SELECT task FROM mission_steps WHERE mission = ? AND step = ?", (mission, name)).fetchone()
+        if used and used["task"] and store._state(store._latest(db, used["task"])) == "running":
+            raise MissionError(f"'{name}' is still working from its earlier result. Stop it, or wait until it ends.")
+        db.execute("DELETE FROM mission_steps WHERE mission = ? AND step = ?", (mission, name))
+    if again:  # redone by hand: the mission was over, and now it isn't
+        db.execute("UPDATE missions SET state = 'blocked', reason = ? WHERE id = ? AND state = 'completed'",
+                   (f"'{row['step']}' was done again. Resuming does what came after it again: {', '.join(again)}."[:500], mission))
 
 
 class MissionError(tasks.TaskError):
@@ -209,10 +237,13 @@ class Missions:
         if state == "running" and not tasks._alive(row["runner"]):  # a stop or pause it never got to obey still counts
             state = CONTROLS.get(row["wanted"], "interrupted")
         if state == "completed":  # one of its results may have been checked again since, and not have passed
-            undone = db.execute("""SELECT s.step FROM mission_steps s JOIN tasks t ON t.id = s.task
-                                   WHERE s.mission = ? AND t.state != 'completed' LIMIT 1""", (mission,)).fetchone()
+            undone = [found["step"] for found in db.execute(
+                """SELECT s.step FROM mission_steps s JOIN tasks t ON t.id = s.task
+                   WHERE s.mission = ? AND t.state != 'completed' ORDER BY s.rowid""", (mission,))]
             if undone:
-                state, reason = "blocked", f"'{undone['step']}' was checked again, and its result isn't confirmed."
+                again = later(json.loads(row["plan"]), undone)
+                state, reason = "blocked", f"'{undone[0]}' was checked again, and its result isn't confirmed." + (
+                    f" Resuming does it again, and what came after it: {', '.join(again)}." if again else "")
         return {"id": row["id"], "owner": row["owner"], "origin": row["origin"], "session": row["session"],
                 "created_at": row["created_at"], "revision": row["revision"], "plan": json.loads(row["plan"]),
                 "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"],
@@ -354,9 +385,10 @@ class Missions:
         return self.store.get(task)[0]["strategy"] != WORKTREE or self.store.worktree(task).is_dir()
 
     def _awaits_review(self, task: str) -> bool:
-        """From the records alone, so a list stays quick. Files edited since their check only show in the mission itself."""
-        found, _ = self.store.get(task)
-        return not self.store.requirements(found) and found["accepted_at"] is None and self.reviewable(task)
+        """Does neither a check nor the owner vouch for its files as they are now?"""
+        found, run = self.store.get(task)
+        verification, accepted = verify.standing(self.store, found, run, self.store.checks(task, run["number"]))
+        return verification != verify.PASSED and accepted != "yes" and self.reviewable(task)
 
     def listed(self, request: WorkRequest, limit: int = 20) -> list[dict]:
         """The newest missions, enough of each to recognise it."""
@@ -392,7 +424,7 @@ class Missions:
         for name, value in more.items():
             if not _amount(value):
                 raise MissionError(f"Extend by a whole number of {name}, more than 0.")
-        later = _deadline(deadline)
+        later_deadline = _deadline(deadline)
         self._check_id(mission)
         with self.store._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -403,16 +435,16 @@ class Missions:
             if current["state"] in ("draft", "completed"):
                 raise MissionError("This mission hasn't started, so change its plan instead." if current["state"] == "draft" else
                                    "This mission is complete.")
-            for name in (*more, *(["deadline"] if later else [])):
+            for name in (*more, *(["deadline"] if later_deadline else [])):
                 if current["limits"][name] is None:
                     raise MissionError(f"This mission has no limit on {name}, so there is nothing to extend.")
-            if later and (budgets.passed(later) or
-                          datetime.fromisoformat(later) <= datetime.fromisoformat(current["limits"]["deadline"])):
+            if later_deadline and (budgets.passed(later_deadline) or
+                          datetime.fromisoformat(later_deadline) <= datetime.fromisoformat(current["limits"]["deadline"])):
                 raise MissionError("Choose a later deadline than the current one, and not in the past.")
             db.execute("""INSERT INTO mission_extensions (mission, attempts, minutes, usage, deadline, seen, origin, request, at)
                           VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(number), 0) FROM runs WHERE clock IS NULL
-                                  AND task IN (SELECT task FROM mission_steps WHERE mission = ?)), ?, ?, ?)""",
-                       (mission, *(more.get(name, 0) for name in budgets.AMOUNTS), later, mission, request.origin, request.key, time.time()))
+                                  AND task IN (SELECT id FROM tasks WHERE request LIKE ?)), ?, ?, ?)""",
+                       (mission, *(more.get(name, 0) for name in budgets.AMOUNTS), later_deadline, budgets.tasks_of(mission), request.origin, request.key, time.time()))
             self._answered(db, mission)
             return self._read(db, mission)
 

@@ -182,7 +182,9 @@ plan without checks, but only the owner adds checks or approves it. Approving a 
 action: it is a `decision` task, which no worker gets.
 
 `mission_runner.py` carries out an approved one. A step becomes an ordinary tracked task the first time it can start, under the
-request key `mission:ID:STEP`, so a crash can't create it twice. One process at a time holds the mission (`missions.runner`).
+request key `mission:ID:STEP` plus the latest attempt it builds on, so a crash can't create it twice. When a task is done again,
+`Tasks.claim` also takes whatever was made or decided from its earlier result out of the mission (`redo_later`), so those are
+done, or asked, again. The earlier tasks stay in the store, and `budgets.py` still counts them by their request key. One process at a time holds the mission (`missions.runner`).
 Ready tasks go in the order of the plan, each at most once per run: only the owner resuming is a retry. A failure blocks what
 depends on it, and the reason is worked out from the tasks on each read. A pause lets the current task finish, a stop ends it,
 and `Tasks.claim` checks both in the transaction that starts an attempt. After a restart, a mission waits for a worker that is

@@ -153,9 +153,9 @@ def test_a_finished_mission_is_complete_only_once_every_result_is_checked_or_acc
     folder = Missions(repo).store.worktree(step["task"])
     (folder / "more.txt").write_text("edited", encoding="utf-8")
     found = look(repo, mission)
-    assert found["shown_state"] == "needs your review" and found["next"]["kind"] == "check"
+    assert found["shown_state"] == listed_state(repo) == "needs your review" and found["next"]["kind"] == "check"
     shutil.rmtree(folder)  # you took what you wanted and cleaned up, so nothing is left to review
-    assert look(repo, mission)["shown_state"] == "completed"
+    assert look(repo, mission)["shown_state"] == listed_state(repo) == "completed"
 
 
 def test_a_finished_mission_whose_check_fails_later_can_be_resumed(repo):  # noqa: F811

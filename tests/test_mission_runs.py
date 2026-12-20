@@ -1,5 +1,6 @@
 """Running an approved mission: order, results passed on, failures, pausing, stopping and restarts. Fake workers only."""
 
+import os
 import subprocess
 import sys
 
@@ -311,6 +312,68 @@ def test_a_decision_waits_for_its_turn_and_for_the_owner(repo, monkeypatch):
     with pytest.raises(MissionError, match="already"):
         store.decide(asking(repo), mission, "publish", False)
     assert run(repo, mission, crew)["state"] == "completed" and crew.ran == ["work", "thanks"]
+
+
+def failed_later(ws, mission, name):
+    """Its files are edited once the mission is over, and then its check is run again."""
+    store = Missions(ws).store
+    with store._db() as db:
+        linked = db.execute("SELECT task FROM mission_steps WHERE mission = ? AND step = ?", (mission, name)).fetchone()["task"]
+    (store.worktree(linked) / f"{name}.txt").write_text("broken", encoding="utf-8")
+    WorkService(ws).decide(WorkRequest("check", ws.root, "cli", "cli", True, task_id=linked, attempt=store.get(linked)[1]["number"]))
+    return linked
+
+
+ONE = task("one", checks=[f'"{sys.executable}" -c "assert open(\'one.txt\').read() != \'broken\'"'])
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_redoing_a_task_also_redoes_what_used_its_earlier_result(repo, by_hand):
+    mission = approved(repo, ONE, task("other"), task("ask", "one", strategy="decision"), task("two", "ask"), task("three", "two"))
+    run(repo, mission, Crew())
+    store = Missions(repo)
+    store.decide(asking(repo), mission, "ask", True)
+    found = run(repo, mission, Crew())
+    assert found["state"] == "completed" and found["spent"]["attempts"] == 4
+    before = {step["id"]: step["task"] for step in found["steps"]}
+
+    one = failed_later(repo, mission, "one")
+    found = store.progress(asking(repo), mission)
+    assert found["state"] == "blocked" and "ask, two, three" in found["reason"] and "other" not in found["reason"]
+
+    def again(folder, stop_check):
+        (folder / "one.txt").write_text("second", encoding="utf-8")
+
+    crew = Crew(one=again)
+    if by_hand:
+        service = WorkService(repo)
+        service.dispatch(service.accept(WorkRequest("resume", repo.root, "cli", "cli", True, task_id=one)), helper_factory=crew)
+        found = store.progress(asking(repo), mission)
+        assert found["state"] == "blocked" and "ask, two, three" in found["reason"]
+    found = run(repo, mission, crew)
+    assert crew.ran == ["one"] and found["state"] == "waiting" and states(found)["ask"] == "needs you"  # your yes was for the old result
+
+    store.decide(asking(repo), mission, "ask", True)
+    found = run(repo, mission, crew)
+    assert found["state"] == "completed" and crew.ran == ["one", "two", "three"]
+    now = {step["id"]: step["task"] for step in found["steps"]}
+    assert (now["one"], now["other"]) == (before["one"], before["other"]) and now["two"] != before["two"]
+    assert (store.store.worktree(now["three"]) / "one.txt").read_text(encoding="utf-8") == "second"
+    assert store.store.worktree(before["two"]).is_dir()  # the earlier result stays
+    assert found["spent"]["attempts"] == 7  # and what it cost still counts
+
+
+def test_a_task_is_not_redone_while_another_works_from_its_result(repo):
+    mission = approved(repo, ONE, task("two", "one"))
+    run(repo, mission, Crew())
+    failed_later(repo, mission, "one")
+    store = Missions(repo).store
+    with store._db() as db:
+        two = db.execute("SELECT task FROM mission_steps WHERE mission = ? AND step = 'two'", (mission,)).fetchone()["task"]
+        db.execute("UPDATE runs SET state = 'running', owner = ? WHERE task = ?", (os.getpid(), two))
+    one = next(step["task"] for step in Missions(repo).progress(asking(repo), mission)["steps"] if step["id"] == "one")
+    with pytest.raises(tasks.TaskError, match="'two'"):
+        store.claim(one, "codex", "default", None, "careful")
 
 
 # ----------------------------------------------------------------------------- restarts
