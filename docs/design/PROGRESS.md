@@ -386,6 +386,12 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Tests** — `test_access_change.py` and `test_work_consolidation.py` passed on macOS. Full suite and CI: not run.
 - **Next exact action** — 06A. CI on all platforms, to close gates 01 to 05, waits until the work is pushed.
 
+### 2026-12-20 · 06 · Plan updated before starting
+
+- Compared the 06 plan with the architecture and today's heartbeat. Section 06 isn't started. Four points added: watch state in the private task store, one delivery path tracked per recipient, and a named timezone (06A), and approved missions continuing in the background (06C), with a message when they end (06D).
+- Documentation only, no tests run.
+- **Next exact action** — 06A.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.
