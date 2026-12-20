@@ -380,6 +380,12 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Limits** — if you edit a finished task's files yourself and its check passes, the tasks that started from the earlier files aren't repeated.
 - **Tests** — each failed first. The mission, budget, parity, steering and delegation files passed. Full suite, CI and a real provider: not run.
 
+### 2026-12-20 · 04 · Outdated test · Fixed
+
+- `test_a_queue_that_could_not_be_finished_keeps_who_asked` still expected a saved request to come back unchanged after an exception. Since b00045c it deliberately waits as interrupted, for your review. The test now checks that, and still checks who asked, their rights and their privacy. No production change.
+- **Tests** — `test_access_change.py` and `test_work_consolidation.py` passed on macOS. Full suite and CI: not run.
+- **Next exact action** — 06A. CI on all platforms, to close gates 01 to 05, waits until the work is pushed.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

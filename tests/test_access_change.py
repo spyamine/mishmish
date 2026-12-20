@@ -299,6 +299,7 @@ def test_a_queue_that_could_not_be_finished_keeps_who_asked(world, ws):
     legume.finish_queue(agent, lambda text: None)
     [after] = legume.queued(ws)
     assert after.pop("attempt") == 1
+    assert after.pop("interrupted") is True  # it may be partly done, so it waits for your review
     assert [after] == before
 
 
