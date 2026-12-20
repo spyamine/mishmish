@@ -136,7 +136,9 @@ class MissionRunner:
             for step in steps:  # left over from before a restart, or resumed by the owner: still one worker at a time
                 if step["state"] == "running":
                     return "blocked", f"'{step['id']}' is still being worked on (task {step['task']}). Resume when it has ended."
-            failed = [name for name in tried if here[name]["state"] == "failed"]
+            # With nobody asking, a failure from before a restart still counts. The owner resuming is a new try.
+            failed = [step["id"] for step in steps if step["state"] == "failed"
+                      and (step["id"] in tried or unattended and not self._can_start(step, unattended))]
             if failed and "task failed" in stops:
                 return "blocked", f"'{failed[0]}' failed, and this mission stops there: {here[failed[0]]['reason']}"
             chosen = next((step for step in current["plan"]["tasks"] if step["strategy"] != DECISION

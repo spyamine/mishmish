@@ -566,6 +566,7 @@ is done, at a limit, or when it needs you. Publishing is always a question for y
 /mission extend ID attempts=3 minutes=30
 ```
 
+When every task is finished, it says "needs your review" until each result has passed its check or you accepted it.
 The status shows the tasks verified out of the total, the next thing to do, waiting approvals, what is left of the limits, and
 where each result is. It tells apart what is blocked from what was skipped because you said no. It is the same in the terminal,
 on the Work page and in your linked private chats, and groups can't see it. Without Git, a mission can read, report and ask you.

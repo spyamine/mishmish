@@ -27,6 +27,7 @@ HOW = {REVIEW: "reads the project folder, changes nothing", WORKTREE: "works in 
 ACTIONS = {"read": "read the project", "change": "change files in separate Git copies", "check": "run the checks listed here"}
 STOPS = {"task failed": "a task fails", "approval needed": "a worker needs your approval"}
 BUDGET = ("attempts", "minutes")  # always set; a limit on `usage` is a choice
+TO_REVIEW = "needs your review"  # shown instead of "completed" while a result is neither checked nor accepted
 CONTROLS = {"pause": "paused", "stop": "stopped"}  # pausing lets the current task finish, stopping ends it too
 MAX_TASKS, MAX_TEXT, MAX_LIMIT = 50, 4000, 1_000_000
 
@@ -204,14 +205,19 @@ class Missions:
                             WHERE m.id = ? ORDER BY p.revision DESC LIMIT 1""", (mission,)).fetchone()
         if row is None:
             raise MissionError(f"No mission {mission} in this project.")
-        state = row["state"]
+        state, reason = row["state"], row["reason"]
         if state == "running" and not tasks._alive(row["runner"]):  # a stop or pause it never got to obey still counts
             state = CONTROLS.get(row["wanted"], "interrupted")
+        if state == "completed":  # one of its results may have been checked again since, and not have passed
+            undone = db.execute("""SELECT s.step FROM mission_steps s JOIN tasks t ON t.id = s.task
+                                   WHERE s.mission = ? AND t.state != 'completed' LIMIT 1""", (mission,)).fetchone()
+            if undone:
+                state, reason = "blocked", f"'{undone['step']}' was checked again, and its result isn't confirmed."
         return {"id": row["id"], "owner": row["owner"], "origin": row["origin"], "session": row["session"],
                 "created_at": row["created_at"], "revision": row["revision"], "plan": json.loads(row["plan"]),
                 "approved": row["approved_at"] is not None, "approved_at": row["approved_at"], "ceiling": row["ceiling"],
                 "state": state,
-                "reason": row["reason"], "base": row["base"], "wanted": row["wanted"], "limits": budgets.limits(db, mission)}
+                "reason": reason, "base": row["base"], "wanted": row["wanted"], "limits": budgets.limits(db, mission)}
 
     @staticmethod
     def _save_plan(db, mission: str, revision: int, plan: dict) -> None:
@@ -343,6 +349,15 @@ class Missions:
                 here["state"] = "needs you" if step["strategy"] == DECISION else "ready"
         return [found[step["id"]] for step in current["plan"]["tasks"]]
 
+    def reviewable(self, task: str) -> bool:
+        """Is there still something to look at? Not once you removed the task's copy."""
+        return self.store.get(task)[0]["strategy"] != WORKTREE or self.store.worktree(task).is_dir()
+
+    def _awaits_review(self, task: str) -> bool:
+        """From the records alone, so a list stays quick. Files edited since their check only show in the mission itself."""
+        found, _ = self.store.get(task)
+        return not self.store.requirements(found) and found["accepted_at"] is None and self.reviewable(task)
+
     def listed(self, request: WorkRequest, limit: int = 20) -> list[dict]:
         """The newest missions, enough of each to recognise it."""
         self._authorize(request, "status")
@@ -353,7 +368,8 @@ class Missions:
         found = []
         for current in map(self.get, names):
             steps = [step for step, plan in zip(self.steps(current), current["plan"]["tasks"]) if plan["strategy"] != DECISION]
-            found.append({"id": current["id"], "state": current["state"], "objective": printable(current["plan"]["objective"]),
+            unseen = current["state"] == "completed" and any(step["task"] and self._awaits_review(step["task"]) for step in steps)
+            found.append({"id": current["id"], "state": TO_REVIEW if unseen else current["state"], "objective": printable(current["plan"]["objective"]),
                           "approved": current["approved"], "tasks": len(steps),
                           "done": sum(step["state"] == "completed" for step in steps)})
         return found

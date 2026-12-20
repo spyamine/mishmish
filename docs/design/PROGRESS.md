@@ -371,6 +371,14 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - Drafting a mission was refused in the terminal and on the dashboard: turns there don't say they are private, and the first test had said it for them. The next step offered to resume when a result edited after its check had to be checked again. Usage wasn't rounded. Each has a test that failed first, and drafting is now tested through real turns, in Mishmish's process and through its MCP server, for each channel. Open reports staying open was tried in the browser.
 - **Tests** — `test_mission_view.py`, `test_missions.py`, `test_mission_runs.py`, `test_dashboard_parity.py` and `test_steering.py`. CI and a real provider: not run.
 
+### 2026-12-20 · 05 · Review against the plan · Fixed
+
+- A mission read "completed" with nothing verified. It now reads "needs your review", with the result to accept or check next, until each is checked or accepted. Results whose copy you removed no longer ask. Later tasks still start from unchecked results, as decided in 05B.
+- A finished mission whose result failed a later check stayed "completed" and couldn't be resumed. It is now blocked until resumed or the check passes.
+- "Stop if a task fails" was lost if Mishmish died right after the failure, so an unattended resume went on. It now holds until the owner resumes.
+- **Limits** — the list of missions doesn't notice files edited after their check, only the mission itself does. Resuming a task that failed later doesn't repeat the finished tasks that started from its earlier result.
+- **Tests** — each failed first. The mission, budget, parity, steering and delegation files passed. Full suite, CI and a real provider: not run.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

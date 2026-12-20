@@ -178,8 +178,8 @@ result is refused unless the files still match the revision the checks saw; with
 budget, a deadline with its UTC offset, and reasons to stop. Missing fields, unknown fields and circles are refused. The tasks
 stay inside the plan until they start, so `/delegate` can't pick one up early. Every edit is a new revision that is never
 changed, and an approval belongs to one revision and to the permissions its preview showed (`token`). A brain may draft a
-plan without checks, but only the owner adds checks or approves it. Approving a version again never loosens its permissions. Publishing is never an allowed action: it is a `decision` task, which no worker gets. No
-interface offers missions yet.
+plan without checks, but only the owner adds checks or approves it. Approving a version again never loosens its permissions. Publishing is never an allowed
+action: it is a `decision` task, which no worker gets.
 
 `mission_runner.py` carries out an approved one. A step becomes an ordinary tracked task the first time it can start, under the
 request key `mission:ID:STEP`, so a crash can't create it twice. One process at a time holds the mission (`missions.runner`).
@@ -207,7 +207,8 @@ attempt couldn't be measured, the mission pauses rather than guess. `Missions.ex
 adds to it, and the approved plan stays unchanged. Extending usage also accepts the attempts whose usage is unknown so far.
 
 **Showing missions.** `mission_view.overview` works out the facts each time from the tasks: what is verified, skipped or blocked, the
-waiting approvals, the allowance and one next step. Every interface shows these, as text (`text`) or on the Work page. `Missions`
+waiting approvals, the allowance and one next step. A finished mission reads "needs your review" until each result is checked or
+accepted, and one whose result fails a later check is blocked again, so it can be resumed. Every interface shows these, as text (`text`) or on the Work page. `Missions`
 checks who is asking before any lookup, so a group gets the same refusal whether a mission exists or not. `Agent.mission_command`
 runs one in the conversation that asked, where Stop or Ctrl-C stops the mission, not only its current task. `draft_mission` lets a
 brain write a plan. It refuses checks itself, because some brains run in the owner's process, where nothing else marks them.

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -62,7 +63,7 @@ def test_a_release_waits_at_publishing_and_is_finished_from_another_interface(ag
 
     assert "yes" in places.telegram("decide", f"{mission} publish yes", command="mission")
     said = places.telegram("resume", mission, command="mission")
-    assert crew.ran == ["audit", "version", "announce"] and "completed" in said
+    assert crew.ran == ["audit", "version", "announce"] and "needs your review" in said
     version = item(look(repo, mission), "version")
     assert "test -f version.txt" in said and version["worktree"] in said and "Nothing unfinished." in said
     assert "Nothing was merged or published" in said
@@ -122,7 +123,53 @@ def test_a_mission_that_ends_at_your_no_says_so(repo):  # noqa: F811
     assert look(repo, mission)["reason"] == ""  # it said the decision was awaited, which is no longer so
     run(repo, mission, Crew())
     found = look(repo, mission)
-    assert found["shown_state"] == "ended" and found["next"]["kind"] == "ended"
+    assert found["shown_state"] == "ended" and found["next"]["kind"] == "accept"  # what was made still needs a look
+    accept(repo, item(found, "work"))
+    assert look(repo, mission)["next"]["kind"] == "ended"
+
+
+def accept(ws, step):
+    Missions(ws).store.accept_result(step["task"], step["attempt"])
+
+
+def listed_state(ws):
+    return Missions(ws).listed(asking(ws))[0]["state"]
+
+
+def test_a_finished_mission_is_complete_only_once_every_result_is_checked_or_accepted(repo):  # noqa: F811
+    mission = approved(repo, task("checked", checks=["true"]), task("manual"), task("read", strategy="review"))
+    run(repo, mission, Crew(read=lambda folder, stop: "Fine."))
+    for name in ("manual", "read"):
+        found = look(repo, mission)
+        step = item(found, name)
+        assert found["shown_state"] == listed_state(repo) == "needs your review"
+        assert found["next"]["kind"] == "accept"
+        assert found["next"]["command"] == f"/delegate accept {step['task']} {step['attempt']}"
+        accept(repo, step)
+    found = look(repo, mission)
+    assert found["shown_state"] == listed_state(repo) == "completed" and found["next"]["kind"] == "done"
+
+    step = item(found, "checked")
+    folder = Missions(repo).store.worktree(step["task"])
+    (folder / "more.txt").write_text("edited", encoding="utf-8")
+    found = look(repo, mission)
+    assert found["shown_state"] == "needs your review" and found["next"]["kind"] == "check"
+    shutil.rmtree(folder)  # you took what you wanted and cleaned up, so nothing is left to review
+    assert look(repo, mission)["shown_state"] == "completed"
+
+
+def test_a_finished_mission_whose_check_fails_later_can_be_resumed(repo):  # noqa: F811
+    check = f'"{sys.executable}" -c "assert open(\'one.txt\').read() == \'one\'"'
+    mission = approved(repo, task("one", checks=[check]))
+    run(repo, mission, Crew())
+    one = item(look(repo, mission), "one")
+    (Missions(repo).store.worktree(one["task"]) / "one.txt").write_text("broken", encoding="utf-8")
+    WorkService(repo).decide(WorkRequest("check", repo.root, "cli", "cli", True, task_id=one["task"], attempt=one["attempt"]))
+    found = look(repo, mission)
+    assert found["state"] == listed_state(repo) == "blocked" and "'one'" in found["reason"] and found["next"]["kind"] == "resume"
+    crew = Crew()
+    assert run(repo, mission, crew)["state"] == "completed" and crew.ran == ["one"]
+    assert look(repo, mission)["shown_state"] == "completed"
 
 
 def test_a_result_that_changed_or_has_no_check_is_not_counted_as_verified(repo):  # noqa: F811
@@ -230,7 +277,7 @@ def test_a_goal_without_git_ends_with_its_reports(agent, world, ws):  # noqa: F8
     crew = world[0].helper_factory = Crew(read=lambda folder, stop: "Three risks found.", sum=lambda folder, stop: "Start with the first.")
     mission = approved(ws, task("read", strategy="review"), task("sum", "read", strategy="review"))
     said = world[0].mission_command("start", mission)
-    assert crew.ran == ["read", "sum"] and "completed" in said
+    assert crew.ran == ["read", "sum"] and "needs your review" in said
     assert "Three risks found." in said and "Start with the first." in said and "branch" not in said
     read = item(look(ws, mission), "read")
     Missions(ws).store.accept_result(read["task"], read["attempt"])
@@ -286,7 +333,7 @@ def test_a_mission_is_paused_and_stopped_while_it_runs(agent, repo):  # noqa: F8
     agent.helper_factory = Crew(two=stops)
     assert "stopped" in agent.mission_command("resume", mission)
     agent.helper_factory = Crew()
-    assert "completed" in agent.mission_command("resume", mission)
+    assert "needs your review" in agent.mission_command("resume", mission)
 
 
 def test_ctrl_c_stops_the_mission_and_not_only_its_current_task(agent, repo):  # noqa: F811

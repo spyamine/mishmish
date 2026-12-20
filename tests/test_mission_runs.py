@@ -178,6 +178,26 @@ def test_a_mission_set_to_stop_at_a_failure_starts_nothing_more(repo):
     assert crew.ran == ["top", "left"] and found["state"] == "blocked" and "left" in found["reason"]
 
 
+def test_a_stop_at_a_failure_survives_a_crash_until_the_owner_resumes(repo, monkeypatch):
+    mission = approved(repo, task("one"), task("two"), stop_when=["task failed"])
+    steps = Missions.steps
+
+    def dies(self, current):
+        found = steps(self, current)
+        if any(step["state"] == "failed" for step in found):
+            raise KeyboardInterrupt  # Mishmish ends before it can act on the failure
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Missions, "steps", dies)
+        with pytest.raises(KeyboardInterrupt):
+            run(repo, mission, Crew(one=fails))
+    crew = Crew()
+    found = run(repo, mission, crew, WorkRequest.scheduled(repo.root, "resume"))
+    assert crew.ran == [] and found["state"] == "blocked" and "stops there" in found["reason"]
+    assert run(repo, mission, crew)["state"] == "completed" and crew.ran == ["one", "two"]
+
+
 def test_a_failing_check_keeps_the_next_task_from_starting(repo):
     crew = Crew()
     found = run(repo, approved(repo, task("first", checks=["exit 3"]), task("second", "first")), crew)

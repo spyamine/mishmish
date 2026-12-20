@@ -15,7 +15,7 @@ from .brains import PROGRAMS
 from .compat import getenv
 from .execution import WORKTREE
 from .missions import ACTIONS as ALLOWED
-from .missions import CONTROLS, DECISION, HOW, STOPS, MissionError, Missions, in_order, preview_text
+from .missions import CONTROLS, DECISION, HOW, STOPS, TO_REVIEW, MissionError, Missions, in_order, preview_text
 from .safety import printable
 from .tools import RUNTIME, Tool, _schema
 from .work_service import WorkRefused, WorkRequest
@@ -35,14 +35,15 @@ STATES = {"ended": "ended, without what you said no to"}
 
 
 # ----------------------------------------------------------------------------- facts
-def _item(store: tasks.Tasks, plan: dict, step: dict) -> dict:
+def _item(missions: Missions, plan: dict, step: dict) -> dict:
     found = {**step, "goal": printable(plan["goal"]), "strategy": plan["strategy"], "program": plan["program"], "after": plan["after"],
              "attempt": None, "verification": None, "accepted": "no", "verified": False, "checks": [], "report": "",
-             "worktree": None, "changes": "", "approvals": [], "recovery": ""}
+             "worktree": None, "changes": "", "approvals": [], "recovery": "", "reviewable": False}
     if step["task"]:
-        task = store.details(step["task"])
+        task = missions.store.details(step["task"])
         found.update({name: task[name] for name in ("verification", "accepted", "checks", "report", "worktree", "changes", "recovery")},
                      attempt=task["run"], approvals=[request for request in task["approvals"] if request["state"] == "pending"])
+        found["reviewable"] = missions.reviewable(step["task"])
         # What was finished counts as verified by a check that still holds, or by the owner, never by the worker's word.
         found["verified"] = step["state"] == "completed" and (task["verification"] == verify.PASSED or task["accepted"] == "yes")
     return found
@@ -66,6 +67,12 @@ def _awaited(item: dict, items: list[dict]) -> bool:
     return following
 
 
+def _to_review(found: dict) -> dict | None:
+    """The first finished result that neither a check nor the owner vouches for."""
+    return next((item for item in found["items"] if item["state"] == "completed" and item["task"] and not item["verified"]
+                 and item["reviewable"]), None)
+
+
 def _next(found: dict, refusal: str) -> dict:
     """The one thing to do now. `command` is for a chat; a page has a button for each `kind`."""
     mission, items = found["id"], found["items"]
@@ -73,6 +80,13 @@ def _next(found: dict, refusal: str) -> dict:
     def say(kind: str, text: str, command: str = "") -> dict:
         return {"kind": kind, "text": text, "command": command}
 
+    unseen = _to_review(found) if found["shown_state"] in ("ended", TO_REVIEW) else None
+    if unseen and unseen["verification"] != "manual":
+        return say("check", f"The files of '{unseen['id']}' changed after their check. Check them again.",
+                   f"/delegate check {unseen['task']} {unseen['attempt']}")
+    if unseen:
+        return say("accept", f"Review the result of '{unseen['id']}', and accept it if it is right.",
+                   f"/delegate accept {unseen['task']} {unseen['attempt']}")
     if found["state"] == "completed":
         return say("done", "Read the results, then bring the changes you want into your branch." if
                    any(item["worktree"] for item in items) else "Read the reports.")
@@ -115,7 +129,7 @@ def _next(found: dict, refusal: str) -> dict:
 def overview(ws: Workspace, request: WorkRequest, mission: str) -> dict:
     missions = Missions(ws)
     found = missions.progress(request, mission)  # checks who is asking first
-    items = [_item(missions.store, plan, step) for plan, step in zip(found["plan"]["tasks"], found.pop("steps"))]
+    items = [_item(missions, plan, step) for plan, step in zip(found["plan"]["tasks"], found.pop("steps"))]
     work = [item for item in items if item["strategy"] != DECISION]
     states = [item["state"] for item in items]
     shown = missions.preview(request, mission)
@@ -131,6 +145,8 @@ def overview(ws: Workspace, request: WorkRequest, mission: str) -> dict:
                 "blocked": states.count("blocked"), "decisions": states.count("needs you")})
     if found["state"] not in ("draft", "running", "completed") and "skipped" in states and set(states) <= {"completed", "skipped"}:
         found["shown_state"] = "ended"
+    elif found["state"] == "completed" and _to_review(found):
+        found["shown_state"] = TO_REVIEW
     with missions.store._db() as db:
         refusal = budgets.refusal(db, mission)
     return {**found, "next": _next(found, refusal)}
