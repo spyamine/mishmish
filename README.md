@@ -284,6 +284,16 @@ mishmish heartbeat --on --every 30 --hours 08:00-22:00 --timezone Europe/Paris
 mishmish heartbeat --now                   # run one check right now (or /heartbeat in the chat)
 ```
 
+**Some checks need no brain at all.** "Tell me if the nightly backup is late" becomes a check that reads one file's date. It costs
+nothing, tells you once when it goes wrong and once when it is fine again, and starts only after you approve it:
+
+```bash
+mishmish watch                             # every check, its last success, and what is overdue
+mishmish watch approve ID                  # also: run, pause, resume, off (or /watch in a private chat, or the Work page)
+```
+
+It can watch a file's age, a saved test report (`pytest --junitxml=FILE`), or ask your brain a question within limits you set.
+
 It runs while `mishmish chat` or `mishmish serve` is running. While the checklist is empty, beats are skipped and cost nothing.
 
 ## 🌸 The garden
@@ -803,6 +813,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--timezone NAME\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
+| `mishmish watch [list\|status ID\|...]` | scheduled checks: approve, run, pause or switch one off |
 | `mishmish mission [list\|status ID\|...]` | a goal with its tasks and limits: follow, approve, start, pause or resume it |
 | `mishmish work [list\|status ID]` | tracked coding jobs: what's running, what stopped, and what to do next |
 | `mishmish whatsnew [--all]` | what changed, in plain language. It's also shown once after an update, and you can just ask "what's new?" |

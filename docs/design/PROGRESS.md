@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks). Platform CI for sections 01 to 05 is still open.**
+**Next up — [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler). Platform CI for sections 01 to 05 is still open.**
 
-**21 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**22 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -17,7 +17,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
-| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 1/4 | Pending | 5 |
+| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 2/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
@@ -63,7 +63,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 06 · Watches and optional background runtime
 
 - [x] [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting)
-- [ ] [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks)
+- [x] [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks)
 - [ ] [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler)
 - [ ] [06D · Make unattended work visible](plans/project-intelligence/06-watches.md#06d--make-unattended-work-visible)
 
@@ -400,6 +400,14 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Limits** — retries need a Mishmish that is open with the heartbeat on (06C). Brain notices and `notify` still use `send_notification`.
 - **Rollback** — the store is copied to `tasks.sqlite3.v8.bak` first. An older Mishmish refuses the upgraded store.
 - **Next exact action** — 06B.
+
+### 2026-12-22 · 06B · Done · from 3e997cc
+
+- **Built** — `checks.py` (a file's age, a JUnit test report, a question for the brain), `watch_view.py`, `run_watch` in `runtime.py`, and schema 10 (`watches`). `/watch` in the terminal, Telegram and Discord, `mishmish watch`, a Checks list with a form on the Work page, and the `draft_watch` tool. Who may ask is decided by one function, shared with missions (`work_service.authorized`).
+- **Tests** — new `test_watches.py`: healthy checks call no brain, one message per change after the chosen number of failures, one recovery, a failed message sent again without checking again, limits on answers, links leading outside the project, unsafe or broken reports, groups, other projects, and a brain trying to approve or silence a check.
+- **Decisions** — An ID stands for one definition that never changes, so approving needs no code. Pausing and switching off are the owner's too, so a brain can't hide a failure. Going back and forth between failing and unknown isn't told again. A missing file is a failure for a freshness check, and unknown for a test report. No shell command as a check: a file or a report covers it, and nothing new runs with your rights.
+- **Limits** — until 06C a check is made only when asked (`run`).
+- **Next exact action** — 06C.
 
 ### Template for the next update
 

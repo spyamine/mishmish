@@ -707,6 +707,14 @@ class Agent:
         except (work_service.WorkRefused, tasks.TaskError, delegate.DelegationError) as error:
             return str(error)
 
+    def watch_command(self, action: str, text: str = "", session_id: str = "terminal", channel: str = "terminal", *, private: bool = True,
+                      person: object = "", request_id: str | int | None = None) -> str:
+        """`/watch ...` from any interface."""
+        from . import watch_view
+
+        return watch_view.command(self.ws, WorkRequest("status", self.ws.root, channel, session_id, private, person=str(person or ""),
+                                                       delivery=str(request_id or "")), action, text, self)
+
     def _run_mission(self, request: WorkRequest, mission: str, on_event: EventHandler | None, on_status: EventHandler | None) -> str:
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
         tools.RUNTIME.access = policy.access(self.ws, request.origin)

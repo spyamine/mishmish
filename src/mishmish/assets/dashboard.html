@@ -384,6 +384,9 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
     <div class="card"><div class="row"><h3>Missions</h3><span class="spacer"></span><button class="btn small" id="mission-new">New mission</button></div>
       <div class="list" id="mission-list"></div>
       <p class="small muted">A goal with several tasks and limits. Write one here, or tell your mishmish the goal in the chat and it drafts one. Nothing runs before you approve it.</p>
+      <div class="row"><h3>Checks</h3><span class="spacer"></span><button class="btn small" id="watch-new">New check</button></div>
+      <div class="list" id="watch-list"></div>
+      <p class="small muted">Looked at on a schedule. Set one up here, or tell your mishmish what to keep an eye on. A check that couldn't be made is shown as unknown, never as fine.</p>
       <h3>Jobs</h3><div class="list" id="work-list"></div>
       <p class="small muted">Tracked jobs from here, the terminal and your private chats. One-off jobs aren't listed: they work directly in your folder and report back in the chat.</p></div>
     <div class="card" id="work-detail"></div>
@@ -780,14 +783,14 @@ $("delegate-send").addEventListener("click", async () => {
     const check = mode === "tracked" ? $("delegate-check").value.trim() : "";
     const r = mode !== "once" ? await deliver(`${mode} ${program} ${task} ${check}`, mode === "review" ? "/api/work/review" : "/api/work", { program, goal: task, check }) : await api("/api/delegate", { program, task });
     $("delegate-task").value = ""; $("delegate-check").value = ""; $("delegate-box").open = false;
-    if (r.duplicate) { toast("That was already sent. Here it is."); openWork = r.task; openMission = null; return show("work"); }
+    if (r.duplicate) { toast("That was already sent. Here it is."); openWork = r.task; openMission = openWatch = null; return show("work"); }
     $("msgs").append(bubble({ role: "user", text: `🤝 ${program}: ${task}` }));
     follow(r.job);
   } catch (e) { fail(e); } finally { if (!following) $("delegate-send").disabled = false; }
 });
 
 // ---------------------------------------------------------------- work: tracked jobs, the same ones as /delegate
-let openMission = null, missionForm = false; // a mission is shown instead of a job, or a plan is being written
+let openMission = null, openWatch = null, missionForm = false; // a mission or a check is shown instead of a job, or one is being written
 let PROJECT = "", openWork = null, workSig = "", runningTask = null;
 const workUrl = (path, more = "") => `${path}?project=${encodeURIComponent(PROJECT)}${more}`;
 // One ID per submission, kept until the answer arrives: pressing the button again after a lost answer can't start it twice.
@@ -805,27 +808,97 @@ async function loadWork() {
     if (!w.tasks.some((t) => t.id === openWork)) openWork = w.tasks.length ? w.tasks[0].id : null;
     const missions = (await api(workUrl("/api/missions"))).missions;
     if (!missions.some((m) => m.id === openMission)) openMission = null;
+    const watches = await api(workUrl("/api/watches"));
+    if (!watches.checks.some((c) => c.id === openWatch)) openWatch = null;
+    const watch = openWatch && !missionForm ? await api(workUrl("/api/watches/one", `&id=${openWatch}`)) : null;
     const mission = openMission && !missionForm ? await api(workUrl("/api/missions/one", `&id=${openMission}`)) : null;
-    const task = openWork && !openMission && !missionForm ? await api(workUrl("/api/work/task", `&id=${openWork}`)) : null;
-    const sig = JSON.stringify([w.tasks, task, runningTask, missions, mission && { ...mission, spent: null }, missionForm]);
+    const task = openWork && !openMission && !openWatch && !missionForm ? await api(workUrl("/api/work/task", `&id=${openWork}`)) : null;
+    const sig = JSON.stringify([w.tasks, task, runningTask, missions, mission && { ...mission, spent: null }, watches, watch, missionForm]);
     if (sig === workSig) return; // keeps the keyboard focus where it is
     workSig = sig;
-    const held = document.activeElement?.dataset?.work, heldMission = document.activeElement?.dataset?.mission;
+    const held = document.activeElement?.dataset?.work, heldMission = document.activeElement?.dataset?.mission, heldWatch = document.activeElement?.dataset?.watch;
     $("mission-list").replaceChildren(...(missions.length ? missions.map((m) => el("button", { class: m.id === openMission ? "on" : "", "data-mission": m.id, "aria-current": m.id === openMission ? "true" : null,
       onclick: () => pickWork(m.id, null) }, m.objective.slice(0, 90), el("div", { class: "small muted" }, `${m.state} · ${m.done} of ${m.tasks} done`))) : [el("div", { class: "muted small" }, "No missions yet.")]));
     if (heldMission) $("mission-list").querySelector(`[data-mission="${heldMission}"]`)?.focus();
-    $("work-list").replaceChildren(...(w.tasks.length ? w.tasks.map((t) => el("button", { class: t.id === openWork && !openMission ? "on" : "", "data-work": t.id, "aria-current": t.id === openWork && !openMission ? "true" : null,
+    $("watch-list").replaceChildren(...watches.checks.map((c) => el("button", { class: c.id === openWatch ? "on" : "", "data-watch": c.id, "aria-current": c.id === openWatch ? "true" : null,
+      onclick: () => pickWork(null, null, c.id) }, c.title, el("div", { class: "small muted" }, `${c.shown} · ${c.when}`))), ...watches.problems.map((problem) => hint(problem)));
+    if (heldWatch) $("watch-list").querySelector(`[data-watch="${heldWatch}"]`)?.focus();
+    $("work-list").replaceChildren(...(w.tasks.length ? w.tasks.map((t) => el("button", { class: t.id === openWork && !openMission && !openWatch ? "on" : "", "data-work": t.id, "aria-current": t.id === openWork && !openMission && !openWatch ? "true" : null,
       onclick: () => pickWork(null, t.id) }, t.goal.slice(0, 90), el("div", { class: "small muted" }, `${t.state} · ${t.id}`))) : [el("div", { class: "muted small" }, "No tracked work yet.")]));
     if (held) $("work-list").querySelector(`[data-work="${held}"]`)?.focus();
     if (missionForm) return; // what you are writing stays as it is
-    if (mission) drawMission(mission); else drawTask(task);
+    if (watch) drawWatch(watch); else if (mission) drawMission(mission); else drawTask(task);
   } catch (e) { fail(e); }
 }
-function pickWork(mission, task) {
-  if (missionForm && !confirm("Leave this plan without saving it?")) return;
-  missionForm = false; openMission = mission; if (task) openWork = task;
+function pickWork(mission, task, watch = null) {
+  if (missionForm && !confirm("Leave this without saving it?")) return;
+  missionForm = false; openMission = mission; openWatch = watch; if (task) openWork = task;
   workSig = ""; loadWork();
 }
+// ---- one scheduled check
+function drawWatch(c) {
+  const change = async (operation, said) => {
+    try { await deliver(`${operation} ${c.id}`, "/api/watches/change", { id: c.id, operation }); toast(said); } catch (e) { fail(e); }
+    workSig = ""; loadWork();
+  };
+  const button = (label, cls, run) => el("button", { class: `btn small ${cls}`, onclick: run }, label);
+  const own = c.id !== "heartbeat", acts = [];
+  if (["on", "paused"].includes(c.state)) acts.push(button("Check now", "", () => runTask(async () => { const r = await deliver(`check ${c.id}`, "/api/watches/run", { id: c.id }); workSig = ""; return r; })));
+  if (own && ["draft", "off"].includes(c.state)) acts.push(button(c.state === "draft" ? "Approve this check" : "Switch on again", "primary", () => change("approve", "Approved. It is checked on schedule.")));
+  if (own && c.state === "on") acts.push(button("Pause", "", () => change("pause", "Paused")));
+  if (own && c.state === "paused") acts.push(button("Resume", "primary", () => change("resume", "Checking again")));
+  if (own && c.state !== "off") acts.push(button("Switch off", "danger", () => change("off", "Switched off")));
+  if (!own) acts.push(c.state === "on" ? button("Switch off", "danger", () => change("off", "Check-ins are off")) : button("Switch on", "primary", () => change("approve", "Check-ins are on")));
+  if (own) acts.push(button("Copy as a new check", "", () => writeWatch(c.definition)));
+  const row = (name, value) => value ? el("p", { class: "small" }, el("b", {}, `${name}: `), value) : null;
+  $("work-detail").replaceChildren(...[
+    el("div", { class: "row" }, el("b", {}, c.title), el("span", { class: `chip ${c.shown === "healthy" ? "ok" : "warn"}` }, c.shown), el("span", { class: "spacer" }), ...acts),
+    c.state === "draft" ? hint("Not approved. It isn't made before you approve it.") : null,
+    row("Looks at", c.looks_at), row("When", c.when), row("Tells", c.tells), row("Limits", c.limits),
+    row("Next", c.state === "on" ? c.times.next_due : ""), row("Last success", c.times.last_success), row("Last try", c.last_attempt ? `${c.times.last_attempt} · ${c.outcome}` : "never"),
+    row("Why it is unknown", c.reason), row("What it found", c.evidence), row("Last message", c.delivery), row("Skipped", c.skipped_at && c.skipped_at > (c.last_attempt || 0) ? c.skipped : ""),
+    c.runs.length ? el("h3", {}, "Recent") : null,
+    ...c.runs.map((r) => el("p", { class: "small" }, `${r.at} · ${r.outcome || "being checked"}`, el("span", { class: "muted" }, r.reason || r.evidence ? ` · ${r.reason || r.evidence}` : ""))),
+  ].filter(Boolean));
+}
+function writeWatch(from) {
+  missionForm = true;
+  const d = from || { title: "", check: { kind: "file", hours: 24 }, schedule: { every: 60, hours: "" }, tell: "alerts", after: 1 };
+  const field = (label, input) => el("label", { class: "field stacked" }, el("span", { class: "small" }, label), input);
+  const text = (value, placeholder, attrs = {}) => { const i = el("input", { class: "text", placeholder, "aria-label": placeholder, ...attrs }); i.value = value ?? ""; return i; };
+  const pick = (options, value, label) => el("select", { "aria-label": label, style: "width:auto" }, options.map(([v, words]) => { const o = el("option", { value: v }, words); o.selected = v === value; return o; }));
+  const number = (value, label) => text(value, label, { type: "number", min: 1 });
+  const title = text(d.title, "e.g. Nightly backup"), kind = pick([["file", "A file changed recently"], ["tests", "A saved test report shows no failures"], ["ask", "My brain answers a question"]], d.check.kind, "What to check");
+  const path = text(d.check.path, "e.g. reports/tests.xml"), old = number(d.check.hours, "Hours"), question = el("textarea", { style: "min-height:70px", "aria-label": "Question", placeholder: "e.g. Is the status page of our host reporting a problem?" });
+  question.value = d.check.question || "";
+  const mode = pick([["every", "Every so many minutes"], ["at", "At a time of day"]], d.schedule.at ? "at" : "every", "When");
+  const every = number(d.schedule.every ?? 60, "Minutes"), hours = text(d.schedule.hours, "all day"), at = text(d.schedule.at || "09:00", "09:00", { type: "time" });
+  const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((day) => { const i = el("input", { type: "checkbox" }); i.checked = !d.schedule.days || d.schedule.days.includes(day); return [day, i, el("label", { class: "small", style: "margin-right:8px" }, i, ` ${day}`)]; });
+  const timezone = text(d.timezone, "this computer's"), tell = pick([["alerts", "My alert chats"], ["owner", "Only my own private chats"], ["nobody", "Nobody, I look here"]], d.tell, "Who is told");
+  const after = number(d.after, "Failures"), minutes = number(d.minutes ?? 10, "Minutes"), perDay = number(d.per_day ?? 24, "Answers");
+  const boxes = { file: [field("The file, inside the project", path), field("Too old after this many hours", old)], ask: [field("What to find out, and what counts as wrong", question), field("Minutes one answer may take", minutes), field("Answers in 24 hours, at most", perDay)],
+    every: [field("Minutes between checks", every), field("Only during these hours, like 08:00-22:00", hours)], at: [field("Time of day", at), el("div", {}, days.map(([, , label]) => label))] };
+  const draw = () => {
+    boxes.file.forEach((b) => b.hidden = kind.value === "ask"); boxes.ask.forEach((b) => b.hidden = kind.value !== "ask");
+    boxes.every.forEach((b) => b.hidden = mode.value !== "every"); boxes.at.forEach((b) => b.hidden = mode.value !== "at");
+  };
+  kind.addEventListener("change", draw); mode.addEventListener("change", draw); draw();
+  const save = el("button", { class: "btn small primary" }, "Save as a draft");
+  save.addEventListener("click", async () => {
+    const check = kind.value === "ask" ? { kind: "ask", question: question.value } : { kind: kind.value, path: path.value, ...(old.value ? { hours: Number(old.value) } : {}) };
+    const sent = { title: title.value, check, tell: tell.value, after: Number(after.value), timezone: timezone.value.trim(), ...(kind.value === "ask" ? { minutes: Number(minutes.value), per_day: Number(perDay.value) } : {}),
+      schedule: mode.value === "every" ? { every: Number(every.value), hours: hours.value.trim() } : { at: at.value, days: days.filter(([, box]) => box.checked).map(([day]) => day) } };
+    save.disabled = true;
+    try { const r = await deliver(`check ${JSON.stringify(sent)}`, "/api/watches/save", { check: sent }); missionForm = false; openWatch = r.id; openMission = null; workSig = ""; toast("Saved. Read it, then approve it."); await loadWork(); }
+    catch (e) { fail(e); } finally { save.disabled = false; }
+  });
+  $("work-detail").replaceChildren(el("div", { class: "row" }, el("h3", {}, "New check"), el("span", { class: "spacer" }),
+    el("button", { class: "btn small", onclick: () => { missionForm = false; workSig = ""; loadWork(); } }, "Cancel"), save),
+    field("A name for it", title), field("What to check", kind), ...boxes.file, ...boxes.ask, field("When", mode), ...boxes.every, ...boxes.at,
+    field("Timezone, like Europe/Paris", timezone), field("Who is told when it goes wrong, and once when it is fine again", tell), field("Failures in a row before anyone is told", after));
+  title.focus();
+}
+$("watch-new").addEventListener("click", () => { if (missionForm) return; writeWatch(null); });
 // ---- one mission
 const ITEM_GROUPS = [["needs you", "Needs your decision"], ["running", "Working on"], ["failed", "Not done"], ["blocked", "Blocked"], ["completed", "Done"],
   ["ready", "Ready"], ["waiting", "Waiting for others"], ["skipped", "Skipped because of your no"]];
@@ -924,7 +997,7 @@ function writeMission(m) {
     save.disabled = true;
     try {
       const r = await deliver(`mission ${m?.id} ${m?.revision} ${JSON.stringify(sent)}`, "/api/missions/save", { id: m?.id, version: m?.revision, plan: sent });
-      missionForm = false; openMission = r.id; workSig = ""; toast("Saved. Read it, then approve it."); await loadWork();
+      missionForm = false; openMission = r.id; openWatch = null; workSig = ""; toast("Saved. Read it, then approve it."); await loadWork();
     } catch (e) { fail(e); } finally { save.disabled = false; }
   });
   $("work-detail").replaceChildren(el("div", { class: "row" }, el("h3", {}, m ? "Edit the plan" : "New mission"), el("span", { class: "spacer" }),

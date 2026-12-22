@@ -39,6 +39,9 @@ src/mishmish/
 ├── narrate.py         what it says while working: the brain's words for each step, ours when it gave none, what's safe to show
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
 ├── schedule.py        named timezones, active hours, and when something is due next
+├── checks.py          what a scheduled check may look at (a file's age, a test report, a question), checked before it is saved
+├── runtime.py         makes the checks
+├── watch_view.py      what you see of the checks, the `/watch` commands, and the tool a brain drafts one with
 ├── watches.py         what became of each check: last try, last success, why it is unknown, and whether you were told
 ├── notices.py         the one way a check alert, approval or mission update reaches you, tracked for each recipient
 ├── gitsetup.py        travel with the project: .gitignore checks and fixes via `git check-ignore`
@@ -481,6 +484,10 @@ flowchart LR
 - **Delivery:** `notices.py` writes a message down for each recipient in the transaction that records the result, then sends it.
   A retry goes only to those it didn't reach, for a day. Just before each send it checks that the recipient may still get it.
   A crash during a send can repeat that one message. Approval requests use the same path, to your linked private chats only.
+- **Checks of your own:** `checks.py` allows three kinds. `file` and `tests` read one file inside the project and use no brain;
+  `ask` is one unattended turn, with a limit on minutes and on answers in 24 hours. A definition is never changed, so an ID
+  always stands for what the owner approved. A brain can draft one (`draft_watch`), and never approve, pause or switch one off.
+  You are told once when a check starts failing and once when it recovers (`Watches._to_say`).
 - **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
   each beat's context small; continuity comes from the daily note, where the mishmish logs what it checked and alerted.
 - **Where it runs:** a daemon thread (`Heartbeat`) inside `mishmish chat` and `mishmish serve`; `mishmish heartbeat --now`

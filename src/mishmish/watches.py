@@ -7,15 +7,19 @@ about its health. All of this is in the private task store. HEARTBEAT.md stays a
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import time
+from uuid import uuid4
 
-from . import handoff, notices
+from . import checks, handoff, notices, policy
+from .checks import HEALTHY, SKIPPED, UNHEALTHY, UNKNOWN  # noqa: F401
+from .safety import printable
 from .schedule import Schedule, zone_of
 from .tasks import TaskError, Tasks
 from .workspace import Workspace
 
-HEALTHY, UNHEALTHY, UNKNOWN, SKIPPED = "healthy", "unhealthy", "unknown", "skipped"
 CONFIRMED = (HEALTHY, UNHEALTHY)  # it found out, one way or the other
 HEARTBEAT = "heartbeat"  # the check-in that works through HEARTBEAT.md
 GRACE = 600  # seconds after its time before a check counts as overdue
@@ -36,12 +40,28 @@ STATEMENTS = (
        SELECT approval, channel, person, 'owner', 'approval', '', 'sent', at, at, at FROM work_notices""",
     "DROP TABLE work_notices",
 )
+# A definition is never changed, so an ID always stands for exactly what you approved.
+DEFINED = (
+    """CREATE TABLE watches (
+        id TEXT PRIMARY KEY, definition TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'draft', origin TEXT,
+        request TEXT UNIQUE, created_at REAL NOT NULL, approved_at REAL)""",
+)
+DRAFT, ON, PAUSED, OFF = "draft", "on", "paused", "off"
+CHANGES = {"approve": ON, "resume": ON, "pause": PAUSED, "off": OFF}  # what the owner can do to one
 
 
 def heartbeat_schedule(ws: Workspace) -> Schedule:
     cfg = ws.config["heartbeat"]
     every = cfg.get("every_minutes")
     return Schedule(zone_of(ws), max(1.0, 30.0 if every is None else float(every)), str(cfg.get("active_hours") or ""))
+
+
+def authorize(ws: Workspace, request, operation: str, *, owner_only: bool = False) -> None:
+    from .work_service import WorkRefused, authorized
+
+    authorized(ws, request, operation)
+    if owner_only and policy.from_a_turn():
+        raise WorkRefused(policy.OWNER_DECIDES)
 
 
 class Watches:
@@ -70,7 +90,7 @@ class Watches:
                               (watch, now, os.getpid())).lastrowid
 
     def finish(self, run: int, outcome: str, text: str, now: float, *, audience: str | None = notices.ALERTS, after: int = 1,
-               every_time: bool = False, quiet: bool = False) -> str:
+               every_time: bool = False, quiet: bool = False, title: str = "") -> str:
         """Record how it went and, in the same transaction, write down the message it calls for. Returns that message's key, or "".
 
         You are told once when it goes wrong, after `after` failures in a row, and once when it is well again. `every_time`: a
@@ -95,7 +115,7 @@ class Watches:
                               message = COALESCE(?, message) WHERE watch = ?""",
                        (outcome, reason, evidence, failures, told, outcome in CONFIRMED, now, outcome == HEALTHY, now, key or None, watch))
             if key:
-                notices.enqueue(db, self.ws, key, self._message(watch, outcome, text if outcome == UNHEALTHY else noted, say), audience)
+                notices.enqueue(db, self.ws, key, self._message(title, outcome, text if outcome == UNHEALTHY else noted, say), audience)
             db.execute("""DELETE FROM watch_runs WHERE watch = ? AND outcome IS NOT NULL AND id <= (SELECT id FROM watch_runs
                           WHERE watch = ? ORDER BY id DESC LIMIT 1 OFFSET ?)""", (watch, watch, KEPT_RUNS))
             return key
@@ -111,11 +131,62 @@ class Watches:
             return told, ""
         return outcome, "" if quiet else "alert"
 
-    def _message(self, watch: str, outcome: str, text: str, say: str) -> str:
-        head = f"🌿 {self.ws.name}: "
+    def _message(self, title: str, outcome: str, text: str, say: str) -> str:
+        head, name = f"🌿 {self.ws.name}: ", f"{title}: " if title else ""
         if say == "recovered":
-            return f"{head}check-ins work again."
-        return head + (text if outcome == UNHEALTHY else f"I couldn't do my check-in, so I don't know if all is well. {text}")
+            return head + (f"{name}fine again." if title else "check-ins work again.")
+        if outcome == UNHEALTHY:
+            return head + name + text
+        return f"{head}{name}I couldn't {'check this' if title else 'do my check-in'}, so I don't know if all is well. {text}"
+
+    # ------------------------------------------------------------------------- the checks you set up
+    def define(self, request, value: object) -> str:
+        """Save a check as a draft and return its ID. It isn't made before the owner approves it."""
+        authorize(self.ws, request, "plan")
+        definition, identity = checks.validated(self.ws, value), uuid4().hex[:12]
+        with self._db() as db:
+            made = db.execute("""INSERT INTO watches (id, definition, origin, request, created_at) VALUES (?, ?, ?, ?, ?)
+                                 ON CONFLICT(request) DO NOTHING""",
+                              (identity, json.dumps(definition), request.origin, request.key, time.time())).rowcount
+            return identity if made else db.execute("SELECT id FROM watches WHERE request = ?", (request.key,)).fetchone()["id"]
+
+    def get(self, watch: str) -> dict:
+        if re.fullmatch(r"[a-f0-9]{12}", str(watch)) and self.store.path.is_file():
+            with self.store._db() as db:
+                row = db.execute("SELECT * FROM watches WHERE id = ?", (watch,)).fetchone()
+            if row:
+                return {**dict(row), "definition": json.loads(row["definition"])}
+        raise TaskError(f"No check {printable(str(watch))[:40]} in this project.")
+
+    def all(self) -> list[dict]:
+        """Every check that wasn't switched off for good comes first, the newest first."""
+        if not self.store.path.is_file():
+            return []
+        with self.store._db() as db:
+            return [{**dict(row), "definition": json.loads(row["definition"])}
+                    for row in db.execute("SELECT * FROM watches ORDER BY state = 'off', created_at DESC, rowid DESC")]
+
+    def change(self, request, watch: str, operation: str) -> dict:
+        """Approve, pause, resume or switch off. Only the owner does: a check that a brain could silence would prove nothing."""
+        authorize(self.ws, request, "stop" if operation in ("pause", "off") else "approve", owner_only=True)
+        found = self.get(watch)
+        wanted = CHANGES[operation]
+        allowed = {"approve": (DRAFT, OFF), "resume": (PAUSED,), "pause": (ON,), "off": (DRAFT, ON, PAUSED)}[operation]
+        if found["state"] != wanted and found["state"] not in allowed:
+            raise TaskError(f"This check is {found['state']}, so there is nothing to {'switch off' if operation == 'off' else operation}.")
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("""UPDATE watches SET state = ?, approved_at = CASE WHEN ? = 'approve' THEN ? ELSE approved_at END
+                             WHERE id = ? AND state = ?""", (wanted, operation, now, watch, found["state"])).rowcount and wanted == ON:
+                self._seen(db, watch, now)
+                db.execute("UPDATE watch_state SET since = ? WHERE watch = ?", (now, watch))  # not overdue for the time it was off
+        return self.get(watch)
+
+    def answers_today(self, watch: str, now: float) -> int:
+        """How often the brain was asked in the last 24 hours."""
+        with self._db() as db:
+            return db.execute("SELECT COUNT(*) FROM watch_runs WHERE watch = ? AND started_at > ?", (watch, now - 86400)).fetchone()[0]
 
     # ------------------------------------------------------------------------- what is known
     def state(self, watch: str) -> dict | None:

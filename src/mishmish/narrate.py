@@ -289,6 +289,7 @@ TOOL_WORDS = {
     "undo_settings_change": "Putting a setting back as it was",
     "propose_delegation": "Suggesting a helper for this job",
     "draft_mission": "Drafting a plan for you to approve",
+    "draft_watch": "Drafting a check for you to approve",
     "recall_chats": "Looking through earlier chats",
     "new_chat": "Starting a fresh chat",
     "whats_new": "Checking what's new in mishmish",

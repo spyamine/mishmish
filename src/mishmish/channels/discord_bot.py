@@ -222,6 +222,13 @@ class MishmishBot(discord.Client):
                     await message.channel.send(chunk)
                 return
 
+        if lowered.split()[0] in ("/watch", "!watch"):
+            parts = [*text.strip().split(None, 2), "", ""]
+            reply = await asyncio.to_thread(self.agent.watch_command, parts[1] or "list", parts[2], f"discord-{message.channel.id}", "discord", request_id=message.id, **asking)
+            for chunk in split_message(reply):
+                await message.channel.send(chunk)
+            return
+
         loop = asyncio.get_running_loop()
         channel = message.channel
         where = "a DM" if isinstance(channel, discord.DMChannel) else f"#{getattr(channel, 'name', channel.id)}"

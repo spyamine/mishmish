@@ -1599,6 +1599,21 @@ def cmd_mission(args) -> int:
     return 0
 
 
+def cmd_watch(args) -> int:
+    """Only a check that asks your brain needs one."""
+    from . import watch_view
+    from .work_service import WorkRequest
+
+    ws, words = _load(args), " ".join(args.words)
+    try:
+        agent = _agent(ws) if args.action == "run" and words and watch_view.needs_brain(ws, words) else None
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(watch_view.command(ws, WorkRequest("status", ws.root, "cli", "cli", True), args.action, words, agent))
+    return 0
+
+
 def cmd_work(args) -> int:
     """Looking needs no brain, so this works signed out too."""
     from . import tasks
@@ -1733,6 +1748,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action", nargs="?", default="list", choices=MISSION_ACTIONS)
     s.add_argument("words", nargs="*", help="a mission ID, then what that action needs (see: mishmish help brains)")
     s.set_defaults(func=cmd_mission)
+
+    from .watch_view import ACTIONS as WATCH_ACTIONS
+
+    s = sub.add_parser("watch", help="scheduled checks: list, approve, pause, resume, run or switch one off")
+    s.add_argument("action", nargs="?", default="list", choices=WATCH_ACTIONS)
+    s.add_argument("words", nargs="*", help="a check's ID from the list, or a JSON file for new (see: mishmish help watches)")
+    s.set_defaults(func=cmd_watch)
 
     s = sub.add_parser("work", help="tracked coding tasks: list, or status ID")
     s.add_argument("action", nargs="?", default="list", choices=("list", "status"))

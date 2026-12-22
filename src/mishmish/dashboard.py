@@ -73,6 +73,9 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                 "new": "/api/missions/save", "edit": "/api/missions/save", "approve": "/api/missions/approve",
                 "start": "/api/missions/run", "resume": "/api/missions/run", "pause": "/api/missions/control",
                 "stop": "/api/missions/control", "decide": "/api/missions/decide", "extend": "/api/missions/extend"},
+    "watch": {"route": "/api/watches", "list": "/api/watches", "status": "/api/watches/one", "new": "/api/watches/save",
+              "approve": "/api/watches/change", "resume": "/api/watches/change", "pause": "/api/watches/change",
+              "off": "/api/watches/change", "run": "/api/watches/run"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
                   "--hours": "/api/settings", "--timezone": "/api/settings", "--now": "/api/heartbeat/now"},
@@ -109,7 +112,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
 }
 # The chat's slash commands, for the same reason.
 CHAT_COVERAGE = {"/permissions": "/api/settings", "/doctor": "/api/chat", "/help": "/api/help", "/new": "/api/chat/new", "/history": "/api/history", "/resume": "/api/history/resume", "/status": "/api/overview", "/heartbeat": "/api/heartbeat/now",
-                 "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/mission": "/api/missions", "/brain": "/api/brains", "/stop": "/api/chat/stop",
+                 "/whatsnew": "/api/whatsnew", "/delegate": "/api/delegate", "/mission": "/api/missions", "/watch": "/api/watches", "/brain": "/api/brains", "/stop": "/api/chat/stop",
                  "/legume": "/api/brains/legume", "/alias": "/api/aliases", "/voice": "/api/voice",
                  "/knowledge": "/api/knowledge",
                  "/learn": "terminal only: review suggestions before saving (/learn history)",
@@ -545,6 +548,41 @@ class DashboardApp:
 
         return {"id": self._work(change)}
 
+    # ---------------------------------------------------------------- scheduled checks (the same ones as /watch)
+    def watches(self, body: dict) -> dict:
+        from . import watch_view
+
+        return self._work(lambda: watch_view.overview(self.ws, self._work_request("status", body)))
+
+    def watch(self, body: dict) -> dict:
+        from . import watch_view
+
+        request = self._work_request("status", body)
+        return self._work(lambda: watch_view.one(self.ws, request, request.task_id))
+
+    def change_watch(self, operation: str, body: dict) -> dict:
+        from . import watch_view
+        from .watches import CHANGES, Watches
+
+        request = self._work_request("status", body)
+        if not valid_delivery(request.delivery):
+            raise ValueError("Reload the page to send a new delivery ID.")
+        if operation == "save":
+            return {"id": self._work(lambda: Watches(self.ws).define(request, body.get("check")))}
+        if operation == "run":
+            self._work(lambda: watch_view.authorize(self.ws, request, "approve", owner_only=True))
+            agent = self._thinking_agent() if watch_view.needs_brain(self.ws, request.task_id) else None
+
+            def run(say) -> bool:
+                say(watch_view.run_now(self.ws, request, request.task_id, agent))
+                return True
+            return self.task("Checking now", run)
+        wanted = str(body.get("operation") or "")
+        if wanted not in CHANGES:
+            raise ValueError(f"Choose one of: {', '.join(CHANGES)}.")
+        self._work(lambda: watch_view.change(self.ws, request, request.task_id, wanted))
+        return {"id": request.task_id}
+
     def run_mission(self, body: dict) -> dict:
         """Start or resume. It shows as work in the chat, and how it went is on the Work page."""
         with self._work_lock:
@@ -783,6 +821,11 @@ class DashboardApp:
             ("POST", "/api/missions/decide"): lambda q, b: self.change_mission("decide", b),
             ("POST", "/api/missions/extend"): lambda q, b: self.change_mission("extend", b),
             ("POST", "/api/missions/run"): lambda q, b: self.run_mission(b),
+            ("GET", "/api/watches"): lambda q, b: self.watches({"project": q("project")}),
+            ("GET", "/api/watches/one"): lambda q, b: self.watch({"project": q("project"), "id": q("id")}),
+            ("POST", "/api/watches/save"): lambda q, b: self.change_watch("save", b),
+            ("POST", "/api/watches/change"): lambda q, b: self.change_watch("change", b),
+            ("POST", "/api/watches/run"): lambda q, b: self.change_watch("run", b),
             ("GET", "/api/work"): lambda q, b: self.work({"project": q("project")}),
             ("GET", "/api/work/task"): lambda q, b: self.work_task({"project": q("project"), "id": q("id")}),
             ("POST", "/api/work"): lambda q, b: self.start_work("start", b),

@@ -18,7 +18,7 @@ from uuid import uuid4
 from . import brains, budgets, delegate, policy, tasks, verify
 from .execution import OWNER_REF, REVIEW, SCHEDULED, WORKTREE
 from .safety import is_plain, printable
-from .work_service import WorkRefused, WorkRequest, WrongProject
+from .work_service import WorkRefused, WorkRequest, authorized
 from .workspace import Workspace
 
 DECISION = "decision"  # a task for the owner: the mission waits there, and no worker gets it
@@ -207,10 +207,7 @@ class Missions:
         self.store = tasks.Tasks(ws)
 
     def _authorize(self, request: WorkRequest, operation: str) -> None:
-        decision = policy.work(Workspace(self.ws.root), operation, project=request.project, origin=request.origin,
-                               person=request.person, private=request.private, helper=delegate.is_helper())
-        if not decision.allowed:
-            raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
+        authorized(self.ws, request, operation)
         if operation == "approve" and policy.from_a_turn():
             raise WorkRefused(policy.OWNER_DECIDES)
 

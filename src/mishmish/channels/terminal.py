@@ -69,6 +69,7 @@ _CHAT_COMMANDS = {
     "/statusline": "Customize the line below the composer",
     "/stop": "Stop the current run",
     "/voice": "Speak instead of typing or change voice settings",
+    "/watch": "Follow, approve, pause or run your scheduled checks",
     "/whatsnew": "Show recent changes",
 }
 
@@ -683,6 +684,9 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if parts[0] == "/mission" and (len(parts) < 2 or parts[1] not in mission_view.RUNS):
             notice(agent.mission_command(parts[1] if len(parts) > 1 else "list", parts[2] if len(parts) == 3 else ""))
+            continue
+        if parts[0] == "/watch":
+            notice(agent.watch_command(parts[1] if len(parts) > 1 else "list", parts[2] if len(parts) == 3 else ""))
             continue
         if busy():
             if text in ("/stop", "/cancel"):

@@ -78,6 +78,14 @@ class WorkResult:
         return tasks.list_text(self.tasks or []) if self.task is None else tasks.status_text(self.task)
 
 
+def authorized(ws: Workspace, request: WorkRequest, operation: str) -> None:
+    """Raises unless this person may do that from there. Asked before any lookup, so a refusal says nothing about what exists."""
+    decision = policy.work(Workspace(ws.root), operation, project=request.project, origin=request.origin, person=request.person,
+                           private=request.private, helper=delegate.is_helper())
+    if not decision.allowed:
+        raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
+
+
 def read_command(request: WorkRequest, action: str, text: str) -> WorkRequest:
     """`/delegate ACTION TEXT` as a request. Raises WorkRefused with the usage when it doesn't make sense."""
     words = text.split()
@@ -139,14 +147,9 @@ class WorkService:
             return None
 
     def authorize(self, request: WorkRequest) -> None:
-        """Before any lookup, so a refusal says nothing about what exists."""
         if request.operation not in OPERATIONS:
             raise WorkRefused(f"Choose one of: {', '.join(OPERATIONS)}.")
-        fresh = Workspace(self.ws.root)
-        decision = policy.work(fresh, request.operation, project=request.project, origin=request.origin, person=request.person,
-                               private=request.private, helper=delegate.is_helper())
-        if decision.effect == policy.DENY:
-            raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
+        authorized(self.ws, request, request.operation)
 
     def view(self, request: WorkRequest) -> WorkResult:
         self.authorize(request)

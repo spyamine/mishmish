@@ -249,6 +249,11 @@ class TelegramBot:
                 for chunk in split_message(handoff(program, task, f"telegram-{chat_id}", "telegram", request_id=msg.get("message_id"), **asking)):
                     self.api.call("sendMessage", chat_id=chat_id, text=chunk)
                 return
+        if command == "/watch":
+            parts = [*text.split(None, 2), "", ""]
+            for chunk in split_message(self.agent.watch_command(parts[1] or "list", parts[2], f"telegram-{chat_id}", "telegram", request_id=msg.get("message_id"), **asking)):
+                self.api.call("sendMessage", chat_id=chat_id, text=chunk)
+            return
         if command == "/start" and len(text.split()) == 1:
             text = "(The user just opened our Telegram chat. Say hi briefly.)"
 

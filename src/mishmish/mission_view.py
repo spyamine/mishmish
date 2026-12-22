@@ -209,18 +209,18 @@ def list_text(found: list[dict]) -> str:
 
 
 # ----------------------------------------------------------------------------- commands
-def _plan_file(ws: Workspace, request: WorkRequest, name: str) -> object:
+def json_file(ws: Workspace, request: WorkRequest, name: str, what: str = "plan") -> object:
     if request.origin not in ("terminal", "cli"):
-        raise WorkRefused("A plan can only be read from a file on this computer. Here, say your goal and I can draft one.")
+        raise WorkRefused(f"A {what} can only be read from a file on this computer. Here, say what you want and I can draft one.")
     try:
         path = Path(ws.project_root) / Path(name).expanduser()
         if path.stat().st_size > MAX_FILE:
-            raise MissionError("That file is too large to be a plan.")
+            raise MissionError(f"That file is too large to be a {what}.")
         return json.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise MissionError(f"Couldn't read {printable(name)[:200]}.") from None
     except ValueError as error:
-        raise error if isinstance(error, MissionError) else MissionError("That file isn't a plan in JSON.") from None
+        raise error if isinstance(error, MissionError) else MissionError(f"That file isn't a {what} in JSON.") from None
 
 
 def _more(words: list[str]) -> dict:
@@ -256,10 +256,10 @@ def _command(ws: Workspace, request: WorkRequest, action: str, text_: str) -> st
     missions._authorize(request, NEEDS.get(action, "status"))  # who may ask comes before what they asked
     words = text_.split()
     if action == "new" and words:
-        mission = missions.define(request, _plan_file(ws, request, text_.strip()))
+        mission = missions.define(request, json_file(ws, request, text_.strip()))
         return text(overview(ws, request, mission))
     if action == "edit" and len(words) >= 3 and words[1].isdigit():
-        missions.edit(request, words[0], _plan_file(ws, request, text_.split(None, 2)[2].strip()), int(words[1]))
+        missions.edit(request, words[0], json_file(ws, request, text_.split(None, 2)[2].strip()), int(words[1]))
         return text(overview(ws, request, words[0]))
     if action == "extend" and len(words) >= 2:
         missions.extend(request, words[0], **_more(words[1:]))
@@ -287,6 +287,16 @@ def _command(ws: Workspace, request: WorkRequest, action: str, text_: str) -> st
 
 
 # ----------------------------------------------------------------------------- a brain's draft
+def from_a_brain(ws: Workspace, what: str) -> WorkRequest:
+    """A brain drafting something in the conversation it is answering, with no more access than that has."""
+    channel = getattr(RUNTIME, "channel", None) or ""
+    if getattr(RUNTIME, "execution", None) or getenv("HELPER"):
+        raise WorkRefused(f"A worker can't draft {what}.")
+    return WorkRequest("plan", ws.root, channel, getattr(RUNTIME, "session", None) or "",
+                       not policy.shared_now(ws, channel),  # a turn on this computer is private without saying so
+                       person=getattr(RUNTIME, "person", "") or "")
+
+
 def _draft(ws: Workspace, args: dict) -> str:
     """Save what a brain proposes. It is refused a check here as well, since some brains run in the owner's own process."""
     plan = args.get("plan")
@@ -294,12 +304,7 @@ def _draft(ws: Workspace, args: dict) -> str:
     if isinstance(found, list) and any(isinstance(step, dict) and step.get("checks") for step in found):
         raise WorkRefused("Only your human can add checks: they are commands that run on their computer. Leave them out, and say "
                           "in your reply which checks you suggest.")
-    channel = getattr(RUNTIME, "channel", None) or ""
-    request = WorkRequest("plan", ws.root, channel, getattr(RUNTIME, "session", None) or "",
-                          not policy.shared_now(ws, channel),  # a turn on this computer is private without saying so
-                          person=getattr(RUNTIME, "person", "") or "")
-    if getattr(RUNTIME, "execution", None) or getenv("HELPER"):
-        raise WorkRefused("A worker can't draft a mission.")
+    request = from_a_brain(ws, "a mission")
     missions, mission = Missions(ws), str(args.get("mission") or "")
     if mission:
         missions.edit(request, mission, plan, args.get("version"))

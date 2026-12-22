@@ -473,9 +473,9 @@ BUILTIN_TOOLS: list[Tool] = [
 
 
 def _growth_tools() -> list[Tool]:
-    from . import chat_settings, chats, delegate, experience, mission_view, skills, statusline, voice, whatsnew
+    from . import chat_settings, chats, delegate, experience, mission_view, skills, statusline, voice, watch_view, whatsnew
 
-    return (skills.tools() + experience.tools() + delegate.tool_list() + mission_view.tool_list() + whatsnew.tool_list() + statusline.tool_list()
+    return (skills.tools() + experience.tools() + delegate.tool_list() + mission_view.tool_list() + watch_view.tool_list() + whatsnew.tool_list() + statusline.tool_list()
             + chats.tool_list() + chat_settings.tool_list() + voice.tool_list())
 
 

@@ -22,6 +22,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish serve                 run Telegram/Discord (and the heartbeat) without a terminal, showing what it's doing
   mishmish brain [list|mode|use|add|remove|block|order|model|login|doctor|drill|queue]   brains (see: mishmish help brains)
   mishmish delegate codex|claude_code "..."   hand a coding job to another program (see: mishmish help brains)
+  mishmish watch [list|status ID|...]     scheduled checks (see: mishmish help watches)
   mishmish mission [list|status ID|...]   a goal with its tasks and limits (see: mishmish help missions)
   mishmish work [list|status ID]   tracked coding jobs, and what to do next with each
   mishmish heartbeat [--on|--off|--now]   scheduled check-ins (see: mishmish help heartbeat)
@@ -91,6 +92,7 @@ Terminal:
   /delegate list | status ID | resume ID [NAME]   find, inspect or resume a tracked job
   /delegate NAME TASK --done-when COMMAND   only done if the command passes
   /delegate check ID ATTEMPT | accept ID ATTEMPT   check again, or accept the result
+  /watch          scheduled checks: list, approve, pause, run or switch one off (see: /help watches)
   /mission        goals with several tasks and limits: follow, approve, pause or resume one (see: /help missions)
   /statusline     the line under the box (brain, context, usage…): describe what you want to see
   /commands [on|off]    also show the exact command next to each step while it works
@@ -336,6 +338,27 @@ and to Telegram / Discord. While HEARTBEAT.md has no checks, beats are skipped (
 
 If it couldn't check (no answer, no brain, a tool it can't use, out of time), it says so once
 and never counts it as "all quiet". `mishmish heartbeat` shows the last success and why."""),
+
+    "watches": ("Scheduled checks", """\
+A check looks at one thing on a schedule, and tells you once when it goes wrong and once when it is fine again.
+
+  file     a file of the project must have changed in the last so many hours (a backup, an export)
+  tests    a saved test report (JUnit XML, like pytest --junitxml=FILE writes) must show no failures
+  ask      a question for your brain, with a limit on how often and how long
+
+The first two only read one file and use no brain. Say "tell me if the nightly backup is late" and your mishmish drafts
+one, or use New check on the Work page. Nothing is checked before you approve it, and a brain can't approve, pause or
+switch one off.
+
+  /watch list                   every check, and the check-ins of HEARTBEAT.md
+  /watch status ID              what it looks at, its last success, what it found, whether you were told
+  /watch approve ID             make it on schedule
+  /watch run ID                 make it now
+  /watch pause ID | resume ID | off ID
+  /watch new FILE               on this computer: read one from a JSON file
+
+The same words work after `mishmish watch`. "unknown" means it couldn't find out. That never counts as fine.
+To change a check, make a new one and switch the old one off: an ID always stands for what you approved."""),
 
     "memory": ("Memory & workspace", """\
 Everything the mishmish is lives in .mishmish/ as plain files. You can read and edit them:
