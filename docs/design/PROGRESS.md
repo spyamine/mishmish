@@ -6,7 +6,7 @@
 
 **32 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 07 are built. Their gates still require the platform CI matrix.
+Sections 01 to 08 are built. Their gates still require the platform CI matrix.
 
 ## Section board
 
@@ -19,7 +19,7 @@ Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
-| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 4/4 | Pending | 7 |
+| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 7 |
 
 ## Work items
 
@@ -572,7 +572,9 @@ A second static review named three remaining risks. All three were real, and eac
 - **Tests** — new `test_routing_evaluation.py`; 19 related files in parallel, 744 passed (macOS, Python 3.10). CI and the full suite were not run.
 - **Limits** — the record only knows tracked work by Codex and Claude Code. Chat turns aren't judged, so they don't count. Times in the table are assumed ones.
 - **Rollback** — `mishmish brain results off`, `mishmish brain preset off`.
-- **Next exact action** — demo of section 08, then platform CI for gates 01 to 08.
+- **Demo** — pretend project and brains, headless browser and terminal. A lesson that helped 4 times was not offered as a skill until it was reviewed, then offered with its whole text, saved with one click, and listed with its version. Auto with the record on put Claude Code first and said why; with Best it changed nothing, because the record is about another model. Private left the two local models, a brain could not turn it off, and with no Ollama running the reply said that nothing was sent. The correction (turning a skill off, going back) is covered by tests, not by the demo.
+- **Found by the demo and fixed** — a stray "null" and a badly wrapped line in the Growth card, buttons wider than their card under "Move lessons", and a Private reply that called a model "ready" right after it had failed.
+- **Next exact action** — platform CI for gates 01 to 08.
 
 ### Template for the next update
 

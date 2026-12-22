@@ -238,7 +238,8 @@ def test_private_makes_no_outbound_processing_calls(team, ws, tripwire, monkeypa
     # and when the local one fails
     for name in ("worker", "legume"):
         made[name].step = lambda *a: (_ for _ in ()).throw(ConnectionError("gone"))
-    assert "Private is on" in agent.run("hello?")
+    reply = agent.run("hello?")
+    assert "Private is on" in reply and "didn't answer" in reply and "ready" not in reply and "Last error: gone" in reply
     assert helped == [] and tripwire == [] and set(agent.asked) <= {"worker", "legume"}
     assert made["codex"].prompts == made["claude_code"].prompts == []
 

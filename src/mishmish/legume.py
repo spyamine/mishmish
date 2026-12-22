@@ -896,7 +896,7 @@ class Comeback:
 def floor_message(ws: Workspace, failure: str | None = None, now: float | None = None) -> str:
     """Works with no model and no network: what's out, when it should return, and what to run."""
     if presets.private(ws):
-        return presets.nobody(ws)
+        return presets.nobody(ws, failure)
     lines = [f"🥀 {ws.name} has no brain available right now, so this is an automatic reply."]
     for spec in resolve_chain(ws):
         state = brain_health(ws, spec, now)

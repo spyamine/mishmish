@@ -178,18 +178,26 @@ def arrange(ws: Workspace, chain: list[BrainSpec]) -> list[BrainSpec]:
 
 
 # ----------------------------------------------------------------------------- in words
-def nobody(ws: Workspace) -> str:
-    """Why nothing answers while Private is on, for the reply you get instead."""
+def nobody(ws: Workspace, failure: str | None = None) -> str:
+    """Why nothing answers while Private is on, for the reply you get instead. `failure`: what went wrong with the last one asked."""
     from . import legume
 
-    kept = [s for s in brains.usual_chain(ws) if s.is_local]
+    kept, ready = [s for s in brains.usual_chain(ws) if s.is_local], False
     if not kept:
         what = "Your list has no model that runs on this computer." if brains.chain_setting(ws) else "No model on this computer is set up."
     else:
-        states = {s.label: refusal(ws, s, ask=True) or brains.describe_health(s, legume.health(ws, s)) for s in kept}
+        states = {}
+        for spec in kept:
+            state = legume.health(ws, spec)
+            reason = refusal(ws, spec, ask=True) or (None if state.ok else brains.describe_health(spec, state))
+            ready = ready or reason is None
+            states[spec.label] = reason or "set up, but it didn't answer"
         what = " ".join(f"{label}: {state}." for label, state in states.items())
+    if failure:
+        what += f" Last error: {failure[:300].rstrip('.')}."
+    fix = "Make sure Ollama is running and try again" if ready else "Set one up with `mishmish brain add legume`"
     return (f"🔒 Private is on and no model on this computer can answer, so nothing was sent anywhere. {what} "
-            "Set one up with `mishmish brain add legume`, or allow the others again with `mishmish brain preset off`.")
+            f"{fix}, or allow the others again with `mishmish brain preset off`.")
 
 
 def _why(ws: Workspace, spec: BrainSpec, place: int, preset: str | None, better: tuple[BrainSpec, str] | None) -> str:

@@ -128,7 +128,7 @@ input.text:focus, textarea:focus, select:focus { outline: 2px solid var(--sky); 
 .toast.on { opacity: 1; }
 .notice { background: var(--soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
 details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
-.form { display: grid; gap: 8px; margin-top: 10px; }
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; } .form input[type=file] { max-width: 100%; }
 .notice.warn { background: var(--card); border: 2px solid var(--marigold); }
 .notice.bad { background: var(--card); border: 2px solid var(--poppy); }
 .notice button.linky { all: unset; cursor: pointer; display: block; padding: 3px 0; }
@@ -1486,7 +1486,7 @@ function chainCard(d) {
     d.entries.filter((x) => !list.includes(x.entry)).map((x) => el("option", { value: x.entry }, x.label)));
   return card("Your list",
     hint("Only these brains are used, in this order. When one runs out, mishmish moves to the next by itself and tells you, and comes back to the first when it's alive again. Accounts that can't help are left out, with the reason."),
-    ...(rows.length ? rows : [el("p", {}, "No list: mishmish uses the automatic chain below.")]),
+    ...(rows.length ? rows : [el("p", {}, "No list: mishmish uses the automatic chain above.")]),
     el("div", { style: "margin-top:10px" }, el("b", { class: "small" }, "Model level on every brain"),
       seg(d.level || "off", [["everyday", "Everyday (Sonnet, sol)"], ["strong", "Strong (Opus, astra)"], ["off", "Each brain's own"]],
         (v) => act(() => api("/api/brains/level", { level: v }))())),
@@ -1853,13 +1853,13 @@ async function loadExperience() {
   try { overview = await api("/api/overview"); } catch (e) { return fail(e); }
   const g = overview.growth;
   growthPill(g);
-  $("xp-card").replaceChildren(el("h3", {}, "Growth"),
+  $("xp-card").replaceChildren(...[el("h3", {}, "Growth"),
     el("div", { class: "row" }, el("span", { style: "font-size:34px" }, g.flower), el("div", {}, el("div", { class: "big" }, g.level), el("div", { class: "small muted" }, `${g.xp} XP`))),
     el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
-    ...g.why.map((w) => el("div", { class: "row small" }, el("span", {}, `${w.count} ${w.what}`), el("span", { class: "spacer" }), el("span", { class: "muted" }, `${w.xp} XP`))),
+    ...g.why.map((w) => el("div", { class: "row small", style: "flex-wrap:nowrap" }, el("span", { class: "spacer" }, `${w.count} × ${w.what}`), el("span", { class: "muted", style: "white-space:nowrap" }, `${w.xp} XP`))),
     g.waiting ? hint(`${g.waiting} lesson(s) wait for your review. They earn XP once you accept them.`) : null,
     ...g.changes.slice(0, 3).map((c) => hint(`${c.at}: from ${c.from} to ${c.to}, with ${c.why}.`)),
-    hint("What you keep and what proves itself earns XP. Recalling a lesson, or trying the same work again, earns nothing."));
+    hint("What you keep and what proves itself earns XP. Recalling a lesson, or trying the same work again, earns nothing.")].filter(Boolean));
   loadAbout();
   searchLessons();
 }
