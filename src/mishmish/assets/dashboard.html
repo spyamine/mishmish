@@ -1727,7 +1727,7 @@ function showDrafts(drafts) {
     el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, d.replaces ? d.diff : d.text),
     hint(`Who: ${d.scope}`), hint(`What it may do: ${d.permissions}`),
     el("div", { class: "row", style: "margin-bottom:14px" },
-      el("button", { class: "btn small primary", onclick: act(() => api("/api/skills/grow", { lesson: d.lesson, code: d.code }), "🌿 Saved as a skill, only for you") }, "Save this skill"),
+      el("button", { class: "btn small primary", onclick: act(() => api("/api/skills/grow", { lesson: d.lesson, code: d.code }), (r) => toast(`🌿 Saved as a skill, only for you${offWords(r)}`)) }, "Save this skill"),
       el("button", { class: "btn small", onclick: act(() => api("/api/skills/decline", { lesson: d.lesson }), "Fine, it isn't offered again") }, "No"))]));
 }
 async function showSkill(name) {

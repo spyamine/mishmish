@@ -980,7 +980,9 @@ class Agent:
             request = one_shot_request(f"saving a skill called {suggestion['name']}", question, "the lesson it is made of proved itself")
             answer = approver(request)
             if answer in (ALLOW, ALWAYS):
-                say(f"🌿 Saved the skill {skill_growth.accept(self.ws, suggestion['lesson'], suggestion['code'])}. Only you use it so far.")
+                name = skill_growth.accept(self.ws, suggestion["lesson"], suggestion["code"])
+                off = skill_growth.still_off(self.ws, [name])
+                say(f"🌿 Saved the skill {name}. " + (off[0] if off else "Only you use it so far."))
             elif answer == DENY:  # no answer in time isn't a no
                 skill_growth.decline(self.ws, suggestion["lesson"])
         except Exception:

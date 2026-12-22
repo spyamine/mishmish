@@ -1133,7 +1133,9 @@ def cmd_skills(args) -> int:
         elif args.action == "grow":
             found = skill_growth.drafts(ws)
             if args.target:
-                print(f"{garden.paint('✓', 'leaf')} Saved the skill {skill_growth.accept(ws, args.target, args.version or '')}. Only you use it so far.")
+                name = skill_growth.accept(ws, args.target, args.version or "")
+                off = skill_growth.still_off(ws, [name])
+                print(f"{garden.paint('✓', 'leaf')} Saved the skill {name}. " + (off[0] if off else "Only you use it so far."))
             for draft in found if not args.target else ():
                 print(f"{skill_growth.describe(draft)}\n")
                 print(garden.dim(f"   Yes: mishmish skills grow {draft['lesson']} {draft['code']}\n   No:  mishmish skills decline {draft['lesson']}\n"))

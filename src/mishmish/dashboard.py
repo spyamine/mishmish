@@ -992,7 +992,7 @@ class DashboardApp:
             ("POST", "/api/skill"): lambda q, b: own_skill(b),
             ("POST", "/api/skills/remove"): lambda q, b: remove_skill(b),
             ("GET", "/api/skills/growth"): lambda q, b: {"drafts": skill_growth.drafts(ws)},
-            ("POST", "/api/skills/grow"): lambda q, b: {"name": skill_growth.accept(ws, str(b.get("lesson", "")), str(b.get("code", "")))},
+            ("POST", "/api/skills/grow"): lambda q, b: with_off([skill_growth.accept(ws, str(b.get("lesson", "")), str(b.get("code", "")))], "name"),
             ("POST", "/api/skills/decline"): lambda q, b: (skill_growth.decline(ws, str(b.get("lesson", ""))), {"ok": True})[1],
             ("GET", "/api/skills/versions"): lambda q, b: {"versions": [{**v, "text": skill_growth.text(ws, q("name"), v["version"])} for v in skill_growth.versions(ws, q("name"))]},
             ("POST", "/api/skills/restore"): lambda q, b: {"message": skill_growth.restore(ws, str(b.get("name", "")), str(b.get("version", "")))},

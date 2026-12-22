@@ -62,7 +62,7 @@ def forget(ws: Workspace, name: str, item_id: str) -> str:
             left[version] = {**note, "items": items}
     if left:
         said["versions"][name] = left
-    if not there:  # what you turned off stays off for whatever else has that name
+    if name in off_for_nothing(ws):  # what you turned off stays off for whatever else has that name
         said["off"].pop(name, None)
     _save(ws, said)
     _remove_copies(ws, name, set(left))
@@ -158,7 +158,7 @@ def accept(ws: Workspace, lesson_id: str, code: str) -> str:
         draft = next((d for d in drafts(ws) if d["lesson"] == lesson_id), None)
         if draft is None or not code or code != draft["code"]:
             raise SkillError("This isn't the text you read: something changed since, or the code is wrong. Nothing was saved. Look at it again.")
-        there = _own(ws, draft["name"])
+        there, free = _own(ws, draft["name"]), off_for_nothing(ws)
         if there:
             keep(ws, there, "replaced by a draft from a lesson")
             there.file.write_text(draft["text"], encoding="utf-8")
@@ -171,7 +171,8 @@ def accept(ws: Workspace, lesson_id: str, code: str) -> str:
         _approved(ws, folder)
         said = _said(ws)
         said["grown"][lesson_id] = {"version": evidence.version(ws, experience.get(ws, lesson_id)), "name": draft["name"]}
-        said["off"].pop(draft["name"], None)
+        if there or draft["name"] in free:
+            said["off"].pop(draft["name"], None)
         _save(ws, said)
     return draft["name"]
 
@@ -305,20 +306,32 @@ def _set_off(ws: Workspace, name: str, why: str | None) -> None:
     if why is None:
         said["off"].pop(name, None)
     else:
-        said["off"][name] = {"at": time.time(), "why": why}
+        before = said["off"].get(name) or {}
+        said["off"][name] = {"at": time.time(), "why": why, "hive": _hive_there(ws) or bool(before) and before.get("hive", True)}
     _save(ws, said)
 
 
+def _hive_there(ws: Workspace) -> bool:
+    """Has it skills? One that is gone or empty may also be a disk or a share that isn't connected."""
+    folder = skills.hive_dir(ws)
+    try:
+        return folder.is_dir() and any(folder.iterdir())
+    except OSError:
+        return True  # there, but closed: `off_for_nothing` finds that out by itself
+
+
 def off_for_nothing(ws: Workspace) -> set[str]:
-    """Names you turned off that no skill has now. A place that can't be looked at may have it, so the name isn't free."""
+    """Names you turned off that no skill has now. A place that can't be looked at may have it, so the name isn't free. That goes for
+    a hive that was there when you turned the name off and isn't now. Without a hive then, there is nothing to wait for."""
     if not knowledge.Ledger(ws).readable:
         return set()
     roots = (ws.root / knowledge.PROPOSED_SKILLS, skills.own_dir(ws), skills.hive_dir(ws), skills.builtin_dir())
     try:
         there = {path.name for root in roots if root.is_dir() for path in root.iterdir()}
+        hive = _hive_there(ws)
     except OSError:
         return set()
-    return turned_off(ws) - there
+    return {name for name, note in _said(ws)["off"].items() if name not in there and (hive or not note.get("hive", True))}
 
 
 def starts_on(ws: Workspace, names: list[str], free: set[str]) -> None:

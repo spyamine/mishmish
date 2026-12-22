@@ -559,3 +559,45 @@ def test_adding_one_skill_turns_no_other_on(repo, tmp_path):  # noqa: F811
     skills.install(repo, str(source))
     hive.with_name("away").rename(hive)
     assert skill_growth.turned_off(repo) == {"deploy"} and usable(repo) == {"other", "third"}
+
+
+@pytest.mark.parametrize("away", ["gone", "empty"])  # an unmounted folder is one or the other
+def test_a_name_you_turned_off_is_not_free_while_the_hive_is_out_of_reach(repo, away):  # noqa: F811
+    """Your own skill of that name hides the one in the hive. Without yours, the hive's must still be off."""
+    skills.create(repo, "deploy", "x", "Steps.")
+    skills.share(repo, "deploy")
+    skill_growth.turn(repo, "deploy", False)
+    skills.remove(repo, "deploy")
+    hive = skills.hive_dir(repo)
+    kept = hive.rename(hive.with_name("away"))
+    if away == "empty":
+        hive.mkdir()
+    skills.create(repo, "deploy", "x", "Steps.")
+    assert skill_growth.still_off(repo, ["deploy"]) and usable(repo) == set()
+    skill_growth.turn(repo, "deploy", False)  # said again meanwhile: the hive is still known to have been there
+    knowledge.forget(repo, "skill:deploy")
+    assert skill_growth.turned_off(repo) == {"deploy"}
+    if away == "empty":
+        hive.rmdir()
+    kept.rename(hive)
+    assert usable(repo) == set()
+
+
+def test_a_skill_from_a_lesson_does_not_turn_on_what_the_hive_has_under_that_name(repo, lesson, monkeypatch, capsys):  # noqa: F811
+    from mishmish.cli import main
+
+    proven(repo, lesson)
+    draft = skill_growth.drafts(repo)[0]
+    skills.create(repo, draft["name"], "x", "Steps.")
+    skills.share(repo, draft["name"])
+    skill_growth.turn(repo, draft["name"], False)
+    skills.remove(repo, draft["name"])
+    hive = skills.hive_dir(repo)
+    kept = hive.rename(hive.with_name("away"))
+    code = skill_growth.drafts(repo)[0]["code"]
+    monkeypatch.chdir(repo.root.parent)
+    assert main(["skills", "grow", lesson.id, code]) == 0
+    assert f"mishmish skills on {draft['name']}" in capsys.readouterr().out
+    shutil.rmtree(repo.root / knowledge.PROPOSED_SKILLS / draft["name"])
+    kept.rename(hive)
+    assert usable(repo) == set()
