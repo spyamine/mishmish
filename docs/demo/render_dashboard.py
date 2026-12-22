@@ -19,7 +19,7 @@ from world import environment
 SIZE, PORT, LIMIT = "1100x720", "7793", 60
 HELPERS = """
 window.demo = { x: 560, y: 420,
-  find: (label) => [...document.querySelectorAll('main button')].find((b) => b.offsetParent && b.textContent.trim() === label),
+  find: (label) => [...document.querySelectorAll('main button, #work-detail .chip')].find((b) => b.offsetParent && b.textContent.trim() === label),
   shorten() {
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) if (walk.currentNode.data.includes(HOME)) walk.currentNode.data = walk.currentNode.data.replaceAll(HOME, '~');
@@ -66,13 +66,13 @@ def click(label: str, read: float) -> None:
     time.sleep(0.6)
 
 
-def watch(label: str, gone: bool = False) -> None:
-    """Follow the page until it offers this button, or no longer does."""
+def watch(label: str) -> None:
+    """Follow the page until it shows this button or state."""
     browse(["js", "demo.aside()"])
     until = time.time() + LIMIT
-    while there(label) == gone:
+    while not there(label):
         if time.time() > until:
-            sys.exit(f"The page never changed about {label!r}. See the last picture, {frames[-1][0]}")
+            sys.exit(f"The page never showed {label!r}. See the last picture, {frames[-1][0]}")
         browse(*shot(0.5), again=3)
         time.sleep(0.2)
 
@@ -90,8 +90,7 @@ try:
     watch("Yes")
     click("Yes", 3.0)
     click("Resume", 1.5)
-    watch("Pause", gone=True)
-    time.sleep(1)
+    watch("completed")
     browse(*shot(3.5), again=3)
 finally:
     app.terminate()

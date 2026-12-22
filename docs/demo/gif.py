@@ -11,7 +11,7 @@ from pathlib import Path
 
 BROWSE = os.environ.get("BROWSE") or str(Path.home() / ".claude/skills/gstack/browse/dist/browse")
 
-OWN_TAB = {**os.environ, "BROWSE_SESSION": "mishmish-demo"}  # or a call may land on another tab
+OWN_TAB = {**os.environ, "BROWSE_SESSION": f"mishmish-demo-{os.getpid()}"}  # or a call may land on another tab
 
 
 def browse(*steps: list[str], again: int = 0) -> str:
