@@ -738,7 +738,7 @@ async function lookAtShare(box, ask) {
   } }, "Send exactly this");
   box.replaceChildren(...[el("p", {}, el("b", {}, `To ${p.to.title}`)), title, text, p.tags.length ? el("div", {}, p.tags.map((t) => el("span", { class: "tag" }, "#" + t))) : null, p.files.length > 1 ? el("p", { class: "small" }, `Files: ${p.files.join(", ")}`) : null,
     p.conflict ? el("div", { class: "notice warn" }, el("b", {}, "Something with that name is there"), el("pre", { class: "paths small" }, p.conflict.text),
-      p.choices.map((c) => el("button", { class: `btn small ${p.chosen === c ? "primary" : ""}`, "aria-pressed": String(p.chosen === c), onclick: () => lookAtShare(box, mine({ conflict: c })) }, c === "both" ? "Keep both" : "Replace it once I review it there"))) : null,
+      p.choices.map((c) => el("button", { class: `btn small ${p.chosen === c ? "primary" : ""}`, "aria-pressed": String(p.chosen === c), onclick: () => lookAtShare(box, mine({ conflict: c })) }, c === "both" ? "Keep both" : ask.to === "hive" ? "Replace it" : "Replace it once I review it there"))) : null,
     ...shareNotes(p), el("div", { class: "row" }, send, el("button", { class: "btn small", onclick: () => box.replaceChildren() }, "Don't send"))].filter(Boolean));
 }
 async function lookAtWork(box, ask) {

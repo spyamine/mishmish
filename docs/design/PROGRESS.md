@@ -507,6 +507,13 @@ A second static review named three remaining risks. All three were real, and eac
 - **Rollback** — without `sharing.py` the older share and import commands work as before, and what arrived stays.
 - **Next exact action** — CI on all platforms to close gates 01 to 07, then 08A.
 
+### 2026-12-22 · 07D · Correction after an automated review of 4e54e42 · Done
+
+- **Fixed** — sharing a skill to the hive looked it up again by name, so of two skills with one name the wrong one could go. It now copies the folder that was shown. And what the hive had under that name was replaced without a word: it is shown now, replacing it is a choice, and the code stands for all of its files. The same for a lesson somebody changed in the hive.
+- **Tests** — three new ones in `test_sharing.py`, failing first. Run: sharing, growth, dashboard_parity, garden_page, knowledge, dashboard (159 passed). CI was not run.
+- **Limit** — the older `mishmish skills share NAME` and `experience share` still replace what is in the hive, as they always did.
+- **Next exact action** — unchanged: CI on all platforms, then 08A.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

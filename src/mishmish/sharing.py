@@ -240,6 +240,29 @@ def _there(ws: Workspace, title: str, text: str, skill: Path | None) -> tuple[di
     return ({"title": same[0].title, "text": same[0].body}, [BOTH, REPLACE]) if same else (None, [])
 
 
+def _in_the_hive(ws: Workspace, item: knowledge.Item) -> tuple[dict | None, list[str]]:
+    """What the hive has in the place this would take. `digest` stands for all of it, so the code does too."""
+    if item.kind == "skill":
+        source = ws.root / item.source
+        there = skills.hive_dir(ws) / skills.slugify(item.title)  # the name _copy_skill gives it
+        if not there.exists():
+            return None, []
+        contents = _contents(there)
+        if contents == _contents(source):
+            raise SharingError("The very same skill is in the hive already.")
+        return {"title": there.name, "text": (there / skills.SKILL_FILE).read_text(encoding="utf-8", errors="replace"),
+                "digest": knowledge._digest(repr(contents))}, [REPLACE]
+    lesson = experience.get(ws, item.id.split(":", 1)[1])
+    path = experience.hive_lessons_dir(ws) / f"{lesson.id}.md"
+    if not path.is_file():
+        return None, []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if text == lesson.to_markdown():
+        raise SharingError("The very same lesson is in the hive already.")
+    old = experience._parse(path, HIVE)
+    return {"title": old.title if old else path.name, "text": old.body.strip() if old else text, "digest": knowledge._digest(text)}, [REPLACE]
+
+
 def preview(ws: Workspace, to: str, item_id: str, *, title: str | None = None, text: str | None = None, conflict: str = "") -> dict:
     """Everything you need to decide, and a code that stands for exactly this. It changes nothing in the destination."""
     me = _me(ws)
@@ -267,11 +290,12 @@ def preview(ws: Workspace, to: str, item_id: str, *, title: str | None = None, t
     # a program may need such words, so a skill isn't changed behind your back: you are told
     tags = experience.get(ws, item.id.split(":", 1)[1]).tags if item.kind == "lesson" else []
     names = _mentions(f"{title}\n{text}\n{' '.join(tags)}", ws) + (redacted(text, ws)[1] if item.kind == "skill" or to == HIVE else [])
-    found, choices = (None, []) if there is None else _there(there, title, text, ws.root / item.source if item.kind == "skill" else None)
+    found, choices = _in_the_hive(ws, item) if there is None else _there(there, title, text, ws.root / item.source if item.kind == "skill" else None)
     if conflict and conflict not in choices:
         raise SharingError(f"Choose one of: {', '.join(choices)}." if choices else "Nothing has that name there, so there is nothing to choose.")
     before = sum((each["from"], each["to"], each["item"]) == (me, to, item.id) for each in _receipts().values())
-    after = ("Every project of this computer can use it at once, in your own conversations." if to == HIVE else
+    after = ("Every project of this computer can use it at once, in your own conversations."
+             + (" It takes the place of the one there now." if conflict == REPLACE else "") if to == HIVE else
              "It waits there for your review, and only you can see it until then."
              + (" When you trust it, it takes the place of the one there." if conflict == REPLACE else ""))
     return {"item": item.id, "kind": item.kind, "title": title, "text": text, "tags": tags, "files": files, "editable": item.kind == "lesson" and to != HIVE,
@@ -299,7 +323,7 @@ def send(ws: Workspace, to: str, item_id: str, code: str, *, title: str | None =
         raise SharingError("This was sent already.")
     try:
         if to == HIVE:
-            _to_the_hive(ws, item)
+            _to_the_hive(ws, item, conflict == REPLACE)
             arrived = item.id
         elif item.kind == "skill":
             arrived = _skill(ws, there, item, receipt)
@@ -311,10 +335,16 @@ def send(ws: Workspace, to: str, item_id: str, code: str, *, title: str | None =
     return _settle(receipt, state=DONE, arrived=arrived)
 
 
-def _to_the_hive(ws: Workspace, item: knowledge.Item) -> None:
+def _to_the_hive(ws: Workspace, item: knowledge.Item, replace: bool) -> None:
+    """The very thing that was shown: a skill by its folder, since two can have the same name."""
     name = item.id.split(":", 1)[1]
     if item.kind == "skill":
-        skills.share(ws, item.title, receipt=False)
+        if knowledge.find(ws, item.id).version != item.version:
+            raise SharingError("The skill changed since you looked, so it wasn't sent. Look at it again.")
+        folder, root = ws.root / item.source, skills.hive_dir(ws)
+        _skill_files(folder)
+        root.mkdir(parents=True, exist_ok=True)
+        skills._copy_skill(folder, root, overwrite=replace)
         return
     skipped = experience.share(ws, [name], receipt=False)[1]
     if skipped:

@@ -350,3 +350,52 @@ def test_no_prompt_or_log_there_has_the_other_project_s_words(pair, caplog, caps
         assert marker not in json.dumps(app.route("GET", "/api/sharing", {}, {}))
     said = capsys.readouterr()
     assert "MARKER" not in caplog.text + said.out + said.err
+
+
+def open_skill(ws, folder, name, words):
+    path = ws.root / "skills" / folder
+    path.mkdir(parents=True)
+    (path / "SKILL.md").write_text(f"---\nname: {name}\ndescription: How\n---\n\n{words}\n", encoding="utf-8")
+    knowledge.approve(ws, knowledge.find(ws, f"skill:{folder}"))
+    return f"skill:{folder}"
+
+
+def test_the_hive_gets_the_very_skill_you_looked_at(pair):
+    a, _ = pair
+    open_skill(a, "aaa", "deploy", "The first one.")
+    second = open_skill(a, "bbb", "deploy", "The second one.")
+    shown = sharing.preview(a, sharing.HIVE, second)
+    assert "The second one." in shown["text"]
+    sharing.send(a, sharing.HIVE, second, shown["code"])
+    assert "The second one." in (skills.hive_dir(a) / "deploy" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_nothing_in_the_hive_is_replaced_without_your_choice(pair):
+    a, b = pair
+    send(a, sharing.HIVE, open_skill(a, "deploy", "deploy", "Orchard's way."))
+    mine, there = open_skill(b, "deploy", "deploy", "Bakery's way."), skills.hive_dir(a) / "deploy" / "SKILL.md"
+    shown = sharing.preview(b, sharing.HIVE, mine)
+    assert "Orchard's way." in shown["conflict"]["text"] and shown["choices"] == ["replace"]
+    with pytest.raises(sharing.SharingError, match="Choose"):
+        sharing.send(b, sharing.HIVE, mine, shown["code"])
+    code = sharing.preview(b, sharing.HIVE, mine, conflict="replace")["code"]
+    (there.parent / "extra.sh").write_text("echo changed since\n", encoding="utf-8")
+    with pytest.raises(sharing.SharingError, match="looked at"):
+        sharing.send(b, sharing.HIVE, mine, code, conflict="replace")
+    assert "Orchard's way." in there.read_text(encoding="utf-8")
+    send(b, sharing.HIVE, mine, conflict="replace")
+    assert "Bakery's way." in there.read_text(encoding="utf-8") and not (there.parent / "extra.sh").exists()
+
+
+def test_a_lesson_changed_in_the_hive_is_not_replaced_unseen(pair):
+    a, _ = pair
+    item = lesson(a)
+    send(a, sharing.HIVE, item)
+    with pytest.raises(sharing.SharingError, match="already"):
+        sharing.preview(a, sharing.HIVE, item)
+    path = experience.hive_lessons_dir(a) / f"{item.split(':')[1]}.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(LESSON, "Somebody's correction."), encoding="utf-8")
+    assert sharing.preview(a, sharing.HIVE, item)["conflict"]["text"] == "Somebody's correction."
+    with pytest.raises(sharing.SharingError, match="Choose"):
+        send(a, sharing.HIVE, item)
+    assert "Somebody's correction." in path.read_text(encoding="utf-8")
