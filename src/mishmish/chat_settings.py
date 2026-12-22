@@ -72,7 +72,7 @@ def _only_off(value: Any) -> bool:
 
 
 def _allowed() -> dict[str, Callable[[Any], Any]]:
-    from . import brains, learning
+    from . import brains, learning, schedule
 
     rules: dict[str, Callable[[Any], Any]] = {
         "brains.chain": lambda v: v,  # checked by brain_cli.set_chain
@@ -82,6 +82,7 @@ def _allowed() -> dict[str, Callable[[Any], Any]]:
         "brains.last_words_percent": _number(1, 100), "brains.free_checkins": _bool, "brains.legume.enabled": _bool,
         "max_steps": _number(1, whole=True),
         "heartbeat.enabled": _bool, "heartbeat.every_minutes": _number(1, whole=True), "heartbeat.active_hours": _text,
+        "heartbeat.timezone": lambda v: schedule.zone(str(v)).name if v else "", "heartbeat.max_minutes": _number(1, whole=True),
         "heartbeat.notify": _bool, "heartbeat.fresh_session": _bool,
         "experience.auto_recall": _bool, "experience.recall_limit": _number(0, whole=True), "experience.min_score": _number(0),
         "learning.mode": _one_of(*learning.MODES), "learning.every_turns": _number(1, whole=True),

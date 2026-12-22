@@ -515,14 +515,15 @@ def _start_new_channels(agent: Agent) -> None:
 
 
 def _show_beat(agent: Agent, result, quiet_ok: bool = True) -> None:
-    if result.status == "alert":
+    if result.outcome == "unhealthy":
         sent = f" · sent via {', '.join(result.delivered_to)}" if result.delivered_to else ""
         print(f"\n  {garden.paint('❀', 'sunflower')} {garden.dim('heartbeat' + sent)}\n"
               f"{_mishmish_prefix(agent)} {result.message}\n")
-    elif result.status == "error":
-        print(f"\n  {garden.paint('✗', 'poppy')} {garden.dim('heartbeat failed: ' + result.message)}")
+    elif result.outcome == "unknown":
+        print(f"\n  {garden.paint('✗', 'poppy')} {garden.dim(f'heartbeat could not check: {result.message}')}")
     elif not quiet_ok:
-        print(f"  {garden.paint('✿', 'leaf')} {garden.dim(f'heartbeat: all quiet ({result.message})')}")
+        said = "all quiet" if result.outcome == "healthy" else "skipped"
+        print(f"  {garden.paint('✿', 'leaf')} {garden.dim(f'heartbeat: {said} ({result.message})')}")
 
 
 def _start_heartbeat(agent: Agent, reprompt: bool = True):
@@ -531,9 +532,14 @@ def _start_heartbeat(agent: Agent, reprompt: bool = True):
         return None
     from ..heartbeat import Heartbeat
 
+    shown = {"why": ""}
+
     def on_result(result) -> None:
+        why, shown["why"] = shown["why"], result.message if result.outcome == "unknown" else ""
+        if why and why == shown["why"]:
+            return  # it still can't check, for the same reason
         _show_beat(agent, result)
-        if reprompt and result.status in ("alert", "error"):
+        if reprompt and result.outcome in ("unhealthy", "unknown"):
             print(_you_prompt(), end="", flush=True)  # re-show the prompt we interrupted
 
     return Heartbeat(agent, on_result=on_result).start()

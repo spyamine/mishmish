@@ -276,10 +276,11 @@ Every 30 minutes it wakes up, reads `HEARTBEAT.md`, does the checks that are due
 - **all quiet:** it stays silent (no message, no noise);
 - **something's up:** you get a short message in the terminal *and* on Telegram/Discord:
   > 🌿 Mishmish: Heads up: 2 tests fail in test_cart.py since the last commit.
+- **it couldn't check:** it tells you once, and never counts it as all quiet.
 
 ```bash
 mishmish heartbeat                         # status and where the checklist is
-mishmish heartbeat --on --every 30 --hours 08:00-22:00
+mishmish heartbeat --on --every 30 --hours 08:00-22:00 --timezone Europe/Paris
 mishmish heartbeat --now                   # run one check right now (or /heartbeat in the chat)
 ```
 
@@ -799,7 +800,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish init` | create a mishmish in `./.mishmish`, pick a brain, meet it |
 | `mishmish chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
 | `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers), printing the model and what it's working on |
-| `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--now]` | scheduled check-ins |
+| `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--timezone NAME\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |
 | `mishmish mission [list\|status ID\|...]` | a goal with its tasks and limits: follow, approve, start, pause or resume it |

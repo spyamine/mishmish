@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting). Platform CI for sections 01 to 05 is still open.**
+**Next up — [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks). Platform CI for sections 01 to 05 is still open.**
 
-**20 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**21 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -17,7 +17,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
-| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 0/4 | Pending | 5 |
+| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 1/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
@@ -62,7 +62,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 06 · Watches and optional background runtime
 
-- [ ] [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting)
+- [x] [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting)
 - [ ] [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks)
 - [ ] [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler)
 - [ ] [06D · Make unattended work visible](plans/project-intelligence/06-watches.md#06d--make-unattended-work-visible)
@@ -391,6 +391,15 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - Compared the 06 plan with the architecture and today's heartbeat. Section 06 isn't started. Four points added: watch state in the private task store, one delivery path tracked per recipient, and a named timezone (06A), and approved missions continuing in the background (06C), with a message when they end (06D).
 - Documentation only, no tests run.
 - **Next exact action** — 06A.
+
+### 2026-12-22 · 06A · Done · from ad21a2c
+
+- **Built** — `schedule.py` (named timezone, active hours, next time), `watches.py` (state and history of checks), a rewritten `notices.py`, and schema 9 (`watch_state`, `watch_runs`, `work_messages`, which takes over `work_notices`). A check-in ends healthy, unhealthy, unknown or skipped. An empty reply, no brain, a blocked tool, an error or no time left is unknown. `heartbeat.timezone` and `heartbeat.max_minutes` are new, in the CLI, the chat settings and on the dashboard.
+- **Tests** — the empty, no brain, blocked, legume and timeout cases, quiet hours, overnight hours, both clock changes, recovery, one recipient failing (also after a restart), a crash during a send, a revoked recipient, giving up after a day, the upgrade from schema 8 and a fresh store. With the mission, budget, dashboard, brain, delegation and channel files: passed on macOS, Python 3.10. `test_dashboard_chores_and_work_are_different_things` timed out once while several test runs shared the computer, and passed alone and in two later runs. Full suite, CI and real messages: not run.
+- **Decisions** — A check-in that finds something passes its words on each time, as before. One that can't check says so once, and once when it works again. Alerts go to the Telegram chats and Discord webhook already set up. Approvals go to the owner's linked private chats only. After a crash during a send, that message may arrive twice rather than not at all. An unattended check-in is now ended after 30 minutes.
+- **Limits** — retries need a Mishmish that is open with the heartbeat on (06C). Brain notices and `notify` still use `send_notification`.
+- **Rollback** — the store is copied to `tasks.sqlite3.v8.bak` first. An older Mishmish refuses the upgraded store.
+- **Next exact action** — 06B.
 
 ### Template for the next update
 

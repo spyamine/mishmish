@@ -75,7 +75,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                 "stop": "/api/missions/control", "decide": "/api/missions/decide", "extend": "/api/missions/extend"},
     "work": {"route": "/api/work", "list": "/api/work", "status": "/api/work/task"},
     "heartbeat": {"route": "/api/settings", "--on": "/api/settings", "--off": "/api/settings", "--every": "/api/settings",
-                  "--hours": "/api/settings", "--now": "/api/heartbeat/now"},
+                  "--hours": "/api/settings", "--timezone": "/api/settings", "--now": "/api/heartbeat/now"},
     "privacy": {"route": "/api/privacy", "report": "/api/privacy", "copy": "/api/privacy/action", "use": "/api/privacy/action",
                 "restore": "/api/privacy/action", "--set-aside": "/api/privacy/action"},
     "owner": {"route": "/api/owner", "list": "/api/channels", "link": "/api/owner", "unlink": "/api/owner"},
@@ -253,6 +253,8 @@ class DashboardApp:
         from .brain_cli import active_brain, model_text
         from .channels.manager import MANAGER, channel_status
         from .heartbeat import checklist, describe
+        from .schedule import computer_zone
+        from .watches import heartbeat_lines
         from .safety import mode_for
 
         cfg = self.ws.config
@@ -272,7 +274,8 @@ class DashboardApp:
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
             "heartbeat": describe(self.ws), "heartbeat_enabled": bool(beat.get("enabled")),
             "heartbeat_running": self.heartbeat is not None, "heartbeat_every": beat.get("every_minutes", 30),
-            "heartbeat_hours": beat.get("active_hours") or "",
+            "heartbeat_hours": beat.get("active_hours") or "", "heartbeat_timezone": beat.get("timezone") or "",
+            "computer_timezone": computer_zone().name, "heartbeat_state": heartbeat_lines(self.ws),
             "heartbeat_has_checks": bool(checklist(self.ws)),
             "auto_recall": bool((cfg.get("experience") or {}).get("auto_recall", True)),
             "channels": channels, "growth": experience.xp(self.ws),

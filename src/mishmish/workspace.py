@@ -156,7 +156,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "heartbeat": {
         "enabled": False,
         "every_minutes": 30,
-        "active_hours": "08:00-22:00",  # local time; "" = all day; overnight like "22:00-06:00" works
+        "active_hours": "08:00-22:00",  # "" = all day; overnight like "22:00-06:00" works
+        "timezone": "",  # of the active hours and of scheduled checks, like "Europe/Paris"; "" = this computer's
+        "max_minutes": 30,  # one check-in may take this long before it is ended
         "notify": True,  # send alerts to Telegram / Discord as well as the terminal
         "fresh_session": True,  # start each beat with a clean conversation (cheaper; memory files still apply)
     },

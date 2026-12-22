@@ -60,8 +60,16 @@ def approve(ws, mission, **fields):
     return store.approve(asking(ws, **fields), mission, store.preview(asking(ws, **fields), mission)["token"])
 
 
+def without_watches(db):
+    """Take version 9 out of a store, to see an older one being upgraded."""
+    for table in ("watch_state", "watch_runs", "work_messages"):
+        db.execute(f"DROP TABLE {table}")
+    db.execute(tasks.NOTICE_STATEMENTS[1])
+
+
 def without_budgets(db):
-    """Take version 8 out of a store, to see an older one being upgraded."""
+    """The same for version 8."""
+    without_watches(db)
     db.execute("DROP TABLE mission_extensions")
     for column in ("seconds", "clock", "seen_at", "charged", "used"):
         db.execute(f"ALTER TABLE runs DROP COLUMN {column}")

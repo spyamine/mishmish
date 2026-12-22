@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, privacy, quota_refresh, safety, updater, usage, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, privacy, quota_refresh, safety, schedule, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -531,6 +531,10 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
         hours = "" if hours.lower() in ("all", "always") else hours
         heartbeat.parse_active_hours(hours)  # raises ValueError with a plain message
         beat["active_hours"] = hours
+    if body.get("heartbeat_timezone") is not None:
+        beat["timezone"] = str(body["heartbeat_timezone"]).strip()
+        if beat["timezone"]:
+            schedule.zone(beat["timezone"])  # the same
     if beat:
         updates["heartbeat"] = beat
     if isinstance(body.get("auto_recall"), bool):
@@ -584,10 +588,10 @@ def remove_rule(ws: Workspace, index: int | None) -> dict:
 def beat_task(agent, say: Say) -> bool:
     say("Checking on the garden…")
     result = heartbeat.beat(agent, force=True)
-    say(f"{result.status}: {result.message}")
+    say(f"{result.outcome}: {result.message}")
     if result.delivered_to:
         say(f"Sent via {', '.join(result.delivered_to)}.")
-    return result.status != "error"
+    return result.outcome != heartbeat.UNKNOWN
 
 
 # ----------------------------------------------------------------------------- channels

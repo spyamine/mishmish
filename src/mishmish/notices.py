@@ -1,64 +1,176 @@
-"""Telling the owner about tracked work, wherever it was started from.
+"""Telling someone something, whatever it is about: a check, an approval or a mission.
 
-A notice goes to the private chats of accounts linked to the owner. It only informs: an answer comes back as a command
-in that chat and goes through WorkService like any other. Each notice is sent to each account at most once, and the link
-and the reason for sending are both checked again just before it leaves.
+Each message is written down once per recipient before it is sent, so a retry goes only to those it hasn't reached, also after
+a restart. Whether the recipient may still see it, and whether there is still a reason to send it, are both looked at again just
+before it leaves. A crash in the middle of a send can repeat it: a message twice is better than one that is lost.
+
+A notice only informs. An answer comes back as a command and goes through the same rules as any other.
 """
 
 from __future__ import annotations
 
+import os
 import threading
 import time
-from typing import Callable
 
-from . import handoff, owner
-from .net import http_json
+from . import handoff, net, owner
 from .workspace import Workspace
 
-LIMIT = 1900  # fits one message in either app
+OWNER, ALERTS = "owner", "alerts"  # the owner's linked private chats, or the places set up for alerts
+LIMIT = 1900  # a notice of ours fits one message in any app
+SIZES = {"telegram": 4096, "discord": 2000, "webhook": 2000}
+RETRY_AFTER = (60, 300, 900, 3600)  # seconds, and then every hour
+GIVE_UP = 24 * 3600
+HELD = 600  # a send that takes longer than this was cut off
+TABLE = """CREATE TABLE work_messages (
+    key TEXT NOT NULL, channel TEXT NOT NULL, person TEXT NOT NULL, audience TEXT NOT NULL, kind TEXT NOT NULL,
+    text TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', part INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+    next_at REAL NOT NULL, error TEXT NOT NULL DEFAULT '', holder INTEGER, held_at REAL, created_at REAL NOT NULL, sent_at REAL,
+    PRIMARY KEY (key, channel, person))"""
 
 
 def _telegram(token: str, person: str, text: str) -> None:
-    http_json("POST", f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": int(person), "text": text})  # their private chat
+    chat = int(person) if person.lstrip("-").isdigit() else person
+    net.http_json("POST", f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat, "text": text})
 
 
 def _discord(token: str, person: str, text: str) -> None:
     auth = {"Authorization": f"Bot {token}"}
-    room = http_json("POST", "https://discord.com/api/v10/users/@me/channels", {"recipient_id": person}, headers=auth)
-    http_json("POST", f"https://discord.com/api/v10/channels/{room['id']}/messages", {"content": text}, headers=auth)
+    room = net.http_json("POST", "https://discord.com/api/v10/users/@me/channels", {"recipient_id": person}, headers=auth)
+    net.http_json("POST", f"https://discord.com/api/v10/channels/{room['id']}/messages", {"content": text}, headers=auth)
 
 
-SENDERS = {"telegram": _telegram, "discord": _discord}
+def _webhook(url: str, name: str, text: str) -> None:
+    net.http_json("POST", url, {"content": text, "username": name})
 
 
-def recipients(ws: Workspace) -> list[tuple[str, str]]:
-    """(channel, account) for every private chat that is the owner's right now."""
+SENDERS = {"telegram": _telegram, "discord": _discord, "webhook": _webhook}
+SECRETS = {"telegram": "telegram_bot_token", "discord": "discord_bot_token", "webhook": "discord_webhook_url"}
+
+
+def recipients(ws: Workspace, audience: str = OWNER) -> list[tuple[str, str]]:
+    """(channel, person) for everyone who gets such a message right now."""
+    if audience == ALERTS:
+        chats = ws.config["telegram"].get("notify_chat_ids") or [] if ws.credential(SECRETS["telegram"]) else []
+        return [("telegram", str(chat)) for chat in chats] + ([("webhook", "")] if ws.credential(SECRETS["webhook"]) else [])
     return [(account["channel"], account["id"]) for account in owner.accounts(ws)
             if ws.config[account["channel"]].get("enabled") and owner.is_you(ws, account["channel"], account["id"])
-            and ws.credential(f"{account['channel']}_bot_token")]
+            and ws.credential(SECRETS[account["channel"]])]
 
 
-def deliver(ws: Workspace, key: str, text: str, wanted: Callable[[], bool] = lambda: True) -> None:
-    """Send `text` once per account for `key`. A send that fails can be tried again. It never raises."""
+# ----------------------------------------------------------------------------- is there still a reason to send it?
+def _approval_pending(store, db, key: str) -> bool:
+    row = db.execute("SELECT task, attempt FROM work_approvals WHERE id = ? AND state = 'pending' AND expires > ?",
+                     (key, time.time())).fetchone()
+    return row is not None and store.active_attempt(db, row["task"], row["attempt"])
+
+
+WANTED = {"approval": _approval_pending}
+
+
+# ----------------------------------------------------------------------------- the one way out
+def enqueue(db, ws: Workspace, key: str, text: str, audience: str = OWNER, kind: str = "") -> int:
+    """Write a message down for everyone who gets it, in the transaction that made it necessary. The same key is never sent twice."""
+    now = time.time()
+    return sum(db.execute("""INSERT OR IGNORE INTO work_messages (key, channel, person, audience, kind, text, next_at, created_at)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (key, channel, person, audience, kind, text, now, now)).rowcount
+               for channel, person in recipients(Workspace(ws.root), audience))
+
+
+def _due(db, now: float, key: str | None) -> list:
+    from .tasks import _alive
+
+    rows = db.execute("SELECT * FROM work_messages WHERE state IN ('waiting', 'sending')" + (" AND key = ?" if key else ""),
+                      (key,) if key else ()).fetchall()
+    return [row for row in rows if (row["next_at"] <= now if row["state"] == "waiting" else
+                                    not _alive(row["holder"]) or row["held_at"] < now - HELD)]
+
+
+def _refused(store, ws: Workspace, row) -> str:
+    """Why this message must not leave any more, or ""."""
+    if (row["channel"], row["person"]) not in recipients(ws, row["audience"]):
+        return "They may no longer get it."
+    if row["kind"] in WANTED:
+        with store._db() as db:
+            if not WANTED[row["kind"]](store, db, row["key"]):
+                return "There was no reason to send it any more."
+    return ""
+
+
+def flush(ws: Workspace, key: str | None = None, now: float | None = None) -> tuple[str, ...]:
+    """Send what is due, of `key` only if given. Returns the channels it reached. It never raises."""
     from .tasks import Tasks
 
-    store = Tasks(ws)
-    for channel, person in recipients(Workspace(ws.root)):
-        try:
+    store, reached = Tasks(ws), []
+    if not store.path.is_file():
+        return ()
+    moment = time.time() if now is None else now
+    try:
+        with store._db() as db:
+            due = _due(db, moment, key)
+        for row in due:
+            if _send(store, ws, row, moment):
+                reached.append("discord" if row["channel"] == "webhook" else row["channel"])
+    except Exception:
+        pass  # what can't be sent must not stop the work it is about. It stays written down.
+    return tuple(dict.fromkeys(reached))
+
+
+def _send(store, ws: Workspace, row, now: float) -> bool:
+    this = (row["key"], row["channel"], row["person"])
+
+    def update(what: str, *values) -> int:
+        with store._db() as db:
+            return db.execute(f"UPDATE work_messages SET {what} WHERE key = ? AND channel = ? AND person = ?", (*values, *this)).rowcount
+
+    with store._db() as db:
+        if not db.execute("""UPDATE work_messages SET state = 'sending', holder = ?, held_at = ? WHERE key = ? AND channel = ?
+                             AND person = ? AND state = ? AND held_at IS ?""",
+                          (os.getpid(), now, *this, row["state"], row["held_at"])).rowcount:
+            return False  # someone else is sending it
+    size = SIZES[row["channel"]]
+    parts = [row["text"][start:start + size] for start in range(0, len(row["text"]), size)]
+    try:
+        for number in range(row["part"], len(parts)):  # a long one goes on where it stopped
             fresh = Workspace(ws.root)
-            if not wanted() or (channel, person) not in recipients(fresh):
-                continue
-            with store._db() as db:
-                if not db.execute("INSERT OR IGNORE INTO work_notices VALUES (?, ?, ?, ?)",
-                                  (key, channel, person, time.time())).rowcount:
-                    continue
-            try:
-                SENDERS[channel](fresh.credential(f"{channel}_bot_token"), person, text[:LIMIT])
-            except Exception:
-                with store._db() as db:
-                    db.execute("DELETE FROM work_notices WHERE approval = ? AND channel = ? AND person = ?", (key, channel, person))
-        except Exception:
-            pass  # a notice that can't be sent must not stop the work; the request is still listed
+            refused = _refused(store, fresh, row)
+            if refused:
+                update("state = 'dropped', text = '', error = ?", refused)
+                return False
+            SENDERS[row["channel"]](fresh.credential(SECRETS[row["channel"]]), row["person"] or fresh.name, parts[number])
+            update("part = ?", number + 1)
+    except Exception as error:
+        wait = RETRY_AFTER[min(row["tries"], len(RETRY_AFTER) - 1)]
+        over = now + wait > row["created_at"] + GIVE_UP
+        update("state = ?, tries = tries + 1, next_at = ?, error = ?", "failed" if over else "waiting", now + wait,
+               handoff.redacted(ws, f"{type(error).__name__}: {error}", 200))
+        return False
+    update("state = 'sent', text = '', error = '', sent_at = ?", now)
+    return True
+
+
+def deliver(ws: Workspace, key: str, text: str, audience: str = OWNER, kind: str = "") -> tuple[str, ...]:
+    """Write it down and send it. It never raises."""
+    from .tasks import Tasks
+
+    try:
+        with Tasks(ws)._db() as db:
+            enqueue(db, ws, key, text, audience, kind)
+    except Exception:
+        return ()
+    return flush(ws, key)
+
+
+def in_background(ws: Workspace, key: str) -> threading.Thread:
+    thread = threading.Thread(target=flush, args=(ws, key), name="mishmish-notice")
+    thread.start()
+    return thread
+
+
+def status(db, key: str) -> list[dict]:
+    """How far a message got, for each recipient."""
+    return [dict(row) for row in db.execute("""SELECT channel, person, state, tries, next_at, error, sent_at FROM work_messages
+                                               WHERE key = ? ORDER BY rowid""", (key,))]
 
 
 def approval_requested(ws: Workspace, task: str, number: int, approval_id: str) -> threading.Thread | None:
@@ -66,23 +178,19 @@ def approval_requested(ws: Workspace, task: str, number: int, approval_id: str) 
     from .tasks import Tasks
 
     store = Tasks(ws)
-
-    def pending():
-        with store._db() as db:
-            if not store.active_attempt(db, task, number):
-                return None
-            return db.execute("""SELECT summary FROM work_approvals WHERE id = ? AND task = ? AND attempt = ?
-                                 AND state = 'pending' AND expires > ?""", (approval_id, task, number, time.time())).fetchone()
-
     try:
-        row = pending()
-        if row is None or not recipients(Workspace(ws.root)):
-            return None
-        command = f"/delegate approve {task} {number} {approval_id} yes|no"
-        head = f"Task {task} · attempt {number} needs your approval.\n"
-        text = head + handoff.redacted(ws, row["summary"], LIMIT - len(head) - len(command) - 1) + "\n" + command
+        with store._db() as db:
+            if not _approval_pending(store, db, approval_id):
+                return None
+            row = db.execute("SELECT summary FROM work_approvals WHERE id = ? AND task = ? AND attempt = ?",
+                             (approval_id, task, number)).fetchone()
+            if row is None:
+                return None
+            command = f"/delegate approve {task} {number} {approval_id} yes|no"
+            head = f"Task {task} · attempt {number} needs your approval.\n"
+            text = head + handoff.redacted(ws, row["summary"], LIMIT - len(head) - len(command) - 1) + "\n" + command
+            if not enqueue(db, ws, approval_id, text, kind="approval"):
+                return None
     except Exception:
         return None
-    thread = threading.Thread(target=deliver, args=(ws, approval_id, text, lambda: pending() is not None))
-    thread.start()
-    return thread
+    return in_background(ws, approval_id)

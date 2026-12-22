@@ -17,6 +17,7 @@ dependencies = [
   "openai>=2.0",
   "discord.py>=2.4",
   "prompt_toolkit>=3.0.50",  # the chat prompt: keeps pasted lines together on every terminal and Python build
+  "tzdata; sys_platform == 'win32'",  # Windows has no list of named timezones of its own
 ]
 
 [project.optional-dependencies]

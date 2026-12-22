@@ -38,6 +38,9 @@ src/mishmish/
 ├── garden.py          the look: palette, flower spinner, puns, tool verbs, chat status
 ├── narrate.py         what it says while working: the brain's words for each step, ours when it gave none, what's safe to show
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
+├── schedule.py        named timezones, active hours, and when something is due next
+├── watches.py         what became of each check: last try, last success, why it is unknown, and whether you were told
+├── notices.py         the one way a check alert, approval or mission update reaches you, tracked for each recipient
 ├── gitsetup.py        travel with the project: .gitignore checks and fixes via `git check-ignore`
 ├── safety.py          ask before acting: modes, risk rules, "always allow" rules, approval requests
 ├── auth.py            browser sign-in through `ant` and `codex`
@@ -461,16 +464,23 @@ flowchart LR
     on -- no --> skip["skip: no model call"]
     on -- yes --> run["agent.run(heartbeat prompt)<br/>session 'heartbeat', fresh each beat"]
     run --> ok{"reply == HEARTBEAT_OK?"}
-    ok -- yes --> quiet["stay quiet"]
-    ok -- no --> alert["deliver: terminal + Telegram + Discord webhook"]
+    ok -- yes --> quiet["healthy: stay quiet"]
+    ok -- something else --> alert["unhealthy: terminal + Telegram + Discord webhook"]
+    ok -- "nothing, no brain, a blocked tool, out of time" --> unknown["unknown: said once, never a pass"]
 ```
 
 - **Checklist:** `HEARTBEAT.md` (comments and headings ignored). It's also in the system prompt, so in normal chats
   the mishmish knows its checks and edits them when asked ("keep an eye on…").
 - **Schedule:** `heartbeat.every_minutes` (minimum 1), `heartbeat.active_hours` (`"08:00-22:00"`, overnight ranges
-  wrap, `""` = all day, local time).
-- **Contract:** the mishmish replies exactly `HEARTBEAT_OK` when nothing needs attention; anything else is an alert.
-  The runtime delivers alerts itself (`tools.send_notification`), so delivery doesn't depend on the model calling a tool.
+  wrap, `""` = all day), in `heartbeat.timezone` or this computer's. When the clocks change, a skipped time happens as much later
+  as they moved, and a repeated one happens once (`schedule.py`).
+- **Contract:** the mishmish replies exactly `HEARTBEAT_OK` when nothing needs attention; any other words are an alert. No answer
+  is not a pass.
+- **State:** `watches.py` keeps the last try, last confirmed result, last success, reason and evidence apart, in the private
+  task store. Only a healthy result moves the last success, and only a confirmed one keeps a check from becoming overdue.
+- **Delivery:** `notices.py` writes a message down for each recipient in the transaction that records the result, then sends it.
+  A retry goes only to those it didn't reach, for a day. Just before each send it checks that the recipient may still get it.
+  A crash during a send can repeat that one message. Approval requests use the same path, to your linked private chats only.
 - **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
   each beat's context small; continuity comes from the daily note, where the mishmish logs what it checked and alerted.
 - **Where it runs:** a daemon thread (`Heartbeat`) inside `mishmish chat` and `mishmish serve`; `mishmish heartbeat --now`

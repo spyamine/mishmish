@@ -324,6 +324,7 @@ listed there, and only messages you when something needs your attention.
   mishmish heartbeat --on / --off       turn it on or off
   mishmish heartbeat --every 30         minutes between beats
   mishmish heartbeat --hours 08:00-22:00   only during these hours ("all" = all day)
+  mishmish heartbeat --timezone Europe/Paris   whose clock those hours follow ("computer" = this one's)
   mishmish heartbeat --now              run one beat right now
   /heartbeat                          the same, from the terminal chat
 
@@ -331,7 +332,10 @@ Easiest: just tell your mishmish "keep an eye on the tests and tell me if they f
 It writes the check into HEARTBEAT.md and turns the heartbeat on.
 
 It beats while `mishmish chat` or `mishmish serve` is running. Alerts go to the terminal
-and to Telegram / Discord. While HEARTBEAT.md has no checks, beats are skipped (no cost)."""),
+and to Telegram / Discord. While HEARTBEAT.md has no checks, beats are skipped (no cost).
+
+If it couldn't check (no answer, no brain, a tool it can't use, out of time), it says so once
+and never counts it as "all quiet". `mishmish heartbeat` shows the last success and why."""),
 
     "memory": ("Memory & workspace", """\
 Everything the mishmish is lives in .mishmish/ as plain files. You can read and edit them:

@@ -665,7 +665,7 @@ def cmd_serve(args) -> int:
         return 1
 
     def log(result) -> None:
-        activity.say("heartbeat", f"{result.status}: {preview(result.message, LONG_PREVIEW_CHARS)}"
+        activity.say("heartbeat", f"{result.outcome}: {preview(result.message, LONG_PREVIEW_CHARS)}"
                      + (f" (sent via {', '.join(result.delivered_to)})" if result.delivered_to else ""))
 
     if beating:
@@ -819,6 +819,8 @@ def cmd_reset(args) -> int:
 
 def cmd_heartbeat(args) -> int:
     from . import heartbeat as hb
+    from .schedule import zone
+    from .watches import heartbeat_lines
 
     ws = _load(args)
     updates: dict = {}
@@ -839,6 +841,14 @@ def cmd_heartbeat(args) -> int:
             print(e)
             return 1
         updates["active_hours"] = hours
+    if args.timezone is not None:
+        updates["timezone"] = "" if args.timezone.lower() == "computer" else args.timezone
+        try:
+            if updates["timezone"]:
+                zone(updates["timezone"])
+        except ValueError as e:
+            print(e)
+            return 1
     if updates:
         ws.save_config({"heartbeat": updates})
     path = ws.ensure_heartbeat_file()
@@ -846,14 +856,16 @@ def cmd_heartbeat(args) -> int:
     if args.now:
         print(garden.dim("  Checking on the garden…"))
         result = hb.beat(_agent(ws), force=True)
-        icon = {"ok": "🌿", "alert": "🌼", "skipped": "·", "error": "🥀"}[result.status]
-        print(f"{icon} {result.status}: {result.message}")
+        icon = {hb.HEALTHY: "🌿", hb.UNHEALTHY: "🌼", hb.SKIPPED: "·", hb.UNKNOWN: "🥀"}[result.outcome]
+        print(f"{icon} {result.outcome}: {result.message}")
         if result.delivered_to:
             print(garden.dim(f"  sent via {', '.join(result.delivered_to)}"))
-        return 0 if result.status != "error" else 1
+        return 0 if result.outcome != hb.UNKNOWN else 1
 
     print(f"💓 heartbeat: {hb.describe(ws)}")
     print(garden.dim(f"   checklist: {path}"))
+    for line in heartbeat_lines(ws):
+        print(garden.dim(f"   {line}"))
     if not hb.checklist(ws):
         print(garden.dim("   Add checks to HEARTBEAT.md (or ask your mishmish: \"keep an eye on …\"); until then beats are skipped."))
     if ws.config["heartbeat"].get("enabled"):
@@ -1727,11 +1739,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id", nargs="?", help="a task ID from the list")
     s.set_defaults(func=cmd_work)
 
-    s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --now")
+    s = sub.add_parser("heartbeat", help="scheduled check-ins: show, --on/--off, --every MIN, --hours 08:00-22:00, --timezone NAME, --now")
     s.add_argument("--on", action="store_true", help="turn the heartbeat on")
     s.add_argument("--off", action="store_true", help="turn the heartbeat off")
     s.add_argument("--every", type=int, metavar="MIN", help="minutes between beats")
-    s.add_argument("--hours", metavar="HH:MM-HH:MM", help="active hours, local time ('all' for all day)")
+    s.add_argument("--hours", metavar="HH:MM-HH:MM", help="active hours ('all' for all day)")
+    s.add_argument("--timezone", metavar="NAME", help="the timezone of those hours, like Europe/Paris ('computer' for this computer's)")
     s.add_argument("--now", action="store_true", help="run one beat right now")
     s.set_defaults(func=cmd_heartbeat)
 

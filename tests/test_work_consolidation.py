@@ -112,7 +112,7 @@ def test_a_notice_reaches_only_linked_accounts_once(ws, monkeypatch):
     notices.deliver(ws, "abc", "hello")
     notices.deliver(ws, "abc", "hello")
     assert sent == ["7"]  # 8 may chat, and isn't the owner
-    notices.deliver(ws, "def", "hello", wanted=lambda: False)
+    notices.deliver(ws, "def", "hello", kind="approval")  # no such request is waiting
     ws.save_config({"owner": {"accounts": {"telegram": {"7": "someone else"}}}})
     notices.deliver(ws, "ghi", "hello")
     assert sent == ["7"]

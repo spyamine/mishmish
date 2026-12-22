@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from mishmish import brain_cli, brains, handoff, heartbeat, homestore, legume, usage
+from mishmish import brain_cli, brains, handoff, heartbeat, homestore, legume, notices, usage
 from mishmish.agent import Agent, SessionStore, upgrade_session
 from mishmish.failures import BrainFailure, classify
 from mishmish.providers.base import Provider, Step, ToolCall
@@ -435,7 +435,7 @@ def test_legume_replies_are_labeled_but_heartbeat_ok_still_works(world, ws, monk
     (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].script = [out_of_usage()]
     made["legume"].reply = "HEARTBEAT_OK"
-    assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
+    assert heartbeat.beat(agent, force=True).outcome == "healthy"
 
 
 # ----------------------------------------------------------------------------- spec §14.4: the floor
@@ -466,9 +466,12 @@ def test_a_heartbeat_with_no_brain_does_not_alert_every_beat(world, ws, monkeypa
     ws.save_config({"heartbeat": {"enabled": True}})
     (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].script = [out_of_usage()]
+    ws.save_credentials(discord_webhook_url="https://example.invalid/hook")
     sent = []
-    result = heartbeat.beat(agent, force=True, send=lambda w, m: sent.append(m) or ())
-    assert result.status == "skipped" and sent == []
+    monkeypatch.setitem(notices.SENDERS, "webhook", lambda url, name, text: sent.append(text))
+    monkeypatch.setattr("mishmish.net.http_json", lambda *a, **k: None)
+    result = heartbeat.beat(agent, force=True)
+    assert result.outcome == "unknown" and result.message == "no brain available" and sent == []
 
 
 def test_a_skipped_check_is_never_reported_as_passing(world, ws):
@@ -478,8 +481,8 @@ def test_a_skipped_check_is_never_reported_as_passing(world, ws):
     made["codex"].script = [out_of_usage()]
     made["legume"].calls = [("bash", {"command": "pytest"})]
     made["legume"].reply = "HEARTBEAT_OK"
-    result = heartbeat.beat(agent, force=True, send=lambda w, m: ())
-    assert result.status == "alert" and "SKIPPED" in result.message and "bash" in result.message
+    result = heartbeat.beat(agent, force=True)
+    assert result.outcome == "unknown" and "SKIPPED" in result.message and "bash" in result.message
 
 
 # ----------------------------------------------------------------------------- spec §14.2: usage watching

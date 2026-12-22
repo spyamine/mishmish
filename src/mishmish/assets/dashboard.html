@@ -594,6 +594,8 @@ async function loadGarden() {
   });
   const every = el("input", { class: "text", type: "number", min: 1, value: o.heartbeat_every, "aria-label": "Minutes between check-ins" });
   const hours = el("input", { class: "text", value: o.heartbeat_hours, placeholder: "all day", "aria-label": "Active hours" });
+  const timezone = el("input", { class: "text", value: o.heartbeat_timezone, placeholder: o.computer_timezone, "aria-label": "Timezone" });
+  timezone.addEventListener("change", () => set({ heartbeat_timezone: timezone.value }, "Saved"));
   every.addEventListener("change", () => set({ heartbeat_every: Number(every.value) }, "Saved"));
   hours.addEventListener("change", () => set({ heartbeat_hours: hours.value }, "Saved"));
   $("garden-grid").replaceChildren(...[
@@ -614,11 +616,12 @@ async function loadGarden() {
       o.safety !== o.safety_default ? hint(`This dashboard's chat uses: ${o.safety}.`) : null,
       el("button", { class: "btn small", onclick: () => show("settings") }, "Per channel, and what's always allowed")),
     card("Heartbeat", sw("Check in on its own", o.heartbeat_enabled, (v) => set({ heartbeat: v }, v ? "Heartbeat on" : "Heartbeat off")),
-      hint(o.heartbeat),
+      hint(o.heartbeat), ...o.heartbeat_state.map((line) => hint(line)),
       o.heartbeat_enabled ? el("p", { class: "small" }, el("span", { class: "dot " + (o.heartbeat_running ? "ok" : "warn") }), o.heartbeat_running ? "Beating from this dashboard." : "Not beating from this dashboard. It may be beating from another mishmish window.") : null,
       o.heartbeat_has_checks ? null : hint("HEARTBEAT.md has no checks yet, so check-ins are skipped. Add some in Files."),
       el("label", { class: "field stacked" }, el("span", { class: "small" }, "Minutes between check-ins"), every),
       el("label", { class: "field stacked" }, el("span", { class: "small" }, "Active hours, like 08:00-22:00"), hours),
+      el("label", { class: "field stacked" }, el("span", { class: "small" }, "Timezone, like Europe/Paris. Empty: this computer's"), timezone),
       el("div", { class: "row", style: "margin-top:8px" },
         el("button", { class: "btn small", onclick: () => runTask(() => api("/api/heartbeat/now", {})) }, "Check in now"),
         o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
