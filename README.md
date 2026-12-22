@@ -31,7 +31,9 @@
 
 <p align="center"><b>A small AI agent that lives in your project folder and talks to you from the terminal, Telegram or Discord.</b></p>
 
-<p align="center"><img src="docs/demo.gif" alt="A mishmish in the terminal: init, a first chat, then pairing Telegram" width="80%"></p>
+<p align="center"><img src="docs/demo.gif" alt="A mishmish in the terminal: it finds a coupon bug, fixes it, runs the tests, then asks before sending a preview" width="80%"></p>
+
+<p align="center"><sub>The real app, recorded in a sample project. Only the brain's answers are scripted (<a href="docs/demo/README.md">how</a>).</sub></p>
 
 **Install** (one line, no admin rights, installs Python too if needed)
 
@@ -424,6 +426,8 @@ mishmish dashboard --channels   # and keeps Telegram/Discord and the heartbeat r
 ```
 
 Installing also puts **Mishmish** on your Desktop. Double-click it: it opens your last project, or a page where you choose a folder and create one (`mishmish launcher` makes the icon again). Settings has the Quit button.
+
+<p align="center"><img src="docs/dashboard.gif" alt="The dashboard: a plan waits in the Garden, you approve and start it, its tasks are checked by the tests, and you decide about publishing" width="90%"></p>
 
 One page to tend your mishmish, with no terminal needed. Whatever a command can do, a button can
 do: choose and sign in to brains, connect Telegram and Discord, change any setting, install skills, move lessons between

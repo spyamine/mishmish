@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Demo player</title>
+<link rel="stylesheet" href="xterm.css">
+<style>
+  body { margin: 0; background: #fff8e8; }
+  #window { width: max-content; background: #fff8e8; }
+  #bar { height: 34px; background: #3a2a26; display: flex; align-items: center; gap: 8px; padding: 0 14px; position: relative; }
+  #bar i { width: 11px; height: 11px; border-radius: 50%; }
+  #bar span { position: absolute; inset: 0; display: grid; place-items: center; color: #b9a9a2; font: 13px Menlo, monospace; }
+  #screen { padding: 12px 16px 14px; }
+  .xterm-viewport { overflow: hidden !important; }
+</style>
+<div id="window">
+  <div id="bar"><i style="background:#ef4b2c"></i><i style="background:#f7a21b"></i><i style="background:#2c9f4b"></i><span>~/projects/shop</span></div>
+  <div id="screen"></div>
+</div>
+<script src="xterm.js"></script>
+<script>
+  // play(n) writes what the app wrote up to piece n. The recorder takes a picture after each step.
+  let events = [], at = 0, term;
+  const ready = fetch("cast.json").then((r) => r.json()).then((cast) => {
+    events = cast.events;
+    term = new Terminal({ cols: cast.cols, rows: cast.rows, fontSize: 14, lineHeight: 1.2, fontFamily: "Menlo, monospace", scrollback: 0, cursorBlink: false,
+      theme: { background: "#fff8e8", foreground: "#3a2a26", cursor: "#f7a21b" } });
+    term.open(document.getElementById("screen"));
+    term.focus();
+    return "ready";
+  });
+  const play = (n) => new Promise((done) => {
+    const text = events.slice(at, n).map((e) => e[1]).join("");
+    at = Math.max(at, n);
+    term.write(text, () => requestAnimationFrame(() => requestAnimationFrame(() => done("ok"))));
+  });
+</script>
