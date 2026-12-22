@@ -69,6 +69,11 @@ def forget(ws: Workspace, name: str, item_id: str) -> str:
     return f" {len(left)} earlier version(s) stay: they belong to your other skill called {name}." if left else ""
 
 
+def texts_left(ws: Workspace, name: str) -> set[str]:
+    """The versions that still belong to a skill of that name, after one of them was forgotten."""
+    return {*_said(ws)["versions"].get(name, {}), *(evidence.version(ws, s) for s in skills.everything(ws) if s.path.name == name)}
+
+
 def _remove_copies(ws: Workspace, name: str, left: set[str]) -> None:
     """Only kept copies, and only here: a folder that became a link leads to files that aren't ours to delete."""
     folder = ws.root / VERSIONS / name
@@ -188,8 +193,9 @@ def _approved(ws: Workspace, folder: Path, readers: bool = False) -> None:
 
 
 # ----------------------------------------------------------------------------- versions
-def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = None, readers: bool = False) -> None:
-    """Keep the skill as it is now. `reviewed`: did you approve this very text? None: look it up."""
+def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = None, readers: bool = False, needed: str = "") -> None:
+    """Keep the skill as it is now. `reviewed`: did you approve this very text? None: look it up. `needed`: a version that must not
+    make room for it, because it is about to be put back."""
     item = knowledge.skill_item(ws, skill)
     if reviewed is None:
         judged = knowledge.Ledger(ws).judged(item)
@@ -204,7 +210,8 @@ def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = N
         note = {"at": time.time(), "why": why, "reviewed": bool(note and note.get("reviewed"))}
     notes[item.version[:16]] = {**note, "whole": item.version, "reviewed": note["reviewed"] or reviewed, "readers": readers,
                                "items": sorted({*note.get("items", []), item.id})}
-    for old in sorted(notes, key=lambda version: notes[version]["at"])[:-KEPT]:
+    oldest = sorted((version for version in notes if version != needed), key=lambda version: notes[version]["at"])
+    for old in oldest[:max(0, len(notes) - KEPT)]:
         del notes[old]
         shutil.rmtree(ws.root / VERSIONS / skill.path.name / old, ignore_errors=True)
     _save(ws, said)
@@ -253,7 +260,7 @@ def restore(ws: Workspace, name: str, version: str) -> str:
             kept = ws.root / VERSIONS / name / version
             judged = knowledge.Ledger(ws).judged(knowledge.skill_item(ws, skill)) if skill else None
             if skill:
-                keep(ws, skill, "replaced by an earlier version")
+                keep(ws, skill, "replaced by an earlier version", needed=version)
             folder = skill.path if skill else ws.root / knowledge.PROPOSED_SKILLS / name
             note = _said(ws)["versions"][name][version]
             part = ws.root / VERSIONS / name / "putting-back"

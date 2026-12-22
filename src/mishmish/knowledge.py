@@ -345,8 +345,9 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
         elif item.kind == "skill":
             shutil.rmtree(ws.root / item.source)
             also += _out_of_hive(ws, item)
-            evidence.forget_words(ws, item.id)
-            kept = skill_growth.forget(ws, Path(item.source).name, item.id)
+            name = Path(item.source).name
+            kept = skill_growth.forget(ws, name, item.id)
+            evidence.forget_words(ws, f"skill:{name}", skill_growth.texts_left(ws, name))  # its id there, also for a proposal
         elif item.kind != "suggestion":
             _replace_text(ws, item, None)
             for twin in (t for t in catalog(ws) if t.kind in ("fact", "note") and len(normal(t.text)) > 20 and normal(t.text) == normal(item.text)):

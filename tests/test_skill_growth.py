@@ -460,3 +460,47 @@ def test_saving_a_skill_on_the_page_does_not_approve_files_you_never_saw(repo, e
     said = DashboardApp(repo).routes()[("POST", "/api/skill")](None, {"name": "ship", "content": "---\nname: ship\ndescription: x\n---\n\nMine.\n"})
     judged = knowledge.Ledger(repo).judged(knowledge.skill_item(repo, skills.get(repo, "ship")))
     assert (judged.trust == knowledge.REVIEWED) is trusted and ("haven't reviewed" in said["message"]) is not trusted
+
+
+def test_the_oldest_kept_version_can_be_put_back_when_there_is_no_room_for_more(repo, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(skill_growth, "KEPT", 3)
+    skills.create(repo, "deploy", "x", "Steps 0.")
+    skill = skills.get(repo, "deploy")
+    for n in (1, 2):
+        skill.file.write_text(skill.read().replace(f"Steps {n - 1}.", f"Steps {n}."), encoding="utf-8")
+        knowledge.approve(repo, knowledge.skill_item(repo, skill))
+    oldest = skill_growth.versions(repo, "deploy")[-1]["version"]
+    skill.file.write_text(skill.read().replace("Steps 2.", "By hand."), encoding="utf-8")  # not kept yet
+    skill_growth.restore(repo, "deploy", oldest)
+    assert "Steps 0." in skills.get(repo, "deploy").read()
+    kept = [skill_growth.text(repo, "deploy", v["version"]) for v in skill_growth.versions(repo, "deploy")]
+    assert len(kept) == 3 and any("By hand." in text for text in kept)
+
+
+def words(ws, item):
+    with tasks.Tasks(ws)._db() as db:
+        return ([row["how"] for row in db.execute("SELECT how FROM lesson_uses WHERE item = ?", (item,))]
+                + [row["note"] for row in db.execute("SELECT note FROM lesson_verdicts WHERE item = ?", (item,))])
+
+
+def test_forgetting_a_grown_skill_leaves_no_words_in_the_evidence(repo, lesson):  # noqa: F811
+    proven(repo, lesson)
+    [draft] = skill_growth.drafts(repo)
+    name = skill_growth.accept(repo, lesson.id, draft["code"])
+    evidence.judge(repo, f"skill:{name}", "failed", "It broke the site")
+    assert "It broke the site" in words(repo, f"skill:{name}")
+    knowledge.forget(repo, f"proposed-skill:{name}")
+    assert set(words(repo, f"skill:{name}")) == {""}
+
+
+def test_forgetting_one_skill_keeps_what_was_said_about_the_other_of_that_name(repo):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Steps.")
+    evidence.judge(repo, "skill:deploy", "worked", "Mine is fine")
+    draft = repo.root / knowledge.PROPOSED_SKILLS / "deploy"
+    draft.mkdir(parents=True)
+    (draft / "SKILL.md").write_text("---\nname: deploy\ndescription: x\n---\n\nOther steps.\n", encoding="utf-8")
+    knowledge.approve(repo, knowledge.find(repo, "proposed-skill:deploy"), readers=False)
+    evidence.judge(repo, "skill:deploy", "failed", "The other is not")  # the proposal comes first now
+    knowledge.forget(repo, "proposed-skill:deploy")
+    said = words(repo, "skill:deploy")
+    assert "Mine is fine" in said and "The other is not" not in said

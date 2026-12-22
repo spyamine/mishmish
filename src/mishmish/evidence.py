@@ -174,13 +174,14 @@ def judge(ws: Workspace, target: str, verdict: str, note: str = "") -> str:
     return f"Noted: {'this lesson' if whole else 'that time'} {'worked' if verdict == WORKED else 'did not work'}."
 
 
-def forget_words(ws: Workspace, item: str) -> None:
-    """You had it forget this lesson. That it was used stays, what was said about it doesn't."""
+def forget_words(ws: Workspace, item: str, but: set[str] = frozenset()) -> None:
+    """You had it forget this lesson. That it was used stays, what was said about it doesn't. `but`: texts of another skill of that name."""
     store = tasks.Tasks(ws)
     if store.path.is_file():
         with store._db() as db:
-            db.execute("UPDATE lesson_uses SET how = CASE WHEN how IS NULL THEN NULL ELSE '' END WHERE item = ?", (item,))
-            db.execute("UPDATE lesson_verdicts SET note = '' WHERE item = ?", (item,))
+            others = f"item = ? AND version NOT IN ({','.join('?' * len(but))})"
+            db.execute(f"UPDATE lesson_uses SET how = CASE WHEN how IS NULL THEN NULL ELSE '' END WHERE {others}", (item, *but))
+            db.execute(f"UPDATE lesson_verdicts SET note = '' WHERE {others}", (item, *but))
 
 
 # ----------------------------------------------------------------------------- what it adds up to
