@@ -324,3 +324,29 @@ def test_two_processes_agree_on_a_new_identity(tmp_path, ws):
     with ThreadPoolExecutor(8) as pool:
         assert len(set(pool.map(lambda _: registry.identity(Workspace(fresh.root)), range(16)))) == 1
     assert len(registry.entries()) == 1
+
+
+def test_a_copy_made_of_links_is_still_a_copy(a, tmp_path):
+    known = registry.identity(a)
+    shutil.copytree(a.project_root, tmp_path / "links", copy_function=os.link)
+    assert registry.identity(Workspace(tmp_path / "links" / ".mishmish")) == "" and registry.identity(a) == known
+    other = Workspace.create(tmp_path / "other" / ".mishmish")
+    (other.root / "private").symlink_to(a.root / "private")
+    assert registry.identity(other) == "" and registry.identity(a) == known
+    shutil.rmtree(a.project_root)
+    os.rename(tmp_path / "links", a.project_root)  # and also when it takes the place of the original
+    assert registry.identity(Workspace(a.root)) == ""
+
+
+def test_a_move_takes_nothing_from_a_new_project_at_the_old_place(a, tmp_path):
+    from mishmish.knowledge_catalog import turns_of
+
+    registry.identity(a)
+    moved = _moved(a, tmp_path)
+    new = make(a.project_root)
+    turns_of(new.root).mkdir(parents=True)
+    (turns_of(new.root) / "1-x").write_text("of the new one", encoding="utf-8")
+    homestore.update(lambda d: d.setdefault("aliases", {}).__setitem__("zqnew", {"path": "", "project": str(new.root)}))
+    registry.settle(moved, registry.MOVED)
+    assert (turns_of(new.root) / "1-x").is_file() and not turns_of(moved.root).exists()
+    assert aliases.project_of("zqnew") == str(new.root)

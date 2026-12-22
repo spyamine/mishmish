@@ -19,14 +19,15 @@ import threading
 import time
 import uuid
 import webbrowser
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
-from . import chats, garden, launcher, projects, quota_refresh
+from . import chats, garden, garden_view, launcher, projects, quota_refresh, registry
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .narrate import describe, exact_command
 from .work_service import STARTS, WorkRefused, WorkRequest, WorkService, WrongProject, valid_delivery
@@ -38,7 +39,7 @@ MAX_BODY = 2_000_000
 MAX_IMPORT_BODY = 60_000_000  # a whole export of lessons and skills, as base64
 KEPT_JOBS = 20
 PORTS_TO_TRY = 10  # how far to look for a free port, or for a dashboard already running, when opened by double-click
-ALWAYS_OPEN = {"/api/quit"}  # these also work before a project is open
+ALWAYS_OPEN = {"/api/quit", "/api/garden", "/api/garden/hide"}  # these also work before a project is open
 
 # Every command and option of the CLI, and where it is on the page. A new one fails the parity test until it gets a line here.
 # "route" entries are checked against the server. "outside" entries say why a command has no button.
@@ -97,6 +98,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                    "export": "/api/lessons/export", "import": "/api/lessons/import", "forget": "/api/lessons/forget",
                    "review": "/api/lessons/review", "learn": "/api/lessons/learn", "about": "/api/preferences",
                    "unlearn": "/api/preferences/forget"},
+    "garden": {"route": "/api/garden", "list": "/api/garden", "moved": "/api/garden/settle", "separate": "/api/garden/settle",
+               "hide": "/api/garden/hide", "show": "/api/home/open"},
     "dashboard": {"outside": "starts this page"},
     "whatsnew": {"route": "/api/whatsnew", "--all": "/api/whatsnew"},
     "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run", "--main": "/api/update/run", "--stable": "/api/update/run"},
@@ -169,23 +172,86 @@ class Approvals:
         return True
 
 
-# ----------------------------------------------------------------------------- the app
-class DashboardApp:
-    def __init__(self, ws: Workspace | None, agent=None, token: str | None = None):
-        self.ws = ws
-        self._agent = agent
-        self._agent_error: str | None = None
-        self.token = token or secrets.token_urlsafe(18)
+# ----------------------------------------------------------------------------- one open project
+class Room:
+    """What belongs to one open project: its brain, jobs, questions and checks. They go on while you look at another one."""
+
+    def __init__(self, ws: Workspace | None, agent=None):
+        self.ws, self.agent, self.agent_error = ws, agent, None
+        self.name = registry.name(ws) if ws is not None else ""
         self.approvals = Approvals(ws)
         self.jobs: dict[str, dict] = {}
-        self._jobs_lock = threading.Lock()
-        self._work_lock = threading.RLock()  # work starts in the project it was meant for, once, with nothing else running
         self.current_job: str | None = None
         self.tasks: dict[str, dict] = {}
         self.heartbeat = None
+
+    def running_job(self) -> dict | None:
+        job = self.jobs.get(self.current_job or "")
+        return job if job and not job["done"] else None
+
+    def busy(self) -> bool:
+        return bool(self.running_job() or self.agent is not None and getattr(self.agent, "is_running", lambda _: False)(SESSION_ID))
+
+
+def _of_the_room(name: str) -> property:
+    return property(lambda self: getattr(self._room, name), lambda self, value: setattr(self._room, name, value))
+
+
+# ----------------------------------------------------------------------------- the app
+class DashboardApp:
+    """Everything here is about one room: the one a request names, or else the one opened last. A thread that a request starts
+    stays in its room (`_begin`), so what comes late never shows up in another project."""
+
+    ws, _agent, _agent_error = _of_the_room("ws"), _of_the_room("agent"), _of_the_room("agent_error")
+    approvals, jobs, current_job = _of_the_room("approvals"), _of_the_room("jobs"), _of_the_room("current_job")
+    tasks, heartbeat = _of_the_room("tasks"), _of_the_room("heartbeat")
+
+    def __init__(self, ws: Workspace | None, agent=None, token: str | None = None):
+        self._last = Room(ws, agent)
+        self._rooms: list[Room] = [self._last]
+        self._here = threading.local()
+        self.token = token or secrets.token_urlsafe(18)
+        self._jobs_lock = threading.Lock()
+        self._work_lock = threading.RLock()  # work starts in the project it was meant for, once, with nothing else running
         self.allowed_hosts: set[str] = set()
         self.url: str | None = None
         self.server: ThreadingHTTPServer | None = None
+
+    # ---------------------------------------------------------------- rooms
+    @property
+    def _room(self) -> Room:
+        return getattr(self._here, "room", None) or self._last
+
+    @contextmanager
+    def _inside(self, room: Room):
+        before, self._here.room = getattr(self._here, "room", None), room
+        try:
+            yield
+        finally:
+            self._here.room = before
+
+    def at(self, name: str, lenient: bool = False):
+        """Do something in the project a page shows. Its folder may hold another one by now, and then nothing is done."""
+        room = next((room for room in self._rooms if room.ws is not None and room.name == name), None)
+        if room is None or registry.name(room.ws) != name:
+            if lenient:
+                return self._inside(self._last)
+            raise Conflict("This page is about a project that isn't open here any more. Reload it.")
+        return self._inside(room)
+
+    def _show(self, room: Room) -> None:
+        self._last = room
+        if getattr(self._here, "room", None) is not None:
+            self._here.room = room  # the rest of this request is about it too
+
+    def _begin(self, work: Callable[[], None], name: str) -> None:
+        room = self._room
+
+        def run() -> None:
+            with self._inside(room):
+                work()
+
+        threading.Thread(target=run, daemon=True, name=name).start()
 
     # ---------------------------------------------------------------- agent
     @property
@@ -204,45 +270,55 @@ class DashboardApp:
     def _project(self) -> dict | None:
         if self.ws is None:
             return None
-        return {"path": str(self.ws.root), "folder": str(self.ws.project_root), "name": self.ws.name, "emoji": self.ws.emoji}
+        return {"path": str(self.ws.root), "folder": str(self.ws.project_root), "name": self.ws.name, "emoji": self.ws.emoji,
+                "id": self._room.name}
 
     def home(self) -> dict:
         return {"project": self._project(), "recent": projects.recent(), "default_folder": str(projects.default_folder()),
                 "can_choose": projects.can_choose()}
 
     def open_project(self, find: Callable[[], Workspace]) -> dict:
+        """Show another project. What runs in the one shown now goes on, with its questions, and coming back finds it."""
         with self._work_lock:
-            self._refuse_if_busy()  # first: its questions and its Stop button would be lost with the project it belongs to
             ws = find()
-            self.ws = ws
-            self._agent, self._agent_error = None, None
-            self.approvals = Approvals(ws)
-            self.jobs, self.current_job, self.tasks = {}, None, {}
-        projects.remember(ws)
+            projects.remember(ws)
+            name = registry.name(ws)
+            room = next((room for room in self._rooms if room.ws is not None and room.ws.root == ws.root and room.name == name), None)
+            if room is None:
+                self._rooms = [other for other in self._rooms if other.ws is not None and other.ws.root != ws.root] + [room := Room(ws)]
+            self._show(room)
         return {"project": self._project()}
 
     def _running_job(self) -> dict | None:
-        job = self.jobs.get(self.current_job or "")
-        return job if job and not job["done"] else None
+        return self._room.running_job()
 
     def _refuse_if_busy(self) -> None:
-        if self._running_job() or self._is_running(SESSION_ID):
+        if self._room.busy():
             raise ValueError("Your mishmish is busy. Wait for it, or press Stop.")
 
     def switch_project(self) -> dict:
+        """Back to the page that opens or creates one. The open ones stay as they are."""
+        self._show(Room(None))
+        return {"ok": True}
+
+    def garden(self) -> dict:
+        rooms = {room.name: {"busy": room.busy(), "questions": len(room.approvals.pending())} for room in list(self._rooms) if room.ws is not None}
+        found = garden_view.overview(rooms, self._room.name)
+        return {**found, "question": registry.question(self.ws) if self.ws is not None and not found["error"] else None}
+
+    def settle(self, choice: str) -> dict:
+        """Say which project the open folder is."""
         with self._work_lock:
-            return self._switch_project()
+            self._refuse_if_busy()
+            said = registry.settle(self.ws, choice)
+            room = Room(Workspace(self.ws.root))
+            self._rooms = [other for other in self._rooms if other is not self._room] + [room]
+            self._show(room)
+        return {"message": said, "project": self._project()}
 
-    def _switch_project(self) -> dict:
-        from .channels.manager import CHANNELS, MANAGER
-
-        self._refuse_if_busy()
-        running = [name for name in CHANNELS if MANAGER.is_running(name)]
-        if running:  # a running bot belongs to this project, and can't all be stopped from here
-            raise ValueError(f"{', '.join(running)} is running for this project. Quit the dashboard, then open the other project.")
-        if self.heartbeat is not None:
-            self.stop_heartbeat()
-        self.ws, self._agent, self._agent_error = None, None, None
+    def hide(self, body: dict) -> dict:
+        garden_view.check()
+        registry.hide(str(body.get("id") or ""), body.get("hidden") is not False)
         return {"ok": True}
 
     def quit(self) -> dict:
@@ -254,7 +330,7 @@ class DashboardApp:
     def overview(self) -> dict:
         from . import experience, learning, skills
         from .brain_cli import active_brain, model_text
-        from .channels.manager import MANAGER, channel_status
+        from .channels.manager import channel_status, of
         from .heartbeat import checklist, describe
         from .schedule import computer_zone
         from .watches import CHECKS, heartbeat_lines, working
@@ -262,7 +338,7 @@ class DashboardApp:
 
         cfg = self.ws.config
         try:
-            channels = channel_status(self.ws, MANAGER)
+            channels = channel_status(self.ws, of(self.ws))
         except Exception:
             channels = {}
         active = active_brain(self.ws)
@@ -291,7 +367,7 @@ class DashboardApp:
     def live(self) -> dict:
         """What the page polls: small, and enough to know when anything needs another look."""
         job = self._running_job()
-        return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(), "project": str(self.ws.root),
+        return {"stamp": data.stamp(self.ws), "approvals": self.approvals.pending(), "project": str(self.ws.root), "project_id": self._room.name,
                 "job": self.current_job if job else None, "task": (job.get("task") or job.get("mission")) if job else None}
 
     def files(self) -> list[dict]:
@@ -360,6 +436,7 @@ class DashboardApp:
                 del self.jobs[old]
             self.jobs[job_id] = job
             self.current_job = job_id
+        ws = self.ws  # events can come from a brain's own threads, which are in no room
 
         def on_event(event) -> None:
             data_ = dict(event.data)
@@ -368,7 +445,7 @@ class DashboardApp:
             if event.kind == "tool_call":
                 args = data_.pop("args", None)  # the page gets words, and the command only for someone who asked
                 data_.update(verb=garden.tool_verb(data_.get("name"))[0], doing=describe(data_.get("name"), args))
-                if self.ws and self.ws.shows_commands:
+                if ws and ws.shows_commands:
                     data_["command"] = exact_command(data_.get("name"), args)
             job["events"].append({"kind": event.kind, "data": data_})
 
@@ -380,7 +457,7 @@ class DashboardApp:
             finally:
                 job["done"] = True
 
-        threading.Thread(target=run, daemon=True, name=f"dashboard-chat-{job_id}").start()
+        self._begin(run, f"dashboard-chat-{job_id}")
         return job_id
 
     def _thinking_agent(self):
@@ -434,7 +511,12 @@ class DashboardApp:
         return WorkRequest(operation, Path(project), CHANNEL, SESSION_ID, True, task_id=str(body.get("id") or ""),
                            goal=str(body.get("goal") or "").strip(), program=str(body.get("program") or ""),
                            delivery=str(body.get("delivery") or ""), attempt=body.get("reviewed", 0),
-                           checks=tuple(line.strip() for line in str(body.get("check") or "").splitlines() if line.strip()))
+                           checks=tuple(line.strip() for line in str(body.get("check") or "").splitlines() if line.strip()),
+                           project_id=self._meant_for(project))
+
+    def _meant_for(self, project: str) -> str:
+        """The folder a page names stands for the project open here. Naming another folder registers nothing."""
+        return registry.identity(self.ws) if Path(project).resolve() == self.ws.root else "another"
 
     @staticmethod
     def _work(ask: Callable[[], Any]) -> Any:
@@ -631,7 +713,7 @@ class DashboardApp:
             finally:
                 state["done"] = True
 
-        threading.Thread(target=run, daemon=True, name=f"dashboard-task-{task_id}").start()
+        self._begin(run, f"dashboard-task-{task_id}")
         return {"task": task_id}
 
     def task_state(self, task_id: str, since: int = 0) -> dict:
@@ -641,17 +723,19 @@ class DashboardApp:
         return {"title": state["title"], "lines": state["lines"][since:], "next": len(state["lines"]), "done": state["done"], "ok": state["ok"]}
 
     def start_channel(self, name: str) -> dict:
-        from .channels.manager import CHANNELS, MANAGER
+        from .channels.manager import CHANNELS, MANAGER, of
 
         if name not in CHANNELS:
             raise ValueError("Choose telegram or discord.")
+        if of(self.ws) is not MANAGER and any(MANAGER.is_running(other) for other in CHANNELS):
+            raise ValueError(f"The bots of {MANAGER.agent.ws.project_root.name} run in this dashboard. Stop them first, or use `mishmish serve` there.")
         MANAGER.attach(self._thinking_agent())
         return {"message": MANAGER.start(name), "channels": actions.channels_view(self.ws)}
 
     def stop_channel(self, name: str) -> dict:
-        from .channels.manager import MANAGER
+        from .channels.manager import of
 
-        return {"message": MANAGER.stop(name), "channels": actions.channels_view(self.ws)}
+        return {"message": of(self.ws).stop(name), "channels": actions.channels_view(self.ws)}
 
     def start_heartbeat(self) -> dict:
         from .runtime import Runtime
@@ -762,6 +846,9 @@ class DashboardApp:
             ("POST", "/api/home/create"): lambda q, b: self.open_project(lambda: projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"), b.get("trust_project"))),
             ("POST", "/api/home/open"): lambda q, b: self.open_project(lambda: projects.open_folder(str(b.get("path") or ""))),
             ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
+            ("GET", "/api/garden"): lambda q, b: self.garden(),
+            ("POST", "/api/garden/settle"): lambda q, b: self.settle(str(b.get("choice") or "")),
+            ("POST", "/api/garden/hide"): lambda q, b: self.hide(b),
             ("POST", "/api/quit"): lambda q, b: self.quit(),
             ("GET", "/api/launcher"): lambda q, b: launcher.view(),
             ("POST", "/api/launcher"): lambda q, b: make_launcher(),
@@ -883,7 +970,9 @@ class DashboardApp:
     def route(self, method: str, path: str, query: dict, body: dict) -> Any:
         if self.ws is None and not path.startswith("/api/home") and path not in ALWAYS_OPEN:
             raise PermissionError("Open a project first.")
-        if self.ws is not None:
+        if self.ws is not None and not path.startswith(("/api/home", "/api/garden")):  # those also work when its folder is gone
+            if registry.name(self.ws) != self._room.name:
+                raise Conflict("Another project is in this folder now, or it was moved. Open it again from the Garden.")
             self.ws.reload()  # another mishmish process, or you, may have changed the settings since the last request
         q = lambda key, default="": (query.get(key) or [default])[0]  # noqa: E731
         handler = self.routes().get((method, path))
@@ -975,8 +1064,10 @@ def make_handler(app: DashboardApp):
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except json.JSONDecodeError:
                     return self._send(400, {"error": "bad JSON"})
+            shown = unquote(self.headers.get("X-Mishmish-Project") or "")
             try:
-                return self._send(200, app.route(method, url.path, query, body))
+                with app.at(shown, lenient=url.path.startswith(("/api/home", "/api/garden")) or url.path in ALWAYS_OPEN) if shown else nullcontext():
+                    return self._send(200, app.route(method, url.path, query, body))
             except KeyError:
                 return self._send(404, {"error": "not found"})
             except PermissionError as e:

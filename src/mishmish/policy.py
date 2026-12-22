@@ -391,7 +391,7 @@ def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant
     action = hashlib.sha256(json.dumps([tool_name, args], sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
     context = getattr(RUNTIME, "execution", None)  # tracked work says for itself what it is
     task, attempt = (context.task, context.attempt) if context else (getattr(RUNTIME, "task", ""), getattr(RUNTIME, "attempt", ""))
-    return Grant(registry.identity(ws) or f"unsettled:{ws.root}", str(task), str(attempt), action, expires_at)
+    return Grant(registry.name(ws), str(task), str(attempt), action, expires_at)
 
 
 def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:

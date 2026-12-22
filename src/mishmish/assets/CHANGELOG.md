@@ -2,6 +2,13 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-22 · A garden for all your projects
+
+- **All your projects on one page.** The dashboard opens on the Garden: what needs you first, then what is at work, then the quiet ones. `mishmish garden` shows it in the terminal. It has names and numbers only, and looking starts nothing.
+- **Switch while it works.** Open another project and the job goes on in the first one. Its questions wait there, not in the project you opened.
+- **A copy is not the original.** After you move, copy or restore a project's folder, mishmish asks whether it is the same project or one of its own. Until you say, nothing runs there by itself and old approvals don't count.
+- **Five groups instead of twelve tabs.** Garden, Chat, Work, Knowledge and Settings. Every page is still there, under its old name. The status line and "While it works" are in Settings now.
+
 ## 2026-12-22 · It keeps an eye on things, and says when it couldn't
 
 - **Checks that need no brain.** "Tell me if the nightly backup is late" becomes a check on that file's date, or on a saved test report. It uses none of your subscription. You approve each check before it starts, with `/watch` or on the Work page.

@@ -397,3 +397,18 @@ def test_the_live_stamp_notices_new_and_removed_files(app, ws):
     assert second != first
     (ws.root / "TODO.md").unlink()
     assert app.route("GET", "/api/live", {}, {})["stamp"] != second
+
+
+def test_the_page_script_can_start(tmp_path):
+    """One name declared twice, or one stray bracket, and the whole page stays empty."""
+    import collections
+    import shutil
+    import subprocess
+
+    script = re.search(r"<script>(.*?)</script>", PAGE, re.S).group(1)
+    names = collections.Counter(re.findall(r"^(?:const|let|class|(?:async )?function) (\w+)", script, re.M))
+    assert [name for name, times in names.items() if times > 1] == []
+    if shutil.which("node"):
+        (tmp_path / "page.js").write_text(script, encoding="utf-8")
+        done = subprocess.run(["node", "--check", str(tmp_path / "page.js")], capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr

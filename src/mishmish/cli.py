@@ -525,6 +525,26 @@ def _load(args) -> Workspace:
     return Workspace.load(args.home)
 
 
+def cmd_garden(args) -> int:
+    """All your projects. `moved` and `separate` are about the one you are in."""
+    from . import garden_view, registry
+
+    try:
+        garden_view.check()
+        if args.action == "list":
+            print(garden_view.text())
+        elif args.action in ("hide", "show"):
+            project = garden_view.named(args.id or "")
+            registry.hide(project, args.action == "hide")
+            print("Left out of the list. Nothing in it changed." if args.action == "hide" else "It is on the list again.")
+        else:
+            print(registry.settle(_load(args), args.action))
+    except (OSError, ValueError) as error:
+        print(f"✗ {error}")
+        return 1
+    return 0
+
+
 def _opened(args) -> Workspace:
     """For the commands that stay open: the project joins the Garden, and one that was moved or copied says so."""
     from . import projects, registry
@@ -703,9 +723,13 @@ def cmd_serve(args) -> int:
 
 
 def cmd_telegram(args) -> int:
+    from . import registry
     from .channels.telegram_bot import run_telegram
 
     ws = _load(args)
+    if refused := registry.refusal(ws):
+        print(f"⚠ {refused}")
+        return 1
     if "telegram" in ws.pending_channel_import():
         print(f"⚠ {ws.pending_channel_notice()[0]}")
         return 1
@@ -722,9 +746,13 @@ def cmd_setup(args) -> int:
 
 
 def cmd_discord(args) -> int:
+    from . import registry
     from .channels.discord_bot import run_discord
 
     ws = _load(args)
+    if refused := registry.refusal(ws):
+        print(f"⚠ {refused}")
+        return 1
     if "discord" in ws.pending_channel_import():
         print(f"⚠ {ws.pending_channel_notice()[-1]}")
         return 1
@@ -1880,6 +1908,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("reset", help="clear conversation sessions")
     s.add_argument("--rebirth", action="store_true", help="also restore BOOTSTRAP.md")
     s.set_defaults(func=cmd_reset)
+
+    s = sub.add_parser("garden", help="all your projects: what needs you, what is at work, what is quiet")
+    s.add_argument("action", nargs="?", choices=("list", "moved", "separate", "hide", "show"), default="list",
+                   help="moved | separate: say what the folder you are in is, after it was moved or copied. hide | show: a project in the list")
+    s.add_argument("id", nargs="?", help="for hide and show: the ID next to the project")
+    s.set_defaults(func=cmd_garden)
 
     s = sub.add_parser("alias", help="other names to type: `mishmish alias add mm`, or `add NAME --project` to open this project from anywhere")
     s.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")

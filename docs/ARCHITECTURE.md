@@ -19,6 +19,10 @@ src/mishmish/
 ├── handoff.py         the neutral log and the note that carries a conversation across brains
 ├── legume.py          the restricted local caretaker, its queue, Ollama checks and the floor reply
 ├── homestore.py       what this computer knows: consent, cooldowns, usage, spend, aliases (~/.mishmish-brains)
+├── registry.py        which project is which on this computer: one identity each, never taken from a project's own files
+├── projects.py        the projects you opened, and one row about each
+├── snapshot.py        how a project stands, read without starting, upgrading or writing anything
+├── garden_view.py     the Garden: every project side by side, names and numbers only
 ├── aliases.py         other names to type (mm, or naima = one project from anywhere): launchers next to `mishmish`
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
@@ -618,6 +622,9 @@ Only the machine-local safety section can select a profile. Strict and read-only
     server runs with `ws=None` and only `/api/home*` works, until `projects.py` creates or opens one. The private link is
     never stored: a second double-click posts to `/reopen`, and the running server opens the page itself. On macOS the app
     exits straight after starting the server, because a running app would only be brought forward, and nothing would run.
+  - **One room for each open project.** `Room` holds its brain, jobs, questions and checks. A page sends the identity of the
+    project it shows (`X-Mishmish-Project`) and `DashboardApp.at` does the request there, or refuses it (409) when that folder
+    holds another project by now. Threads start through `_begin`, so what comes late stays in the room it came from.
   - **It stays current.** The page polls `/api/live`, whose `stamp` changes when anything in the workspace does. Each request
     reloads the config, because another process may have changed it. Saving sends the version you opened, and a mismatch is
     refused (409). What the page can't see from here it says plainly: channels and the heartbeat report only what's running

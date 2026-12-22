@@ -426,6 +426,10 @@ projects, update mishmish. **Conversations** shows every chat on every channel, 
 everything in the mishmish's folder, apart from files holding secrets. When it asks before acting, the buttons show up right
 in the chat, and you can press Stop or add a message while it works.
 
+**The Garden** is its first page: all your projects, with what needs you first, then what is at work, then the quiet ones
+(`mishmish garden` shows the same list). Open another project while a job runs: the job goes on, and its questions stay in
+its own project. The list has names and numbers only, and looking at it starts nothing.
+
 The page shows what's really there and updates by itself: it says when a channel isn't running, and won't let a save
 overwrite what your mishmish just wrote. It only listens on your computer, and the link carries a secret token, so other
 people and other web pages can't use it.
@@ -708,6 +712,10 @@ name for a new project, and the dashboard's Settings page has the same card. `mi
 remove NAME` removes one. A name that would hide a program already on your computer is refused, and only you can make
 one: a project can't give itself a command. See `mishmish help aliases`.
 
+**Moved or copied a project?** mishmish tells projects apart by an identity kept on this computer, not by their folder. After a
+move, a copy or a restored backup, it asks: `mishmish garden moved` (the same project) or `mishmish garden separate` (one of its
+own). Until then nothing runs there by itself, and approvals and linked accounts from before don't count.
+
 **Coming from the old name (minion)?** Nothing breaks. An existing `.minion/` folder is found and used in place, the
 `minion` command still works, `MINION_*` variables are still read, and an existing `~/.minion-hive` keeps being used.
 To switch a project over, run `git mv .minion .mishmish` (the folder's own `.gitignore` comes along).
@@ -832,6 +840,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish knowledge [review\|show\|correct\|forget\|promote…]` | what it knows, where it came from, who can read it |
 | `mishmish experience [search\|share\|export\|import\|forget]` | lessons, level and the hive |
 | `mishmish dashboard [--channels] [--port N]` | the web dashboard |
+| `mishmish garden [moved\|separate\|hide ID\|show ID]` | all your projects, and which one a moved or copied folder is |
 | `mishmish launcher` | put a Mishmish icon on your Desktop to double-click |
 | `mishmish reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `mishmish help [topic]` | the built-in guide |

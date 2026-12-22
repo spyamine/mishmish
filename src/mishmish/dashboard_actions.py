@@ -598,10 +598,11 @@ def beat_task(agent, say: Say) -> bool:
 def channels_view(ws: Workspace) -> dict:
     from .cli import CHANNEL_GUIDES
 
-    status = channels.channel_status(ws, channels.MANAGER)
+    manager = channels.of(ws)
+    status = channels.channel_status(ws, manager)
     for name, st in status.items():
-        st["can_stop"] = channels.MANAGER.can_stop(name)
-        st["pairing_code"] = channels.MANAGER.pairing_code(name) if st["waiting_for_pairing"] else None
+        st["can_stop"] = manager.can_stop(name)
+        st["pairing_code"] = manager.pairing_code(name) if st["waiting_for_pairing"] else None
         st["guide"] = CHANNEL_GUIDES[name]
         st["link"] = CHANNEL_GUIDES_LINKS[name]
         st["accounts"] = [account for account in owner.accounts(ws) if account["channel"] == name]

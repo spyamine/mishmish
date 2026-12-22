@@ -2,7 +2,7 @@
 
 A folder's path says where a project was last seen, not who it is. So each project has an identity: a random name that only
 this computer's own list gives (`projects.json`, see homestore.py). A folder has it when its private mark, `private/here.json`,
-is the very file that was made for it. A copy has a copy of the mark, which is another file, so it gets nothing.
+is the very file that was made for it, in the very folder it was made in. A copy has neither, so it gets nothing.
 
 A folder is one of these:
 
@@ -50,15 +50,23 @@ class Place:
 
 
 # ----------------------------------------------------------------------------- what a folder shows
-def _print(path: Path) -> list | None:
-    """What a copy of a file can't have too: its number on this disk, and when it was made there. Linux doesn't tell when a file
-    was made, so there it is the last change to the file itself: nobody changes this one."""
+def _print(root: Path) -> list | None:
+    """What a copy of a project can't have too: the mark's number on this disk, when it was made there, and the number of the
+    folder itself, since a copy can be made of hard links to the same files, but never to a folder. Linux doesn't tell when a file
+    was made, so there it is the last change to the mark: nobody changes it."""
     try:
-        found = path.lstat()
+        mark, folder = (root / MARK).lstat(), root.stat()
     except OSError:
         return None
-    born = found.st_birthtime if sys.platform == "darwin" else found.st_ctime_ns
-    return [found.st_ino, born]
+    born = mark.st_birthtime if sys.platform == "darwin" else mark.st_ctime if os.name == "nt" else mark.st_ctime_ns
+    return [mark.st_ino, born, folder.st_ino]
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def _said(root: Path, name: str, *keys: str) -> str:
@@ -88,9 +96,9 @@ def look(root: Path, book: dict | None = None) -> Place:
     """What this folder is. It changes nothing."""
     root = Path(root).resolve()
     known = (homestore.projects_book() if book is None else book).get("known") or {}
-    mark, tasks_of = _print(root / MARK), _store_says(root)
+    mark, tasks_of = _print(root), _store_says(root)
     same = next((name for name, entry in known.items() if mark and entry.get("print") == mark), "")
-    if same and tasks_of in ("", same) and (known[same]["path"] == str(root) or _print(Path(known[same]["path"]) / MARK) == mark):
+    if same and tasks_of in ("", same) and (known[same]["path"] == str(root) or _same_folder(Path(known[same]["path"]), root)):
         return Place(KNOWN, same)  # the second: one folder that is reached by two names
     says = [same, _said(root, MARK, "project") or ("?" if mark else ""), tasks_of, _said(root, LOCAL_CONFIG_FILE, "owner", "project")]
     was = tuple(dict.fromkeys(name for name in says if name))
@@ -110,7 +118,7 @@ def _enter(book: dict, root: Path, project: str) -> str:
     with open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as handle:
         json.dump({"about": "Which project this is, for this computer only. A copy of this file means nothing.", "project": project}, handle)
     entries, now = book.setdefault("known", {}), time.time()
-    entries[project] = {"since": now, **entries.get(project, {}), "path": str(root), "print": _print(path), "seen": now, "hidden": False}
+    entries[project] = {"since": now, **entries.get(project, {}), "path": str(root), "print": _print(root), "seen": now, "hidden": False}
     return project
 
 
@@ -151,6 +159,15 @@ def identity(ws: Workspace | Path) -> str:
         return found
     except (OSError, ValueError, WorkspaceError):
         return ""  # it can't be told or written down, so nothing may count on it
+
+
+def unsettled_name(root: Path | str) -> str:
+    """What to call a folder nobody said the project of. It is no identity: nothing that lasts may be kept under it."""
+    return f"unsettled:{root}"
+
+
+def name(ws: Workspace) -> str:
+    return identity(ws) or unsettled_name(ws.root)
 
 
 def refusal(ws: Workspace) -> str:
@@ -236,14 +253,17 @@ def settle(ws: Workspace, choice: str) -> str:
     else:
         owner.bind(ws, project)
 
-    def change(book: dict) -> None:
+    def change(book: dict) -> bool:
+        """Is what this computer keeps under the old path still this project's? Not when another one lives there by now."""
+        others = [entry for name, entry in (book.get("known") or {}).items() if name != project and entry.get("path") == str(before)]
+        its_own = before is not None and before != ws.root and not others and not (before / CONFIG_FILE).is_file()
         _set_aside_turns(ws.root)
-        if before and before != ws.root:
+        if its_own:
             _set_aside_turns(before, ws.root)
         _enter(book, ws.root, project)
+        return its_own
 
-    homestore.update_projects(change)
-    if before:
+    if homestore.update_projects(change):
         aliases.follow(before, ws.root)
     seen(ws)
     again = "Checks and missions you had approved wait for your approval again."

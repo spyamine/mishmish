@@ -45,11 +45,25 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
   mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
+  mishmish garden [moved|separate|hide ID|show ID]   all your projects (see: mishmish help garden)
   mishmish alias [add|remove] NAME   other names to type, for every project or one (see: mishmish help aliases)
   mishmish voice [setup|transcribe FILE|listen|model|language|engine|on|off|remove]   voice messages (see: mishmish help voice)
   mishmish help [topic]          this help
 
 Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."""),
+
+    "garden": ("All your projects", """\
+  mishmish garden                    every project on this computer: what needs you, what is at work, what is quiet
+  mishmish garden hide ID            leave one out of the list (show ID, or opening it, brings it back)
+  mishmish garden moved              the folder you are in was moved: it is the same project
+  mishmish garden separate           the folder you are in is a copy: it is a project of its own
+
+The list shows names, places and numbers, never what a task or question says: open the project for that.
+Looking starts nothing, and only you see it: no chat account and no brain does.
+
+After you move, copy or restore a project's folder, mishmish asks which project it is before anything runs there.
+Either way, what you had approved is asked again. It is the first page of the dashboard too, and you can open
+another project there while one is still working."""),
 
     "aliases": ("Other names to type", """\
 mishmish answers to other names too. `mish` and `minion` are built in. Make your own:
@@ -502,6 +516,8 @@ Everything a terminal command can do, it can do too, with no terminal: choose an
 brains, connect Telegram and Discord, every setting, skills, lessons, updates and this help.
 The chat has Allow / Deny buttons and a Stop button. Conversations shows every chat on every
 channel, and Files lists everything in the mishmish's folder, apart from files holding secrets.
+The Garden, its first page, shows all your projects. Open another one while a job runs: the job goes on, and its
+questions wait in its own project. How things look and sound is under Settings.
 The page updates by itself. A channel only answers while something is running it: press Start
 on the Channels page, or use --channels.
 

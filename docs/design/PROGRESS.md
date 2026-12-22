@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation). Platform CI for the finished sections is still open.**
+**Next up — [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions). Platform CI for the finished sections is still open.**
 
-**25 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**26 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -18,7 +18,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
-| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 1/4 | Pending | 6 |
+| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 2/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
 ## Work items
@@ -70,7 +70,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 07 · The personal Garden
 
 - [x] [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries)
-- [ ] [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation)
+- [x] [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation)
 - [ ] [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions)
 - [ ] [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work)
 
@@ -467,6 +467,18 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — `mishmish garden moved` and `separate`, which the refusals name, come with 07B. Linux compares the file's last change instead of its birth. Linux and Windows weren't tried, and CI was not run.
 - **Rollback** — an older Mishmish ignores the new list and works by path as before. The task store keeps version 13.
 - **Next exact action** — 07B: `mish garden`, the landing page, grouped navigation, and switching projects while a job runs.
+
+### 2026-12-22 · 07B · Done · from a912c11
+
+- **Built** — `mishmish garden` and the dashboard's first page (`garden_view.py`): what needs you, what is at work, what is quiet. Navigation has five groups, and every page keeps its old name and gets an address (`#brains`, `#work/ID`). The arrow keys move along the groups. The status line and "While it works" are in Settings, next to voice.
+- **Switching during a job** — the dashboard keeps one `Room` for each open project, with its brain, jobs, questions and checks. A page says which project it shows, and its requests are done there. Two old tests that expected a refusal were changed on purpose.
+- **Also fixed, from an automated review of 07A** — a copy made of hard links, or with a linked `private/`, was taken for its original. And a move could take aliases and leftovers from a new project at the old path. Both had a failing test first.
+- **Tests** — new `test_garden_page.py`: late events and questions stay with their project, a page keeps to its own project, a replaced folder is out of date, a missing folder and an unreadable list say so, no private text in the overview, and a brain can't list projects. Files run: garden_page, dashboard, dashboard_parity, dashboard_truth, launcher, aliases, cli_and_discord, whatsnew, project_isolation, channels (236 passed), and before the last text changes also policy, work_contract, recovery, work_migrations, access_change, pairing, privacy_migration, heartbeat, watches, mission_view (734 passed in 18 files).
+- **Browser** — two pretend projects in a headless browser: all 13 pages, a job that goes on while another project is open, the keyboard, and 375 pixels wide without sideways scrolling. It found that the page script did not start at all (one name declared twice), which no test saw. `test_the_page_script_can_start` now does.
+- **Decisions** — the bots of one project run in one program at a time: another project's are refused with the reason. A job that stopped more than 7 days ago no longer counts as needing you.
+- **Limits** — the Garden reads every project again at each look, up to 100. Linux and Windows weren't tried, and CI was not run.
+- **Rollback** — `mishmish garden` and `/api/garden` only read. Without them every project still opens as before.
+- **Next exact action** — 07C: pending decisions of all projects in one place, answered in their own project.
 
 ### Template for the next update
 

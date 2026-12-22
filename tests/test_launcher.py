@@ -8,6 +8,7 @@ import sys
 import subprocess
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -171,16 +172,20 @@ def test_inspect_says_whether_git_is_involved(app, home):
     assert get(app, "/api/home/inspect", path=str(home / "fresh"))["exists"] is False
 
 
-def test_switching_project_is_refused_while_something_runs(app, home, monkeypatch):
+def test_the_bots_of_one_project_are_never_run_from_another(app, home, monkeypatch):
     from mishmish.channels.manager import MANAGER
 
     post(app, "/api/home/create", path=str(home / "a"))
+    monkeypatch.setattr(MANAGER, "agent", SimpleNamespace(ws=app.ws))
     monkeypatch.setattr(MANAGER, "is_running", lambda name: name == "telegram")
-    with pytest.raises(ValueError, match="telegram"):
-        post(app, "/api/home/switch")
-    monkeypatch.setattr(MANAGER, "is_running", lambda name: False)
-    assert post(app, "/api/home/switch") == {"ok": True}
-    assert app.ws is None
+    assert get(app, "/api/channels")["telegram"]["running"]
+    assert post(app, "/api/home/switch") == {"ok": True} and app.ws is None  # they go on while you look elsewhere
+    post(app, "/api/home/create", path=str(home / "b"))
+    assert not get(app, "/api/channels")["telegram"]["running"]
+    with pytest.raises(ValueError, match="bots of a run"):
+        post(app, "/api/channels/start", channel="telegram")
+    post(app, "/api/channels/stop", channel="telegram")
+    assert MANAGER.is_running("telegram")
 
 
 def test_the_folder_chooser_uses_the_computers_own(monkeypatch):

@@ -323,7 +323,7 @@ def _notify(ws: Workspace, args: dict) -> str:
 
 
 def _setup_channel(ws: Workspace, args: dict) -> str:
-    from .channels.manager import MANAGER, SetupError, configure_channel
+    from .channels.manager import SetupError, configure_channel, of
 
     channel = args["channel"]
     token = (args.get("token") or "").strip()
@@ -337,7 +337,7 @@ def _setup_channel(ws: Workspace, args: dict) -> str:
         info = configure_channel(ws, channel, token, args.get("webhook_url"))
     except SetupError as e:
         return f"Setup failed: {e}"
-    started = MANAGER.start(channel)
+    started = of(ws).start(channel)
     lines = [f"{channel} configured: bot @{info['username']}. {started}"]
     if channel == "telegram":
         lines.append(f"Chat link: {info['link']}")
@@ -363,9 +363,9 @@ def _setup_channel(ws: Workspace, args: dict) -> str:
 
 
 def _channel_status(ws: Workspace, args: dict) -> str:
-    from .channels.manager import MANAGER, channel_status
+    from .channels.manager import channel_status, of
 
-    return json.dumps(channel_status(ws, MANAGER), indent=2)
+    return json.dumps(channel_status(ws, of(ws)), indent=2)
 
 
 # ----------------------------------------------------------------------------- registry

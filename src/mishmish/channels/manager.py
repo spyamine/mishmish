@@ -170,3 +170,9 @@ class ChannelManager:
 
 
 MANAGER = ChannelManager()
+
+
+def of(ws: Workspace) -> ChannelManager:
+    """The bots of this project. One program runs those of one project, so for another one there are none."""
+    agent = MANAGER.agent
+    return MANAGER if agent is None or agent.ws.root == ws.root else ChannelManager()

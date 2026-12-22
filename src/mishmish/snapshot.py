@@ -14,7 +14,11 @@ from pathlib import Path
 from .workspace import Workspace
 
 WAIT = 0.5  # seconds for a store somebody is writing in
+LATELY = 7 * 86400  # after that, a job nobody finished is no longer news
 MAX_TASKS = 1000  # the newest of them, which hold whatever is still open
+
+
+NOTHING = {"running": 0, "waiting": 0, "attention": 0, "unfinished": 0, "done": 0, "missions": 0}
 
 
 def work(ws: Workspace, now: float) -> tuple[dict | None, dict | None, str]:
@@ -23,7 +27,7 @@ def work(ws: Workspace, now: float) -> tuple[dict | None, dict | None, str]:
 
     path = ws.root / "tasks" / "tasks.sqlite3"
     if not path.is_file():
-        return {"running": 0, "waiting": 0, "attention": 0, "done": 0, "missions": 0}, _checks([], 0, None, now), ""
+        return dict(NOTHING), _checks([], 0, None, now), ""
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as db:
             db.row_factory = sqlite3.Row
@@ -44,9 +48,9 @@ def work(ws: Workspace, now: float) -> tuple[dict | None, dict | None, str]:
 def _work(db, now: float) -> dict:
     from .tasks import _alive
 
-    found = {"running": 0, "waiting": 0, "attention": 0, "done": 0, "missions": 0}
+    found = dict(NOTHING)
     live = set()
-    for row in db.execute("""SELECT t.id, t.state, r.number, r.state AS run, r.owner, r.child FROM tasks t
+    for row in db.execute("""SELECT t.id, t.state, r.number, r.state AS run, r.owner, r.ended_at FROM tasks t
             LEFT JOIN runs r ON r.number = (SELECT MAX(number) FROM runs WHERE task = t.id)
             WHERE t.payload IS NULL ORDER BY t.rowid DESC LIMIT ?""", (MAX_TASKS,)):
         if row["run"] == "running" and _alive(row["owner"]):
@@ -55,7 +59,7 @@ def _work(db, now: float) -> dict:
         elif row["state"] == "completed":
             found["done"] += 1
         elif row["state"] not in ("queued", "stopped"):
-            found["attention"] += 1  # it stopped before it was done
+            found["attention" if (row["ended_at"] or now) > now - LATELY else "unfinished"] += 1  # it stopped before it was done
     found["waiting"] = sum((row["task"], row["attempt"]) in live for row in db.execute(
         "SELECT task, attempt FROM work_approvals WHERE state = 'pending' AND expires > ?", (now,)))
     for row in db.execute("SELECT state, runner FROM missions WHERE state NOT IN ('draft', 'completed', 'stopped')"):

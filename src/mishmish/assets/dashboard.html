@@ -40,10 +40,18 @@ nav .inner { display: flex; gap: 5px; overflow-x: auto; max-width: var(--page-wi
 nav button { --tab-accent: var(--violet); display: inline-flex; align-items: center; gap: 7px; border: 1px solid transparent;
   border-radius: 9px; background: none; padding: 7px 10px; cursor: pointer; color: var(--muted); white-space: nowrap; font-size: 13px; font-weight: 650; }
 nav button::before { content: ""; background: var(--tab-accent); width: 7px; height: 7px; border-radius: 2px; }
-nav button[data-tab="garden"], nav button[data-tab="experience"] { --tab-accent: var(--sunflower); }
-nav button[data-tab="chat"], nav button[data-tab="files"], nav button[data-tab="channels"] { --tab-accent: var(--sky); }
-nav button[data-tab="brains"], nav button[data-tab="skills"] { --tab-accent: var(--leaf); }
-nav button[data-tab="memory"], nav button[data-tab="settings"] { --tab-accent: var(--coral); }
+nav button[data-group="garden"] { --tab-accent: var(--sunflower); }
+nav button[data-group="chat"] { --tab-accent: var(--sky); }
+nav button[data-group="knowledge"] { --tab-accent: var(--leaf); }
+nav button[data-group="settings"] { --tab-accent: var(--coral); }
+#subtabs { padding-top: 0; } #subtabs button { padding: 4px 10px; font-weight: 550; } #subtabs button::before { display: none; }
+nav button:focus-visible, .plot button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+@media (max-width: 560px) { nav button { padding: 7px 7px; gap: 5px; } nav button::before { display: none; } }
+.garden-group { margin: 22px 0 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.plots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.plot { display: flex; flex-direction: column; gap: 6px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 13px; min-width: 0; }
+.plot.attention { border-color: var(--marigold); } .plot .where { overflow-wrap: anywhere; }
+.plot h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; } .plot ul { margin: 0; padding-left: 18px; } .plot .row { margin-top: auto; }
 nav button:hover { color: var(--text); background: var(--soft); }
 nav button.on { color: var(--text); border-color: var(--line); background: var(--soft); }
 main { max-width: var(--page-width); margin: 0 auto; padding: 18px 16px 60px; }
@@ -211,26 +219,20 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
   <div class="level-pill" id="pill" title="Growth"></div>
   <button class="btn small" id="theme-toggle" type="button">Light theme</button>
 </header>
-<nav><div class="inner" id="tabs">
-  <button data-tab="garden" class="on">Garden</button>
-  <button data-tab="chat">Chat</button>
-  <button data-tab="work">Work</button>
-  <button data-tab="sessions">Conversations</button>
-  <button data-tab="memory">Files</button>
-  <button data-tab="brains">Brains</button>
-  <button data-tab="channels">Channels</button>
-  <button data-tab="skills">Skills</button>
-  <button data-tab="knowledge">Knowledge</button>
-  <button data-tab="experience">Experience</button>
-  <button data-tab="settings">Settings</button>
-  <button data-tab="help">Help</button>
-</div></nav>
+<nav aria-label="Pages"><div class="inner" id="tabs">
+  <button data-group="garden" class="on">Garden</button>
+  <button data-group="chat">Chat</button>
+  <button data-group="work">Work</button>
+  <button data-group="knowledge">Knowledge</button>
+  <button data-group="settings">Settings</button>
+</div><div class="inner" id="subtabs"></div></nav>
 
 <main>
 <div class="notice bad" id="offline" hidden></div>
 <div id="approvals-global"></div>
 <section id="welcome"><div class="stack" id="welcome-body"></div></section>
-<section id="garden" class="on"><div id="attention"></div><div class="grid" id="garden-grid"></div></section>
+<section id="garden" class="on"><div id="garden-question"></div><div id="attention"></div><div id="garden-list" aria-live="polite"><div class="empty">🌱 Looking at your projects…</div></div></section>
+<section id="project"><div class="grid" id="project-grid"></div></section>
 
 <section id="chat">
   <div class="chat">
@@ -435,12 +437,19 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const kid of kids.flat()) if (kid != null) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return n;
 };
+// Every request says which project this page shows, so a page left open never acts on the one opened after it.
+let PROJECT = "", PROJECT_ID = "";
+try { PROJECT_ID = sessionStorage.getItem("mishmish-project") || ""; } catch (e) {}
+function showing(project) {
+  PROJECT = project ? project.path : ""; PROJECT_ID = project ? project.id : "";
+  try { sessionStorage.setItem("mishmish-project", PROJECT_ID); } catch (e) {}
+}
 async function api(path, body) {
-  const opts = { headers: { "X-Mishmish-Token": TOKEN } };
+  const opts = { headers: { "X-Mishmish-Token": TOKEN, ...(PROJECT_ID ? { "X-Mishmish-Project": encodeURIComponent(PROJECT_ID) } : {}) } };
   if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
 }
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2600); }
@@ -499,12 +508,39 @@ $("theme-toggle").addEventListener("click", () => {
 
 // ---------------------------------------------------------------- tabs
 const loaders = {}, refreshers = {};
+const GROUPS = { garden: ["garden", "project"], chat: ["chat", "sessions"], work: ["work"], knowledge: ["knowledge", "memory", "skills", "experience"],
+  settings: ["settings", "brains", "channels", "help"] };
+const TAB_NAMES = { garden: "All projects", project: "This project", chat: "Chat", sessions: "Conversations", work: "Work", knowledge: "What it knows", memory: "Files",
+  skills: "Skills", experience: "Experience", settings: "Settings", brains: "Brains", channels: "Channels", help: "Help" };
 let current = "garden";
-document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.group)));
+// Left and right move along a row of pages, as Tab and Enter also do.
+document.querySelector("nav").addEventListener("keydown", (e) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], row = [...(e.target.parentElement?.querySelectorAll("button") || [])];
+  if (!step || !row.includes(e.target)) return;
+  e.preventDefault(); row[(row.indexOf(e.target) + step + row.length) % row.length].focus();
+});
+function drawTabs(tab) {
+  const group = Object.keys(GROUPS).find((name) => GROUPS[name].includes(tab)), held = document.activeElement?.dataset?.tab;
+  document.querySelectorAll("#tabs button").forEach((b) => { const on = b.dataset.group === group; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"); });
+  const pages = GROUPS[group];
+  $("subtabs").hidden = pages.length < 2;
+  $("subtabs").replaceChildren(...pages.map((name) => el("button", { "data-tab": name, class: name === tab ? "on" : "", "aria-current": name === tab ? "page" : null, onclick: () => show(name) }, TAB_NAMES[name])));
+  if (held) $("subtabs").querySelector(`[data-tab="${held}"]`)?.focus();
+}
+// #brains opens a page, and #work/ID one job. The names of the pages are the ones they always had.
+function fromAddress() {
+  const [tab, item] = location.hash.slice(1).split("/");
+  if (!TAB_NAMES[tab]) return "";
+  if (tab === "work" && /^[a-f0-9]{12}$/.test(item || "")) { openWork = item; openMission = openWatch = null; workSig = ""; }
+  return tab;
+}
+window.addEventListener("hashchange", () => { const tab = fromAddress(); if (tab && PROJECT) show(tab); });
 function show(tab) {
-  if (!document.getElementById(tab)) tab = "garden";
+  if (!TAB_NAMES[tab]) tab = "garden";
   current = tab;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  drawTabs(tab);
+  if (location.hash.slice(1).split("/")[0] !== tab) history.replaceState(null, "", `#${tab}`);
   document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === tab));
   try { sessionStorage.setItem("mishmish-tab", tab); } catch (e) {}
   (loaders[tab] || (() => {}))();
@@ -581,17 +617,79 @@ function statuslineCard(sl) {
     el("button", { class: "btn small", onclick: () => send({ action: "reset" }, "Back to the default") }, "Back to the default"));
 }
 
-async function loadGarden() {
-  let sl = null;
-  try { overview = await api("/api/overview"); sl = await api("/api/statusline"); } catch (e) { return fail(e); }
-  const o = overview, g = o.growth;
+function drawHead(o) {
   document.title = `${o.name} · Mishmish`;
   $("title").textContent = `${o.emoji} ${o.name}`;
   $("subtitle").textContent = o.project;
-  growthPill(g);
-  const set = (body, msg) => act(() => api("/api/settings", body), msg)();
-  $("attention").replaceChildren(...(o.attention.length ? [el("div", { class: "notice warn" }, el("b", {}, "Needs you"),
+  growthPill(o.growth);
+  const sig = JSON.stringify(o.attention);
+  if ($("attention").dataset.sig === sig) return;
+  $("attention").dataset.sig = sig;
+  $("attention").replaceChildren(...(o.attention.length ? [el("div", { class: "notice warn" }, el("b", {}, `${o.name} needs you`),
     o.attention.map((a) => el("button", { class: "linky", onclick: () => show(a.tab) }, `→ ${a.text}`)))] : []));
+}
+// ---- every project: what needs you, what is at work, what is quiet
+const PLOT_TITLES = { attention: "Needs you", active: "At work", quiet: "Quiet" };
+function ago(then, now) {
+  if (!then) return "";
+  const minutes = Math.max(0, now - then) / 60;
+  for (const [size, word] of [[1440, "day"], [60, "hour"], [1, "minute"]]) if (minutes >= size) { const n = Math.floor(minutes / size); return `${n} ${word}${n === 1 ? "" : "s"} ago`; }
+  return "just now";
+}
+async function openProject(path, where = "") {
+  try {
+    showing((await api("/api/home/open", { path })).project);
+    history.replaceState(null, "", `#${where || "project"}`);
+    location.reload();
+  } catch (e) { fail(e); }
+}
+function plot(p, now) {
+  const open = p.here ? el("button", { class: "btn small", "data-plot": p.key, onclick: () => show("project") }, "See this project")
+    : ["missing", "replaced", "unreadable"].includes(p.state) ? null : el("button", { class: "btn small primary", "data-plot": p.key, onclick: () => openProject(p.path) }, "Open");
+  const hide = p.id && !p.here ? el("button", { class: "btn small", "aria-label": `Hide ${p.title}`, onclick: act(() => api("/api/garden/hide", { id: p.id }), "Left out of the list. Nothing in it changed.") }, "Hide") : null;
+  const times = [p.changed ? `last activity ${ago(p.changed, now)}` : "", p.seen ? `opened ${ago(p.seen, now)}` : ""].filter(Boolean).join(" · ");
+  return el("article", { class: `plot ${p.group}` }, el("h3", {}, `${p.emoji || "🌱"} ${p.title}`),
+    el("div", { class: "small muted where" }, `${p.name} · ${p.folder}`),
+    p.here || p.stale ? el("div", {}, p.here ? el("span", { class: "chip" }, "open here") : null, p.stale ? el("span", { class: "chip warn" }, "may be out of date") : null) : null,
+    p.lines.length ? el("ul", { class: "small" }, p.lines.map((line) => el("li", {}, line))) : hint("Nothing is waiting."),
+    times ? el("div", { class: "small muted" }, times) : null, el("div", { class: "row" }, open, hide));
+}
+function drawQuestion(q) {
+  const say = (choice) => async () => { try { const r = await api("/api/garden/settle", { choice }); showing(r.project); toast(r.message); setTimeout(() => location.reload(), 2500); } catch (e) { fail(e); } };
+  $("garden-question").replaceChildren(...(q ? [el("div", { class: "notice warn" }, el("b", {}, "Which project is this?"),
+    el("p", {}, `${q.why} Until you say which project it is, nothing starts here by itself, and what was approved or linked before doesn't count.`),
+    q.can_move ? el("button", { class: "btn small primary", onclick: say("moved") }, "The same project, in a new place") : null,
+    el("button", { class: "btn small", onclick: say("separate") }, "A project of its own"))] : []));
+}
+let gardenSig = "";
+async function loadGarden() {
+  let g;
+  try { g = await api("/api/garden"); } catch (e) {
+    if (!gardenSig) $("garden-list").replaceChildren(el("div", { class: "notice bad" }, "Your projects couldn't be read just now. ", el("button", { class: "btn small", onclick: loadGarden }, "Try again")));
+    return fail(e);
+  }
+  const sig = JSON.stringify([g.projects, g.hidden, g.error, g.question, Math.floor(g.at / 60)]);
+  if (sig === gardenSig) return; // keeps the keyboard focus where it is
+  gardenSig = sig;
+  const held = document.activeElement?.dataset?.plot;
+  drawQuestion(g.question);
+  $("garden-list").replaceChildren(...[
+    g.error ? el("div", { class: "notice bad" }, g.error) : null,
+    ...Object.entries(PLOT_TITLES).flatMap(([group, title]) => {
+      const rows = g.projects.filter((p) => p.group === group);
+      return rows.length ? [el("h2", { class: "garden-group" }, `${title} (${rows.length})`), el("div", { class: "plots" }, rows.map((p) => plot(p, g.at)))] : [];
+    }),
+    !g.projects.length && !g.error ? el("div", { class: "empty" }, "🌱 No projects to show yet.") : null,
+    el("div", { class: "row", style: "margin-top:16px" }, el("button", { class: "btn", onclick: switchProject }, "Open or create another project"),
+      g.hidden ? el("span", { class: "small muted" }, `${g.hidden} hidden. Opening one brings it back.`) : null)].filter(Boolean));
+  if (held) $("garden-list").querySelector(`[data-plot="${CSS.escape(held)}"]`)?.focus();
+}
+loaders.garden = loadGarden;
+async function loadProject() {
+  try { overview = await api("/api/overview"); } catch (e) { return fail(e); }
+  const o = overview, g = o.growth;
+  drawHead(o);
+  const set = (body, msg) => act(() => api("/api/settings", body), msg)();
   const channelRows = Object.entries(o.channels || {}).map(([name, st]) => {
     const [dot, word] = channelWords(st);
     return el("div", {}, el("span", { class: "dot " + dot }), `${name}: `, el("span", { class: "muted" }, word));
@@ -602,7 +700,7 @@ async function loadGarden() {
   timezone.addEventListener("change", () => set({ heartbeat_timezone: timezone.value }, "Saved"));
   every.addEventListener("change", () => set({ heartbeat_every: Number(every.value) }, "Saved"));
   hours.addEventListener("change", () => set({ heartbeat_hours: hours.value }, "Saved"));
-  $("garden-grid").replaceChildren(...[
+  $("project-grid").replaceChildren(...[
     el("div", { class: "card growth" },
       el("div", { class: "flower" }, g.flower),
       el("div", { class: "info" },
@@ -630,9 +728,6 @@ async function loadGarden() {
         el("button", { class: "btn small", onclick: () => runTask(() => api("/api/heartbeat/now", {})) }, "Check in now"),
         o.heartbeat_enabled && !o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Heartbeat started") }, "Start here") : null,
         o.heartbeat_running ? el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/stop", {}), "Heartbeat stopped") }, "Stop") : null)),
-    statuslineCard(sl),
-    card("While it works", sw("Show the exact command next to each step", o.show_commands, (v) => act(() => api("/api/config", { key: "chat.show_commands", value: v }), v ? "Commands showing" : "Commands hidden")()),
-      hint("Your mishmish always says what it's doing in its own words. Questions before acting always show the exact command.")),
     card("Channels", ...(channelRows.length ? channelRows : [el("div", { class: "muted" }, "Terminal only.")]),
       el("button", { class: "btn small", style: "margin-top:8px", onclick: () => show("channels") }, "Connect and run channels")),
     card("Experience & the hive", sw("Recall lessons automatically", o.auto_recall, (v) => set({ auto_recall: v }, v ? "Auto-recall on" : "Auto-recall off")),
@@ -641,8 +736,8 @@ async function loadGarden() {
       hint(`Hive: ${o.hive} · ${o.hive_lessons} shared lesson(s). Every mishmish on this computer learns from it.`)),
   ].filter(Boolean));
 }
-loaders.garden = loadGarden;
-async function refreshPill() { try { overview = await api("/api/overview"); growthPill(overview.growth); } catch (e) {} }
+loaders.project = loadProject;
+async function refreshPill() { try { overview = await api("/api/overview"); drawHead(overview); } catch (e) {} }
 
 // ---------------------------------------------------------------- chat
 let chatLoaded = false, following = null, chatSig = "", lastApprovals = [];
@@ -792,7 +887,7 @@ $("delegate-send").addEventListener("click", async () => {
 
 // ---------------------------------------------------------------- work: tracked jobs, the same ones as /delegate
 let openMission = null, openWatch = null, missionForm = false; // a mission or a check is shown instead of a job, or one is being written
-let PROJECT = "", openWork = null, workSig = "", runningTask = null;
+let openWork = null, workSig = "", runningTask = null;
 const workUrl = (path, more = "") => `${path}?project=${encodeURIComponent(PROJECT)}${more}`;
 // One ID per submission, kept until the answer arrives: pressing the button again after a lost answer can't start it twice.
 const deliveries = {};
@@ -1764,8 +1859,8 @@ function configField(row) {
   return el("div", { class: "field" }, el("span", { class: "key small" }, row.key), input);
 }
 async function loadSettings() {
-  let safety, cfg, git, update, personal;
-  try { [safety, cfg, git, update, personal] = await Promise.all([api("/api/safety"), api("/api/config"), api("/api/git"), api("/api/update"), api("/api/privacy")]); } catch (e) { return fail(e); }
+  let safety, cfg, git, update, personal, sl;
+  try { [safety, cfg, git, update, personal, sl, overview] = await Promise.all([api("/api/safety"), api("/api/config"), api("/api/git"), api("/api/update"), api("/api/privacy"), api("/api/statusline"), api("/api/overview")]); } catch (e) { return fail(e); }
   const parts = [];
   const timeout = el("input", { class: "text", type: "number", min: 1, value: safety.timeout, "aria-label": "Seconds before an unanswered question counts as no", style: "width:110px" });
   timeout.addEventListener("change", act(() => api("/api/settings", { safety_timeout: Number(timeout.value) }), "Saved"));
@@ -1889,6 +1984,9 @@ async function loadSettings() {
         v.disk.models ? el("button", { class: "btn small danger", onclick: () => confirm(`Delete the downloaded Whisper models (${v.disk.models})? Every project on this computer shares them, and the next voice message downloads them again.`) && setVoice("remove", "models") }, `Delete the models (${v.disk.models})`) : null,
         el("button", { class: "btn small danger", onclick: () => confirm(`Delete everything voice keeps on this computer (${v.disk.total})? The next voice message sets it up again; turn voice off first to stop that.`) && setVoice("remove", "all") }, `Delete everything (${v.disk.total})`)) : null));
   }
+  // how it looks
+  parts.push(card("While it works", sw("Show the exact command next to each step", overview.show_commands, (v) => act(() => api("/api/config", { key: "chat.show_commands", value: v }), v ? "Commands showing" : "Commands hidden")()),
+    hint("Your mishmish always says what it's doing in its own words. Questions before acting always show the exact command.")), statuslineCard(sl));
   // clearing
   const rebirth =el("input", { type: "checkbox", "aria-label": "Also start over its birth ritual" });
   parts.push(card("Start over", hint("Clears every conversation on every channel. Memory, skills and lessons stay."),
@@ -1933,20 +2031,19 @@ async function poll() {
   try {
     const l = await api("/api/live");
     if (wasOffline) { wasOffline = false; $("offline").hidden = true; }
-    if (l.project !== PROJECT) { // opened in another tab: nothing on this page is about the project that is open now
-      stopped = true;
-      $("offline").hidden = false;
-      return $("offline").replaceChildren("Another project is open now, so this page is out of date. ", el("button", { class: "btn small", onclick: () => location.reload() }, "Show the open project"));
-    }
     if (runningTask !== l.task) { runningTask = l.task; if (current === "work") loadWork(); }
     renderApprovals(l.approvals);
     if (l.job && following !== l.job && chatLoaded) follow(l.job, true);
     const changed = lastStamp !== null && l.stamp !== lastStamp;
     lastStamp = l.stamp;
-    if (changed || Date.now() - lastFull > 30000) { lastFull = Date.now(); refreshPill(); refreshCurrent(); }
+    if (changed || Date.now() - lastFull > (current === "garden" ? 8000 : 30000)) { lastFull = Date.now(); refreshPill(); refreshCurrent(); }
   } catch (e) {
-    wasOffline = true;
     $("offline").hidden = false;
+    if (e.status === 409) { // its folder was moved or replaced, or it isn't open any more
+      stopped = true;
+      return $("offline").replaceChildren(`${e.message} `, el("button", { class: "btn small", onclick: () => { showing(null); location.hash = "garden"; location.reload(); } }, "Show the Garden"));
+    }
+    wasOffline = true;
     $("offline").textContent = /token/.test(e.message)
       ? "This link is out of date, because the dashboard was restarted. Open the new link it printed."
       : "This page has lost contact with your mishmish, so what you see may be out of date. Is the dashboard still running?";
@@ -1954,7 +2051,7 @@ async function poll() {
 }
 // ---------------------------------------------------------------- which project, and leaving
 async function switchProject() {
-  try { await api("/api/home/switch", {}); location.reload(); } catch (e) { fail(e); }
+  try { await api("/api/home/switch", {}); showing(null); location.reload(); } catch (e) { fail(e); }
 }
 let stopped = false;
 async function quitDashboard() {
@@ -1973,7 +2070,7 @@ function drawWelcome(home) {
   $("subtitle").textContent = "A small helper that lives in a folder of yours.";
   document.querySelectorAll("main section").forEach((sec) => sec.classList.toggle("on", sec.id === "welcome"));
   const opening = async (fn) => {
-    try { const r = await fn(); try { sessionStorage.setItem("mishmish-tab", "garden"); } catch (e) {} location.reload(); return r; } catch (e) { fail(e); }
+    try { const r = await fn(); showing(r.project); history.replaceState(null, "", "#project"); location.reload(); return r; } catch (e) { fail(e); }
   };
   const folder = el("input", { class: "text", id: "welcome-folder", value: home.default_folder, "aria-label": "Folder" });
   const about = el("div", {});
@@ -2019,14 +2116,14 @@ function drawWelcome(home) {
 (async () => {
   let home;
   try { home = await api("/api/home"); } catch (e) { return fail(e); }
+  showing(home.project);
   if (!home.project) return drawWelcome(home);
-  PROJECT = home.project.path;
   setInterval(poll, 2500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-  let start = "garden";
-  try { start = sessionStorage.getItem("mishmish-tab") || "garden"; } catch (e) {}
-  await loadGarden();
-  if (start !== "garden") show(start);
+  let start = fromAddress();
+  try { start = start || sessionStorage.getItem("mishmish-tab"); } catch (e) {}
+  show(start || "garden");
+  await refreshPill();
   poll();
 })();
 </script>

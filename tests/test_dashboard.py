@@ -62,9 +62,9 @@ def server(ws):
     srv.server_close()
 
 
-def call(port, method, path, body=None, token="secret", host=None):
+def call(port, method, path, body=None, token="secret", host=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    headers = {"X-Mishmish-Token": token, "Host": host or f"127.0.0.1:{port}"}
+    headers = {"X-Mishmish-Token": token, "Host": host or f"127.0.0.1:{port}", **(headers or {})}
     payload = json.dumps(body).encode() if body is not None else None
     if payload:
         headers["Content-Type"] = "application/json"
@@ -366,18 +366,18 @@ def test_a_page_left_open_on_another_project_cannot_touch_this_one(tracked, ws, 
     assert worker.runs == 0 and _look(port, ws)["tasks"] == []
 
 
-def test_the_project_cannot_change_under_running_work(tracked, ws, tmp_path):
+def test_running_work_stays_with_its_project_when_you_open_another(tracked, ws, tmp_path):
     app, port, worker = tracked
     begun = _begin(port, ws)[1]
     assert worker.started.wait(5)
-    Workspace.create(tmp_path / "other" / ".mishmish")
-    for path, body in (("/api/home/switch", {}), ("/api/home/open", {"path": str(tmp_path / "other")}),
-                       ("/api/home/create", {"path": str(tmp_path / "third")})):
-        status, answer = call(port, "POST", path, body)
-        assert status == 400 and "busy" in answer["error"]
-    assert app.ws is ws and not (tmp_path / "third").exists()
+    other = Workspace.create(tmp_path / "other" / ".mishmish")
+    assert call(port, "POST", "/api/home/open", {"path": str(other.project_root)})[0] == 200
+    assert _look(port, other)["tasks"] == [] and call(port, "GET", f"/api/chat/{begun['job']}")[0] == 404
+    assert call(port, "GET", f"/api/work?project={ws.root}")[0] == 409
     worker.release.set()
+    assert call(port, "POST", "/api/home/open", {"path": str(ws.project_root)})[0] == 200
     assert _wait(port, begun["job"], lambda s: s["done"])["reply"]
+    assert [task["id"] for task in _look(port, ws)["tasks"]] == [begun["task"]]
 
 
 def test_a_folder_without_a_commit_offers_one_off_and_never_switches(helpers, ws):

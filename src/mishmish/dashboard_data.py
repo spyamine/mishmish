@@ -16,9 +16,10 @@ from pathlib import Path, PurePosixPath
 
 from . import brains, handoff
 from .knowledge import DISCOVERY, FORGOTTEN, LEDGER, ORIGINS, PROPOSED, identity_path
+from .registry import MARK
 from .workspace import ADDED_DIR, CONTEXT_FILES, PERSONAL_PATTERNS, PRIVATE_DIR, Workspace
 
-RECORDS = (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY)  # your own decisions (see knowledge.py)
+RECORDS = (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, MARK)  # your own decisions (see knowledge.py), and which project this is
 
 EDITABLE_FILES = tuple(CONTEXT_FILES) + ("BOOTSTRAP.md",)
 DAILY_NOTE_RE = re.compile(r"^memory/\d{4}-\d{2}-\d{2}\.md$")

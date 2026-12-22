@@ -28,7 +28,7 @@ WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)),
 # Every command, so a hint like "mishmish update" can name the command you typed. A test keeps this in step with the CLI.
 SUBCOMMANDS = ("init", "git", "auth", "chat", "setup", "serve", "telegram", "discord", "ask", "status", "config", "help",
                "brain", "delegate", "mission", "work", "knowledge", "heartbeat", "watch", "owner", "privacy", "permissions", "doctor", "safety", "rules", "skills", "experience", "dashboard", "launcher",
-               "whatsnew", "update", "mcp", "reset", "alias", "voice")
+               "whatsnew", "update", "mcp", "reset", "alias", "voice", "garden")
 _HINT = re.compile(r"(?<![\w./\\-])mishmish(?=(?:\s+(?:%s)\b|\s+--|`))" % "|".join(SUBCOMMANDS))
 
 _current = MAIN
