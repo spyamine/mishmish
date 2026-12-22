@@ -120,6 +120,16 @@ def _read() -> dict[str, dict]:
     return {k: v for k, v in value.items() if isinstance(v, dict)} if isinstance(value, dict) else {}
 
 
+def follow(before: Path, now: Path) -> None:
+    """The project moved, so the names that open it do too."""
+    def change(data: dict) -> None:
+        for entry in (data.get(KEY) or {}).values():
+            if isinstance(entry, dict) and entry.get("project") == str(before):
+                entry["project"] = str(now)
+
+    homestore.update(change)
+
+
 def _project_ok(path: str | None) -> bool:
     return not path or (Path(path) / "config.json").is_file()
 

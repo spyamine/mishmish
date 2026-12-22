@@ -29,12 +29,16 @@ DISCOVERY = f"{PRIVATE_DIR}/discovery.json"
 UNDO = f"{PRIVATE_DIR}/undo"
 
 
+def turns_of(root: Path) -> Path:
+    from . import homestore
+
+    return homestore.home() / "turns" / hashlib.sha256(str(root.resolve()).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
 def turns_dir(ws: Workspace) -> Path:
     """What each running turn started from. Outside the project: a brain that may write in the workspace must not be able to
     say what your approvals were."""
-    from . import homestore
-
-    return homestore.home() / "turns" / hashlib.sha256(str(ws.root.resolve()).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return turns_of(ws.root)
 
 
 PROPOSED = f"{PRIVATE_DIR}/proposed"

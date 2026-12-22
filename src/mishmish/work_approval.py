@@ -6,7 +6,7 @@ import json
 import time
 from dataclasses import asdict
 
-from . import notices, policy
+from . import notices, policy, registry
 from .safety import printable
 from .tasks import TaskError, Tasks
 from .workspace import Workspace
@@ -44,6 +44,8 @@ def answer(store: Tasks, request) -> str:
                          (request.approval_id, task, number)).fetchone()
         if row is None:
             return f"{label} was not found."
+        if row["project"] != registry.identity(store.ws):
+            return f"{label} was asked for another project."
         if not store.active_attempt(db, task, number):
             return f"{label} belongs to an attempt that is stopping or over."
         _expire(db, task, number)

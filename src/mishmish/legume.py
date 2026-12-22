@@ -262,8 +262,11 @@ def request_id(item: dict) -> str:
 def held(ws: Workspace, item: dict) -> str | None:
     """Why a saved request can't be finished by itself where it was asked, or None. It never gets more than it was asked
     with, nor more than that place may do now: if those don't fit, it waits for your yes."""
+    from . import registry
     from .policy import OWNER, rights
 
+    if registry.refusal(ws):
+        return "this folder was moved or copied, and you haven't said which project it is"
     if item.get("interrupted"):
         return "it was started, and stopped partway"
     if item.get("imported"):

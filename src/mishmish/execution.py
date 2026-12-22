@@ -8,6 +8,7 @@ permission: what may happen is computed again each time (policy.py), and `ceilin
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ class ExecutionError(ValueError):
 
 @dataclass(frozen=True)
 class ExecutionContext:
-    project: str  # the workspace
+    project: str  # which project, by its identity (registry.py)
     owner: str
     person: str  # the chat account asking, "" on this computer's own interfaces
     conversation: str
@@ -61,7 +62,7 @@ class ExecutionContext:
             raise ExecutionError("The task's context has unreadable limits, so nothing was done.")
         if (self.owner != OWNER_REF or self.access != OWNER or self.strategy not in STRATEGIES or self.ceiling not in CEILINGS
                 or (self.strategy == REVIEW and self.ceiling != "strict") or not self.attempt.isdigit()
-                or not Path(self.project).is_absolute() or not Path(self.folder).is_absolute()):
+                or not re.fullmatch(r"[a-f0-9]{32}", self.project) or not Path(self.folder).is_absolute()):
             raise ExecutionError("The task's context doesn't hold together, so nothing was done.")
 
     def env(self) -> dict[str, str]:
@@ -69,9 +70,10 @@ class ExecutionContext:
 
     def refusal(self, ws, tool: str, channel: str | None) -> str | None:
         """Why this call doesn't belong to this attempt, or None."""
+        from . import registry
         from .policy import attempt_running
 
-        if channel != self.channel or Path(self.project).resolve() != ws.root.resolve():
+        if channel != self.channel or self.project != registry.identity(ws):
             return "This call doesn't belong to the task being worked on, so nothing was done."
         if self.strategy == REVIEW and tool not in REVIEW_TOOLS:
             return "This task only reads the project, so nothing was done."

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import as_owner, link
-from mishmish import approval_bridge, chats, experience, legume, owner, permissions, policy, safety, tasks, tools
+from mishmish import approval_bridge, chats, experience, legume, owner, permissions, policy, registry, safety, tasks, tools
 from mishmish.mcp_server import MCPServer
 from mishmish.providers import codex_backend
 from mishmish.providers.claude_code import ClaudeCodeBackend
@@ -425,7 +425,7 @@ def test_a_yes_is_for_one_action_in_time(ws, monkeypatch):
     now = time.time()
 
     def late(request):
-        assert request.grant.project == str(ws.root) and request.grant.expires_at > now
+        assert request.grant.project == registry.identity(ws) and request.grant.expires_at > now
         monkeypatch.setattr(policy.time, "time", lambda: now + 100_000)
         return safety.ALLOW
 

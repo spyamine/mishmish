@@ -525,6 +525,21 @@ def _load(args) -> Workspace:
     return Workspace.load(args.home)
 
 
+def _opened(args) -> Workspace:
+    """For the commands that stay open: the project joins the Garden, and one that was moved or copied says so."""
+    from . import projects, registry
+
+    ws = _load(args)
+    try:
+        projects.remember(ws)
+    except (OSError, ValueError):
+        pass  # what counts on it says why (registry.refusal)
+    unsettled = registry.refusal(ws)
+    if unsettled:
+        print(f"⚠ {unsettled}", file=sys.stderr)
+    return ws
+
+
 def cmd_auth(args) -> int:
     return 0 if _auth_flow(_load(args), args.provider) else 1
 
@@ -613,7 +628,7 @@ def cmd_chat(args) -> int:
     from .channels.manager import MANAGER
     from .channels.terminal import run_terminal
 
-    ws = _load(args)
+    ws = _opened(args)
     _announce_rehome(ws)
     _consent_flow(ws)
     agent = _agent(ws)
@@ -649,7 +664,7 @@ def cmd_serve(args) -> int:
     from .runtime import Runtime, open_missions, scheduled
     from .watches import CHECKS, HEARTBEAT, MISSIONS
 
-    ws = _load(args)
+    ws = _opened(args)
     _announce_rehome(ws)
     agent = _agent(ws)
     live = is_live_terminal(sys.stdout)  # output going to a file may be kept, so a command's arguments never go there

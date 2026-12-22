@@ -10,7 +10,7 @@ import types
 import pytest
 
 from conftest import as_owner, link
-from mishmish import approval_bridge, chats, delegate, execution, experience, handoff, history_review, learning, legume, owner, policy, safety, tasks, tools
+from mishmish import approval_bridge, chats, delegate, execution, experience, handoff, history_review, learning, legume, owner, policy, registry, safety, tasks, tools
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
@@ -444,7 +444,7 @@ def test_the_bridge_keeps_the_task_and_attempt(ws, monkeypatch):
     task_id, _ = store.create("x")
     number, _, _ = store.claim(task_id, "codex", "default", None, "careful")
     execution.enter(execution.ExecutionContext(
-        str(ws.root), "local", "", "terminal", "owner", "terminal", task_id, str(number), "worktree", str(store.prepare(store.get(task_id)[0])), "careful"))
+        registry.identity(ws), "local", "", "terminal", "owner", "terminal", task_id, str(number), "worktree", str(store.prepare(store.get(task_id)[0])), "careful"))
     with approval_bridge.Bridge(ws, "terminal", lambda r: pytest.fail("tracked shell permission was requested")) as bridge:
         assert "tracked worker" in approval_bridge.ask(bridge.path, bridge.token, "git push")
     for name, value in tools.turn_env("terminal").items():

@@ -14,7 +14,7 @@ from typing import Any
 
 from pathlib import Path
 
-from . import approval_bridge, execution, tools
+from . import approval_bridge, execution, registry, tools
 from . import chat_settings
 from .compat import getenv
 from .tools import ToolBox
@@ -93,7 +93,7 @@ class MCPServer:
     def _set_turn(self, approver) -> None:
         tracked = execution.from_env()  # raises when a tracked worker has no valid context: it then gets no tools at all
         if tracked:
-            if tracked.channel != self.channel or Path(tracked.project).resolve() != self.ws.root.resolve():
+            if tracked.channel != self.channel or tracked.project != registry.identity(self.ws):
                 raise execution.ExecutionError("The task's context is for another project or channel, so nothing was done.")
             from .tasks import Tasks
 

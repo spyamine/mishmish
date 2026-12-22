@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import brains, delegate, execution, handoff, notices, policy, tasks, tools, usage, verify
+from . import brains, delegate, execution, handoff, notices, policy, registry, tasks, tools, usage, verify
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ class WorkRunner:
             if unresolved:
                 raise handoff.ReviewRequired(unresolved)
             attempt = execution.ExecutionContext(
-                project=str(self.ws.root.resolve()), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
+                project=registry.identity(self.ws), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
                 access=access, channel=channel, task=task_id, attempt=str(number), strategy=task["strategy"], folder=str(folder),
                 ceiling=mode, rights=request.rights)
             review = attempt.strategy == execution.REVIEW

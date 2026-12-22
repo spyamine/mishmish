@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from conftest import link
-from mishmish import execution, policy, safety, tasks, tools
+from mishmish import execution, policy, registry, safety, tasks, tools
 from mishmish.agent import Agent
 from mishmish.mcp_server import MCPServer
 from mishmish.tools import ToolBox
@@ -159,7 +159,7 @@ def running(ws, strategy="worktree", ceiling="careful", **more):
     task_id, _ = store.create("x", strategy=strategy)
     number, _, _ = store.claim(task_id, "codex", "default", None, ceiling)
     return execution.ExecutionContext(**{
-        "project": str(ws.root.resolve()), "owner": "local", "person": "", "conversation": "terminal", "access": "owner",
+        "project": registry.identity(ws), "owner": "local", "person": "", "conversation": "terminal", "access": "owner",
         "channel": "terminal", "task": task_id, "attempt": str(number), "strategy": strategy,
         "folder": str(ws.project_root.resolve()), "ceiling": ceiling, **more})
 

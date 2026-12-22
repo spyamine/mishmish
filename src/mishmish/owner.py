@@ -43,13 +43,33 @@ def _on_disk(ws: Workspace) -> dict:
         return {}
 
 
+def _bound(ws: Workspace) -> bool:
+    """Were these links made for this very project? A copied folder has a copy of them, which counts for nothing."""
+    from . import registry
+
+    project = registry.identity(ws)
+    section = _on_disk(ws).get("owner")
+    return bool(project) and (section.get("project") if isinstance(section, dict) else None) in (None, project)
+
+
+def bind(ws: Workspace, project: str, only_new: bool = False) -> None:
+    """Say which project the links that are there belong to."""
+    section = _on_disk(ws).get("owner")
+    if project and isinstance(section, dict) and section and not (only_new and section.get("project")):
+        ws.save_config({"owner": {"project": project}})
+
+
+def forget_links(ws: Workspace) -> None:
+    ws.replace_local_section("owner", {})
+
+
 def accounts(ws: Workspace) -> list[dict]:
     """Every chat account that may talk to this mishmish, and whose you said it is."""
-    found = []
+    found, bound = [], _bound(ws)
     for channel in CHANNELS:
         states = _states(ws.config, channel)
         for person in _allowed(ws, channel):
-            state = states.get(person)
+            state = states.get(person) if bound else None
             found.append({"channel": channel, "id": person, "state": state if state in (YOU, OTHER) else UNREVIEWED})
     return found
 
@@ -65,7 +85,8 @@ def is_you(ws: Workspace, channel: str | None, person: object) -> bool:
     person = _id(person)
     if channel not in CHANNELS or not person or person not in _allowed(ws, channel):
         return False
-    return _states(ws.config, channel).get(person) == YOU and _states(_on_disk(ws), channel).get(person) == YOU
+    return (_states(ws.config, channel).get(person) == YOU and _states(_on_disk(ws), channel).get(person) == YOU
+            and _bound(ws))
 
 
 def _save(ws: Workspace, channel: str, person: object, state: str) -> str:
@@ -74,7 +95,12 @@ def _save(ws: Workspace, channel: str, person: object, state: str) -> str:
         raise ValueError("Use: telegram or discord, then the account's number.")
     if person not in _allowed(ws, channel):
         raise ValueError(f"{channel} account {person} can't talk to this mishmish, so there is nothing to link.")
-    ws.save_config({"owner": {"accounts": {channel: {person: state}}}})
+    from . import registry
+
+    refused = registry.refusal(ws)
+    if refused:
+        raise ValueError(refused)
+    ws.save_config({"owner": {"project": registry.identity(ws), "accounts": {channel: {person: state}}}})
     return person
 
 

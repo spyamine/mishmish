@@ -2,6 +2,7 @@
 
     ~/.mishmish-brains/      (or $MISHMISH_BRAINS_HOME)
     ├── state.json           consent, cooldowns, usage, spend, warnings, aliases (never login tokens)
+    ├── projects.json        which project is which, and what they may give each other (see registry.py)
     └── accounts/<kind>/<n>/ vendor config folders, one per signed-in account (see accounts.py)
 """
 
@@ -72,14 +73,38 @@ def alone():
         yield
 
 
+def _write(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    _windows_retry(lambda: os.replace(tmp, path))
+
+
 def update(change: Callable[[dict], Any]) -> Any:
     with alone():
         data = read()
         result = change(data)
-        path = _state_path()
-        tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-        _windows_retry(lambda: os.replace(tmp, path))
+        _write(_state_path(), data)
+        return result
+
+
+# ----------------------------------------------------------------------------- the projects (see registry.py)
+def projects_book() -> dict:
+    """Unlike `read`, this raises when the file is there and can't be read: every project would look like a new one, and the
+    next change would forget them all."""
+    try:
+        data = json.loads(_windows_retry(lambda: (home() / "projects.json").read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("projects.json isn't readable.")
+    return data
+
+
+def update_projects(change: Callable[[dict], Any]) -> Any:
+    with alone():
+        data = projects_book()
+        result = change(data)
+        _write(home() / "projects.json", data)
         return result
 
 

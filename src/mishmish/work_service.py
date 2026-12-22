@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from . import delegate, execution, policy, tasks, verify
+from . import delegate, execution, policy, registry, tasks, verify
 from .brains import BrainSpec
 from .workspace import Workspace
 
@@ -46,6 +46,11 @@ class WorkRequest:
     approval_id: str = ""
     rights: tuple[str, ...] | None = None
     checks: tuple[str, ...] = ()  # what must pass before a new task counts as done
+    project_id: str = ""  # which project that is (registry.py), also when its folder is moved or replaced meanwhile
+
+    def __post_init__(self):
+        if not self.project_id:
+            object.__setattr__(self, "project_id", registry.identity(self.project))
 
     @classmethod
     def scheduled(cls, project: Path, operation: str = "start", **fields) -> WorkRequest:
@@ -81,7 +86,7 @@ class WorkResult:
 def authorized(ws: Workspace, request: WorkRequest, operation: str) -> None:
     """Raises unless this person may do that from there. Asked before any lookup, so a refusal says nothing about what exists."""
     decision = policy.work(Workspace(ws.root), operation, project=request.project, origin=request.origin, person=request.person,
-                           private=request.private, helper=delegate.is_helper())
+                           private=request.private, helper=delegate.is_helper(), project_id=request.project_id)
     if not decision.allowed:
         raise (WrongProject if decision.reason == policy.WRONG_PROJECT else WorkRefused)(decision.reason)
 

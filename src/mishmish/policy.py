@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import owner
+from . import owner, registry
 from .execution import SCHEDULED
 from .workspace import CHANNEL_ID_KEYS, PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
 
@@ -378,7 +378,7 @@ def tool(ws: Workspace, name: str, args: dict, channel: str | None, *, shared: b
 @dataclass(frozen=True)
 class Grant:
     """What one yes is good for: this action, in this project, by this attempt, until then."""
-    project: str
+    project: str  # its identity (registry.py), not its folder
     task: str  # the tracked task, or "" outside tracked work
     attempt: str  # the number of the attempt at that task, or else this turn
     action: str
@@ -391,7 +391,7 @@ def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant
     action = hashlib.sha256(json.dumps([tool_name, args], sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
     context = getattr(RUNTIME, "execution", None)  # tracked work says for itself what it is
     task, attempt = (context.task, context.attempt) if context else (getattr(RUNTIME, "task", ""), getattr(RUNTIME, "attempt", ""))
-    return Grant(str(ws.root), str(task), str(attempt), action, expires_at)
+    return Grant(registry.identity(ws) or f"unsettled:{ws.root}", str(task), str(attempt), action, expires_at)
 
 
 def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:
@@ -436,9 +436,10 @@ def attempt_mode(ws: Workspace, channel: str | None, previous: str | None = None
 
 
 def work(ws: Workspace, operation: str, *, project: object, origin: str, person: object = "", private: bool = False,
-         helper: bool = False, task_mode: str | None = None) -> Decision:
+         helper: bool = False, task_mode: str | None = None, project_id: str = "") -> Decision:
     """May this person do that to tracked work, from here? Decided before any lookup, so a refusal reveals nothing.
 
+    `project_id` is which project the request was made for, and decides when it is known: another one may be in that folder by now.
     `task_mode` is what the task's latest attempt was allowed. Stopping needs no more than being the owner; everything that
     lets work go further also needs a profile that allows work."""
     from .permissions import profile
@@ -450,8 +451,11 @@ def work(ws: Workspace, operation: str, *, project: object, origin: str, person:
 
     if operation not in WORK:
         return no(f"Choose one of: {', '.join(WORK)}.")
-    if Path(str(project)).resolve() != ws.root.resolve():
+    if project_id != registry.identity(ws) if project_id else Path(str(project)).resolve() != ws.root.resolve():
         return no(WRONG_PROJECT)
+    unsettled = operation not in READS and registry.refusal(ws)
+    if unsettled:
+        return no(unsettled)
     if operation not in (*READS, "stop") and profile(ws, origin) == "assistant":
         return no("Delegation is disabled in the assistant profile.")
     if origin == SCHEDULED and (person or from_a_turn() or operation not in (*READS, "start", "review", "resume")):

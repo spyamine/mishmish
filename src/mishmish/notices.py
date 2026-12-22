@@ -13,7 +13,7 @@ import os
 import threading
 import time
 
-from . import handoff, net, owner
+from . import handoff, net, owner, registry
 from .workspace import Workspace
 
 OWNER, ALERTS = "owner", "alerts"  # the owner's linked private chats, or the places set up for alerts
@@ -132,7 +132,7 @@ def flush(ws: Workspace, key: str | None = None, now: float | None = None) -> tu
     from .tasks import Tasks
 
     store, reached = Tasks(ws), []
-    if not store.path.is_file():
+    if not store.path.is_file() or registry.refusal(ws):  # a copied folder has a copy of what another project had to say
         return ()
     moment = time.time() if now is None else now
     try:

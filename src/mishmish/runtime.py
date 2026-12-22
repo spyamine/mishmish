@@ -11,7 +11,7 @@ import threading
 import time
 from uuid import uuid4
 
-from . import budgets, checks, notices, tasks
+from . import budgets, checks, notices, registry, tasks
 from .heartbeat import OK_TOKEN, BeatResult, ask, beat
 from .mission_runner import MissionRunner
 from .missions import QUOTA, Missions
@@ -127,6 +127,8 @@ class Runtime:
             self._busy[job].start()
 
     def hold(self, ws: Workspace, job: str) -> bool:
+        if registry.refusal(ws):  # a copy must not do the same work a second time
+            return False
         watches = Watches(ws)
         if job == CHECKS and not ws.config["heartbeat"].get("enabled") and (watches.state(HEARTBEAT) or {}).get("next_due"):
             watches.heartbeat_changed()  # switched off by hand in the file: what comes due meanwhile isn't missed

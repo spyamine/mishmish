@@ -272,4 +272,4 @@ def test_a_clone_gets_none_of_this_computers_grants(old, tmp_path):
     clone = Workspace.load(tmp_path / "clone" / ".mishmish")
     assert permissions.selected(clone) == "legacy" and clone.config["safety"]["mode"] == "careful"
     assert clone.config["safety"]["rules"] == [] and not owner.is_you(clone, "telegram", 7) and owner.accounts(clone) == []
-    assert clone.moved() == {} and not (clone.root / "private").exists()
+    assert clone.moved() == {} and [p.name for p in (clone.root / "private").iterdir()] == ["here.json"]  # only its own mark

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
-from . import budgets
+from . import budgets, registry
 from .execution import DEFERRED, OWNER_REF, REVIEW, STRATEGIES, WORKTREE
 from .safety import printable
 from .workspace import Workspace
@@ -304,7 +304,54 @@ class Tasks:
             raise TaskError(f"The saved tasks couldn't be opened ({error}). Nothing was changed.") from error
         with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
             db.row_factory = sqlite3.Row
+            self._say_whose(db)
             yield db
+
+    def _say_whose(self, db) -> None:
+        """Which project these tasks are of, so a copy of them isn't taken for another one's (registry.py)."""
+        if db.execute("SELECT 1 FROM work_metadata WHERE key = 'project'").fetchone():
+            return
+        project = registry.identity(self.ws)
+        if project:
+            db.execute("INSERT OR IGNORE INTO work_metadata (key, value) VALUES ('project', ?)", (project,))
+            db.commit()
+
+    def change_hands(self, project: str, moved_from: Path | None) -> bool:
+        """The owner said which project this folder is: the one that was in `moved_from`, or a new one that began as a copy.
+        What was approved before is asked again. Returns False when Git couldn't find the separate copies of the tasks again."""
+        if not self.path.is_file():
+            return True
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for run in db.execute("SELECT * FROM runs WHERE state = 'running'").fetchall():
+                # In a copy, these processes are the original's. After a move, one may still be writing here.
+                if moved_from and (_alive(run["child"]) or run["owner"] != os.getpid() and _alive(run["owner"])):
+                    raise TaskError(f"Task {run['task']} is still being worked on. Stop that Mishmish first, then try again.")
+                db.execute("UPDATE runs SET state = 'interrupted', ended_at = ?, child = NULL WHERE number = ?", (time.time(), run["number"]))
+                if run["clock"] is not None:
+                    self._settle(db, run, run["seen_at"])
+                if self._get(db, run["task"])["state"] in ("running", "waiting for approval", "verifying"):
+                    self._transition(db, run["task"], run["number"], "interrupted", "The project's folder was moved or copied.")
+            db.execute("UPDATE work_approvals SET state = 'expired' WHERE state IN ('pending', 'approved')")
+            db.execute("DELETE FROM mission_approvals")
+            db.execute("UPDATE missions SET state = 'interrupted', runner = NULL WHERE state = 'running'")
+            db.execute("UPDATE watches SET state = 'draft', approved_at = NULL WHERE state IN ('on', 'paused')")
+            db.execute("DELETE FROM work_leases")
+            if not moved_from:  # the original says and does these itself
+                db.execute("UPDATE work_messages SET state = 'dropped', text = '', error = ? WHERE state IN ('waiting', 'sending')",
+                           ("It belongs to the project this was copied from.",))
+                for row in db.execute("SELECT id, payload FROM tasks WHERE payload IS NOT NULL AND state NOT IN (?, ?)", RETIRED).fetchall():
+                    db.execute("UPDATE tasks SET payload = ? WHERE id = ?", (json.dumps({**json.loads(row["payload"]), "imported": True}), row["id"]))
+            db.execute("INSERT OR REPLACE INTO work_metadata (key, value) VALUES ('project', ?)", (project,))
+            copies = [str(self.worktree(row["id"])) for row in db.execute("SELECT id FROM tasks") if (self.worktree(row["id"]) / ".git").is_file()]
+        # Repairing rewrites every copy Git knows of, so never while another folder may still be using them.
+        if not copies or not moved_from or moved_from == self.ws.root or (moved_from.parent / ".git").exists():
+            return not copies or moved_from == self.ws.root
+        try:
+            _git(self.ws.project_root, "worktree", "repair", *copies)
+        except TaskError:
+            return False
+        return True
 
     def head(self) -> str:
         """The commit a new task would start from."""

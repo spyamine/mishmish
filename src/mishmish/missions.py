@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import brains, budgets, delegate, policy, tasks, verify
+from . import brains, budgets, delegate, policy, registry, tasks, verify
 from .execution import OWNER_REF, REVIEW, SCHEDULED, WORKTREE
 from .safety import is_plain, printable
 from .work_service import WorkRefused, WorkRequest, authorized
@@ -314,7 +314,7 @@ class Missions:
                 delegate.helper_spec(fresh, program)
             except delegate.DelegationError as error:
                 blockers.append(str(error))
-        shown = json.dumps([str(fresh.root.resolve()), current["id"], current["revision"], plan, ceiling], sort_keys=True)
+        shown = json.dumps([registry.identity(fresh), current["id"], current["revision"], plan, ceiling], sort_keys=True)
         return {**current, "ceiling": ceiling, "blockers": blockers,
                 "token": hashlib.sha256(shown.encode()).hexdigest()}
 

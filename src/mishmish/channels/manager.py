@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from typing import TYPE_CHECKING
 
+from .. import registry
 from ..net import HTTPError, http_json
 from ..workspace import Workspace
 
@@ -105,6 +106,9 @@ class ChannelManager:
             return f"{name} will go live as soon as this reply finishes."
         if self.is_running(name):
             return f"{name} is already running."
+        unsettled = registry.refusal(self.agent.ws)
+        if unsettled:  # the project it was copied from may be answering the same bot
+            return f"{name} wasn't started. {unsettled}"
         token = self.agent.ws.credential(TOKEN_CREDENTIAL[name])
         if not token:
             return f"No {name} bot token configured."
@@ -158,7 +162,7 @@ class ChannelManager:
         started = []
         if self.agent is None:
             return started
-        for name in CHANNELS:
+        for name in CHANNELS if registry.identity(self.agent.ws) else ():
             if self.agent.ws.config[name].get("enabled") and self.agent.ws.credential(TOKEN_CREDENTIAL[name]):
                 self.start(name)
                 started.append(name)

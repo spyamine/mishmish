@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import link
-from mishmish import legume, tasks
+from mishmish import legume, registry, tasks
 from mishmish.deferred import Deferred
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
@@ -221,7 +221,7 @@ def test_only_one_approval_is_consumed_and_old_answers_are_stale(ws, monkeypatch
     task, _ = store.create("Read-only fixture", strategy=execution.REVIEW)
     # Exercise the approval transaction separately from the provider's read-only tool list.
     number, _, _ = store.claim(task, "codex", "default", None, "strict")
-    attempt = execution.ExecutionContext(str(ws.root), "local", "", "terminal", "owner", "terminal", task,
+    attempt = execution.ExecutionContext(registry.identity(ws), "local", "", "terminal", "owner", "terminal", task,
                                          str(number), execution.REVIEW, str(ws.project_root), "strict")
     ready, answered = threading.Event(), threading.Event()
     ids = []
@@ -319,7 +319,7 @@ def test_checked_mcp_file_action_waits_for_a_durable_answer(ws, monkeypatch):
     task_id, _ = store.create("make a draft")
     number, _, _ = store.claim(task_id, "claude_code", "default", None, "careful", origin="terminal")
     checkout = store.prepare(store.get(task_id)[0])
-    context = execution.ExecutionContext(str(ws.root), "local", "", "terminal", "owner", "terminal",
+    context = execution.ExecutionContext(registry.identity(ws), "local", "", "terminal", "owner", "terminal",
                                          task_id, str(number), execution.WORKTREE, str(checkout), "careful")
     monkeypatch.setenv(execution.ENV, context.env()[execution.ENV])
     monkeypatch.setenv("MISHMISH_HELPER", execution.TRACKED_HELPER)

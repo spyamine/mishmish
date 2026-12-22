@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import accounts, auth, brains, gitsetup, homestore
+from . import accounts, auth, brains, gitsetup, homestore, registry, snapshot
 from .compat import LEGACY_DIRNAME
 from .workspace import CONFIG_FILE, WORKSPACE_DIRNAME, Workspace, WorkspaceError
 
@@ -42,6 +42,53 @@ def remember(ws: Workspace) -> None:
         data[KEY] = [path, *known][:KEPT]
 
     homestore.update(change)
+    registry.seen(ws)
+
+
+OK, MISSING, REPLACED, UNREADABLE = "ok", "missing", "replaced", "unreadable"
+WHY = {MISSING: "The folder isn't there. Open the project where it is now, and say it moved.",
+       REPLACED: "Something else is in that folder now. If you moved the project, open it where it is now.",
+       registry.UNSETTLED: "It was moved, copied or restored. Open it and say which project it is.",
+       registry.NEW: "It wasn't opened since projects are told apart. Open it to see how it stands.",
+       UNREADABLE: "Its settings can't be read."}
+SHOWN = 100
+
+
+def listing(now: float | None = None) -> list[dict]:
+    """Every project this computer knows, and how each stands, as facts. It only looks (see snapshot.py), and it gives no
+    authority over any of them: whatever you decide, you decide in that project."""
+    book = homestore.projects_book()
+    known, rows, taken = registry.entries(), [], set()
+    for project, entry in list(known.items())[:SHOWN]:
+        path = Path(entry["path"])
+        there = registry.look(path, book)
+        state = OK if there.id == project else MISSING if not (path / CONFIG_FILE).is_file() else (
+            registry.UNSETTLED if there.was[:1] == (project,) else REPLACED)
+        if state in (OK, registry.UNSETTLED):
+            taken.add(path)
+        rows.append(_row(path, state, now, entry, project))
+    for name in (homestore.read().get(KEY) or [])[:SHOWN]:  # copies you opened, and what was here before projects had an identity
+        path = Path(name).resolve()
+        there = registry.look(path, book)
+        if path in taken or there.id or not (path / CONFIG_FILE).is_file():
+            continue
+        taken.add(path)
+        rows.append(_row(path, there.state, now, {}, ""))
+    return rows
+
+
+def _row(path: Path, state: str, now: float | None, entry: dict, project: str) -> dict:
+    row = {"id": project, "path": str(path), "folder": str(path.parent), "name": entry.get("name") or path.parent.name,
+           "emoji": entry.get("emoji") or "", "state": state, "stale": state != OK, "problem": WHY.get(state, ""),
+           "seen": entry.get("seen"), "hidden": bool(entry.get("hidden")), "work": None, "checks": None, "brain": None, "changed": None}
+    if state not in (OK, registry.UNSETTLED, registry.NEW):
+        return row
+    try:
+        ws = Workspace(path)
+        row.update(name=ws.name, emoji=ws.emoji)
+        return {**row, **snapshot.of(ws, now)} if state == OK else row
+    except (WorkspaceError, OSError, ValueError, TypeError, AttributeError):
+        return {**row, "state": UNREADABLE, "stale": True, "problem": WHY[UNREADABLE]}
 
 
 def recent() -> list[dict]:

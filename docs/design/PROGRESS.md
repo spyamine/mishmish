@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries). Platform CI for sections 01 to 06 is still open.**
+**Next up — [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation). Platform CI for the finished sections is still open.**
 
-**24 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**25 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -18,7 +18,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
-| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
+| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 1/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
 ## Work items
@@ -69,7 +69,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 07 · The personal Garden
 
-- [ ] [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries)
+- [x] [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries)
 - [ ] [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation)
 - [ ] [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions)
 - [ ] [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work)
@@ -455,6 +455,18 @@ A second static review named three remaining risks. All three were real, and eac
 - **Tests** — new `test_watch_order.py` (24): every order in which three overlapping checks can end, six processes ending at once, a crash and restart, and the upgrade from 12. Together with the 21 test files around it: 866 passed, 1 skipped (macOS, Python 3.10). **Full suite not run again since 183e2e8, CI not run, so the gate stays pending.**
 - **Limits** — someone whose alert never got through can hear "fine again" without it. A send that broke off after it arrived is still repeated if it is still true. An answer that comes after its check was given up as cut off isn't used.
 - **Next exact action** — 07A, when the owner asks for it. CI once the work is pushed.
+
+### 2026-12-22 · 07A · Done · from cf2634e
+
+- **Built** — `registry.py` gives each project one random identity, kept in `~/.mishmish-brains/projects.json`. A folder has it only while its `private/here.json` is the very file made for it: the file's number on the disk and its birth are compared, which a copy can't have. `WorkRequest`, `Grant`, the execution context, saved approvals, mission previews, owner links and the task store all name that identity. `projects.listing()` and `snapshot.py` say how every project stands, without a brain, a program or a write.
+- **Three kinds of folder** — known, new, and *unsettled*: moved, copied or restored. In an unsettled one you can look, but nothing starts, is approved or runs by itself, chat links and "always allow" don't count, and its bots don't start. You say which it is with `registry.settle`: moved, or a project of its own. Either way approvals, missions and checks from before wait for your yes again.
+- **Tests** — new `test_project_isolation.py` (22). A request, approval and link made for A are refused in a copy, in a backup restored over A, in a new project at A's path and in B. Also a real move with Git worktrees, aliases that follow it, an identity written in shared files, eight threads at once on a new project, and a listing that changes no file. It found a race: a second reader could take a project being registered for an unsettled one. Fixed.
+- **Test files run** — 56 files in parallel, 2485 passed and 1 skipped in all, but one: `test_a_daily_check_missed_long_ago_is_noted_and_not_made` fails on cf2634e too, after 09:00 UTC. It mixes a pretend clock with the real one. Not changed.
+- **A test that reached the real computer** — `test_checks_without_a_fingerprint_do_not_verify_completion` used `monkeypatch.undo()`, which also took away the isolated home. It changed one timestamp in the real `state.json` during this work. It now undoes only its own change.
+- **Decisions** — Projects from before this get an identity, and keep their links, the first time they are opened. A project copied by hand before that can't be told from its original, so both keep the links. `context.Audience` still names a path: it lives for one prompt.
+- **Limits** — `mishmish garden moved` and `separate`, which the refusals name, come with 07B. Linux compares the file's last change instead of its birth. Linux and Windows weren't tried, and CI was not run.
+- **Rollback** — an older Mishmish ignores the new list and works by path as before. The task store keeps version 13.
+- **Next exact action** — 07B: `mish garden`, the landing page, grouped navigation, and switching projects while a job runs.
 
 ### Template for the next update
 

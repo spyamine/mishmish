@@ -202,11 +202,11 @@ def test_one_reply_in_a_turn_completes_only_one_saved_request(world, ws):
 
 
 def test_checks_without_a_fingerprint_do_not_verify_completion(repo, monkeypatch):
-    monkeypatch.setattr(verify, "fingerprint", lambda store, task: None)
-    service, task_id, reply = start(repo, Writes("good"))
-    found = service.store.details(task_id)
-    assert found["state"] == "blocked" and "/delegate check" in found["reason"]
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:  # undo() would also take away the isolated computer
+        patched.setattr(verify, "fingerprint", lambda store, task: None)
+        service, task_id, reply = start(repo, Writes("good"))
+        found = service.store.details(task_id)
+        assert found["state"] == "blocked" and "/delegate check" in found["reason"]
     act(service, repo, "check", task_id)
     assert service.store.details(task_id)["state"] == "completed"
 

@@ -172,7 +172,11 @@ def safe_commands(ws: Workspace) -> list[str]:
 
 
 def rules(ws: Workspace) -> list[dict]:
-    return list(ws.config["safety"].get("rules") or [])
+    """What you always allow here. In a folder that was copied, that was said about another project (see registry.py)."""
+    from . import registry
+
+    found = list(ws.config["safety"].get("rules") or [])
+    return found if found and registry.identity(ws) else []
 
 
 def add_rule(ws: Workspace, rule: dict) -> None:
@@ -338,7 +342,7 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
 
     What may happen is decided in policy.py. This asks when it has to, and then decides again: a yes is only good while the
     settings it was given under still hold. `min_mode` is the loosest mode this brain may run in (a local worker)."""
-    from . import policy
+    from . import policy, registry
     from .tools import RUNTIME
 
     if "channel" not in RUNTIME.__dict__:  # a new thread that nobody said what it works for (see tools.set_turn)
@@ -362,7 +366,7 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     if decision.allowed:
         return None
     request = build_request(ws, tool, args, decision.reason)
-    if decision.once or decision.scope.shared:  # a rule would count everywhere, and only the owner makes those
+    if decision.once or decision.scope.shared or registry.refusal(ws):  # a rule would count everywhere, and only the owner makes those
         request.offer_always = False
     if decision.once:
         if tool == "bash":
