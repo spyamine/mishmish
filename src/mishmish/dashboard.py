@@ -70,7 +70,7 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
               "--cap": "/api/brains/add", "--model": "/api/brains/add", "--account": "/api/brains/account-use", "--email": "/api/brains/login",
               "--project": "/api/brains/account-use", "--everyday": "/api/brains/model", "--strong": "/api/brains/model",
               "--chat": "/api/brains/model", "--prove": "/api/brains/doctor", "--clear": "/api/brains/queue-clear", "adopt": "/api/brains/queue-adopt",
-              "preset": "/api/brains/preset", "why": "/api/brains", "results": "/api/brains/results"},
+              "preset": "/api/brains/preset", "why": "/api/brains", "results": "/api/brains/results", "price": "/api/brains/price"},
     "delegate": {"route": "/api/delegate", "list": "/api/work", "status": "/api/work/task", "resume": "/api/work/resume", "review": "/api/work/review",
                  "accept": "/api/work/accept", "check": "/api/work/check"},
     "mission": {"route": "/api/missions", "list": "/api/missions", "status": "/api/missions/one", "plan": "/api/missions/one",
@@ -1030,7 +1030,7 @@ class DashboardApp:
         }
         for action in ("mode", "use", "order", "chain", "level", "block", "unblock", "enable", "disable", "remove", "consent", "add", "model", "checkins",
                        "queue-clear", "queue-adopt", "account-use", "account-remove", "resume", "legume-later", "account-offer-later", "everywhere", "account-rename",
-                       "settings-undo", "preset", "results"):
+                       "settings-undo", "preset", "results", "price"):
             table[("POST", f"/api/brains/{action}")] = lambda q, b, action=action: actions.brain_action(ws, action, b)
         return table
 

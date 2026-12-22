@@ -115,6 +115,33 @@ def test_an_unknown_price_comes_after_a_known_one_and_is_not_zero(team, ws):
     assert presets.price(ws, "openai") is None
 
 
+def test_you_can_say_what_a_paid_brain_costs_everywhere_the_same(team, ws, monkeypatch, capsys):
+    from mishmish import dashboard_actions as actions
+    from mishmish.cli import main
+
+    monkeypatch.chdir(ws.root.parent)
+    monkeypatch.setattr(brain_cli, "identity", lambda *a, **k: {})
+    ws.save_config({"brains": {"items": {"anthropic": {"cap_usd": 5}}}})
+    preset(ws, "economy")
+    assert names(ws)[-3:] == ["anthropic", "openai", "legume"] and "mishmish brain price openai" in brain_cli.why_text(ws)
+    assert main(["brain", "price", "openai", "1.25", "10"]) == 0 and "$1.25" in capsys.readouterr().out
+    ws.reload()
+    assert presets.price(ws, "openai") == 11.25 and names(ws)[-3:] == ["openai", "anthropic", "legume"]
+    assert brains._cap(brains.settings(ws)["items"]["openai"]) == 20  # the cap stays
+    shown = actions.brain_action(ws, "price", {"name": "anthropic", "input": 1, "output": 2})["brains"]
+    assert next(k for k in shown["known"] if k["name"] == "anthropic")["price"] == {"input": 1.0, "output": 2.0}
+    assert names(ws)[-3:] == ["anthropic", "openai", "legume"]
+    assert "$1.25" in brain_cli.chat_command(ws, "/brain price")
+    brain_cli.chat_command(ws, "/brain price openai off")
+    assert presets.price(ws, "openai") is None
+    for wrong in (["codex", "1", "2"], ["openai", "x", "2"], ["openai", "-1", "2"], ["openai", "nan", "2"], ["openai", "1"]):
+        with pytest.raises(ValueError):
+            brain_cli.set_price(ws, *wrong)
+    monkeypatch.setenv("MISHMISH_TURN", "1")
+    with pytest.raises(ValueError, match="Only you"):
+        brain_cli.set_price(ws, "openai", "0", "0")
+
+
 @pytest.mark.parametrize("placed", [{"chain": ["openai", "codex", "worker", "legume"]}, {"project_order": ["openai", "codex", "worker", "claude_code"]},
                                     {"order": ["openai", "codex", "worker"]}])
 def test_an_order_you_gave_is_only_filtered(team, ws, placed):

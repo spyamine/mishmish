@@ -1122,7 +1122,8 @@ def cmd_skills(args) -> int:
             if not args.target:
                 print("Usage: mishmish skills install PATH | GIT_URL | HIVE_SKILL_NAME")
                 return 1
-            for name in skills.install(ws, args.target, overwrite=args.force):
+            names = skills.install(ws, args.target, overwrite=args.force)
+            for name in names:
                 print(f"{garden.paint('✓', 'leaf')} installed {name}")
             off = skill_growth.still_off(ws, names)
             for line in off:
@@ -1606,6 +1607,8 @@ def cmd_brain(args) -> int:
             print(brain_cli.set_preset(ws, names[0]) if names else brain_cli.preset_text(ws))
         elif action == "why":
             print(brain_cli.why_text(ws))
+        elif action == "price":
+            print(brain_cli.set_price(ws, *names[:3]) if names else brain_cli.price_text(ws))
         elif action == "results":
             print(brain_cli.set_results(ws, names[0]) if names else brain_record.text(ws))
         elif action == "use":
@@ -1888,12 +1891,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("topic", nargs="?")
     s.set_defaults(func=cmd_help)
 
-    s = sub.add_parser("brain", help="the chain of brains: show, mode, preset, why, results, use, add, remove, block, order, chain, login, usage, refresh, doctor, drill, queue, legume, resume")
+    s = sub.add_parser("brain", help="the chain of brains: show, mode, preset, why, results, price, use, add, remove, block, order, chain, login, usage, refresh, doctor, drill, queue, legume, resume")
     s.add_argument("action", nargs="?", default="show",
                    choices=("show", "mode", "use", "add", "remove", "block", "unblock", "enable", "disable", "order", "chain", "level", "login", "doctor",
                             "drill", "queue", "accounts", "model", "checkins", "list", "legume", "resume", "everywhere", "rename", "usage", "refresh",
-                            "preset", "why", "results"))
-    s.add_argument("names", nargs="*", help="brain names, auto/ask/off for `mode`, a word for `preset`, or adopt ID for `queue`")
+                            "preset", "why", "results", "price"))
+    s.add_argument("names", nargs="*", help="brain names, auto/ask/off for `mode`, a word for `preset`, NAME IN OUT for `price`, or adopt ID for `queue`")
     s.add_argument("--cap", type=float, metavar="DOLLARS", help="for `add`: monthly spending cap of a paid brain")
     s.add_argument("--model", help="for `add`: which model to use")
     s.add_argument("--account", help="which account to use")

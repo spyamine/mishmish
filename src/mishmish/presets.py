@@ -242,7 +242,7 @@ def _why(ws: Workspace, spec: BrainSpec, place: int, preset: str | None, better:
         if spec.kind in brains.PROGRAMS:
             return "a subscription you already pay for"
         cost = price(ws, spec.kind)
-        return "its price isn't known, so it comes after the others" if cost is None else f"${cost:g} for a million tokens in and out"
+        return f"its price isn't known, so it comes after the others: mishmish brain price {spec.kind} IN OUT" if cost is None else f"${cost:g} for a million tokens in and out"
     if preset == BEST:
         return "on this computer, so after the others" if spec.is_local else "its strong model, in the usual order"
     return "on this computer" if spec.is_local else "in the usual order"

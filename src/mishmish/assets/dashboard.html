@@ -1456,6 +1456,13 @@ function modelForm(kind) {
 }
 const shownValue = (v) => v === null || v === undefined || (Array.isArray(v) && !v.length) ? "not set" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
 const PRESET_NAMES = { auto: "Auto", best: "Best", economy: "Economy", private: "🔒 Private" };
+function priceRow(k) {
+  const field = (which, word) => el("input", { class: "text", type: "number", min: 0, step: "any", value: k.price ? k.price[which] : "", placeholder: word, "aria-label": `${k.label}: dollars for a million tokens ${word}`, style: "width:90px" });
+  const input = field("input", "in"), output = field("output", "out");
+  return el("div", { class: "row small", style: "padding:4px 0" }, el("b", {}, k.label), input, output,
+    el("button", { class: "btn small", onclick: act(() => api("/api/brains/price", { name: k.name, input: input.value, output: output.value })) }, "Save price"),
+    k.price ? el("button", { class: "btn small", onclick: act(() => api("/api/brains/price", { name: k.name, off: true })) }, "Forget it") : null);
+}
 function presetCard(d) {
   return card("What matters most",
     seg(d.preset || "off", [...Object.keys(d.presets).map((p) => [p, PRESET_NAMES[p] || p]), ["off", "No preset"]], (p) => act(() => api("/api/brains/preset", { preset: p }))()),
@@ -1464,6 +1471,9 @@ function presetCard(d) {
     el("details", { style: "margin-top:10px" }, el("summary", {}, "Why this order"),
       ...d.why.map((w) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { style: "min-width:1.5em" }, w.place || "–"), el("b", {}, w.label),
         el("span", { class: w.place ? "" : "muted" }, w.why + (w.place && !w.ok ? ` · now: ${w.state}` : ""))))),
+    el("details", { style: "margin-top:10px" }, el("summary", {}, "What paid brains cost"),
+      hint("Dollars for a million tokens in and out, from the vendor's price list. Economy ranks paid brains by this; one without a price comes last."),
+      ...d.known.filter((k) => k.type === "api").map(priceRow)),
     el("details", { style: "margin-top:10px" }, el("summary", {}, "How each brain did here"),
       sw("Let this change the order (with Auto and Best)", d.results.on, (v) => act(() => api("/api/brains/results", { on: v }))()),
       hint(d.results.says),
@@ -1735,6 +1745,7 @@ async function showSkill(name) {
     document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
   } catch (e) { fail(e); }
 }
+const offWords = (r) => (r.off || []).length ? `. You turned ${r.off.join(", ")} off before, so press “Turn on” to use it` : "";
 $("skill-turn").addEventListener("click", async () => {
   try { toast((await api("/api/skills/turn", { name: openSkill, on: !!$("skill-turn").dataset.on })).message); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); }
 });
@@ -1745,7 +1756,6 @@ $("skill-versions").addEventListener("click", async () => {
     const found = (await api(`/api/skills/versions?name=${encodeURIComponent(openSkill)}`)).versions;
     box.replaceChildren(...found.map((v) => el("details", { style: "margin:6px 0" },
       el("summary", {}, `${new Date(v.at * 1000).toLocaleString()} · ${v.current ? "in use" : v.reviewed ? "you approved it" : "never reviewed"} · ${v.why}`),
-const offWords = (r) => (r.off || []).length ? `. You turned ${r.off.join(", ")} off before, so press “Turn on” to use it` : "";
       el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, v.text),
       !v.current && v.reviewed ? el("button", { class: "btn small", onclick: async () => { try { toast((await api("/api/skills/restore", { name: openSkill, version: v.version })).message); await loadSkills(); showSkill(openSkill); } catch (e) { fail(e); } } }, "Go back to this version") : null)));
     box.hidden = false;

@@ -76,7 +76,8 @@ def brains_view(ws: Workspace) -> dict:
     for kind in brains.API_KINDS:
         ready = _anthropic_ready(ws) if kind == "anthropic" else _openai_ready(ws)
         known.append({"name": kind, "label": brains.LABELS[kind], "type": "api", "ready": ready, "in_chain": kind in in_chain,
-                      "cap": (items.get(kind) or {}).get("cap_usd") if isinstance(items.get(kind), dict) else None})
+                      "cap": (items.get(kind) or {}).get("cap_usd") if isinstance(items.get(kind), dict) else None,
+                      "price": items[kind]["price"] if presets.price(ws, kind) is not None else None})
     for name in ("legume", "worker"):
         known.append({"name": name, "label": brains.LABELS[name], "type": "local", "ollama": local_ok, "in_chain": name in in_chain})
     enabled = {s.project_entry for s in chain}
@@ -165,6 +166,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
     elif action == "results":
         message = brain_cli.set_results(ws, "on" if body.get("on") is True else "off")
+    elif action == "price":
+        message = brain_cli.set_price(ws, name, *(("off",) if body.get("off") else (str(body.get("input", "")), str(body.get("output", "")))))
     elif action == "preset":
         message = brain_cli.set_preset(ws, str(body.get("preset") or ""))
     elif action == "use":

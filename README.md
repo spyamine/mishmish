@@ -526,7 +526,8 @@ first: at least 8 judged tasks of the same kind for each, with the model it uses
 runs on the strong model, so it only counts when chat uses that one too. It's off by default.
 
 A preset only orders or leaves out brains you already allowed. Your own list, your order and the brain you put first stay as they are,
-and in `ask` and `off` the first brain stays first. `mishmish brain why` says why each brain is where it is, or why it isn't used.
+and in `ask` and `off` the first brain stays first. `mishmish brain price openai 1.25 10` (or "What paid brains cost") says what a million
+tokens cost, in and out, which is what `economy` ranks paid brains by. `mishmish brain why` says why each brain is where it is, or why it isn't used.
 
 With `private`, if no model on this computer can answer, you're told so and nothing is sent. What you say meanwhile isn't handed to the
 next brain when you turn it off. It is about who thinks: Telegram and Discord still carry their own messages, and a page it opens or a

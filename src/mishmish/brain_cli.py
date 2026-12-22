@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -271,6 +272,34 @@ def set_results(ws: Workspace, value: str) -> str:
         raise ValueError("Say on or off.")
     ws.save_config({"brains": {"use_results": value.strip().lower() == "on"}})
     return f"{'How each brain did here may now change the order.' if brain_record.in_use(ws) else 'How each brain did no longer changes the order.'} {brain_record.explain(ws)}"
+
+
+def set_price(ws: Workspace, kind: str = "", given: str = "", out: str = "") -> str:
+    """What a paid brain costs, in dollars for a million tokens in and out. Economy ranks by it, and nothing else uses it."""
+    if policy.from_a_turn():
+        raise ValueError("Only you say what a brain costs, never a brain.")
+    if kind not in brains.API_KINDS:
+        raise ValueError(f"Only paid brains have a price: {', '.join(brains.API_KINDS)}.")
+    if given.lower() == "off":
+        ws.save_config({"brains": {"items": {kind: {"price": None}}}})
+        return f"{brains.LABELS[kind]} has no price any more, so with Economy it comes after those that have one."
+    try:
+        dollars = [float(given), float(out)]
+    except ValueError:
+        dollars = []
+    if not dollars or not all(0 <= d < math.inf for d in dollars):
+        raise ValueError(f"Say what a million tokens cost, in and out, in dollars: mishmish brain price {kind} 1.25 10")
+    ws.save_config({"brains": {"items": {kind: {"price": {"input": dollars[0], "output": dollars[1]}}}}})
+    return f"{brains.LABELS[kind]}: ${dollars[0]:g} in and ${dollars[1]:g} out for a million tokens. Economy ranks paid brains by this."
+
+
+def price_text(ws: Workspace) -> str:
+    lines = []
+    for kind in brains.API_KINDS:
+        known = presets.price(ws, kind) is not None and brains.settings(ws)["items"][kind]["price"]
+        lines.append(f"  {brains.LABELS[kind]:<12}" + (f"${known['input']:g} in, ${known['output']:g} out" if known else "not known"))
+    return "\n".join(["What a million tokens cost, as you gave it. Economy ranks paid brains by this.", *lines,
+                      "Change it: mishmish brain price NAME IN OUT, or NAME off"])
 
 
 def why_text(ws: Workspace) -> str:
@@ -668,6 +697,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain preset auto|best|economy|private|off  what matters when brains are chosen (private: only this computer)\n"
               "/brain why                why each brain is where it is\n"
               "/brain results [on|off]   how each brain did on tracked work, and whether that may change the order\n"
+              "/brain price [NAME IN OUT|off]  what a million tokens of a paid brain cost, for economy\n"
               "/brain use NAME           prefer a brain\n"
               "/brain order A B C        change the order\n"
               "/brain chain A B C        use only these brains, in this order (off = automatic)\n"
@@ -734,6 +764,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return set_preset(ws, args[0]) if args else preset_text(ws)
         if action == "why":
             return why_text(ws)
+        if action == "price":
+            return set_price(ws, *args[:3]) if args else price_text(ws)
         if action == "results":
             return set_results(ws, args[0]) if args else brain_record.text(ws)
         if action == "use" and args:
