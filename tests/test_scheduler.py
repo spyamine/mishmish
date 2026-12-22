@@ -159,14 +159,14 @@ def test_a_night_asleep_is_made_up_for_once_and_says_what_was_missed(ws, clock, 
 
 def test_a_daily_check_missed_long_ago_is_noted_and_not_made(ws, clock):
     zone = runtime.checks.schedule_of(ws, BACKUP | {"timezone": "UTC"}).zone
-    clock.now = zone.instant(zone.at(clock.now).replace(hour=8, minute=0, tzinfo=None))
-    watch, one = watched(ws, {**BACKUP, "schedule": {"at": "09:00"}, "timezone": "UTC"}), clock.runtime(ws)
+    soon = zone.at(clock.now + 3600).strftime("%H:%M")  # approving uses the real time, so a fixed hour could already be over
+    watch, one = watched(ws, {**BACKUP, "schedule": {"at": soon}, "timezone": "UTC"}), clock.runtime(ws)
     one.pulse(wait=True)
-    clock.sleeps(14 * 3600)  # 22:00
+    clock.sleeps(14 * 3600)  # 13 hours after it was due
     one.pulse(wait=True)
     row = Watches(ws).runs(watch)[0]
     assert (row["outcome"], row["missed"]) == ("skipped", 1) and "Missed" in row["reason"]
-    clock.sleeps(12 * 3600)  # 10:00 the next day
+    clock.sleeps(12 * 3600)  # an hour after the next one
     one.pulse(wait=True)
     assert outcomes(ws, watch) == ["skipped", "unhealthy"]
 
