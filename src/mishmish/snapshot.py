@@ -23,7 +23,7 @@ NOTHING = {"running": 0, "waiting": 0, "attention": 0, "unfinished": 0, "done": 
 
 def work(ws: Workspace, now: float) -> tuple[dict | None, dict | None, str]:
     """(work, checks, why neither could be read). Both are None when it couldn't."""
-    from . import tasks
+    from . import work_schema
 
     path = ws.root / "tasks" / "tasks.sqlite3"
     if not path.is_file():
@@ -32,8 +32,8 @@ def work(ws: Workspace, now: float) -> tuple[dict | None, dict | None, str]:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as db:
             db.row_factory = sqlite3.Row
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version != tasks.SCHEMA:
-                return None, None, ("Open it once, so its tasks are brought up to date." if version < tasks.SCHEMA else
+            if version != work_schema.SCHEMA:
+                return None, None, ("Open it once, so its tasks are brought up to date." if version < work_schema.SCHEMA else
                                     "Its tasks were saved by a newer Mishmish.")
             return _work(db, now), _checks(db.execute("""SELECT w.id, s.outcome, s.next_due, s.unmet FROM watches w
                 LEFT JOIN watch_state s ON s.watch = w.id WHERE w.state = 'on'

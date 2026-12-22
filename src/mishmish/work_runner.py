@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import brains, delegate, execution, handoff, notices, policy, registry, tasks, tools, usage, verify
+from . import brains, delegate, execution, handoff, notices, policy, registry, tasks, tools, usage, verify, work_journal, work_view
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class WorkRunner:
                                              measurable=lambda: bool(usage.longest(usage.live_windows(
                                                  self.read_usage(spec), model=spec.model))))
         if number is None:
-            return store.status(task_id)
+            return work_view.status(store, task_id)
         state = {}
         if previous and not request.attempt and tuple(previous[key] for key in ("program", "account", "model", "mode")) == (
             spec.kind, spec.account, spec.model, mode
@@ -41,7 +41,7 @@ class WorkRunner:
         last_worker_text = ""
         last_failed_check = ""
         noticed = set()
-        journal = handoff.Journal(self.ws, task_id, number)
+        journal = work_journal.Journal(self.ws, task_id, number)
         folder = None
         reason = ""
         over = ""  # the mission's limit that ended this attempt
@@ -93,9 +93,9 @@ class WorkRunner:
             folder = store.prepare(task, create=not previous or not journal.actions())
             confirmed, unresolved = journal.evidence(folder)
             paths = store.changes(task)
-            journal.save(paths, handoff.REVIEW_REQUIRED if unresolved else "Continue from the current checkout.")
+            journal.save(paths, work_journal.REVIEW_REQUIRED if unresolved else "Continue from the current checkout.")
             if unresolved:
-                raise handoff.ReviewRequired(unresolved)
+                raise work_journal.ReviewRequired(unresolved)
             attempt = execution.ExecutionContext(
                 project=registry.identity(self.ws), owner=task["owner"], person=str(request.person or ""), conversation=session_id,
                 access=access, channel=channel, task=task_id, attempt=str(number), strategy=task["strategy"], folder=str(folder),
@@ -151,18 +151,18 @@ class WorkRunner:
             if unresolved:
                 if outcome != "stopped":
                     outcome = "paused"
-                report += f"\n{handoff.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
-                reason = f"{over} {handoff.REVIEW_REQUIRED}" if over else ""
+                report += f"\n{work_journal.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
+                reason = f"{over} {work_journal.REVIEW_REQUIRED}" if over else ""
             if outcome == "completed":  # the worker's word isn't enough
                 outcome = "interrupted"  # what gets recorded if checking breaks off: never an unchecked "completed"
                 outcome, reason = verify.check_task(store, task, number, Path(attempt.folder), channel, stop_check)
                 if outcome == "stopped" and over:
                     outcome, reason = "paused", f"{over} The work was not checked."
-            journal.save(store.changes(task), handoff.REVIEW_REQUIRED if unresolved else
+            journal.save(store.changes(task), work_journal.REVIEW_REQUIRED if unresolved else
                          "Review the worker report." if outcome == "completed" else "Continue from the current checkout.",
                          "A tool reported an error." if last_failed_check else "")
-        except handoff.ReviewRequired as error:
-            outcome, report = "paused", f"{handoff.REVIEW_REQUIRED}\nUnresolved actions: {error}"
+        except work_journal.ReviewRequired as error:
+            outcome, report = "paused", f"{work_journal.REVIEW_REQUIRED}\nUnresolved actions: {error}"
         except (tasks.TaskError, execution.ExecutionError) as error:
             outcome, report = "blocked", str(error)
         finally:
@@ -170,4 +170,4 @@ class WorkRunner:
                          launched=launched, used=used)
             if channel == "terminal":
                 send("delegation", {"worker": worker, "state": outcome, "task": task_id})
-        return store.status(task_id)
+        return work_view.status(store, task_id)

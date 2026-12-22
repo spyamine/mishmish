@@ -8,7 +8,7 @@ import pytest
 
 from conftest import link
 from mishmish.failures import BrainFailure
-from mishmish import legume, notices, policy, safety, tasks, tools, verify
+from mishmish import legume, notices, policy, safety, tasks, tools, verify, work_schema, work_view
 from mishmish.deferred import Deferred
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
@@ -21,10 +21,10 @@ def test_the_old_queue_table_becomes_tasks_in_order_and_nothing_starts(ws):
     store = tasks.Tasks(ws)
     store.root.mkdir(parents=True)
     with closing(sqlite3.connect(store.path)) as db, db:
-        for statement in (*tasks.BASE_TABLES,
+        for statement in (*work_schema.BASE_TABLES,
                           *(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"
-                            for table, columns in tasks.ADDED.items() for name, kind in columns),
-                          *tasks.WORK_TABLES, *tasks.CHECKPOINT_TABLES, *tasks.VERIFY_STATEMENTS):
+                            for table, columns in work_schema.ADDED.items() for name, kind in columns),
+                          *work_schema.WORK_TABLES, *work_schema.CHECKPOINT_TABLES, *work_schema.VERIFY_STATEMENTS):
             db.execute(statement)
         for identity, extra, retired in (("b" * 32, {}, 0), ("a" * 32, {"interrupted": True}, 0), ("c" * 32, {}, 1)):
             db.execute("INSERT INTO deferred (id, payload, retired) VALUES (?, ?, ?)",
@@ -69,7 +69,7 @@ def test_invalid_transitions_and_stale_attempts_change_nothing(ws):
     with pytest.raises(tasks.TaskError, match="out of date"), store._db() as db:
         store._transition(db, task, old, "failed", "")
     store.finish(old, "completed", "late")
-    assert store.details(task)["state"] == "running" and store.details(task)["run"] == new
+    assert work_view.details(store, task)["state"] == "running" and work_view.details(store, task)["run"] == new
 
 
 def test_scheduled_work_needs_no_conversation_and_gets_no_owner_decisions(repo, world, monkeypatch):  # noqa: F811
@@ -143,7 +143,7 @@ def test_a_successful_reply_does_not_settle_an_unobserved_action(repo):  # noqa:
             return super().run_turn(prompt, state, channel, emit)
 
     service, task_id, _ = start(repo, Shells("bad"))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
     assert found["state"] == "failed" and "opaque provider action" in found["recovery"]
     with pytest.raises(WorkRefused, match="reviewed"):
         service.accept(request(repo, "resume", task_id=task_id, program="codex"))
@@ -152,11 +152,11 @@ def test_a_successful_reply_does_not_settle_an_unobserved_action(repo):  # noqa:
 
 def test_acceptance_is_refused_when_the_files_left_the_checked_revision(repo):  # noqa: F811
     service, task_id, _ = start(repo, Writes("good"))
-    number = service.store.details(task_id)["run"]
+    number = work_view.details(service.store, task_id)["run"]
     (service.store.worktree(task_id) / "extra.txt").write_text("later", encoding="utf-8")
     with pytest.raises(tasks.TaskError, match="changed since the check"):
-        service.store.accept_result(task_id, number)
-    assert service.store.details(task_id)["accepted"] == "no"
+        verify.accept(service.store, task_id, number)
+    assert work_view.details(service.store, task_id)["accepted"] == "no"
 
 
 def test_each_saved_request_is_its_own_attempt_and_turn(world, ws):
@@ -205,10 +205,10 @@ def test_checks_without_a_fingerprint_do_not_verify_completion(repo, monkeypatch
     with monkeypatch.context() as patched:  # undo() would also take away the isolated computer
         patched.setattr(verify, "fingerprint", lambda store, task: None)
         service, task_id, reply = start(repo, Writes("good"))
-        found = service.store.details(task_id)
+        found = work_view.details(service.store, task_id)
         assert found["state"] == "blocked" and "/delegate check" in found["reason"]
     act(service, repo, "check", task_id)
-    assert service.store.details(task_id)["state"] == "completed"
+    assert work_view.details(service.store, task_id)["state"] == "completed"
 
 
 def test_a_brain_that_takes_over_gets_the_same_saved_request(world, ws, monkeypatch):

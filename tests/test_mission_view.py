@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from mishmish import budgets, cli, mission_view, policy
+from mishmish import budgets, cli, mission_view, policy, verify
 from mishmish.dashboard import Conflict, DashboardApp
 from mishmish.missions import Missions
 from mishmish.tools import ToolBox, set_turn, turn_env
@@ -129,7 +129,7 @@ def test_a_mission_that_ends_at_your_no_says_so(repo):  # noqa: F811
 
 
 def accept(ws, step):
-    Missions(ws).store.accept_result(step["task"], step["attempt"])
+    verify.accept(Missions(ws).store, step["task"], step["attempt"])
 
 
 def listed_state(ws):
@@ -178,7 +178,7 @@ def test_a_result_that_changed_or_has_no_check_is_not_counted_as_verified(repo):
     found = look(repo, mission)
     assert (found["counts"]["done"], found["counts"]["verified"]) == (2, 1)
     manual, checked = item(found, "manual"), item(found, "checked")
-    Missions(repo).store.accept_result(manual["task"], manual["attempt"])
+    verify.accept(Missions(repo).store, manual["task"], manual["attempt"])
     assert look(repo, mission)["counts"]["verified"] == 2
     (Missions(repo).store.worktree(checked["task"]) / "more.txt").write_text("edited", encoding="utf-8")
     found = look(repo, mission)
@@ -280,7 +280,7 @@ def test_a_goal_without_git_ends_with_its_reports(agent, world, ws):  # noqa: F8
     assert crew.ran == ["read", "sum"] and "needs your review" in said
     assert "Three risks found." in said and "Start with the first." in said and "branch" not in said
     read = item(look(ws, mission), "read")
-    Missions(ws).store.accept_result(read["task"], read["attempt"])
+    verify.accept(Missions(ws).store, read["task"], read["attempt"])
     assert look(ws, mission)["counts"]["verified"] == 1
 
 

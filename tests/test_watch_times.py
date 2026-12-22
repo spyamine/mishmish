@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from mishmish import budgets, chat_settings, schedule, tasks, watch_view, watches
+from mishmish import budgets, chat_settings, schedule, watch_view, watches, work_schema
 from mishmish.cli import main
 from mishmish.missions import Missions
 from mishmish.runtime import open_missions, run_watch
@@ -356,4 +356,4 @@ def test_a_store_of_version_11_keeps_its_history_and_what_is_owed(ws, clock):  #
     assert found["unmet"] == due and due_at(plan, found, due + 700) == due + 3600 and overdue(plan, found, due + 700)
     assert store.runs(watch)[0]["missed"] == 7 and (store.store.root / "tasks.sqlite3.v11.bak").is_file()
     with closing(sqlite3.connect(store.store.path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == tasks.SCHEMA
+        assert db.execute("PRAGMA user_version").fetchone()[0] == work_schema.SCHEMA

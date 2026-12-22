@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from mishmish import budgets, missions, tasks
+from mishmish import budgets, missions, tasks, work_view
 from mishmish.mission_runner import MissionRunner
 from mishmish.missions import MissionError, Missions
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
@@ -225,7 +225,7 @@ def test_stopping_ends_the_worker_and_starts_nothing_until_the_owner_resumes(rep
     found = run(repo, mission, crew)
     assert crew.ran == ["top", "left"] and found["state"] == "stopped"
     left = next(step["task"] for step in found["steps"] if step["id"] == "left")
-    assert Missions(repo).store.details(left)["state"] == "stopped"
+    assert work_view.details(Missions(repo).store, left)["state"] == "stopped"
 
     with pytest.raises(MissionError, match="resume"):
         run(repo, mission, crew, WorkRequest.scheduled(repo.root, "resume"))
@@ -391,7 +391,7 @@ def test_a_restart_keeps_what_was_done_and_never_repeats_uncertain_work(repo):
     del crew.acts["left"]
     found = run(repo, mission, crew, WorkRequest.scheduled(repo.root, "resume"))
     assert crew.ran == ["top", "left", "right"] and states(found)["top"] == "completed"
-    number = Missions(repo).store.details(left)["run"]
+    number = work_view.details(Missions(repo).store, left)["run"]
     assert found["state"] == "blocked" and f"reviewed {number}" in reason(found, "left")  # the same rule as any other task
 
     WorkService(repo).submit(WorkRequest("resume", repo.root, "cli", "cli", True, task_id=left, attempt=number, program="codex"),

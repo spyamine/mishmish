@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import handoff, policy, tasks
+from . import handoff, policy, tasks, work_journal
 from .workspace import CREDENTIAL_ENV, Workspace
 
 PASSED, FAILED, NOT_RUN = "passed", "failed", "not run"
@@ -39,7 +39,7 @@ def fingerprint(store: tasks.Tasks, task) -> str | None:
             if not name:
                 continue
             path = folder / name
-            receipt = f"link {os.readlink(path)}" if path.is_symlink() else handoff.file_receipt(path)
+            receipt = f"link {os.readlink(path)}" if path.is_symlink() else work_journal.file_receipt(path)
             digest.update(f"\0{name}\0{receipt}".encode("utf-8", "surrogateescape"))
     except (tasks.TaskError, OSError, ValueError):
         return None
@@ -159,3 +159,24 @@ def standing(store: tasks.Tasks, task, run, checks: list[dict]) -> tuple[str, st
         verification = PASSED if now is not None and all(check["revision"] == now for check in checks) else "stale"
     accepted = task["accepted_revision"]
     return verification, "no" if accepted is None else "yes" if accepted == now else "earlier version"
+
+
+def accept(store: tasks.Tasks, task_id: str, number: int) -> None:
+    """Bind the owner's yes to exactly what the checks saw. With no check, to what is there now."""
+    with store._db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = store._latest(db, task_id)
+        if run is None or run["number"] != number:
+            raise tasks.TaskError("That attempt is out of date. Open the current task status.")
+        task = store._get(db, task_id)
+        if task["state"] != "completed":
+            raise tasks.TaskError(f"Task {task_id} is not completed, so there is nothing to accept.")
+        revision = fingerprint(store, task)
+        if revision is None:
+            raise tasks.TaskError("The task's files couldn't be read, so nothing was accepted.")
+        wanted, checks = store.requirements(task), store._checks(db, task_id, number)
+        if wanted and (len(checks) < len(wanted) or any(
+                check["outcome"] != PASSED or check["revision"] != revision for check in checks)):
+            raise tasks.TaskError(f"It changed since the check. See /delegate status {task_id}.")
+        db.execute("UPDATE tasks SET accepted_revision = ?, accepted_at = ? WHERE id = ?", (revision, time.time(), task_id))
+        store._event(db, task_id, number, "accepted", "The owner accepted the result.")

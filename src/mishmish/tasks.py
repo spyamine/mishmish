@@ -1,4 +1,8 @@
-"""Private, persistent delegate tasks. Each task has one way of working (its strategy) and one active attempt."""
+"""Private, persistent delegate tasks. Each task has one way of working (its strategy) and one active attempt.
+
+This is the store: attempts, controls and worktrees. Its tables are in work_schema.py, the states in work_states.py, what a
+worker did in work_journal.py, and the words for it all in work_view.py. The last two build on this one, never the other way.
+"""
 
 from __future__ import annotations
 
@@ -15,240 +19,15 @@ from uuid import uuid4
 
 from . import budgets, registry
 from .execution import DEFERRED, OWNER_REF, REVIEW, STRATEGIES, WORKTREE
+from .mission_steps import redo_later
 from .safety import printable
+from .work_schema import migrate
+from .work_states import RESUMABLE, RETIRED, TRANSITIONS, LimitReached, TaskError
 from .workspace import Workspace
 
 CONTROLS = ("stop", "steer", "approve")  # act on a running attempt
 DECISIONS = ("accept", "check")  # act on finished work
-COMMANDS = ("list", "status", "resume", "review", *CONTROLS, *DECISIONS)
-HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID · /delegate resume ID [WORKER]\n"
-        "Add --done-when COMMAND to a new task to have the result checked.\n"
-        "/delegate check ID ATTEMPT · /delegate accept ID ATTEMPT\n"
-        "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
-
-
-SCHEMA = 14  # 0 is the store from before it had a version
-BASE_TABLES = (
-    "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
-    """CREATE TABLE IF NOT EXISTS runs (
-        number INTEGER PRIMARY KEY, task TEXT, program TEXT, account TEXT, model TEXT, mode TEXT,
-        state TEXT, owner INTEGER, child INTEGER, thread TEXT, report TEXT, request TEXT UNIQUE)""",
-    "CREATE INDEX IF NOT EXISTS runs_by_task ON runs (task, number)",
-)
-# What version 1 adds. Old tasks were all isolated Git changes, and nobody wrote down when or from where they were asked.
-# `owner` in runs is the process that runs the attempt. In tasks it is whose work it is, whatever conversation it came from.
-ADDED = {
-    "tasks": (("kind", "TEXT NOT NULL DEFAULT 'coding'"), ("strategy", f"TEXT NOT NULL DEFAULT '{WORKTREE}'"),
-              ("owner", f"TEXT NOT NULL DEFAULT '{OWNER_REF}'"), ("created_at", "REAL"), ("origin", "TEXT"), ("session", "TEXT"),
-              ("requirements", "TEXT NOT NULL DEFAULT '[]'"),
-              ("state", "TEXT NOT NULL DEFAULT 'queued'"), ("reason", "TEXT NOT NULL DEFAULT ''"),
-              ("ceiling", "TEXT NOT NULL DEFAULT 'careful'")),
-    "runs": (("origin", "TEXT"), ("started_at", "REAL"), ("ended_at", "REAL")),
-}
-
-WORK_TABLES = (
-    """CREATE TABLE IF NOT EXISTS work_events (
-        sequence INTEGER PRIMARY KEY, task TEXT NOT NULL, attempt INTEGER, state TEXT NOT NULL,
-        reason TEXT NOT NULL, at REAL NOT NULL)""",
-    "CREATE INDEX IF NOT EXISTS events_by_task ON work_events (task, sequence)",
-    """CREATE TABLE IF NOT EXISTS work_controls (
-        id TEXT PRIMARY KEY, task TEXT NOT NULL, attempt INTEGER NOT NULL, operation TEXT NOT NULL,
-        body TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT UNIQUE)""",
-    "CREATE INDEX IF NOT EXISTS controls_by_attempt ON work_controls (task, attempt, operation, state)",
-    """CREATE TABLE IF NOT EXISTS work_approvals (
-        id TEXT PRIMARY KEY, project TEXT NOT NULL, task TEXT NOT NULL, attempt INTEGER NOT NULL,
-        action TEXT NOT NULL, scope TEXT NOT NULL, summary TEXT NOT NULL, expires REAL NOT NULL,
-        state TEXT NOT NULL, origin TEXT, person TEXT, delivery TEXT UNIQUE)""",
-    "CREATE INDEX IF NOT EXISTS approvals_by_attempt ON work_approvals (task, attempt, state)",
-    """CREATE TABLE IF NOT EXISTS deferred (
-        position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL,
-        retired INTEGER NOT NULL DEFAULT 0)""",
-    "CREATE TABLE IF NOT EXISTS work_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-)
-CHECKPOINT_TABLES = (
-    """CREATE TABLE work_checkpoints (
-        attempt INTEGER PRIMARY KEY, paths TEXT NOT NULL, last_check TEXT NOT NULL, next_step TEXT NOT NULL)""",
-    """CREATE TABLE work_actions (
-        id INTEGER PRIMARY KEY, scope TEXT NOT NULL, attempt INTEGER, kind TEXT NOT NULL,
-        path TEXT, before TEXT, receipt TEXT, fingerprint TEXT,
-        state TEXT NOT NULL DEFAULT 'pending', at REAL NOT NULL)""",
-    "CREATE INDEX actions_by_scope ON work_actions (scope, id)",
-)
-VERIFY_STATEMENTS = (
-    """CREATE TABLE work_checks (
-        id INTEGER PRIMARY KEY, task TEXT NOT NULL, attempt INTEGER NOT NULL, command TEXT NOT NULL,
-        outcome TEXT NOT NULL, revision TEXT NOT NULL, evidence TEXT NOT NULL, at REAL NOT NULL)""",
-    "CREATE INDEX checks_by_attempt ON work_checks (task, attempt, id)",
-    "ALTER TABLE tasks ADD COLUMN accepted_revision TEXT",  # what the owner accepted, apart from what any check found
-    "ALTER TABLE tasks ADD COLUMN accepted_at REAL",
-)
-NOTICE_STATEMENTS = (
-    "ALTER TABLE tasks ADD COLUMN payload TEXT",  # a request saved for later: what was asked, from where, with what rights
-    """CREATE TABLE work_notices (
-        approval TEXT NOT NULL, channel TEXT NOT NULL, person TEXT NOT NULL, at REAL NOT NULL,
-        PRIMARY KEY (approval, channel, person))""",
-)
-MISSION_TABLES = (
-    """CREATE TABLE missions (
-        id TEXT PRIMARY KEY, owner TEXT NOT NULL, origin TEXT, session TEXT, request TEXT UNIQUE, created_at REAL NOT NULL)""",
-    # Plans are only added, never changed, so an approval always points at exactly what was approved.
-    """CREATE TABLE mission_plans (
-        mission TEXT NOT NULL, revision INTEGER NOT NULL, plan TEXT NOT NULL, at REAL NOT NULL,
-        PRIMARY KEY (mission, revision))""",
-    """CREATE TABLE mission_approvals (
-        mission TEXT NOT NULL, revision INTEGER NOT NULL, ceiling TEXT NOT NULL, origin TEXT, at REAL NOT NULL,
-        PRIMARY KEY (mission, revision))""",
-)
-MISSION_RUN_STATEMENTS = (
-    "ALTER TABLE missions ADD COLUMN state TEXT NOT NULL DEFAULT 'draft'",
-    "ALTER TABLE missions ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE missions ADD COLUMN base TEXT",  # the commit its changes start from, chosen once
-    "ALTER TABLE missions ADD COLUMN runner INTEGER",  # the process carrying it out
-    "ALTER TABLE missions ADD COLUMN wanted TEXT NOT NULL DEFAULT ''",  # the owner's pause or stop, until the runner obeys
-    # What became of each task of the plan: the tracked task that does it, or the owner's answer to a decision.
-    """CREATE TABLE mission_steps (
-        mission TEXT NOT NULL, step TEXT NOT NULL, task TEXT, answer TEXT, reason TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (mission, step))""",
-    "ALTER TABLE tasks ADD COLUMN background TEXT NOT NULL DEFAULT ''",  # what a worker is told besides the goal
-)
-BUDGET_STATEMENTS = (
-    budgets.TABLE,
-    "ALTER TABLE runs ADD COLUMN seconds REAL NOT NULL DEFAULT 0",  # how long it worked, once that is settled
-    "ALTER TABLE runs ADD COLUMN clock REAL",  # since when it has been working, until it is settled
-    "ALTER TABLE runs ADD COLUMN seen_at REAL",  # its last sign of life, for one that never reported its end
-    "ALTER TABLE runs ADD COLUMN charged INTEGER NOT NULL DEFAULT 1",  # 0: no worker was started after all
-    "ALTER TABLE runs ADD COLUMN used REAL",  # points of its account's longest limit, or NULL when nothing said so
-    "UPDATE runs SET seconds = MAX(0, ended_at - started_at) WHERE started_at IS NOT NULL AND ended_at IS NOT NULL",
-)
 SEEN_EVERY = 10  # seconds between two signs of life
-RESUMABLE = {"queued", "waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
-RETIRED = ("completed", "stopped")  # a saved request in one of these is off the queue
-# Every state a task can be in, and where it may go from there. `_transition` is the only writer of a task's state.
-_ENDED = {"waiting for quota", "blocked", "paused", "interrupted", "stopped", "failed"}
-_WAITING = {"running", "verifying", "stopped"}  # claimed again, checked again, or a saved request discarded
-TRANSITIONS = {
-    "queued": {"queued", "running", "stopped"},
-    "running": {"running", "waiting for approval", "verifying", "queued", *_ENDED},
-    "waiting for approval": {"waiting for approval", "running", *_ENDED},
-    "verifying": {"verifying", "running", "completed", *_ENDED},
-    "completed": {"verifying"},
-    "waiting for quota": _WAITING,
-    "blocked": _WAITING,
-    "paused": _WAITING,
-    "interrupted": {*_WAITING, "queued"},  # "queued": the owner took a saved request on again
-    "stopped": {"running", "verifying"},
-    "failed": _WAITING,
-}
-
-
-class TaskError(ValueError):
-    pass
-
-
-class LimitReached(TaskError):
-    """The mission this task belongs to has used what it may. Nothing was started."""
-
-
-def _version(db) -> int:
-    return db.execute("PRAGMA user_version").fetchone()[0]
-
-
-def _columns(db, table: str) -> set[str]:
-    return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-
-
-def migrate(path: Path) -> None:
-    """Bring the store to this version: all of it, or nothing. A store with tasks in it is copied first."""
-    with closing(sqlite3.connect(path, timeout=30, isolation_level=None)) as db:
-        if _version(db) == SCHEMA:
-            return
-        db.execute("BEGIN IMMEDIATE")  # others wait here, then see that it is done
-        try:
-            version = _version(db)
-            if version > SCHEMA:
-                raise TaskError("These tasks were saved by a newer Mishmish. Update this one to use them. Nothing was changed.")
-            if version < SCHEMA and _columns(db, "tasks"):
-                _backup(path, version)
-            if version < 2:
-                for statement in BASE_TABLES:
-                    db.execute(statement)
-                for table, columns in ADDED.items():
-                    there = _columns(db, table)
-                    for name, kind in columns:
-                        if name not in there:
-                            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
-                for statement in WORK_TABLES:
-                    db.execute(statement)
-                db.execute("""UPDATE tasks SET state = COALESCE(
-                    (SELECT state FROM runs WHERE task = tasks.id ORDER BY number DESC LIMIT 1), 'queued')""")
-            if version < 3:
-                for statement in CHECKPOINT_TABLES:
-                    db.execute(statement)
-            if version < 4:
-                for statement in VERIFY_STATEMENTS:
-                    db.execute(statement)
-            if version < 5:
-                for statement in NOTICE_STATEMENTS:
-                    db.execute(statement)
-                _adopt_deferred(db)
-            if version < 6:
-                for statement in MISSION_TABLES:
-                    db.execute(statement)
-            if version < 7:
-                for statement in MISSION_RUN_STATEMENTS:
-                    db.execute(statement)
-            if version < 8:
-                for statement in BUDGET_STATEMENTS:
-                    db.execute(statement)
-            from . import evidence, watches
-
-            for since, statements in ((9, watches.STATEMENTS), (10, watches.DEFINED), (11, watches.SCHEDULED), (12, watches.ACCOUNTED),
-                                      (13, watches.SPANNED), (14, evidence.STATEMENTS)):
-                for statement in statements if version < since else ():
-                    db.execute(statement)
-            db.execute(f"PRAGMA user_version = {SCHEMA}")
-            db.execute("COMMIT")
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-
-
-def add_deferred(db, identity: str, item: dict, state: str = "queued") -> None:
-    """A saved request is a task like any other. It is carried out by a chat turn, not by a delegate worker."""
-    db.execute("""INSERT INTO tasks (id, goal, kind, strategy, owner, created_at, origin, session, state, payload)
-                  VALUES (?, ?, 'request', ?, ?, ?, ?, ?, ?, ?)""",
-               (identity, str(item.get("request") or ""), DEFERRED, OWNER_REF, item.get("ts"), item.get("channel"),
-                item.get("session"), state, json.dumps(item)))
-
-
-def _adopt_deferred(db) -> None:
-    """Version 5: move the separate queue table into tasks, in the same order and under the same ids."""
-    for row in db.execute("SELECT id, payload, retired FROM deferred ORDER BY position").fetchall():
-        identity, item, retired = row[0], json.loads(row[1]), row[2]
-        if retired:
-            last = db.execute("SELECT state FROM work_events WHERE task = ? ORDER BY sequence DESC LIMIT 1", (identity,)).fetchone()
-            state = "completed" if last and last[0] == "completed" else "stopped"
-        elif isinstance(item.get("run"), dict):  # being worked on while the store is upgraded
-            state = "running"
-            number = db.execute("""INSERT INTO runs (task, program, account, mode, state, owner, started_at)
-                                   VALUES (?, ?, '', '', 'running', ?, ?)""",
-                                (identity, DEFERRED, item["run"].get("pid"), time.time())).lastrowid
-            item = {**item, "attempt": number}
-        else:
-            state = "interrupted" if item.get("interrupted") else "queued"
-        add_deferred(db, identity, item, state)
-    db.execute("DROP TABLE deferred")
-
-
-def _backup(path: Path, version: int) -> None:
-    """Called while holding the write lock, so it is the store exactly as it was. Through SQLite, so a journal is included."""
-    target = path.with_name(f"{path.name}.v{version}.bak")
-    part = target.with_name(f"{target.name}.part")
-    part.unlink(missing_ok=True)
-    part.touch(mode=0o600)
-    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(part)) as copy:
-        source.backup(copy)
-    os.replace(part, target)
 
 
 def _alive(pid: int | None) -> bool:
@@ -486,9 +265,6 @@ class Tasks:
                               "program": run["program"] if run else None, "account": run["account"] if run else None})
             return found
 
-    def list(self) -> str:
-        return list_text(self.summaries())
-
     def attempted(self, request: str) -> bool:
         """Has this very message already started an attempt?"""
         with self._db() as db:
@@ -538,8 +314,6 @@ class Tasks:
                               (kind = 'file change' AND state = 'received'))""", (task_id, reviewed))
                 self._event(db, task_id, reviewed, "reviewed", "Owner reviewed the unresolved handoff checkpoint.")
             if mission and previous:
-                from .missions import redo_later
-
                 redo_later(self, db, mission, task_id)
             if strategy == REVIEW or task["ceiling"] == "strict" or previous and previous["mode"] == "strict":
                 mode = "strict"
@@ -613,28 +387,6 @@ class Tasks:
             db.execute("UPDATE runs SET state = 'running', owner = ?, child = NULL WHERE number = ?", (os.getpid(), number))
             self._transition(db, task_id, number, "verifying", "Checking the work again.")
             return task, run
-
-    def accept_result(self, task_id: str, number: int) -> None:
-        """Bind the owner's yes to exactly what the checks saw. With no check, to what is there now."""
-        from .verify import PASSED, fingerprint
-
-        with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            run = self._latest(db, task_id)
-            if run is None or run["number"] != number:
-                raise TaskError("That attempt is out of date. Open the current task status.")
-            task = self._get(db, task_id)
-            if task["state"] != "completed":
-                raise TaskError(f"Task {task_id} is not completed, so there is nothing to accept.")
-            revision = fingerprint(self, task)
-            if revision is None:
-                raise TaskError("The task's files couldn't be read, so nothing was accepted.")
-            wanted, checks = self.requirements(task), self._checks(db, task_id, number)
-            if wanted and (len(checks) < len(wanted) or any(
-                    check["outcome"] != PASSED or check["revision"] != revision for check in checks)):
-                raise TaskError(f"It changed since the check. See /delegate status {task_id}.")
-            db.execute("UPDATE tasks SET accepted_revision = ?, accepted_at = ? WHERE id = ?", (revision, time.time(), task_id))
-            self._event(db, task_id, number, "accepted", "The owner accepted the result.")
 
     def finish(self, number: int, state: str, report: str, reason: str = "", *, launched: bool = True,
                used: float | None = None) -> None:
@@ -787,113 +539,3 @@ class Tasks:
             return "Change list unavailable. Inspect the worktree before resuming."
         changes = [*tracked.splitlines(), *(f"?\t{name}" for name in untracked.splitlines())]
         return printable("\n".join(changes))[:1200] or "No changes recorded."
-
-    def details(self, task_id: str) -> dict:
-        """Everything worth showing about one task, as facts. `status_text` turns them into words."""
-        self.get(task_id)  # validate the identifier before opening the store for updates
-        from .work_approval import listed
-
-        with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            run = self._latest(db, task_id)
-            self._recover(db, task_id, run)
-            task, run = self._get(db, task_id), self._latest(db, task_id)
-            state = self._status(task, run)
-            checkpoint = db.execute("SELECT * FROM work_checkpoints WHERE attempt = ?",
-                                    (run["number"],)).fetchone() if run else None
-            approvals = listed(db, task_id, run["number"]) if run else []
-            checks = self._checks(db, task_id, run["number"]) if run else []
-            controls = [self.control_text(row) for row in db.execute(
-                "SELECT * FROM work_controls WHERE task = ? AND attempt = ? ORDER BY rowid",
-                (task_id, run["number"]))] if run else []
-        recovery = ""
-        if run and state in RESUMABLE:
-            from .handoff import Journal
-
-            try:
-                folder = self.prepare(task, create=False)
-            except TaskError:
-                folder = self.worktree(task_id)
-            _, recovery = Journal(self.ws, task_id).evidence(folder)
-        from .verify import standing
-
-        verification, accepted = standing(self, task, run, checks)
-        return {"requirements": self.requirements(task), "checks": checks, "verification": verification, "accepted": accepted,
-                "id": task_id, "state": state, "reason": task["reason"], "goal": printable(task["goal"]), "base": task["base"],
-                "kind": task["kind"], "strategy": task["strategy"], "created_at": task["created_at"],
-                "worktree": str(self.worktree(task_id)) if task["strategy"] == WORKTREE else None, "changes": self.changes(task),
-                "run": run["number"] if run else None, "program": run["program"] if run else None,
-                "account": run["account"] if run else None, "report": (run["report"] if run else None) or "",
-                "approvals": approvals, "controls": controls, "recovery": recovery,
-                "checkpoint": dict(checkpoint) if checkpoint else None}
-
-    def status(self, task_id: str) -> str:
-        return status_text(self.details(task_id))
-
-
-def list_text(found: list[dict]) -> str:
-    return "\n".join(f"{task['id']} · {task['state']} · {' '.join(task['goal'].split())[:72]}"
-                     for task in found) or "No delegate tasks in this project."
-
-
-def next_step(task: dict, command: str = "mishmish delegate resume") -> str:
-    if task.get("recovery"):
-        return f"Review the unresolved actions, then use {command} {task['id']} reviewed {task['run']}."
-    if any(control.endswith("stop requested.") for control in task.get("controls", [])):
-        return "Wait for the worker to confirm the stop."
-    if task["state"] == "waiting for approval":
-        return "Review the pending approval above."
-    if task["state"] == "verifying":
-        return "The worker's report is being recorded."
-    if task["state"] == "running":
-        return "It is still working."
-    if task["state"] == "completed":
-        if task.get("verification") in ("stale", "not run"):
-            return f"It changed since the check. Run /delegate check {task['id']} {task['run']}."
-        return "Read the report. Nothing was changed." if task["strategy"] == REVIEW else "Review the changes in the worktree, then bring what you want into your branch."
-    return f"Resume it: {command} {task['id']}" + ("" if task["run"] else " codex|claude_code")
-
-
-VERIFICATION = {"manual": "no automatic check, so review it yourself", "passed": "passed",
-                "failed": "failed", "not run": "not run", "stale": "out of date: the files changed since the check"}
-
-
-def check_lines(task: dict) -> list[str]:
-    if not task["run"]:
-        return [f"Done when: {command}" for command in task.get("requirements", [])]
-    lines = [f"Verification: {VERIFICATION[task['verification']]}"] if task.get("verification") else []
-    for check in task.get("checks", []):
-        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(check["at"]))
-        lines.append(f"Check {check['outcome']} · {check['command']} · files {check['revision'][:12]} · {stamp}")
-        if check["outcome"] != "passed" or task.get("verification") == "passed":
-            lines.append(check["evidence"][-400:])
-    if task.get("accepted") != "no":
-        lines.append("Accepted by you" if task.get("accepted") == "yes" else "You accepted an earlier version of these files")
-    return lines
-
-
-def status_text(task: dict) -> str:
-    lines = [f"Task {task['id']} · {task['state']}", task["goal"][:400]]
-    if task["run"]:
-        lines.append(f"Run {task['run']} · {task['program']} · {task['account']}")
-        if task["report"]:
-            lines.append(("Worker report:\n" if task["state"] == "completed" else "") + task["report"])
-    if task["base"]:
-        lines.append(f"Base: {task['base'][:12]}")
-    if task["worktree"]:
-        lines.append(f"Worktree: {task['worktree']}")
-    lines.extend(check_lines(task))
-    lines.extend(task.get("controls", []))
-    if task.get("recovery"):
-        lines.append(f"Unresolved actions: {task['recovery']}")
-        lines.append(next_step(task, "/delegate resume"))
-    for request in task.get("approvals", []):
-        lines.append(f"Approval {request['id']} · attempt {request['attempt']} · {request['state']}\n{request['summary']}")
-        if request["state"] == "pending":
-            lines.append(f"/delegate approve {task['id']} {request['attempt']} {request['id']} yes|no")
-    lines.append(task["changes"])
-    if task["state"] == "completed" and task.get("accepted") != "yes" and task.get("verification") != "stale":
-        lines.append(f"{next_step(task)} Then /delegate accept {task['id']} {task['run']}.")
-    elif task.get("checks") and task["state"] in ("failed", "blocked", "completed") and task.get("verification") != "passed":
-        lines.append(f"After fixing it yourself: /delegate check {task['id']} {task['run']}")
-    return "\n".join(lines)

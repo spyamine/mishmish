@@ -9,7 +9,7 @@ import time
 import pytest
 
 from conftest import link
-from mishmish import brains, cli, delegate, experience, homestore, legume, skills, tasks, tools, usage
+from mishmish import brains, cli, delegate, experience, homestore, legume, skills, tasks, tools, usage, work_view
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
@@ -714,7 +714,7 @@ def test_tracked_delegate_resumes_partial_work_from_another_channel(world, ws):
                                       "changes": [{"path": "tracked.txt"}]}, [], emit)
             emit("session", {"id": "codex-thread"})
             emit("tool_result", {"name": "shell", "is_error": True, "content": "checkout test failed"})
-            active = tasks.Tasks(ws).list().split()[0]
+            active = work_view.list_text(tasks.Tasks(ws).summaries()).split()[0]
             assert agent.running_delegate_task("terminal") == active and not agent.steer("terminal", "another task")
             assert "already running" in agent.delegate_command("resume", f"{active} claude_code", "other", "telegram", person=7)
             raise BrainFailure("limit", "daily limit")

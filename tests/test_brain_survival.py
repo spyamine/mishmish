@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from mishmish import brain_cli, brains, handoff, heartbeat, homestore, legume, notices, usage
+from mishmish import brain_cli, brains, handoff, heartbeat, homestore, legume, notices, usage, work_journal
 from mishmish.agent import Agent, SessionStore, upgrade_session
 from mishmish.failures import BrainFailure, classify
 from mishmish.providers.base import Provider, Step, ToolCall
@@ -306,7 +306,7 @@ def test_notification_handoff_uses_receipts(world, ws, monkeypatch, phase):
     made.update(codex=Sends("codex"), claude_code=TakesOver("claude_code"))
     reply = agent.run("Send a notice", approver=lambda _: ALLOW)
     scope = handoff.entries(ws, "terminal")[0]["checkpoint"]
-    rows = handoff.Journal(ws, scope).actions()
+    rows = work_journal.Journal(ws, scope).actions()
     assert len(sent) == len(rows) == 1
     assert secret not in repr([dict(row) for row in rows])
     if phase == "during":

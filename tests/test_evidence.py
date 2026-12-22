@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from mishmish import delegate, evidence, experience, knowledge, tasks, tools
+from mishmish import delegate, evidence, experience, knowledge, tasks, tools, work_view
 from mishmish.tools import ToolBox
 
 from test_delegation import Helper, world  # noqa: F401
@@ -100,7 +100,7 @@ def test_one_checked_success_counts_once_and_says_what_was_done(repo, lesson):
 
 def test_the_used_section_does_not_reach_the_report_or_the_lessons(repo, lesson):
     service, task_id, _ = run(repo, lesson, "good")
-    assert service.store.details(task_id)["report"] == "Finished."
+    assert work_view.details(service.store, task_id)["report"] == "Finished."
     assert delegate.parse_lessons("## What I learned\n- A: b\n\n## What I used\n- 2026-01-01-x: c") == [("tip", "A", "b")]
     assert delegate.parse_lessons("## What I used\n- 2026-01-01-x: c\n## What I learned\n- A: b") == [("tip", "A", "b")]
 

@@ -14,7 +14,7 @@ import sqlite3
 import statistics
 from contextlib import closing
 
-from . import brains, tasks
+from . import brains, tasks, work_schema
 from .brains import BrainSpec
 from .workspace import Workspace
 
@@ -36,7 +36,7 @@ def _attempts(ws: Workspace) -> list[dict]:
     try:
         with closing(sqlite3.connect(f"{store.path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)) as db:
             db.row_factory = sqlite3.Row
-            if db.execute("PRAGMA user_version").fetchone()[0] != tasks.SCHEMA:
+            if db.execute("PRAGMA user_version").fetchone()[0] != work_schema.SCHEMA:
                 return []
             marks = ",".join("?" * len(brains.PROGRAMS))
             rows = db.execute(f"""SELECT r.number, r.task, r.program, r.model, r.state, r.seconds, t.kind FROM runs r JOIN tasks t ON t.id = r.task

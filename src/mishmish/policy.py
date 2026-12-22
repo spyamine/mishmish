@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import owner, registry
+from . import execution, owner, registry
 from .execution import SCHEDULED
 from .workspace import CHANNEL_ID_KEYS, PERSONAL_PATTERNS, PRIVATE_PATTERNS, Workspace
 
@@ -395,22 +395,9 @@ def grant(ws: Workspace, tool_name: str, args: dict, expires_at: float) -> Grant
     return Grant(registry.name(ws), str(task), str(attempt), action, expires_at)
 
 
-def attempt_running(ws: Workspace, task: str, attempt: str) -> bool:
-    from .tasks import Tasks
-
-    try:
-        store = Tasks(ws)
-        if not store.path.is_file():
-            return False
-        with store._db() as db:
-            return store.active_attempt(db, task, int(attempt))
-    except Exception:  # a task that can't be found or read has no attempt to allow anything for
-        return False
-
-
 def attempt_over(ws: Workspace, given: Grant) -> str | None:
     """Why a yes for tracked work no longer counts: its attempt ended, or another one took over, while you were asked."""
-    if not given.task or attempt_running(ws, given.task, given.attempt):
+    if not given.task or execution.attempt_running(ws, given.task, given.attempt):
         return None
     return "The attempt that asked for this is over, so nothing was done. Resume the task and it can ask again."
 

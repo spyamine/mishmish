@@ -10,7 +10,7 @@ import types
 import pytest
 
 from conftest import as_owner, link
-from mishmish import approval_bridge, chats, delegate, execution, experience, handoff, history_review, learning, legume, owner, policy, registry, safety, tasks, tools
+from mishmish import approval_bridge, chats, delegate, execution, experience, handoff, history_review, learning, legume, owner, policy, registry, safety, tasks, tools, work_view
 from mishmish.agent import Agent
 from mishmish.failures import BrainFailure
 from mishmish.mcp_server import MCPServer
@@ -264,7 +264,7 @@ def test_a_tracked_tasks_result_is_not_told_to_an_account_revoked_meanwhile(worl
     agent.helper_factory = lambda *_: Revokes()
     assert SECRET not in agent.delegate_command("claude_code", "look into it", CHAT, "telegram", **ME)
     [task] = tasks.Tasks(ws).summaries()
-    assert SECRET in tasks.Tasks(ws).status(task["id"])  # you still find it here
+    assert SECRET in work_view.status(tasks.Tasks(ws), task["id"])  # you still find it here
 
 
 # ----------------------------------------------------------------------------- what waits, what is learned

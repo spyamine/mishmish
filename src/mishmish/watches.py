@@ -27,53 +27,6 @@ GRACE = 600  # seconds after its time before a check counts as overdue
 KEPT_RUNS = 200  # for each check, and as many that tell of due times it wasn't made
 KEPT_FOR = 2 * 86400  # seconds in which none is thrown away: the limit on answers a day is counted from them
 TEXT = 1000
-STATEMENTS = (
-    """CREATE TABLE watch_state (
-        watch TEXT PRIMARY KEY, since REAL NOT NULL, last_attempt REAL, last_confirmed REAL, last_success REAL,
-        outcome TEXT, reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '',
-        skipped_at REAL, skipped TEXT NOT NULL DEFAULT '',
-        failures INTEGER NOT NULL DEFAULT 0, told TEXT NOT NULL DEFAULT '', message TEXT)""",
-    """CREATE TABLE watch_runs (
-        id INTEGER PRIMARY KEY, watch TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL, outcome TEXT,
-        reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '', runner INTEGER)""",
-    "CREATE INDEX runs_by_watch ON watch_runs (watch, id)",
-    notices.TABLE,
-    """INSERT INTO work_messages (key, channel, person, audience, kind, text, state, next_at, created_at, sent_at)
-       SELECT approval, channel, person, 'owner', 'approval', '', 'sent', at, at, at FROM work_notices""",
-    "DROP TABLE work_notices",
-)
-# A definition is never changed, so an ID always stands for exactly what you approved.
-DEFINED = (
-    """CREATE TABLE watches (
-        id TEXT PRIMARY KEY, definition TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'draft', origin TEXT,
-        request TEXT UNIQUE, created_at REAL NOT NULL, approved_at REAL)""",
-)
-# `next_due` is kept, so closing Mishmish doesn't start the wait again. `occurrence` is that moment, and has one run at most.
-SCHEDULED = (
-    "ALTER TABLE watch_state ADD COLUMN next_due REAL",
-    "ALTER TABLE watch_state ADD COLUMN schedule TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE watch_runs ADD COLUMN occurrence REAL",
-    "ALTER TABLE watch_runs ADD COLUMN missed INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE watch_runs ADD COLUMN missed_from REAL",
-    "CREATE UNIQUE INDEX one_run_per_occurrence ON watch_runs (watch, occurrence)",
-    """CREATE TABLE work_leases (
-        job TEXT PRIMARY KEY, holder TEXT NOT NULL, pid INTEGER NOT NULL, place TEXT NOT NULL, started_at REAL NOT NULL,
-        renewed_at REAL NOT NULL)""",
-)
-# `unmet` is the first due time that no confirmed result has answered yet. In a run, `missed` counts the due times nothing was
-# there for, and `ignored` those left out on purpose, for its `reason`.
-ACCOUNTED = (
-    "ALTER TABLE watch_state ADD COLUMN unmet REAL",
-    "ALTER TABLE watch_runs ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0",
-    """UPDATE watch_state SET unmet = (SELECT MIN(r.occurrence) FROM watch_runs r WHERE r.watch = watch_state.watch
-           AND r.occurrence > MAX(watch_state.since, COALESCE(watch_state.last_confirmed, 0))
-           AND (COALESCE(r.outcome, '') != 'skipped' OR r.missed > 0))""",
-)
-# The due times a line of history speaks of, apart from when it was written. Empty in older ones, where nobody noted them.
-SPANNED = (
-    "ALTER TABLE watch_runs ADD COLUMN missed_to REAL",
-    "ALTER TABLE watch_runs ADD COLUMN ignored_from REAL",
-)
 CHECKS, MISSIONS = "checks", "missions"  # what one process at a time does for a project
 LOST = 45  # seconds without a sign of life before another process takes the job over
 LATE = 12 * 3600  # a check missed longer ago than this isn't made up for, only noted

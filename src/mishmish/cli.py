@@ -1791,7 +1791,7 @@ def cmd_watch(args) -> int:
 
 def cmd_work(args) -> int:
     """Looking needs no brain, so this works signed out too."""
-    from . import tasks
+    from . import work_view
     from .work_service import WorkRequest, WorkService
 
     ws = _load(args)
@@ -1812,7 +1812,7 @@ def cmd_work(args) -> int:
         if missions:
             print(f"\nMissions (mishmish mission status ID):\n{mission_view.list_text(missions)}")
     if result.task:
-        print(f"Next: {tasks.next_step(result.task)}")
+        print(f"Next: {work_view.next_step(result.task)}")
     return 0
 
 
@@ -1912,7 +1912,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_brain)
 
     s = sub.add_parser("delegate", help="start, inspect, or resume a coding task")
-    from .tasks import COMMANDS as DELEGATE_COMMANDS
+    from .work_view import COMMANDS as DELEGATE_COMMANDS
 
     s.add_argument("program", choices=("codex", "claude_code", *DELEGATE_COMMANDS, "once"))
     s.add_argument("task", nargs="*", help="task text or task ID, with an optional worker for resume")

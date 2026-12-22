@@ -25,16 +25,6 @@ WORKED, FAILED, UNSURE = "worked", "failed", "unsure"
 VERDICTS = (WORKED, FAILED)
 STALE_DAYS = 180
 HOW_CHARS = 300
-STATEMENTS = (
-    # `how` is empty while the lesson was only given to a worker. `work` stands for what was asked, so asking again isn't new work.
-    """CREATE TABLE IF NOT EXISTS lesson_uses (
-        id TEXT PRIMARY KEY, item TEXT NOT NULL, version TEXT NOT NULL, task TEXT, attempt TEXT NOT NULL, work TEXT NOT NULL,
-        how TEXT, at REAL NOT NULL, UNIQUE (item, version, attempt))""",
-    "CREATE INDEX IF NOT EXISTS lesson_uses_by_task ON lesson_uses (task)",
-    """CREATE TABLE IF NOT EXISTS lesson_verdicts (
-        number INTEGER PRIMARY KEY, use_id TEXT NOT NULL, item TEXT NOT NULL, version TEXT NOT NULL, verdict TEXT NOT NULL,
-        whole INTEGER NOT NULL, note TEXT NOT NULL, at REAL NOT NULL)""",  # whole: about the lesson, not about that one use
-)
 STATES = {
     "never used": "not used yet",
     WORKED: "worked",

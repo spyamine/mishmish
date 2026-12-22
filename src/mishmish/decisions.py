@@ -27,7 +27,8 @@ GONE = "A job asked something, but what ran it is gone, so an answer would reach
 
 
 def _of_the_store(path: Path, now: float) -> list[dict]:
-    from .tasks import SCHEMA, _alive
+    from .tasks import _alive
+    from .work_schema import SCHEMA
 
     if not path.is_file():
         return []

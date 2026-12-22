@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from conftest import link
-from mishmish import execution, policy, registry, safety, tasks, tools
+from mishmish import execution, policy, registry, safety, tasks, tools, work_schema, work_view
 from mishmish.agent import Agent
 from mishmish.mcp_server import MCPServer
 from mishmish.tools import ToolBox
@@ -53,7 +53,7 @@ def test_a_fresh_store_gets_the_current_version_and_no_backup(ws):
     store = tasks.Tasks(ws)
     task_id, _ = store.create("x", kind="tests", origin="telegram", session="telegram-7", requirements=[{"run": "pytest"}])
     task = store.get(task_id)[0]
-    assert raw(store.path, "PRAGMA user_version") == [(tasks.SCHEMA,)]
+    assert raw(store.path, "PRAGMA user_version") == [(work_schema.SCHEMA,)]
     assert (task["kind"], task["strategy"], task["owner"], task["origin"], task["session"]) == (
         "tests", "worktree", "local", "telegram", "telegram-7")
     assert json.loads(task["requirements"]) == [{"run": "pytest"}] and task["created_at"]
@@ -64,7 +64,7 @@ def test_old_tasks_keep_their_ids_reports_and_worktrees(ws):
     store = old_store(ws)
     before = raw(store.path, "SELECT * FROM runs"), raw(store.path, "SELECT * FROM tasks")
     assert [(t["id"], t["state"]) for t in store.summaries()] == [(WAITING, "queued"), (FAILED, "interrupted"), (DONE, "completed")]
-    shown = store.details(DONE)
+    shown = work_view.details(store, DONE)
     assert (shown["report"], shown["run"], shown["strategy"], shown["created_at"]) == ("All good.", 4, "worktree", None)
     assert shown["worktree"] == str(store.root / DONE)
     backup = store.root / "tasks.sqlite3.v0.bak"
@@ -87,12 +87,12 @@ def test_opening_an_upgraded_store_changes_nothing(ws):
 def test_a_failure_halfway_leaves_the_old_store_whole(ws, monkeypatch):
     store = old_store(ws)
     before = raw(store.path, "SELECT sql FROM sqlite_master ORDER BY name")
-    good = tasks.ADDED
-    monkeypatch.setattr(tasks, "ADDED", {**good, "runs": (*good["runs"], ("broken", "TEXT NOT NULL"))})  # SQLite refuses this one, last
+    good = work_schema.ADDED
+    monkeypatch.setattr(work_schema, "ADDED", {**good, "runs": (*good["runs"], ("broken", "TEXT NOT NULL"))})  # SQLite refuses this one, last
     with pytest.raises(tasks.TaskError, match="Nothing was changed"):
         store.summaries()
     assert raw(store.path, "SELECT sql FROM sqlite_master ORDER BY name") == before and raw(store.path, "PRAGMA user_version") == [(0,)]
-    monkeypatch.setattr(tasks, "ADDED", good)
+    monkeypatch.setattr(work_schema, "ADDED", good)
     assert len(store.summaries()) == 3
 
 
@@ -113,7 +113,7 @@ def test_many_openings_at_once_make_one_good_store(ws, filled):
     with ThreadPoolExecutor(8) as pool:
         found = list(pool.map(lambda _: len(tasks.Tasks(ws).summaries()), range(16)))
     assert set(found) == {3 if filled else 0}
-    assert raw(store.path, "PRAGMA user_version") == [(tasks.SCHEMA,)]
+    assert raw(store.path, "PRAGMA user_version") == [(work_schema.SCHEMA,)]
     assert raw(store.root / "tasks.sqlite3.v0.bak", "PRAGMA user_version") == [(0,)]  # never a copy of the upgraded one
 
 

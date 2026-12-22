@@ -22,13 +22,6 @@ SIZES = {"telegram": 4096, "discord": 2000, "webhook": 2000}
 RETRY_AFTER = (60, 300, 900, 3600)  # seconds, and then every hour
 GIVE_UP = 24 * 3600
 HELD = 600  # a send that takes longer than this was cut off
-TABLE = """CREATE TABLE work_messages (
-    key TEXT NOT NULL, channel TEXT NOT NULL, person TEXT NOT NULL, audience TEXT NOT NULL, kind TEXT NOT NULL,
-    text TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', part INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
-    next_at REAL NOT NULL, error TEXT NOT NULL DEFAULT '', holder INTEGER, held_at REAL, created_at REAL NOT NULL, sent_at REAL,
-    PRIMARY KEY (key, channel, person))"""
-
-
 def _telegram(token: str, person: str, text: str) -> None:
     chat = int(person) if person.lstrip("-").isdigit() else person
     net.http_json("POST", f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat, "text": text})

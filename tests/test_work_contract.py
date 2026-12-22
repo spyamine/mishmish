@@ -32,7 +32,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from conftest import link
-from mishmish import cli, tasks
+from mishmish import cli, tasks, work_view
 from mishmish.agent import Agent
 from mishmish.dashboard import CHANNEL, SESSION_ID, DashboardApp
 from mishmish.failures import BrainFailure
@@ -159,9 +159,9 @@ def test_a_run_whose_process_is_gone_reads_as_interrupted(world, repo, monkeypat
     store = tasks.Tasks(repo)
     task_id, _ = store.create("fix the file")
     store.claim(task_id, "claude_code", "default", None, "careful")
-    assert "running" in store.list()
+    assert "running" in work_view.list_text(store.summaries())
     monkeypatch.setattr(tasks, "_alive", lambda pid: False)
-    assert "interrupted" in tasks.Tasks(repo).list()
+    assert "interrupted" in work_view.list_text(tasks.Tasks(repo).summaries())
 
 
 def test_two_claims_at_once_start_one_worker(world, repo):
@@ -326,7 +326,7 @@ def test_a_folder_says_whether_it_can_track_work(ws):
 
 @pytest.mark.parametrize("action, text", [("list", "extra"), ("status", ""), ("status", "a b"), ("resume", ""), ("resume", "a b c")])
 def test_a_malformed_command_gets_the_usage(repo, world, action, text):
-    assert world[0].delegate_command(action, text) == tasks.HELP
+    assert world[0].delegate_command(action, text) == work_view.HELP
 
 
 # ----------------------------------------------------------------------------- the same from every interface
@@ -390,10 +390,10 @@ class Places:
         body = {"project": str(self.ws.root), "delivery": f"delivery-{self.messages}"}
         try:
             if action == "list":
-                return tasks.list_text(self.app.work(body)["tasks"])
+                return work_view.list_text(self.app.work(body)["tasks"])
             words = text.split()
             if action == "status":
-                return tasks.status_text(self.app.work_task({**body, "id": words[0]}))
+                return work_view.status_text(self.app.work_task({**body, "id": words[0]}))
             begun = (self.app.start_work("resume", {**body, "id": words[0], "program": "".join(words[1:])}) if action == "resume"
                      else self.app.start_work("start", {**body, "program": action, "goal": text}))
         except (ValueError, PermissionError) as error:
@@ -511,3 +511,40 @@ def test_the_work_command_needs_no_brain(repo, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_agent", lambda ws: pytest.fail("looking at work must not need a brain"))
     assert cli.main(["--home", str(repo.root), "work", "list"]) == 0
     assert "No delegate tasks" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("way", ["ctrl-c", "/stop"])
+def test_every_way_to_stop_tracked_work_is_written_down_before_the_worker_ends(world, way):  # noqa: F811
+    """It must still count if Mishmish is closed before the worker has stopped."""
+    agent = world[0]
+    _committed_project(agent.ws)
+    seen = []
+
+    class Stopped(Helper):
+        def run_turn(self, prompt, state, channel, emit):
+            task = agent.running_delegate_task("terminal")
+            assert agent.cancel("terminal") if way == "ctrl-c" else "stop requested" in agent.request_stop("terminal", "terminal")
+            seen.extend([task, *work_view.details(tasks.Tasks(agent.ws), task)["controls"]])
+            return "partial"
+
+    agent.helper_factory = lambda ws, spec, stop: Stopped()
+    agent.delegate_command("codex", "Change it")
+    assert len(seen) == 2 and seen[1].endswith("stop requested.")
+    assert work_view.details(tasks.Tasks(agent.ws), seen[0])["controls"] == [seen[1].replace("requested", "confirmed")]
+    assert not agent.is_running("terminal") and agent.running_delegate_task("terminal") is None
+
+
+def test_the_store_and_the_permission_rules_do_not_reach_back_into_what_uses_them():
+    """Each of these once hid a circle in an import inside a function."""
+    import ast
+    from pathlib import Path
+
+    def named(module):
+        tree = ast.parse((Path(tasks.__file__).parent / f"{module}.py").read_text(encoding="utf-8"))
+        return {name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                for name in ((node.module,) if node.module else tuple(alias.name for alias in node.names))}
+
+    users = {"work_view", "work_journal", "work_approval", "work_service", "work_runner", "verify", "missions", "watches", "evidence"}
+    for module in ("work_states", "work_schema", "mission_steps", "tasks", "handoff", "safety", "policy"):
+        assert not named(module) & users, module
+    assert "tasks" not in named("safety") | named("policy") | named("handoff") | named("work_schema")

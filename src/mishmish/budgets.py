@@ -13,11 +13,6 @@ from datetime import datetime
 from typing import Callable
 
 AMOUNTS = ("attempts", "minutes", "usage")  # `usage`: percentage points of each account's longest limit, added up
-TABLE = """CREATE TABLE mission_extensions (
-    id INTEGER PRIMARY KEY, mission TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, minutes INTEGER NOT NULL DEFAULT 0,
-    usage INTEGER NOT NULL DEFAULT 0, deadline TEXT, seen INTEGER NOT NULL, origin TEXT, request TEXT UNIQUE, at REAL NOT NULL)"""
-
-
 def now() -> float:
     return time.time()
 

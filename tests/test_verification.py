@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from conftest import link
-from mishmish import tasks
+from mishmish import tasks, work_view
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService, read_command
 
 from test_delegation import Helper, _committed_project, world  # noqa: F401
@@ -45,14 +45,14 @@ def start(ws, worker, checks=(CHECK,)):
 
 
 def act(service, ws, operation, task_id):
-    attempt = service.store.details(task_id)["run"]
+    attempt = work_view.details(service.store, task_id)["run"]
     return service.handle(request(ws, operation, task_id=task_id, attempt=attempt), lock=threading.Lock(),
                           tracked=None, once=None).text()
 
 
 def test_a_successful_reply_with_a_failing_check_does_not_complete_the_task(repo):
     service, task_id, reply = start(repo, Writes("bad"))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert found["state"] == "failed" and found["verification"] == "failed"
     assert found["report"] == "I finished it and everything works."  # kept, apart from what the check found
@@ -67,42 +67,42 @@ def test_the_next_attempt_is_told_what_failed_and_can_finish_the_same_task(repo)
     service, task_id, _ = start(repo, worker)
 
     service.submit(request(repo, "resume", task_id=task_id, program="claude_code"), helper_factory=lambda *_: worker)
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert found["state"] == "completed" and found["verification"] == "passed"
     assert "Check failed" in worker.prompts[1] and "bad" in worker.prompts[1]
     proof = found["checks"][0]
     assert proof["revision"] and proof["at"] and proof["outcome"] == "passed"
-    assert "Check passed" in service.store.status(task_id)
+    assert "Check passed" in work_view.status(service.store, task_id)
 
 
 def test_changing_a_verified_file_makes_the_evidence_stale_until_checked_again(repo):
     service, task_id, _ = start(repo, Writes("good"))
     act(service, repo, "accept", task_id)
-    assert service.store.details(task_id)["accepted"] == "yes"
+    assert work_view.details(service.store, task_id)["accepted"] == "yes"
 
     (service.store.worktree(task_id) / "tracked.txt").write_text("broken\n", encoding="utf-8")
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
     assert found["verification"] == "stale" and found["accepted"] == "earlier version"
     with pytest.raises(tasks.TaskError, match="changed since"):
         act(service, repo, "accept", task_id)
 
     act(service, repo, "check", task_id)
-    assert service.store.details(task_id)["state"] == "failed"
+    assert work_view.details(service.store, task_id)["state"] == "failed"
     (service.store.worktree(task_id) / "tracked.txt").write_text("good\n", encoding="utf-8")
     act(service, repo, "check", task_id)
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
     assert found["state"] == "completed" and found["verification"] == "passed"
     assert found["report"] == "I finished it and everything works."
 
 
 def test_without_a_check_the_owner_reviews_it_by_hand(repo):
     service, task_id, _ = start(repo, Writes("anything"), checks=())
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert (found["state"], found["verification"], found["accepted"]) == ("completed", "manual", "no")
     act(service, repo, "accept", task_id)
-    assert service.store.details(task_id)["accepted"] == "yes"
+    assert work_view.details(service.store, task_id)["accepted"] == "yes"
     assert (repo.project_root / "tracked.txt").read_text(encoding="utf-8") == "original\n"  # nothing is merged for you
 
 
@@ -112,7 +112,7 @@ def test_a_check_the_project_forbids_does_not_run_and_nothing_completes(repo, mo
     real = permissions.review
     monkeypatch.setattr(permissions, "review", lambda ws, channel, name, args: "deny" if name == "bash" else real(ws, channel, name, args))
     service, task_id, _ = start(repo, Writes("good"))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert found["state"] == "blocked" and found["verification"] == "not run"
     assert found["checks"][0]["outcome"] == "not run"
@@ -123,7 +123,7 @@ def test_the_check_does_not_see_provider_keys(repo, monkeypatch):
     shows = f'"{sys.executable}" -c "import os; print(os.environ.get(\'ANTHROPIC_API_KEY\', \'no key\'))"'
     service, task_id, _ = start(repo, Writes("good"), checks=(shows,))
 
-    assert "no key" in service.store.details(task_id)["checks"][0]["evidence"]
+    assert "no key" in work_view.details(service.store, task_id)["checks"][0]["evidence"]
 
 
 def test_done_when_is_read_from_the_command_and_refused_where_nothing_is_tracked(repo):
@@ -213,11 +213,11 @@ def test_after_a_quota_handoff_the_same_task_finishes_with_proof(repo):
             raise BrainFailure("limit", "out of quota")
 
     service, task_id, _ = start(repo, RunsOut())
-    before = service.store.details(task_id)
+    before = work_view.details(service.store, task_id)
     assert (before["state"], before["checks"]) == ("waiting for quota", [])  # nothing is checked until a worker returns
 
     service.submit(request(repo, "resume", task_id=task_id, program="claude_code"), helper_factory=lambda *_: Writes("good"))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert (found["state"], found["program"], found["verification"]) == ("completed", "claude_code", "passed")
     assert [task["id"] for task in service.store.summaries()] == [task_id]
@@ -233,7 +233,7 @@ def test_a_brain_cannot_attach_a_check_or_make_the_owners_decision(repo, monkeyp
             act(service, repo, operation, task_id)
     with pytest.raises(WorkRefused):
         service.accept(request(repo, "start", goal="x", program="codex", checks=("true",)))
-    assert service.store.details(task_id)["accepted"] == "no"
+    assert work_view.details(service.store, task_id)["accepted"] == "no"
 
 
 def test_a_check_being_run_again_can_be_stopped_after_an_earlier_stop(repo):
@@ -251,7 +251,7 @@ def test_a_check_that_rewrites_the_files_does_not_vouch_for_them(repo):
     rewrites = (f'"{sys.executable}" -c "import pathlib, uuid; '
                 'pathlib.Path(\'tracked.txt\').write_text(uuid.uuid4().hex)"')
     service, task_id, _ = start(repo, Writes("good"), checks=(CHECK, rewrites))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert found["state"] == "failed"
     assert "changed the files" in found["checks"][1]["evidence"]
@@ -260,7 +260,7 @@ def test_a_check_that_rewrites_the_files_does_not_vouch_for_them(repo):
 def test_new_files_a_check_leaves_behind_get_a_second_round_instead_of_failing(repo):
     leaves = f'"{sys.executable}" -c "import pathlib; pathlib.Path(\'cache.tmp\').write_text(\'same\')"'
     service, task_id, _ = start(repo, Writes("good"), checks=(CHECK, leaves))
-    found = service.store.details(task_id)
+    found = work_view.details(service.store, task_id)
 
     assert (found["state"], found["verification"]) == ("completed", "passed")
 

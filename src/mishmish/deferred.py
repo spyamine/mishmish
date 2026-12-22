@@ -10,7 +10,9 @@ from uuid import uuid4
 
 from . import homestore
 from .execution import DEFERRED
-from .tasks import RETIRED, Tasks, add_deferred
+from .tasks import Tasks
+from .work_schema import add_deferred
+from .work_states import RETIRED
 
 
 @contextmanager

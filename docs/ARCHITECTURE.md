@@ -31,7 +31,14 @@ src/mishmish/
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill
 ├── work_service.py    starting, finding and resuming tracked work: who may, and what happens, for every interface
-├── tasks.py           the private record of tracked work: tasks, attempts and worktrees. Versioned, migrated whole or not at all
+├── tasks.py           the private record of tracked work: tasks, attempts, controls and worktrees
+├── work_schema.py     its tables, version by version: migrated whole or not at all, and copied first
+├── work_states.py     the states a task can be in and where it may go from each
+├── work_journal.py    what a worker was about to do and what is known to have happened, so nothing is repeated blindly
+├── work_view.py       every fact about one task, the words for it, and the `/delegate` help
+├── work_runner.py     runs one attempt with a worker, without a chat
+├── work_approval.py   one-time answers a tracked worker waits for
+├── mission_steps.py   the order of a mission's tasks, and what is done again after one of them is
 ├── missions.py        a goal, its tasks and its limits: checked, previewed and approved, then where each task stands
 ├── budgets.py         what a mission may use and has used: attempts, time, subscription limits and its deadline
 ├── mission_runner.py  carries out an approved mission, one worker at a time, and passes results from task to task

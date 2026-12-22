@@ -89,13 +89,13 @@ class ToolResult:
 
 
 def _run_checked(ws: Workspace, tool: Tool, args: dict, tracked) -> str:
-    from . import handoff
+    from . import handoff, work_journal
 
     scope = tracked.task if tracked else getattr(RUNTIME, "checkpoint", "")
     name = tool.name
-    if not scope or name not in handoff.CHECKED_TOOLS:
+    if not scope or name not in work_journal.CHECKED_TOOLS:
         return tool.handler(ws, args)
-    journal = handoff.Journal(ws, scope, int(tracked.attempt) if tracked else None)
+    journal = work_journal.Journal(ws, scope, int(tracked.attempt) if tracked else None)
     retry = bool(tracked or getattr(RUNTIME, "recovering", False))
     if name == "notify":
         intent = journal.begin("notification", retry=retry)
@@ -115,11 +115,11 @@ def _run_checked(ws: Workspace, tool: Tool, args: dict, tracked) -> str:
         journal.begin("opaque provider action")
         return tool.handler(ws, args)
     key = hashlib.sha256(json.dumps([name, relative, args], sort_keys=True).encode()).hexdigest()
-    intent = journal.begin("file change", relative, handoff.file_receipt(path), key, retry=retry)
+    intent = journal.begin("file change", relative, work_journal.file_receipt(path), key, retry=retry)
     if intent is None:
         return "The prior checkpoint already records this file action. Inspect the current file before continuing."
     result = tool.handler(ws, args)
-    journal.received(intent, handoff.file_receipt(path))
+    journal.received(intent, work_journal.file_receipt(path))
     return result
 
 

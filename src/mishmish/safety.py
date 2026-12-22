@@ -377,11 +377,9 @@ def check(ws: Workspace, tool: str, args: dict, channel: str | None, approver: A
     until = time.time() + float(ws.config["safety"].get("timeout_seconds") or 600) + ANSWER_GRACE
     grant = request.grant = policy.grant(ws, tool, args, until)
     if attempt:
-        from .work_approval import wait
-
         request.offer_always = False
-        return wait(ws, request, decision, decide, lambda: policy.grant(ws, tool, args, until),
-                    getattr(RUNTIME, "approval_notice", None))
+        return attempt.ask(ws, request, decision, decide, lambda: policy.grant(ws, tool, args, until),
+                           getattr(RUNTIME, "approval_notice", None))
     try:  # the file too: while a turn runs, `ws` deliberately doesn't see what was written to it from elsewhere
         saved = decide(Workspace(ws.root))
         answer = approver(request)

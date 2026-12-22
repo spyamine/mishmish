@@ -90,6 +90,8 @@ Your mishmish's files are plain text: open `~/mishmish-playground/.mishmish/` in
 | what legume mode may do | `src/mishmish/legume.py` |
 | delegating and learning from helpers | `src/mishmish/delegate.py` |
 | tracked work, the same from every interface | `src/mishmish/work_service.py`, `src/mishmish/tasks.py` |
+| tracked work: a new table or column (add a version, never edit an old one) | `src/mishmish/work_schema.py` |
+| tracked work: what is shown | `src/mishmish/work_view.py` |
 | missions: plans, limits and their approval | `src/mishmish/missions.py` |
 | missions: what is shown, and `/mission` | `src/mishmish/mission_view.py` |
 | missions: attempts, time and usage limits | `src/mishmish/budgets.py` |

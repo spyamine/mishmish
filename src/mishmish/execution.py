@@ -71,7 +71,6 @@ class ExecutionContext:
     def refusal(self, ws, tool: str, channel: str | None) -> str | None:
         """Why this call doesn't belong to this attempt, or None."""
         from . import registry
-        from .policy import attempt_running
 
         if channel != self.channel or self.project != registry.identity(ws):
             return "This call doesn't belong to the task being worked on, so nothing was done."
@@ -83,6 +82,13 @@ class ExecutionContext:
             return "This attempt at the task is over, so nothing was done."
         return None
 
+    def ask(self, ws, request, decision, decide, wanted, notify=None) -> str | None:
+        """Wait for the owner's answer to one exact action. None: go ahead. Otherwise why not. safety.py asks through this, so
+        that deciding what may happen needs to know nothing of how tracked work is kept."""
+        from .work_approval import wait
+
+        return wait(ws, request, decision, decide, wanted, notify)
+
     def file_path(self, value: str) -> str:
         """Resolve relative file tools inside the assigned folder."""
         folder = Path(self.folder)
@@ -93,6 +99,19 @@ class ExecutionContext:
         ):
             raise ExecutionError("That file is outside the task's folder or belongs to its metadata.")
         return str(resolved)
+
+
+def attempt_running(ws, task: str, attempt: str) -> bool:
+    from .tasks import Tasks
+
+    try:
+        store = Tasks(ws)
+        if not store.path.is_file():
+            return False
+        with store._db() as db:
+            return store.active_attempt(db, task, int(attempt))
+    except Exception:  # a task that can't be found or read has no attempt to allow anything for
+        return False
 
 
 def from_env() -> ExecutionContext | None:

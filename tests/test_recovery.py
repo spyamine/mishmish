@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import link
-from mishmish import legume, registry, tasks
+from mishmish import legume, registry, tasks, work_journal, work_view
 from mishmish.deferred import Deferred
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
 
@@ -20,7 +20,7 @@ from test_delegation import Helper, _committed_project, world  # noqa: F401
 
 @pytest.mark.parametrize("phase", ["before", "during", "after", "drift"])
 def test_file_handoff_reconciles_receipts(world, ws, monkeypatch, phase):
-    from mishmish import handoff, safety, tools
+    from mishmish import safety, tools
     from mishmish.failures import BrainFailure
 
     _committed_project(ws)
@@ -31,14 +31,14 @@ def test_file_handoff_reconciles_receipts(world, ws, monkeypatch, phase):
     args = {"path": "tracked.txt", "content": secret + "\n", "append": True}
     box = tools.ToolBox(ws)
     seen = []
-    received = handoff.Journal.received
+    received = work_journal.Journal.received
 
     def lose_file_receipt(journal, action, receipt="confirmed"):
         if phase == "during" and receipt not in ("confirmed", "missing"):
             raise OSError("process stopped before recording the receipt")
         received(journal, action, receipt)
 
-    monkeypatch.setattr(handoff.Journal, "received", lose_file_receipt)
+    monkeypatch.setattr(work_journal.Journal, "received", lose_file_receipt)
 
     class Worker(Helper):
         def run_turn(self, prompt, state, channel, emit):
@@ -65,7 +65,7 @@ def test_file_handoff_reconciles_receipts(world, ws, monkeypatch, phase):
     if phase in ("during", "drift"):
         with pytest.raises(WorkRefused, match="Review the unresolved actions"):
             service.accept(request)
-        attempt = service.store.details(job.task_id)["run"]
+        attempt = work_view.details(service.store, job.task_id)["run"]
         with pytest.raises(WorkRefused, match="out of date"):
             service.accept(replace(request, attempt=attempt + 1))
         request = replace(request, attempt=attempt)
@@ -84,7 +84,7 @@ def test_process_exit_before_provider_receipt_requires_review(world, ws):
 import os
 import sys
 from pathlib import Path
-from mishmish.handoff import Journal
+from mishmish.work_journal import Journal
 from mishmish.tasks import Tasks
 from mishmish.workspace import Workspace
 
@@ -96,7 +96,7 @@ os._exit(9)
 """
     result = subprocess.run([sys.executable, "-c", script, str(ws.root), job.task_id], timeout=10)
     assert result.returncode == 9
-    status = service.store.details(job.task_id)
+    status = work_view.details(service.store, job.task_id)
     assert status["state"] == "interrupted" and status["recovery"] == "provider run"
     request = WorkRequest("resume", ws.root, "cli", "cli", True, task_id=job.task_id)
     with pytest.raises(WorkRefused, match="Review the unresolved actions"):
@@ -158,7 +158,7 @@ def test_stop_and_steer_from_another_process_then_resume(world, ws):
         run = pool.submit(service.dispatch, job, helper_factory=factory)
         try:
             assert ready.wait(5)
-            number = service.store.details(job.task_id)["run"]
+            number = work_view.details(service.store, job.task_id)["run"]
             command = """
 import sys
 from pathlib import Path
@@ -183,7 +183,7 @@ for operation, goal in (("steer", "Read the updated checklist"), ("stop", "")):
     assert "Read the updated checklist" in seen[-1]
     old = WorkRequest("stop", ws.root, "telegram", "telegram-7", True, task_id=job.task_id, person="7", attempt=number)
     assert "stop confirmed" in service.control(old).text()
-    assert service.store.details(job.task_id)["state"] == "completed"
+    assert work_view.details(service.store, job.task_id)["state"] == "completed"
 
 
 def test_import_keeps_identical_lines_separate_and_rolls_back(ws, monkeypatch):
@@ -258,7 +258,7 @@ def test_only_one_approval_is_consumed_and_old_answers_are_stale(ws, monkeypatch
         waiting = pool.submit(ask)
         assert ready.wait(4)
         approval = ids[0]
-        assert tasks.Tasks(ws).details(task)["approvals"][0]["state"] == "pending"
+        assert work_view.details(tasks.Tasks(ws), task)["approvals"][0]["state"] == "pending"
 
         def answer(delivery):
             if change == "none" and delivery == "a":
@@ -293,11 +293,11 @@ print(WorkService(ws).control(WorkRequest("approve", ws.root, "telegram", "teleg
                     db.execute("UPDATE work_approvals SET expires = 0 WHERE id = ?", (approval,))
             if change == "restart":
                 monkeypatch.setattr(tasks, "_alive", lambda _: False)
-                assert store.details(task)["state"] == "interrupted"
+                assert work_view.details(store, task)["state"] == "interrupted"
         finally:
             answered.set()
         decision = waiting.result(timeout=4)
-        found = store.details(task)["approvals"][0]
+        found = work_view.details(store, task)["approvals"][0]
         if change != "none":
             assert decision
             assert found["state"] == ("expired" if change in ("expire", "restart") else "refused")

@@ -7,7 +7,7 @@ from contextlib import closing
 import pytest
 
 from conftest import link
-from mishmish import execution, missions, owner, tasks
+from mishmish import execution, missions, owner, tasks, work_schema
 from mishmish.missions import MissionError, Missions
 from mishmish.work_service import WorkRefused, WorkRequest, WrongProject
 from mishmish.workspace import Workspace
@@ -64,7 +64,7 @@ def without_watches(db):
     """Take version 9 out of a store, to see an older one being upgraded."""
     for table in ("watch_state", "watch_runs", "work_messages", "watches", "work_leases"):
         db.execute(f"DROP TABLE {table}")
-    db.execute(tasks.NOTICE_STATEMENTS[1])
+    db.execute(work_schema.NOTICE_STATEMENTS[1])
 
 
 def without_budgets(db):

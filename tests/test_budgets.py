@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from mishmish import budgets, missions, tasks, usage
+from mishmish import budgets, missions, tasks, usage, work_view
 from mishmish.mission_runner import MissionRunner
 from mishmish.missions import MissionError, Missions
 from mishmish.work_service import WorkRefused, WorkRequest, WorkService
@@ -90,7 +90,7 @@ def test_an_attempt_whose_worker_never_started_is_given_back(repo):
     found = run(repo, mission, crew)  # it only says what must be reviewed
     assert "reviewed" in reason(found, "top") and spent(repo, mission)["attempts"] == 1
     del crew.acts["top"]
-    by_hand(repo, top, "codex", crew, attempt=Missions(repo).store.details(top)["run"])
+    by_hand(repo, top, "codex", crew, attempt=work_view.details(Missions(repo).store, top)["run"])
     assert run(repo, mission, crew)["state"] == "completed" and spent(repo, mission)["attempts"] == 2
 
 
@@ -110,7 +110,7 @@ def test_time_is_added_up_across_brains_and_ends_the_attempt_that_reaches_the_li
     found = run(repo, mission, crew)
     assert states(found)["top"] == "failed" and "60 minutes" in reason(found, "top")
     assert found["state"] == "blocked" and "60 minutes" in found["reason"]
-    assert Missions(repo).store.details(top)["state"] == "paused"
+    assert work_view.details(Missions(repo).store, top)["state"] == "paused"
     assert (Missions(repo).store.worktree(top) / "partial.txt").is_file()
     assert crew.ran == ["top", "other", "top"]
 
@@ -132,7 +132,7 @@ def test_a_timeout_records_what_may_have_happened_for_review(repo, clock):
 
     mission = approved(repo, task("top"))
     found = run(repo, mission, worker)
-    number = Missions(repo).store.details(found["steps"][0]["task"])["run"]
+    number = work_view.details(Missions(repo).store, found["steps"][0]["task"])["run"]
     assert "60 minutes" in reason(found, "top") and "Review unresolved actions" in reason(found, "top")
     extend(repo, mission, minutes=60)
     crew = Crew()
@@ -148,7 +148,7 @@ def test_a_check_is_ended_by_the_limit_too(repo, clock):
     found = run(repo, mission, Crew(top=then_slow))
     assert time.time() - began < 25
     assert "60 minutes" in reason(found, "top")
-    assert Missions(repo).store.details(found["steps"][0]["task"])["state"] == "paused"
+    assert work_view.details(Missions(repo).store, found["steps"][0]["task"])["state"] == "paused"
 
 
 def test_the_deadline_ends_an_attempt_and_can_be_moved(repo, clock):
@@ -199,9 +199,9 @@ def test_checking_a_result_again_uses_nothing(repo, clock):
     top = run(repo, mission, Crew())["steps"][0]["task"]
     before = spent(repo, mission)
     clock.value += 600 * MINUTE
-    number = Missions(repo).store.details(top)["run"]
+    number = work_view.details(Missions(repo).store, top)["run"]
     WorkService(repo).decide(WorkRequest("check", repo.root, "cli", "cli", True, task_id=top, attempt=number))
-    assert spent(repo, mission) == before and Missions(repo).store.details(top)["state"] == "completed"
+    assert spent(repo, mission) == before and work_view.details(Missions(repo).store, top)["state"] == "completed"
 
 
 # ----------------------------------------------------------------------------- subscription limits
@@ -255,7 +255,7 @@ def test_usage_that_could_not_be_measured_pauses_a_strict_mission_until_the_owne
     crew = Crew(one=unmeasured)
     mission = approved(repo, task("one"), task("two"), **limits(usage=10))
     found = metered(repo, mission, crew, meter)
-    number = Missions(repo).store.details(found["steps"][0]["task"])["run"]
+    number = work_view.details(Missions(repo).store, found["steps"][0]["task"])["run"]
     assert crew.ran == ["one"] and found["spent"]["unknown"] == [number] and "unknown" in found["reason"]
     meter.silent = False
     assert metered(repo, mission, crew, meter)["state"] == "blocked"

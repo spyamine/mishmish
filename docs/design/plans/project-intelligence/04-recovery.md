@@ -44,9 +44,13 @@ Attach criteria at task creation. Run permitted checks against the correct workt
 
 **Consolidation before 05** (from the [section 04 review](../../reviews/2026-12-17-section-04.md)) — one task model
 including saved requests, one transition table, a scheduled origin without a conversation, owner notices for approvals,
-review before retrying unobserved actions, and acceptance bound to the checked revision. Kept for later: interface text
-in `tasks.py`, the Agent's per-conversation stop tables, the `safety`/`work_approval` coupling, `Journal` living in
-`handoff.py`, and `tools.RUNTIME` as the carrier that the older tools still read.
+review before retrying unobserved actions, and acceptance bound to the checked revision.
+
+**Structure, after 08** — `tasks.py` is the store only. Tables, states, journal and words have modules of their own, and none of
+what uses the store is imported by it. `safety` and `policy` reach tracked work only through `execution.py`. The Agent keeps one
+record per running conversation, and every stop of tracked work is written down, also Ctrl-C and the page's Stop. Kept on
+purpose: `tools.RUNTIME` carries the context to the tools. Every permission check reads it, and replacing it would change no
+behavior.
 
 **Tests** — test_work_consolidation.py, test_delegation.py, test_legume_mode.py, test_brain_survival.py, test_brain_chain.py and new test_work_migrations.py and test_recovery.py.
 

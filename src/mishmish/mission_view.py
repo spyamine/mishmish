@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 
-from . import budgets, policy, tasks, verify
+from . import budgets, policy, tasks, verify, work_view
 from .brains import PROGRAMS
 from .compat import getenv
 from .execution import WORKTREE
@@ -41,7 +41,7 @@ def _item(missions: Missions, plan: dict, step: dict) -> dict:
              "attempt": None, "verification": None, "accepted": "no", "verified": False, "checks": [], "report": "",
              "worktree": None, "changes": "", "approvals": [], "recovery": "", "reviewable": False}
     if step["task"]:
-        task = missions.store.details(step["task"])
+        task = work_view.details(missions.store, step["task"])
         found.update({name: task[name] for name in ("verification", "accepted", "checks", "report", "worktree", "changes", "recovery")},
                      attempt=task["run"], approvals=[request for request in task["approvals"] if request["state"] == "pending"])
         found["reviewable"] = missions.reviewable(step["task"])
@@ -168,7 +168,7 @@ def _item_lines(item: dict) -> list[str]:
         lines.append(f"  {_line(item['reason'])}")
     if item["state"] == "completed" and item["task"]:
         accepted = " · accepted by you" if item["accepted"] == "yes" else ""
-        lines.append(f"  Verification: {tasks.VERIFICATION[item['verification']]}{accepted}")
+        lines.append(f"  Verification: {work_view.VERIFICATION[item['verification']]}{accepted}")
     lines += [f"  Check {check['outcome']}: {printable(check['command'])}" for check in item["checks"]]
     if item["report"] and item["state"] == "completed":
         lines.append(f"  Worker's report: {_line(item['report'])}")

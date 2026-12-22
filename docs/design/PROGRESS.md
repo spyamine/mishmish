@@ -577,6 +577,15 @@ A second static review named three remaining risks. All three were real, and eac
 - **After a last review** — Private now needs Ollama to list the model, by the name Ollama uses, as one that runs on this computer; an alias without its tag could pass before. Saving a skill on the page no longer approves other files in its folder that you never reviewed (12 more tests).
 - **Next exact action** — platform CI for gates 01 to 08.
 
+### 2026-12-22 · Sections 04 and 08 · What the reviews had left · from 52d3f64
+
+- **08B** — a skill of the hive that you turned off stays off when the hive is out of reach and you add, install, grow or forget one of that name. What you turn off now notes whether there was a hive then.
+- **04, structure** — `tasks.py` split into the store, `work_schema.py`, `work_states.py`, `work_journal.py`, `work_view.py` and `mission_steps.py`. The store and the permission rules no longer import what is built on them, and a test keeps it so. The schema of a new store is the same, statement for statement.
+- **04, behavior** — Ctrl-C and the page's Stop are now written down for tracked work and missions, like `/stop`, so they count if Mishmish is closed before the worker has stopped.
+- **Decided** — `tools.RUNTIME` stays the carrier of the context (see 04-recovery.md).
+- **Tests** — full suite, macOS, Python 3.10: 2824 passed, 1 skipped, 1 failed. That one also failed before: it could only pass before 09:00 UTC. It is fixed, and its file passes. CI: not run.
+- **Next exact action** — platform CI for gates 01 to 08.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

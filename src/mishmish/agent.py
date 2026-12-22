@@ -11,13 +11,14 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
 from . import tools  # first: loading it also loads the tool modules that import it back
-from . import brains, chats, delegate, handoff, learning, legume, mission_view, policy, tasks, usage, work_service
+from . import brains, chats, delegate, handoff, learning, legume, mission_view, policy, tasks, usage, work_journal, work_service, work_view
 from .brains import PROGRAMS, BrainSpec
 from .brains import resolve_chain as brains_resolve
 from .failures import classify
@@ -37,6 +38,18 @@ class Event:
 
 
 EventHandler = Callable[[Event], None]
+
+
+@dataclass
+class Running:
+    """What one conversation is doing right now, until it is over."""
+    busy: bool = True  # False: it takes no notes any more, or its helper hasn't started
+    cancelled: bool = False
+    request: WorkRequest | None = None  # tracked work: who asked for it, and from where
+    task: str = ""
+    attempt: int | None = None  # None until the worker claimed one
+    mission: str = ""
+
 
 # What the model is told when you add a message while it is still working.
 STEER_NOTE = ("[Your human sent this while you were working. Read it now and take it into account from here on; "
@@ -137,13 +150,9 @@ class Agent:
         self._locks_guard = threading.Lock()
         # Live steering: messages sent while a turn runs are read by the model at its next step.
         self._steer_guard = threading.Lock()
-        self._running: set[str] = set()
-        self._delegate_tasks: dict[str, str] = {}
-        self._delegate_attempts: dict[str, int] = {}
-        self._missions: dict[str, str] = {}  # the mission each conversation is carrying out
+        self._running: dict[str, Running] = {}
         self._readers: dict[str, tuple] = {}  # who each running turn is for: channel, person, private, shared
         self._steering: dict[str, list[str]] = {}
-        self._cancelled: set[str] = set()
 
     @property
     def provider(self):
@@ -207,18 +216,34 @@ class Agent:
         self._notify(session_id, "model", brain=spec.label, model=model)
 
     # ---------------------------------------------------------------- steering (talk to it while it works)
-    def is_running(self, session_id: str) -> bool:
+    @contextmanager
+    def _working(self, session_id: str, **what: Any):
+        """Everything known about a running conversation begins and ends here."""
         with self._steer_guard:
-            return session_id in self._running
+            live = self._running[session_id] = Running(**what)
+        try:
+            yield live
+        finally:
+            with self._steer_guard:
+                self._running.pop(session_id, None)
+                self._readers.pop(session_id, None)
+                self._steering.pop(session_id, None)
+
+    def _live(self, session_id: str) -> Running:
+        """A copy, so what it says belongs together. One that isn't busy when nothing runs."""
+        with self._steer_guard:
+            return replace(self._running.get(session_id) or Running(busy=False))
+
+    def is_running(self, session_id: str) -> bool:
+        return self._live(session_id).busy
 
     def running_delegate_task(self, session_id: str) -> str | None:
-        with self._steer_guard:
-            return self._delegate_tasks.get(session_id)
+        return self._live(session_id).task or None
 
     def busy_with(self, session_id: str) -> str | None:
         """What to answer while this conversation runs work that can't read notes. None when it doesn't."""
-        with self._steer_guard:
-            mission, task = self._missions.get(session_id), self._delegate_tasks.get(session_id)
+        live = self._live(session_id)
+        mission, task = live.mission, live.task
         if mission:
             return f"Mission {mission} is running. Use /mission status {mission}, /mission pause {mission} or /stop."
         return f"Task {task} is running. Use /delegate status {task} or /stop." if task else None
@@ -229,35 +254,42 @@ class Agent:
         if readers and policy.is_shared(self.ws, *readers[:3]) != readers[3]:
             return False  # who can read this chat changed, so it belongs to the next turn, in a conversation of its own
         with self._steer_guard:
-            if session_id not in self._running or session_id in self._delegate_tasks or session_id in self._missions:
+            live = self._running.get(session_id)
+            if live is None or not live.busy or live.task or live.mission:
                 return False
             self._steering.setdefault(session_id, []).append(text)
             return True
 
     def cancel(self, session_id: str) -> bool:
-        """Ask the running turn to stop after its current step (a tool call already started is not killed)."""
+        """Ask the running turn to stop after its current step (a tool call already started is not killed). For tracked work it is
+        also written down, like any other stop, so it still counts if Mishmish is closed before the worker has stopped."""
         with self._steer_guard:
-            if session_id not in self._running:
+            live = self._running.get(session_id)
+            if live is None or not live.busy:
                 return False
-            self._cancelled.add(session_id)
-            return True
+            live.cancelled = True
+            live = replace(live)
+        if live.request:
+            try:
+                self._record_stop(live, replace(live.request, delivery=""))
+            except Exception:
+                pass  # it stops all the same: the worker looks at `cancelled` too
+        return True
+
+    def _record_stop(self, live: Running, asked: WorkRequest) -> str:
+        if live.mission:
+            return mission_view.command(self.ws, asked, "stop", live.mission)
+        if live.attempt is None:
+            return "The worker is being prepared. Check its status for the attempt number."
+        return WorkService(self.ws).control(replace(asked, operation="stop", task_id=live.task, attempt=live.attempt)).text()
 
     def request_stop(self, session_id: str, channel: str, *, private=True, person="", delivery="") -> str:
-        with self._steer_guard:
-            task_id = self._delegate_tasks.get(session_id)
-            number = self._delegate_attempts.get(session_id)
-            mission = self._missions.get(session_id)
-        if mission:
-            return mission_view.command(self.ws, WorkRequest("stop", self.ws.root, channel, session_id, private,
-                                                             person=str(person or "")), "stop", mission)
-        if not task_id:
+        live = self._live(session_id)
+        if not live.task and not live.mission:
             return "✋ Stopping." if self.cancel(session_id) else "Nothing is running."
-        if number is None:
-            return "The worker is being prepared. Check its status for the attempt number."
-        request = WorkRequest("stop", self.ws.root, channel, session_id, private, task_id=task_id,
-                              person=str(person or ""), delivery=str(delivery or ""), attempt=number)
         try:
-            return WorkService(self.ws).control(request).text()
+            return self._record_stop(live, WorkRequest("stop", self.ws.root, channel, session_id, private, person=str(person or ""),
+                                                       delivery="" if live.mission else str(delivery or "")))
         except (work_service.WorkRefused, tasks.TaskError) as error:
             return str(error)
 
@@ -266,13 +298,12 @@ class Agent:
         state in the same breath, so a message can't slip in between 'nothing left' and 'done'."""
         with self._steer_guard:
             items = self._steering.pop(session_id, [])
-            if finishing and not items:
-                self._running.discard(session_id)
+            if finishing and not items and session_id in self._running:
+                self._running[session_id].busy = False
             return items
 
     def _was_cancelled(self, session_id: str) -> bool:
-        with self._steer_guard:
-            return session_id in self._cancelled
+        return self._live(session_id).cancelled
 
     def _lock(self, session_id: str) -> threading.Lock:
         with self._locks_guard:
@@ -440,9 +471,6 @@ class Agent:
         with self._lock(session_id):
             tools.set_turn(channel, session_id, approver, person, private)
             tools.RUNTIME.objective = user_text
-            with self._steer_guard:
-                self._running.add(session_id)
-                self._cancelled.discard(session_id)
 
             def work() -> str:
                 if self.router is None:
@@ -479,14 +507,8 @@ class Agent:
                 self._start_requested_chat(session_id, emit)
                 return reply
 
-            try:
+            with self._working(session_id):
                 return self._watched_turn(session_id, channel, lambda: self._for_its_readers(channel, emit, work), text=user_text)
-            finally:
-                with self._steer_guard:
-                    self._running.discard(session_id)
-                    self._readers.pop(session_id, None)
-                    self._cancelled.discard(session_id)
-                    self._steering.pop(session_id, None)
 
     def _offer_accounts(self, turn: Turn) -> None:
         """Doesn't hold up the reply: on chat channels the question arrives beside it. The terminal asks in place."""
@@ -520,7 +542,7 @@ class Agent:
         turn.required = required
         text = self._with_experience(raw_text)
         scope = "turn-" + uuid4().hex
-        journal = handoff.Journal(self.ws, scope)
+        journal = work_journal.Journal(self.ws, scope)
         handoff.append(self.ws, session_id, "user", raw_text, status="pending", checkpoint=scope)
         used: list[str] = []
 
@@ -548,7 +570,7 @@ class Agent:
             legume.release(self.ws, turn.saved, interrupted=turn.partial)  # what a brain answered is off the list by now
 
     def _try_brains(self, turn: Turn, text: str, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver,
-                    required: str | None, used: list[str], tracked: EventHandler, journal: handoff.Journal) -> str:
+                    required: str | None, used: list[str], tracked: EventHandler, journal: work_journal.Journal) -> str:
         confirmed = ""
         while True:
             brain = self._choose(turn)
@@ -584,7 +606,7 @@ class Agent:
                     tools.RUNTIME.recovering = True
                     reply = handoff.redacted(self.ws, str(failure), 1000)
                     if unresolved:
-                        reply = f"{handoff.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
+                        reply = f"{work_journal.REVIEW_REQUIRED}\nUnresolved actions: {unresolved}"
                     handoff.append(self.ws, session_id, "assistant", reply, spec.session_key, used, "failed")
                     if unresolved:
                         self.last_turns[session_id] = {"brain": spec.session_key, "failed": True}
@@ -689,7 +711,7 @@ class Agent:
                          on_event: EventHandler | None = None, approver=None, *, private: bool = True, person: object = "",
                          request_id: str | int | None = None, on_status: EventHandler | None = None) -> str:
         """Explicit delegation creates a trackable task in an owner's terminal or private chat."""
-        operation = action if action in (*tasks.COMMANDS, "once") else "start"
+        operation = action if action in (*work_view.COMMANDS, "once") else "start"
         request = WorkRequest(operation, self.ws.root, channel, session_id, private, delivery=str(request_id or ""),
                               person=str(person or ""))
         try:
@@ -727,22 +749,13 @@ class Agent:
         emit = self._watched(request.actor, on_event, on_status)
 
         def work() -> str:
-            with self._steer_guard:
-                self._running.add(request.actor)
-                self._missions[request.actor] = mission
-                self._cancelled.discard(request.actor)
-            try:
+            with self._working(request.actor, request=request, mission=mission):
                 MissionRunner(self.ws, helper_factory=self.helper_factory,
                               read_usage=self.router.read_usage if self.router else None,
                               stop_check=lambda: self._was_cancelled(request.actor)).run(
                                   request, mission, lambda kind, data: emit(Event(kind, data)))
                 return mission_view.text(mission_view.overview(self.ws, request, mission))
-            finally:
-                with self._steer_guard:
-                    self._running.discard(request.actor)
-                    self._missions.pop(request.actor, None)
-                    self._cancelled.discard(request.actor)
-                    self._steering.pop(request.actor, None)
+
         return self._watched_turn(request.actor, request.origin, lambda: self._for_its_readers(request.origin, emit, work),
                                   doing=f"carrying out mission {mission}")
 
@@ -760,12 +773,7 @@ class Agent:
         """A check can take a while, so it shows as running and Stop reaches it, like the work it checks."""
         tools.set_turn(request.origin, request.actor, None, request.person, request.private)
         tools.RUNTIME.access = policy.access(self.ws, request.origin)
-        with self._steer_guard:
-            self._running.add(request.actor)
-            self._delegate_tasks[request.actor] = request.task_id
-            self._delegate_attempts[request.actor] = request.attempt
-            self._cancelled.discard(request.actor)
-        try:
+        with self._working(request.actor, request=request, task=request.task_id, attempt=request.attempt):
             found: list[work_service.WorkResult] = []
 
             def decide() -> str:
@@ -774,12 +782,6 @@ class Agent:
 
             changed = self._for_its_readers(request.origin, lambda event: None, decide)
             return work_service.WorkResult(reply=changed) if changed else found[0]
-        finally:
-            with self._steer_guard:
-                self._running.discard(request.actor)
-                self._delegate_tasks.pop(request.actor, None)
-                self._delegate_attempts.pop(request.actor, None)
-                self._cancelled.discard(request.actor)
 
     def run_accepted(self, accepted: work_service.Accepted, on_event: EventHandler | None = None,
                      on_status: EventHandler | None = None) -> str:
@@ -799,27 +801,17 @@ class Agent:
         tools.RUNTIME.access = policy.access(self.ws, request.origin)
         emit = self._watched(request.actor, on_event, on_status)
 
-        def claimed(number):
-            with self._steer_guard:
-                self._delegate_attempts[request.actor] = number
-
         def work():
-            with self._steer_guard:
-                self._running.add(request.actor)
-                self._delegate_tasks[request.actor] = accepted.task_id
-                self._cancelled.discard(request.actor)
-            try:
+            with self._working(request.actor, request=request, task=accepted.task_id) as live:
+                def claimed(number):
+                    with self._steer_guard:
+                        live.attempt = number
+
                 return WorkService(self.ws).dispatch(
                     accepted, helper_factory=self.helper_factory, read_usage=self.router.read_usage if self.router else None,
                     emit=lambda kind, data: emit(Event(kind, data)), cancelled=lambda: self._was_cancelled(request.actor),
                     claimed=claimed)
-            finally:
-                with self._steer_guard:
-                    self._running.discard(request.actor)
-                    self._delegate_tasks.pop(request.actor, None)
-                    self._delegate_attempts.pop(request.actor, None)
-                    self._cancelled.discard(request.actor)
-                    self._steering.pop(request.actor, None)
+
         return self._watched_turn(request.actor, request.origin,
                                   lambda: self._for_its_readers(request.origin, self._watched(request.actor, on_event), work),
                                   doing=f"delegating task {accepted.task_id}")
@@ -841,8 +833,6 @@ class Agent:
         with self._lock(session_id):
             tools.set_turn(channel, session_id, approver, person, private)
             tools.RUNTIME.objective = task
-            with self._steer_guard:
-                self._cancelled.discard(session_id)
 
             def work() -> str:
                 self._open_conversation(session_id, channel, emit)
@@ -851,17 +841,11 @@ class Agent:
                 except delegate.DelegationError as error:
                     return str(error)
 
-            try:
+            with self._working(session_id, busy=False):
                 # In a chat, this word is whatever came after /delegate, so only a real program's name is repeated.
                 who = program if program in PROGRAMS else "a helper"
                 return self._watched_turn(session_id, channel, lambda: self._for_its_readers(channel, emit, work),
                                           doing=f"handing a job to {who}")
-            finally:
-                with self._steer_guard:
-                    self._running.discard(session_id)
-                    self._readers.pop(session_id, None)
-                    self._cancelled.discard(session_id)
-                    self._steering.pop(session_id, None)
 
     def _after_proposal(self, brain: Brain, reply: str, session_id: str, channel: str, emit: EventHandler, approver,
                         turn: Turn) -> str:
@@ -911,7 +895,7 @@ class Agent:
         self._check_access(channel)
         spec = delegate.helper_spec(self.ws, program)
         with self._steer_guard:  # stays "running", so `stop` reaches the helper and notes wait for the main brain
-            self._running.add(session_id)
+            self._running.setdefault(session_id, Running()).busy = True
         say = lambda text: self._say(text, channel, emit)
         say(f"🤝 {spec.label} is on it. Say /stop to end it. Anything you send meanwhile goes to me when it's done.")
         self._notify_model(session_id, spec)
@@ -942,7 +926,7 @@ class Agent:
         self._learn_from(result, say, approver)
         note = delegate.result_note(result)
         with self._steer_guard:
-            self._cancelled.discard(session_id)
+            self._running[session_id].cancelled = False
         if self.router is None:
             brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox, self.ws.system_prompt)
             return self._run_on(brain, note, session_id, channel, emit)
