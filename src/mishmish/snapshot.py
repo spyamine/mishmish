@@ -88,7 +88,9 @@ def brain(ws: Workspace, now: float) -> dict:
             return {"state": "ready", "label": spec.label}
     if any(spec.is_local for spec in chain):
         return {"state": "unknown", "label": "only a model on this computer, which wasn't asked"}
-    return {"state": "unavailable", "label": "no brain can answer now"}
+    from . import presets
+
+    return {"state": "unavailable", "label": "Private is on, and no model on this computer is set up" if presets.private(ws) else "no brain can answer now"}
 
 
 def of(ws: Workspace, now: float | None = None) -> dict:

@@ -31,7 +31,7 @@ def windows(ws):
     for name, items in sources:
         chunk, users = [], 0
         for item in items:
-            if item.get('role') not in ('user', 'assistant'):
+            if item.get('role') not in ('user', 'assistant') or item.get('private'):
                 continue
             if item['role'] == 'user' and users >= learning.WINDOW_TURNS:
                 result.append((name, chunk))
@@ -162,7 +162,7 @@ def review(ws, ask: Callable[[str], str] = input, say=print, factory=None):
         else:
             spec = learning.main_spec(ws)
             if spec is None:
-                say('Choose a Codex or Claude Code brain first, then run /learn history.')
+                say(learning.no_brain(ws))
                 return
             say('This reviews new or changed project docs (CLAUDE.md, AGENTS.md, README, docs/…) and up to six batches '
                 'of active and archived chats using your brain account. '

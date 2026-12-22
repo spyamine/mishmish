@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets). Platform CI for the finished sections is still open.**
+**Next up — [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults). Platform CI for the finished sections is still open.**
 
-**30 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**31 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 
@@ -19,7 +19,7 @@ Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
-| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 2/4 | Pending | 7 |
+| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 3/4 | Pending | 7 |
 
 ## Work items
 
@@ -78,7 +78,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - [x] [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse)
 - [x] [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth)
-- [ ] [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets)
+- [x] [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets)
 - [ ] [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults)
 
 ## Evidence and decisions
@@ -538,6 +538,18 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — the draft is the lesson in a skill's shape, so it is as good as the lesson. A level change is noted when somebody looks at it, not at the moment it happens.
 - **Rollback** — turn the skill off or restore a version. Removing the feature leaves lessons and skills as they are.
 - **Next exact action** — 08C: presets in `brains.py`, filter first and then rank, Private checked at the one place where a brain is made.
+
+### 2026-12-22 · 08C · Done · from 4eb9a63
+
+- **Built** — `presets.py`: `off`, `auto`, `best`, `economy` or `private`, on this computer only and chosen only by you. `resolve_chain` is the usual chain, then filtered, then ranked, so a preset can't add a brain or an account. Your list, your order, the brain you put first, and the first brain while switching isn't automatic all stay in place. Without a preset the chain is exactly the old one.
+- **Ranking** — Best: strong models, local ones last. Economy: everyday models, local first, then subscriptions, then paid brains by the price you gave; an unknown price comes last and is never taken for zero. Ties keep the usual order.
+- **Private** — asked again wherever a brain is made: chat, helpers, tracked work accepted earlier, missions, learning, history review, the lockdown test, and OpenAI transcription. Local means an Ollama address on this computer, no proxy in between, and no model that Ollama runs on its own servers. Not knowing is a no. Automatic usage checks stop too.
+- **Leaving Private** — what the plan didn't name: the chat's record is handed to the next brain. What was said in Private is now marked there and isn't handed on, learned from, or found by `recall_chats`. A request saved in Private waits for your yes.
+- **Explained** — `mishmish brain why`, `/brain why` and "Why this order" on the page: every brain with its place, or why it isn't used. When nothing may answer, the reply says so and that nothing was sent.
+- **Tests** — new `test_presets.py` (55): tables for local outage, unknown cost, pinned account, no consent, used-up quota, a brain that can't be confined and a switch between vendors. One Private run has a tripwire on sockets and vendor programs, and nothing left. 17 related files in parallel, 590 passed (macOS, Python 3.10). CI was not run.
+- **Limits** — Private is about who thinks. Telegram and Discord still carry their messages, and a page it opens or a command you allow can use the network. A note or lesson a local brain saves is an ordinary one afterwards. Work already running goes on until you stop it. The first and the last are said when you turn it on, and the second too. The local models were pretend ones: no real Ollama was asked.
+- **Rollback** — `mishmish brain preset off`.
+- **Next exact action** — 08D: replay fixed tasks against each preset, publish the table, and leave defaults alone unless it proves something.
 
 ### Template for the next update
 

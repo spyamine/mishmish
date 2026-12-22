@@ -991,7 +991,7 @@ class Agent:
         words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
         from . import context
 
-        note = handoff.build_note(handoff.entries(self.ws, session_id), seen, key, brain.spec.is_local,
+        note = handoff.build_note(handoff.for_a_brain(self.ws, handoff.entries(self.ws, session_id)), seen, key, brain.spec.is_local,
                                   words.get("text") if words.get("brain") != key else None, turn.partial,
                                   context.said_already(self.ws, context.here(self.ws, turn.channel)), confirmed=confirmed,
                                   redact=lambda value: handoff.redacted(self.ws, value, handoff.LOG_CHARS))

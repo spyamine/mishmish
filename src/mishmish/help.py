@@ -226,6 +226,14 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
       auto   warns, switches at 95% or when a brain fails, and tells you
       ask    warns and proposes first. With no answer, only local help: nothing goes to another vendor
       off    warns only. When the brain is out, you get a plain status reply
+  mishmish brain preset NAME         what matters when brains are chosen (off: as before)
+      auto      the usual order
+      best      the strong model of each brain
+      economy   everyday models, and what costs nothing more first
+      private   only a model on this computer: no other brain gets your chats, tasks, lessons or voice messages.
+                What you said meanwhile isn't handed on when you turn it off. Telegram, Discord, web pages it opens and
+                commands you allow still use the network
+  mishmish brain why                 why each brain is where it is, and why another isn't used
   mishmish brain use NAME            prefer a brain (failover still works)
   mishmish brain order A B C         change the order
   mishmish brain chain A B C         use only these brains, accounts included, and switch by itself (off = automatic)

@@ -201,6 +201,10 @@ def append(ws: Workspace, session_id: str, role: str, text: str, brain: str = ""
              "tools": tools or [], "status": status, "whole": True}
     if checkpoint:
         entry["checkpoint"] = checkpoint
+    from . import presets
+
+    if presets.private_now(ws):
+        entry["private"] = True
     with log_path(ws, session_id).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -217,6 +221,31 @@ def entries(ws: Workspace, session_id: str, folder: Path | None = None) -> list[
             continue
         if isinstance(item, dict):
             out.append(item)
+    return out
+
+
+KEPT_HERE = "(This part was said while Private was on. It stays on this computer, so you can't read it. Your human can repeat what you need.)"
+
+
+def not_private(items: list[dict]) -> list[dict]:
+    """Without what was said while Private was on: for whatever thinks about it later."""
+    return [entry for entry in items if not entry.get("private")]
+
+
+def for_a_brain(ws: Workspace, items: list[dict]) -> list[dict]:
+    """The record as the next brain may have it, entry for entry: outside Private, only that something was said."""
+    from . import presets
+
+    if presets.private(ws):
+        return items
+    out, told = [], False
+    for entry in items:
+        if not entry.get("private"):
+            out.append(entry)
+            told = False
+            continue
+        out.append({"role": "assistant", "text": "" if told else KEPT_HERE, "brain": "floor" if told else "mishmish"})
+        told = True
     return out
 
 

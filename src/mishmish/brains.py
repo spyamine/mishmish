@@ -150,9 +150,13 @@ def pending_consent(ws: Workspace) -> list[str]:
             and not any(parse_entry(e)[0] == p for e in enabled_entries(ws))]
 
 
-def _order(ws: Workspace) -> list[str]:
-    value = settings(ws).get("order")
+def _list(ws: Workspace, key: str) -> list[str]:
+    value = settings(ws).get(key)
     return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def _order(ws: Workspace) -> list[str]:
+    return _list(ws, "order")
 
 
 def chain_setting(ws: Workspace) -> list[str] | None:
@@ -217,7 +221,9 @@ def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = No
     legacy = ws.config.get("model") if kind == ws.config.get("provider") and not _order(ws) else None
     everyday, strong = models.get("everyday") or legacy, models.get("strong")
     account = account_for(ws, kind) if account is None else account
-    chosen = level(ws)
+    from . import presets
+
+    chosen = level(ws) or (None if models.get("chat") else presets.level(ws, kind))
     if chosen:  # the same level on every brain, so a switch doesn't change the work (2026-12-09 spec, section 5.3)
         from . import accounts, levels
 
@@ -231,6 +237,13 @@ def _spec(ws: Workspace, name: str, kind: str, role: str, cap: float | None = No
 
 
 def resolve_chain(ws: Workspace) -> list[BrainSpec]:
+    """The brains to try, best first, as the preset has it (presets.py). Without one, the usual chain."""
+    from . import presets
+
+    return presets.arrange(ws, usual_chain(ws))
+
+
+def usual_chain(ws: Workspace) -> list[BrainSpec]:
     """The brains to try, best first, with additional accounts included only by explicit project choice."""
     cfg = settings(ws)
     wanted = chain_setting(ws)
@@ -349,8 +362,11 @@ def project_inventory(ws: Workspace) -> list[BrainSpec]:
 
 def health(ws: Workspace, spec: BrainSpec, now: float | None = None) -> Health:
     """Can this brain think right now? Uses no allowance: only local checks and remembered failures."""
-    from . import legume, usage
+    from . import legume, presets, usage
 
+    kept_out = presets.refusal(ws, spec)
+    if kept_out:
+        return Health("off", kept_out)
     now = time.time() if now is None else now
     entry = homestore.cooldown(spec.key, now)
     if spec.kind == "claude_code":
@@ -387,6 +403,8 @@ def describe_health(spec: BrainSpec, state: Health, now: float | None = None) ->
 
 def build_provider(ws: Workspace, spec: BrainSpec):
     """Create the provider for a brain. Raises when it can't be built; the router treats that as unavailable."""
+    from . import presets
     from .providers import make_provider
 
+    presets.check(ws, spec)
     return make_provider(ws, spec)

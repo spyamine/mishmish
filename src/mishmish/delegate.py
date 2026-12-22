@@ -291,11 +291,21 @@ def evidence_of(ws: Workspace, lessons: list, known: str) -> list[tuple[str, str
         return []
 
 
+def _check_private(ws: Workspace, spec: BrainSpec) -> None:
+    from . import presets
+
+    try:
+        presets.check(ws, spec)
+    except PermissionError as error:
+        raise DelegationError(str(error)) from None
+
+
 def helper_spec(ws: Workspace, program: str) -> BrainSpec:
     """Delegated coding uses the strong model, on that program's current account."""
     if program not in brains.PROGRAMS:
         raise DelegationError(f"Delegate to one of: {', '.join(brains.PROGRAMS)}.")
     spec = brains._spec(ws, program, program, "helper")
+    _check_private(ws, spec)
     if brains.project_disabled(ws, spec):
         raise DelegationError(f"{brains.key_label(spec.project_entry)} is blocked in this project.")
     return replace(spec, model=spec.strong_model or spec.everyday_model)
@@ -303,6 +313,7 @@ def helper_spec(ws: Workspace, program: str) -> BrainSpec:
 
 def make_helper(ws: Workspace, spec: BrainSpec, stop_check: Callable[[], bool]):
     """A fresh backend, working in the project, whose process tree knows it's a helper."""
+    _check_private(ws, spec)
     extra = {"MISHMISH_HELPER": "1"}
     if spec.kind == "claude_code":
         from .providers import claude_code
@@ -357,6 +368,7 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         emit(kind, data)
 
     try:
+        _check_private(ws, spec)
         backend = (factory or make_helper)(ws, spec, stop_check)
         shared = policy.shared_now(ws, channel)
         allowed = policy.brain(ws, backend, channel, spec.label)

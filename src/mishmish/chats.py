@@ -298,10 +298,15 @@ def _history_here(ws: Workspace) -> list[dict]:
     shared. A chat saved without saying who could read it counts as private."""
     from .policy import SHARED, shared_now
 
+    from . import presets
+
+    found = history(ws)
+    if not presets.private(ws):  # what was said while Private was on isn't for a brain that may think elsewhere
+        found = [m for m in found if not any(e.get("private") for e in handoff.entries(ws, "session", ws.sessions_dir / "archive" / m["id"]))]
     if not shared_now(ws, getattr(tools.RUNTIME, "channel", None)):
-        return history(ws)
+        return found
     session = getattr(tools.RUNTIME, "session", None)
-    return [m for m in history(ws) if session and m.get("session") == session and m.get("access") == SHARED]
+    return [m for m in found if session and m.get("session") == session and m.get("access") == SHARED]
 
 
 def _recall_chats(ws: Workspace, args: dict) -> str:

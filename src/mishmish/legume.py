@@ -31,6 +31,7 @@ from typing import Callable
 
 from . import tools as tools_module
 from . import brains as brains_module
+from . import presets
 from .brains import BrainSpec, Health, describe_health, ollama_url, resolve_chain, health as brain_health
 from .deferred import Deferred, acting_for
 from .net import http_json
@@ -114,7 +115,7 @@ def _queue(ws: Workspace, args: dict) -> str:
 
 def status_text(ws: Workspace, now: float | None = None) -> str:
     """Which brains are out, when each should be back, and what is waiting for them. No model involved."""
-    lines = []
+    lines = ["Private is on: only a model on this computer is used, because your human chose that."] if presets.private(ws) else []
     for spec in resolve_chain(ws):
         state = brain_health(ws, spec, now)
         extra = f" ({legume_model(ws, spec) or 'no model'})" if spec.role == "legume" else ""
@@ -215,6 +216,8 @@ def add_to_queue(ws: Workspace, request: str, session: str | None = None, channe
     item = {"ts": time.time(), "request": request[:4000]}
     session = session or getattr(tools_module.RUNTIME, "session", None)
     channel = channel or getattr(tools_module.RUNTIME, "channel", None)
+    if presets.private_now(ws):
+        item["said_in_private"] = True
     if session:
         item["session"] = str(session)
     if channel:
@@ -271,6 +274,8 @@ def held(ws: Workspace, item: dict) -> str | None:
         return "it was started, and stopped partway"
     if item.get("imported"):
         return "it was imported from an older queue and needs review"
+    if item.get("said_in_private") and not presets.private(ws):
+        return "you asked it while Private was on, and now it would go to a brain outside this computer"
     then = _rights_then(item)
     now = rights(ws, item.get("channel") or "terminal", item.get("person", ""), item.get("private") is True)
     if OWNER in now and not asked_by_owner(item):
@@ -422,6 +427,15 @@ def installed_models(ws: Workspace) -> dict[str, int] | None:
     if not isinstance(models, list):
         return None
     return {m["name"]: int(m.get("size") or 0) for m in models if isinstance(m, dict) and m.get("name")}
+
+
+def remote_models(ws: Workspace) -> set[str] | None:
+    """Models in Ollama's list that really run on somebody else's computer. None when it can't be asked."""
+    try:
+        data = http_json("GET", f"{ollama_url(ws)}/api/tags", timeout=HTTP_TIMEOUT)
+        return {m["name"] for m in data["models"] if m.get("remote_host") or m.get("remote_model")}
+    except Exception:
+        return None
 
 
 def reports_tools(ws: Workspace, model: str) -> bool:
@@ -881,6 +895,8 @@ class Comeback:
 # ----------------------------------------------------------------------------- the floor
 def floor_message(ws: Workspace, failure: str | None = None, now: float | None = None) -> str:
     """Works with no model and no network: what's out, when it should return, and what to run."""
+    if presets.private(ws):
+        return presets.nobody(ws)
     lines = [f"🥀 {ws.name} has no brain available right now, so this is an automatic reply."]
     for spec in resolve_chain(ws):
         state = brain_health(ws, spec, now)

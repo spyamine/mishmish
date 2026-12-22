@@ -12,7 +12,7 @@ import time
 from dataclasses import replace
 from typing import Callable
 
-from . import accounts, auth, brains, homestore, legume, usage
+from . import accounts, auth, brains, homestore, legume, policy, presets, usage
 from .brains import BrainSpec, resolve_chain
 from .safety import printable
 from .workspace import Workspace
@@ -82,7 +82,7 @@ def status_lines(ws: Workspace) -> list[str]:
     chain = resolve_chain(ws)
     active = active_brain(ws)
     if active is None:
-        return [f"{'Brain':<9}none (all blocked)"]
+        return [presets.nobody(ws) if presets.private(ws) else f"{'Brain':<9}none (all blocked)"]
     now = time.time()
     state = brains.health(ws, active, now)
     following = [s for s in chain if s != active]
@@ -94,6 +94,7 @@ def status_lines(ws: Workspace) -> list[str]:
         f"{'Next':<9}{next_text or '-'}",
         f"{'Health':<9}{'OK' if state.ok else brains.describe_health(active, state, now)}",
         f"{'Switch':<9}{switch}",
+        *([f"{'Preset':<9}{presets.chosen(ws)}"] if presets.chosen(ws) else []),
         *([f"{'Level':<9}{brains.level(ws)}"] if brains.level(ws) else []),
         f"{'Settings':<9}{SCOPE_WORDS[scope(ws)]}",
     ]
@@ -229,6 +230,44 @@ def set_mode(ws: Workspace, value: str) -> str:
                "ask": "I propose a switch first. Without an answer, nothing goes to another vendor.",
                "off": "I only warn. When a brain is out, you get a plain status reply."}
     return f"Switch mode: {value}. {explain[value]}"
+
+
+def set_preset(ws: Workspace, value: str) -> str:
+    """How brains are chosen, in one word. Yours alone: it decides where what you say may go."""
+    if policy.from_a_turn():
+        raise ValueError("Only you choose this, never a brain: it decides where what you say may go.")
+    value = value.strip().lower()
+    if value != "off" and value not in presets.PRESETS:
+        raise ValueError(f"Choose one of: {', '.join(presets.PRESETS)}, off.")
+    was_private = presets.private(ws)
+    ws.save_config({"brains": {"preset": value}})  # "off" is written down too: it also holds when this computer has another one
+    if value == presets.PRIVATE:
+        text = f"🔒 Private is on. {presets.WORDS[value]} What is running already goes on: /stop ends it.\n{presets.STAYS}"
+        return text if resolve_chain(ws) else f"{text}\n{presets.nobody(ws)}"
+    left = (" What was said while Private was on stays on this computer: the next brain is told that something was said, not what."
+            if was_private else "")
+    if value == "off":
+        return "No preset: brains are chosen as before." + left
+    kept = " You gave an order yourself, so that stays." if value in (presets.BEST, presets.ECONOMY) and presets.placed_by_you(ws) else ""
+    return f"Preset: {value}. {presets.WORDS[value]}{kept}{left}"
+
+
+def preset_text(ws: Workspace) -> str:
+    lines = [f"Preset: {presets.chosen(ws) or 'none, brains are chosen as before'}.", ""]
+    lines += [f"  {name:<9}{words}" for name, words in presets.WORDS.items()]
+    return "\n".join([*lines, "", "Choose: mishmish brain preset auto|best|economy|private|off · why this order: mishmish brain why"])
+
+
+def why_text(ws: Workspace) -> str:
+    """Which brain the next message goes to, and why each one is where it is. Nothing is asked of any of them."""
+    active, rows = active_brain(ws), presets.explain(ws)
+    width = max((len(row["label"]) for row in rows), default=0)
+    lines = [f"Preset: {presets.chosen(ws) or 'none'} · switching: {brains.effective_mode(ws)} · next message: "
+             + (shown_name(ws, active) if active else "no brain"), ""]
+    for row in rows:
+        state = "" if not row["place"] or row["ok"] else f" · now: {row['state']}"
+        lines.append(f"  {row['place'] or '–'}  {row['label']:<{width}}  {row['why']}{state}")
+    return "\n".join(lines)
 
 
 def _to_front(ws: Workspace, entry: str) -> None:
@@ -611,6 +650,8 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain usage              show quotas and when they were checked\n"
               "/brain refresh            refresh subscription quotas\n"
               "/brain mode auto|ask|off  how switching behaves\n"
+              "/brain preset auto|best|economy|private|off  what matters when brains are chosen (private: only this computer)\n"
+              "/brain why                why each brain is where it is\n"
               "/brain use NAME           prefer a brain\n"
               "/brain order A B C        change the order\n"
               "/brain chain A B C        use only these brains, in this order (off = automatic)\n"
@@ -673,6 +714,10 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return set_mode(ws, args[0].lower())
         if action == "mode":
             return f"Switch mode: {brains.mode(ws)}.\n{CHAT_USAGE}"
+        if action == "preset":
+            return set_preset(ws, args[0]) if args else preset_text(ws)
+        if action == "why":
+            return why_text(ws)
         if action == "use" and args:
             return use(ws, args[0])
         if action == "order" and args:

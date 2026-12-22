@@ -498,6 +498,10 @@ def transcribe(path: str | Path, ws=None, say: Say = print) -> Heard:
         raise VoiceError(f"There's no audio file at {path}.")
     p = plan()
     if p.engine == "openai":
+        from . import presets
+
+        if ws is not None and presets.private_now(ws):
+            raise VoiceError("Private is on, so this recording wasn't sent to OpenAI. /voice engine local uses Whisper on this computer.")
         key = openai_key(ws)
         if not key:
             raise VoiceError("The OpenAI engine needs an OpenAI API key. /voice engine local uses Whisper on this computer.")

@@ -305,6 +305,7 @@ def reflector(ws: Workspace, spec, factory: Callable | None = None):
     """A fresh, restricted copy of the brain's own program, told only to think back. Cheaper model, no memory of the chat."""
     from . import delegate
 
+    delegate._check_private(ws, spec)
     spec = replace(spec, model=spec.everyday_model or spec.model)
     backend = (factory or delegate.make_helper)(ws, spec, lambda: False)
     backend.system_text = lambda channel: REFLECT_SYSTEM
@@ -375,7 +376,7 @@ def due(ws: Workspace, fresh: list[dict]) -> bool:
 def pending(ws: Workspace, session_id: str, seen: int) -> tuple[list[dict], int]:
     """What was said since the last look, and how long the log is now. A log that got shorter was started over."""
     items = handoff.entries(ws, session_id)
-    return items[seen if seen <= len(items) else 0:], len(items)
+    return handoff.not_private(items[seen if seen <= len(items) else 0:]), len(items)
 
 
 def history(ws: Workspace) -> list[tuple[str, list[dict]]]:
@@ -388,7 +389,7 @@ def history(ws: Workspace) -> list[tuple[str, list[dict]]]:
         name = path.name[: -len(".log.jsonl")]
         if chats.by_guests(name, chats.access(ws, name)):
             continue
-        items = [i for i in handoff.entries(ws, name) if i.get("role") in ("user", "assistant")]
+        items = [i for i in handoff.not_private(handoff.entries(ws, name)) if i.get("role") in ("user", "assistant")]
         chunk: list[dict] = []
         users = 0
         for item in items:
@@ -617,6 +618,15 @@ def learn_from_docs(ws: Workspace, spec, say: Callable[[str], None] = lambda tex
         say(f"Reading the project's {'agent instructions' if batch[0].for_agents else 'docs'} ({number} of {len(batches)}): {names}…")
         _add(total, reflect_on_docs(ws, spec, batch, factory, who))
     return total
+
+
+def no_brain(ws: Workspace) -> str:
+    """Why `main_spec` found none."""
+    from . import presets
+
+    if presets.private(ws):
+        return "Private is on, so what you said isn't sent to Codex or Claude Code to learn from it."
+    return "Learning from chats needs Codex or Claude Code as a brain, and neither is set up here."
 
 
 def main_spec(ws: Workspace):

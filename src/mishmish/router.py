@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from . import accounts, brains, handoff, homestore, legume, policy, usage
+from . import accounts, brains, handoff, homestore, legume, policy, presets, usage
 from .brains import BrainSpec, Health
 from .failures import BrainFailure
 from .safety import ALLOW, ALWAYS, ApprovalRequest
@@ -409,6 +409,8 @@ class Router:
         return spec.label
 
     def _why_legume(self) -> str:
+        if presets.private(self.ws):
+            return "Private is on, so no brain outside this computer is asked."
         reasons = []
         for spec in brains.resolve_chain(self.ws):
             if spec.is_real:

@@ -495,9 +495,12 @@ def prove_lockdown(ws: Workspace, model: str = "haiku", locked: bool = True) -> 
 
     Returns (it answered and nothing hostile ran, what ran). `locked=False` is the control run, proving the fixture bites.
     """
+    from .. import presets
     from ..accounts import current_env
     from ..brains import claude_command
 
+    if presets.private_now(ws):
+        raise RuntimeError("Private is on, so the real Claude Code isn't run for this test.")
     command = claude_command(ws)
     with tempfile.TemporaryDirectory(prefix="mishmish-lockdown-") as tmp:
         project, markers = Path(tmp) / "project", Path(tmp) / "markers"

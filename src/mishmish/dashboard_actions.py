@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, privacy, quota_refresh, safety, schedule, updater, usage, whatsnew
+from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, presets, privacy, quota_refresh, safety, schedule, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -110,6 +110,7 @@ def brains_view(ws: Workspace) -> dict:
             row["can_enable"] = _anthropic_ready(ws) if spec.kind == "anthropic" else _openai_ready(ws)
         inventory.append(row)
     return {
+        "preset": presets.chosen(ws), "presets": presets.WORDS, "why": presets.explain(ws), "private_limits": presets.STAYS,
         "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
         "inventory": inventory,
         "usage_refresh_at": homestore.read().get("usage_refresh_at"),
@@ -161,6 +162,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         return {"message": "Fine. You can add another account in the Accounts card any time.", **brains_view(ws)}
     if action == "mode":
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
+    elif action == "preset":
+        message = brain_cli.set_preset(ws, str(body.get("preset") or ""))
     elif action == "use":
         message = brain_cli.set_project_brain(ws, name, True, first=True) if body.get("project") else brain_cli.use(ws, name)
     elif action in ("enable", "disable"):
@@ -853,7 +856,7 @@ def learn_task(ws: Workspace, say, factory=None) -> bool:
     """Read the project's docs and past chats with the real brain: for a project that worked for a while before it could learn."""
     spec = learning.main_spec(ws)
     if spec is None:
-        say("Learning from chats needs Codex or Claude Code as a brain, and neither is set up here.")
+        say(learning.no_brain(ws))
         return False
     if not learning.history(ws) and not learning.unread_docs(ws):
         say("There are no past chats or new project docs to read yet.")

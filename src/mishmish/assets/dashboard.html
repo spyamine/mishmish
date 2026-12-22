@@ -1455,6 +1455,16 @@ function modelForm(kind) {
     el("button", { class: "btn small", onclick: act(() => api("/api/brains/model", { name: kind, everyday: every.value, strong: strong.value, chat: chat.value })) }, "Save models")));
 }
 const shownValue = (v) => v === null || v === undefined || (Array.isArray(v) && !v.length) ? "not set" : Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
+const PRESET_NAMES = { auto: "Auto", best: "Best", economy: "Economy", private: "🔒 Private" };
+function presetCard(d) {
+  return card("What matters most",
+    seg(d.preset || "off", [...Object.keys(d.presets).map((p) => [p, PRESET_NAMES[p] || p]), ["off", "No preset"]], (p) => act(() => api("/api/brains/preset", { preset: p }))()),
+    hint(d.preset ? d.presets[d.preset] : "Brains are chosen as before there were presets."),
+    d.preset === "private" ? hint(d.private_limits) : null,
+    el("details", { style: "margin-top:10px" }, el("summary", {}, "Why this order"),
+      ...d.why.map((w) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { style: "min-width:1.5em" }, w.place || "–"), el("b", {}, w.label),
+        el("span", { class: w.place ? "" : "muted" }, w.why + (w.place && !w.ok ? ` · now: ${w.state}` : ""))))));
+}
 function chainCard(d) {
   const list = [...(d.chain_list || [])];
   const label = (e) => (d.entries.find((x) => x.entry === e) || { label: e }).label;
@@ -1511,6 +1521,7 @@ async function loadBrains() {
     d.blocked.some((n) => !n.includes("@") && d.accounts[n]) ? el("div", { class: "row", style: "margin-top:10px" },
       ...d.blocked.filter((n) => !n.includes("@") && d.accounts[n]).map((n) => el("button", { class: "btn small",
         onclick: act(() => api("/api/brains/unblock", { name: n })) }, `Clear provider block for ${brainLabel(n)}`))) : null));
+  parts.push(presetCard(d));
   parts.push(chainCard(d));
   parts.push(card("Every project", hint({ project: "This project has its own brain settings and can use sign-ins on this computer.",
       computer: "These are this computer's brain settings: every project uses them. A change made here stays in this project.",

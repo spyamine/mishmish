@@ -510,6 +510,23 @@ already in the list, or a missing installation. Legume mode is only used if you 
 call: their terms are written for one person's ordinary use, so an account could be suspended. `mishmish brain chain off`
 goes back to the automatic chain.
 
+**Say what matters most.** `mishmish brain preset NAME`, or "What matters most" on the Brains page:
+
+| Preset | What it does |
+|---|---|
+| `off` *(default)* | Brains are chosen as described above |
+| `auto` | The usual order |
+| `best` | The strong model of each brain. Models on this computer come after the others |
+| `economy` | The everyday model of each brain, and what costs nothing more first: local, then subscriptions, then paid brains by the price you gave. An unknown price comes last |
+| `private` | Only a model on this computer. Chats, helpers, missions, learning and voice messages go to no other brain |
+
+A preset only orders or leaves out brains you already allowed. Your own list, your order and the brain you put first stay as they are,
+and in `ask` and `off` the first brain stays first. `mishmish brain why` says why each brain is where it is, or why it isn't used.
+
+With `private`, if no model on this computer can answer, you're told so and nothing is sent. What you say meanwhile isn't handed to the
+next brain when you turn it off. It is about who thinks: Telegram and Discord still carry their own messages, and a page it opens or a
+command you allow can still use the network. Work that is already running goes on until you stop it.
+
 **The same level after a switch.** `mishmish brain level strong` runs chat on the strong model of every brain (Opus on
 Claude, the newest astra on OpenAI), `everyday` on Sonnet and the newest sol. A switch keeps the level, and the status
 line shows where you are: `Claude Code (bberry) · opus`.

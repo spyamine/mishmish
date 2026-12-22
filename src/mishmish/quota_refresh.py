@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
-from . import accounts, brains, homestore, usage
+from . import accounts, brains, homestore, presets, usage
 from .providers import claude_quota, codex_backend
 from .workspace import Workspace
 
@@ -89,6 +89,8 @@ STALE_AFTER = 600  # seconds: older readings are re-checked, and never more ofte
 def is_stale(ws: Workspace, now: float | None = None) -> bool:
     """True when some account's reading is missing or old, and no refresh was attempted in the last STALE_AFTER seconds."""
     now = now or time.time()
+    if presets.private(ws):
+        return False  # nothing asks an account by itself. You still can
     if now - (homestore.read().get("usage_refresh_at") or 0) < STALE_AFTER:
         return False
     return any(now - ((homestore.usage(f"{kind}:{account}") or {}).get("checked_at") or 0) > STALE_AFTER

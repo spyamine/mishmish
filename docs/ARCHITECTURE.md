@@ -14,6 +14,7 @@ src/mishmish/
 ├── agent.py           the agent loop + per-channel session storage
 ├── router.py          which brain answers each turn: switch mode, failover, usage thresholds
 ├── brains.py          the chain of brains, and whether each one can think right now
+├── presets.py         auto, best, economy or private: what may not answer is left out, then the rest is ranked
 ├── failures.py        every brain failure becomes one plain kind (limit, auth, billing…)
 ├── usage.py           how much of a brain is left, and the run-out forecast
 ├── handoff.py         the neutral log and the note that carries a conversation across brains
@@ -605,6 +606,9 @@ Only the machine-local safety section can select a profile. Strict and read-only
   Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn) and earn nothing. XP and the level are
   computed on each read: accepted lessons, skills in use, lessons shared (each id once) and confirmed help (`evidence.confirmed`,
   at most 5 per lesson). `before` in the stats freezes what recalls had earned earlier. `growth` notes a level change and why.
+- **Brain presets** (`presets.py`): `brains.resolve_chain` is `presets.arrange(usual_chain)`, so a preset filters and orders but never adds.
+  Private is checked a second time where a brain is made (`presets.check` in `build_provider`, `delegate`, `learning`, `voice`), from the
+  settings on disk. Chat records written meanwhile carry `private`, and `handoff.for_a_brain` keeps them from the next brain.
 - **Skill growth** (`skill_growth.py`): `drafts` turns a reviewed lesson with 3 confirmed pieces of work into a proposal made of the
   lesson's words and your own check commands, never a worker's words. `accept` needs the code of the exact text. Approved
   texts are kept in `private/skill-versions/`. Which of them you approved, what is off and your answers are under `skills` in the
