@@ -233,6 +233,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 <div id="approvals-global"></div>
 <section id="welcome"><div class="stack" id="welcome-body"></div></section>
 <section id="garden" class="on"><div id="garden-question"></div><div id="attention"></div><div id="garden-list" aria-live="polite"><div class="empty">🌱 Looking at your projects…</div></div></section>
+<section id="sharing"><div class="grid" id="sharing-grid"></div></section>
 <section id="project"><div class="grid" id="project-grid"></div></section>
 
 <section id="chat">
@@ -509,9 +510,9 @@ $("theme-toggle").addEventListener("click", () => {
 
 // ---------------------------------------------------------------- tabs
 const loaders = {}, refreshers = {};
-const GROUPS = { garden: ["garden", "project"], chat: ["chat", "sessions"], work: ["work"], knowledge: ["knowledge", "memory", "skills", "experience"],
+const GROUPS = { garden: ["garden", "project", "sharing"], chat: ["chat", "sessions"], work: ["work"], knowledge: ["knowledge", "memory", "skills", "experience"],
   settings: ["settings", "brains", "channels", "help"] };
-const TAB_NAMES = { garden: "All projects", project: "This project", chat: "Chat", sessions: "Conversations", work: "Work", knowledge: "What it knows", memory: "Files",
+const TAB_NAMES = { garden: "All projects", project: "This project", sharing: "Between projects", chat: "Chat", sessions: "Conversations", work: "Work", knowledge: "What it knows", memory: "Files",
   skills: "Skills", experience: "Experience", settings: "Settings", brains: "Brains", channels: "Channels", help: "Help" };
 let current = "garden";
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.group)));
@@ -679,6 +680,86 @@ function drawQuestion(q, key) {
     q.can_move ? el("button", { class: "btn small primary", onclick: say("moved") }, "The same project, in a new place") : null,
     el("button", { class: "btn small", onclick: say("separate") }, "A project of its own"))] : []));
 }
+// ---- one thing at a time from this project to another one: look, then send exactly that
+let shareTo = "", shareForms = null;
+async function loadSharing() {
+  let s;
+  try { s = await api("/api/sharing"); } catch (e) { return $("sharing-grid").replaceChildren(el("div", { class: "notice warn" }, e.message)); }
+  const places = [...s.projects.map((p) => [p.id, `${p.title} (${p.folder})`]), ["hive", "The hive: every project of this computer"]];
+  if (!shareForms) shareForms = { item: "", goal: "", check: "", review: false, program: "codex" };
+  const pick = (values, value, label, change) => el("select", { "aria-label": label, onchange: (e) => change(e.target.value) }, values.map(([v, text]) => el("option", { value: v, selected: v === value ? "" : null }, text)));
+  if (!places.some(([id]) => id === shareTo)) shareTo = places[0][0];
+  if (!s.items.some((i) => i.id === shareForms.item)) shareForms.item = s.items.length ? s.items[0].id : "";
+  const shown = el("div", { id: "share-shown", "aria-live": "polite" }), workShown = el("div", { "aria-live": "polite" });
+  const goal = el("textarea", { rows: 3, "aria-label": "What should be done there", oninput: (e) => shareForms.goal = e.target.value });
+  goal.value = shareForms.goal;
+  const check = el("input", { class: "text", "aria-label": "What must pass there", placeholder: "A command that must pass, if you like", oninput: (e) => shareForms.check = e.target.value });
+  check.value = shareForms.check;
+  const work = () => ({ to: shareTo, goal: shareForms.goal, check: shareForms.review ? "" : shareForms.check, review: shareForms.review, program: shareForms.program });
+  $("sharing-grid").replaceChildren(
+    card("Give another project a lesson or skill",
+      s.items.length ? el("div", { class: "field stacked" }, pick(s.items.map((i) => [i.id, `${i.title} (${i.kind})`]), shareForms.item, "What to send", (v) => { shareForms.item = v; shown.replaceChildren(); }),
+        pick(places, shareTo, "Where to", (v) => { shareTo = v; loadSharing(); }),
+        el("button", { class: "btn small primary", onclick: () => lookAtShare(shown, { to: shareTo, item: shareForms.item }) }, "Show me what would go"))
+        : hint("Only lessons and skills that you let others read can go. Look at them on the Knowledge page first."),
+      shown),
+    card("Ask another project to do something",
+      s.projects.length ? el("div", { class: "field stacked" }, pick(places.slice(0, -1), shareTo === "hive" ? places[0][0] : shareTo, "Which project", (v) => { shareTo = v; loadSharing(); }), goal, check,
+        pick([["codex", "Codex does it"], ["claude_code", "Claude Code does it"]], shareForms.program, "Who does it", (v) => shareForms.program = v),
+        sw("It only reads, and changes nothing", shareForms.review, (v) => { shareForms.review = v; }),
+        el("button", { class: "btn small primary", onclick: () => { if (shareTo === "hive") shareTo = places[0][0]; lookAtWork(workShown, work()); } }, "Show me what would be asked"))
+        : hint("There is no other project on this computer yet."),
+      workShown),
+    card("Open ways", ...(s.links.length ? s.links.map((l) => el("div", { class: "row decision" }, el("span", { style: "flex:1" }, l.way === "to" ? `From here to ${l.title}` : `From ${l.title} to here`),
+      el("span", { class: `chip ${l.open ? "ok" : "warn"}` }, l.open ? "open" : "closed"),
+      l.way === "to" ? el("button", { class: "btn small", onclick: async () => { try { toast((await api("/api/sharing/link", { to: l.id, open: !l.open })).message); loadSharing(); } catch (e) { fail(e); } } }, l.open ? "Close" : "Open again") : hint("Close it in that project."))) : []),
+      hint("The first thing you send opens a way. Closing it stops what would come after. What went before stays there.")),
+    card("What went and came", ...(s.receipts.length ? s.receipts.map((r) => el("div", { class: "decision" },
+      el("div", {}, `${r.way === "sent" ? "To" : "From"} ${r.other_title}: `, el("b", {}, r.title || (r.kind === "work" ? "a job" : r.kind)), " ",
+        el("span", { class: "chip" }, r.kind === "work" ? ({ draft: "waits for your approval there" }[r.state] || r.state) : r.state !== "done" ? r.state : r.there ? "still there" : "no longer there")),
+      r.summary ? el("pre", { class: "paths small" }, r.summary) : null,
+      r.kind === "work" && r.way === "sent" && r.state === "completed" && !r.summary ? el("button", { class: "btn small", onclick: (e) => lookAtResult(e.target.parentElement, r.id) }, "Show me the summary") : null))
+      : [hint("Nothing yet.")])));
+}
+function shareNotes(p) {
+  return [p.removed.length ? el("p", { class: "small" }, `Taken out: ${p.removed.join(", ")}.`) : null, (p.mentions || []).length ? el("p", { class: "small" }, `It still names: ${p.mentions.join(", ")}.`) : null,
+    p.link === "closed" ? el("p", { class: "notice warn" }, "You closed this way. Open it again before you send.") : null, p.after ? hint(p.after) : null].filter(Boolean);
+}
+async function lookAtShare(box, ask) {
+  let p;
+  try { p = await api("/api/sharing/preview", ask); } catch (e) { return box.replaceChildren(el("div", { class: "notice warn" }, e.message)); }
+  const title = el("input", { class: "text", "aria-label": "Title" }), text = el("textarea", { rows: 6, "aria-label": "The exact words that would go" });
+  title.value = p.title; text.value = p.text; title.readOnly = text.readOnly = !p.editable;
+  const mine = (more = {}) => ({ ...ask, ...(p.editable ? { title: title.value, text: text.value } : {}), ...more });
+  const send = el("button", { class: "btn small primary", disabled: p.link === "closed" || (p.choices.length && !p.chosen) ? "" : null, onclick: async () => {
+    if (p.editable && (title.value !== p.title || text.value !== p.text)) { toast("You changed the words. Look at them again, then send."); return lookAtShare(box, mine()); }
+    send.disabled = true;
+    try { await api("/api/sharing/send", mine({ code: p.code })); toast(`Sent to ${p.to.title}`); loadSharing(); } catch (e) { fail(e); lookAtShare(box, mine()); }
+  } }, "Send exactly this");
+  box.replaceChildren(...[el("p", {}, el("b", {}, `To ${p.to.title}`)), title, text, p.tags.length ? el("div", {}, p.tags.map((t) => el("span", { class: "tag" }, "#" + t))) : null, p.files.length > 1 ? el("p", { class: "small" }, `Files: ${p.files.join(", ")}`) : null,
+    p.conflict ? el("div", { class: "notice warn" }, el("b", {}, "Something with that name is there"), el("pre", { class: "paths small" }, p.conflict.text),
+      p.choices.map((c) => el("button", { class: `btn small ${p.chosen === c ? "primary" : ""}`, "aria-pressed": String(p.chosen === c), onclick: () => lookAtShare(box, mine({ conflict: c })) }, c === "both" ? "Keep both" : "Replace it once I review it there"))) : null,
+    ...shareNotes(p), el("div", { class: "row" }, send, el("button", { class: "btn small", onclick: () => box.replaceChildren() }, "Don't send"))].filter(Boolean));
+}
+async function lookAtWork(box, ask) {
+  let p;
+  try { p = await api("/api/sharing/assign", ask); } catch (e) { return box.replaceChildren(el("div", { class: "notice warn" }, e.message)); }
+  const send = el("button", { class: "btn small primary", disabled: p.link === "closed" ? "" : null, onclick: async () => {
+    send.disabled = true;
+    try { await deliver(`assign ${JSON.stringify(ask)}`, "/api/sharing/assign", { ...ask, code: p.code }); shareForms.goal = shareForms.check = ""; toast(`It waits for your approval in ${p.to.title}`); loadSharing(); } catch (e) { fail(e); send.disabled = false; }
+  } }, "Ask exactly this");
+  box.replaceChildren(el("p", {}, el("b", {}, `For ${p.to.title}`)), el("pre", { class: "paths small" }, p.goal), hint(`At most ${p.limits.attempts} tries and ${p.limits.minutes} minutes. You can change that there.`),
+    ...shareNotes(p), el("div", { class: "row" }, send, el("button", { class: "btn small", onclick: () => box.replaceChildren() }, "Don't ask")));
+}
+async function lookAtResult(box, id) {
+  try {
+    const p = await api("/api/sharing/result", { id });
+    box.append(el("pre", { class: "paths small" }, p.text), ...shareNotes(p), el("button", { class: "btn small primary", onclick: async () => { try { await api("/api/sharing/result", { id, code: p.code }); loadSharing(); } catch (e) { fail(e); } } }, "Keep this summary here"));
+  } catch (e) { fail(e); }
+}
+loaders.sharing = loadSharing;
+// What you are reading before you send it stays on the page.
+refreshers.sharing = () => { if (![...document.querySelectorAll("#sharing [aria-live]")].some((box) => box.childElementCount)) loadSharing(); };
 let gardenSig = "";
 async function loadGarden() {
   let g;

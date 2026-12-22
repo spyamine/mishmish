@@ -442,9 +442,12 @@ def auto_recall(ws: Workspace, text: str) -> str:
 
 
 # ----------------------------------------------------------------------------- sharing
-def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[str]]:
+def share(ws: Workspace, ids: list[str] | None = None, *, receipt: bool = True) -> tuple[list[str], list[str]]:
     """Copy lessons to the hive. Returns (shared ids, skipped reasons). Only texts you let others read are ever shared."""
-    from . import knowledge
+    from . import knowledge, registry, sharing
+
+    if sharing.closed(registry.identity(ws), sharing.HIVE):
+        return [], ["You closed the way from this project to the hive (mishmish share open --to hive)"]
 
     knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     book = knowledge.Ledger(ws)
@@ -469,6 +472,8 @@ def share(ws: Workspace, ids: list[str] | None = None) -> tuple[list[str], list[
             continue
         target.write_text(lesson.to_markdown(), encoding="utf-8")
         shared.append(lesson.id)
+        if receipt:
+            sharing.record(registry.identity(ws), sharing.HIVE, "lesson", f"lesson:{lesson.id}", knowledge._digest(lesson.title, lesson.body)[:16])
     if shared:
         data = stats(ws)
         data["shared"] = int(data.get("shared", 0)) + len(shared)
@@ -515,7 +520,19 @@ def import_from(ws: Workspace, source: str | Path) -> tuple[int, list[str]]:
         raise ExperienceError(f"Nothing to import at {source}.")
     if (source / ".mishmish").is_dir():
         source = source / ".mishmish"
-    return _import_folder(ws, source)
+    from . import knowledge, registry, sharing
+
+    if source.resolve() == ws.root:
+        raise ExperienceError("That is this same project.")
+    known = sharing.owner_of(source)
+    if known and sharing.closed(known, registry.identity(ws)):
+        raise ExperienceError("You closed the way from that project to this one (mishmish share open, in that project).")
+    before = {lesson.id for lesson in own_lessons(ws)}
+    result = _import_folder(ws, source)
+    for lesson in own_lessons(ws) if known else ():
+        if lesson.id not in before:
+            sharing.record(known, registry.identity(ws), "lesson", f"lesson:{lesson.id}", knowledge._digest(lesson.title, lesson.body)[:16])
+    return result
 
 
 def _import_folder(ws: Workspace, root: Path) -> tuple[int, list[str]]:

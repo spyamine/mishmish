@@ -2,11 +2,11 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work). Platform CI for the finished sections is still open.**
+**Next up — [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse). Platform CI for the finished sections is still open.**
 
-**27 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**28 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
-Sections 01 to 05 are built. Their gates still require the platform CI matrix.
+Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 
 ## Section board
 
@@ -18,7 +18,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
-| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 3/4 | Pending | 6 |
+| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
 ## Work items
@@ -72,7 +72,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - [x] [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries)
 - [x] [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation)
 - [x] [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions)
-- [ ] [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work)
+- [x] [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work)
 
 ### 08 · Verified learning and brain selection
 
@@ -492,6 +492,20 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — a question asked in a terminal chat can only be answered there, so it isn't listed. At most 100 are shown. CI was not run.
 - **Rollback** — without `decisions.py` the Garden loses its list, and every question is still in its own project.
 - **Next exact action** — 07D: preview and send one approved lesson to another project, links that can be taken back, and work assigned to another project.
+
+### 2026-12-22 · 07D · Done, section 07 built, gate pending · from 4a94e6a
+
+- **Built** — `sharing.py`, `mishmish share` and the page Garden → Between projects. One lesson or skill at a time: `preview` shows what would arrive, what was taken out, what has that name there and what happens next, and `send` does only what its code stands for, once. The hive is one more destination.
+- **How it arrives** — a lesson is private and waits for review, a skill waits among the proposals and isn't used. Its origin names the transfer, never the other project. The same title needs a choice: keep both, or replace once reviewed there.
+- **Links and receipts** — kept by identity in `projects.json`, so copies have none. They hold IDs and digests, no titles or texts. Closing a link stops sending, assigning, `experience import` and `skills install` from that folder, and `share` to the hive. It says how much went before and how to remove it.
+- **Work for another project** — a draft mission there, with that project's permissions, its own limits (2 tries, 60 minutes, to change there), its own check and approval. Only a summary the owner read first comes back.
+- **Tests** — new `test_sharing.py` (19), with a private marker in each project: files, prompts, logs, receipts and summaries were searched. Also a "no" that changes nothing, four clicks at once, a copy, a replaced folder, a secret or a link inside a skill, a closed link, and a brain that tries. Reading the code again found two gaps, both fixed after a failing test: a lesson's tags went along unseen, and `skills install` ignored a closed link.
+- **Test files run** — knowledge, knowledge_corrections, learned_privacy, learning, account_safety, channels, dashboard, dashboard_parity, dashboard_truth, decisions, mission_runs (441 passed); mission_view, missions, policy, policy_matrix, privacy_migration, private_writes, project_isolation, project_permissions, recovery, safety, sharing (542 passed, with dashboard_parity again); after the last fixes sharing, growth, garden_page, aliases, whatsnew, cli_and_discord, launcher and nine of those above (598 passed). The full suite was not run, as agreed.
+- **Section demo** — two pretend projects, a headless browser and the real dashboard server. A question of the bakery was opened from the orchard's Garden and approved once by a double click. One lesson went from the orchard to the bakery without its folder and email address, and no file of the bakery names the orchard. The approval's record was made by hand, with no worker behind it: that a worker uses one yes once is covered by `test_recovery.py`.
+- **Decisions** — a skill is never reworded, since it may need those words: what it names is shown, and a secret stops it. Facts can't go: teach them as a lesson.
+- **Limits** — a zip made with `experience export` carries no identity, so a closed link can't stop it. A project's name inside a text is pointed out, not removed. Skills installed by hand can be used at once, as before. Linux and Windows weren't tried, and CI was not run.
+- **Rollback** — without `sharing.py` the older share and import commands work as before, and what arrived stays.
+- **Next exact action** — CI on all platforms to close gates 01 to 07, then 08A.
 
 ### Template for the next update
 

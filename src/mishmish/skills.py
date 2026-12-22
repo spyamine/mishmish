@@ -275,6 +275,10 @@ def _install(ws: Workspace, source: str, overwrite: bool) -> list[str]:
 
     path = Path(source).expanduser()
     if path.exists():
+        from . import registry, sharing
+
+        if sharing.closed(sharing.owner_of(path), registry.identity(ws)):
+            raise SkillError("You closed the way from that project to this one (mishmish share open, in that project).")
         if (path / "skills").is_dir() and not (path / SKILL_FILE).exists():
             path = path / "skills"  # another mishmish's workspace
         return _install_from(path, dest_root, overwrite)
@@ -292,9 +296,12 @@ def _install_from(root: Path, dest_root: Path, overwrite: bool) -> list[str]:
     return [_copy_skill(folder, dest_root, overwrite) for folder in folders]
 
 
-def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
+def share(ws: Workspace, name: str, overwrite: bool = True, *, receipt: bool = True) -> Path:
     """Publish one of this mishmish's skills to the hive so other mishmishes can use it."""
-    from . import knowledge
+    from . import knowledge, registry, sharing
+
+    if sharing.closed(registry.identity(ws), sharing.HIVE):
+        raise SkillError("You closed the way from this project to the hive (mishmish share open --to hive).")
 
     knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     skill = get(ws, name)
@@ -308,7 +315,10 @@ def share(ws: Workspace, name: str, overwrite: bool = True) -> Path:
         raise SkillError(f"'{name}' looks like it contains a secret (key or token). Remove it before sharing.")
     dest_root = hive_dir(ws)
     dest_root.mkdir(parents=True, exist_ok=True)
-    return dest_root / _copy_skill(skill.path, dest_root, overwrite)
+    path = dest_root / _copy_skill(skill.path, dest_root, overwrite)
+    if receipt:
+        sharing.record(registry.identity(ws), sharing.HIVE, "skill", f"skill:{skill.path.name}", knowledge.skill_item(ws, skill).version)
+    return path
 
 
 # ----------------------------------------------------------------------------- tools

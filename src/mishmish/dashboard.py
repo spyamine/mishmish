@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import dashboard_actions as actions
 from . import dashboard_data as data
-from . import chats, garden, garden_view, launcher, projects, quota_refresh, registry
+from . import chats, garden, garden_view, launcher, projects, quota_refresh, registry, sharing
 from .dashboard_data import Conflict, render_session  # noqa: F401  (part of this module's public face)
 from .narrate import describe, exact_command
 from .work_service import STARTS, WorkRefused, WorkRequest, WorkService, WrongProject, valid_delivery
@@ -102,6 +102,10 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
                    "unlearn": "/api/preferences/forget"},
     "garden": {"route": "/api/garden", "list": "/api/garden", "moved": "/api/garden/settle", "separate": "/api/garden/settle",
                "hide": "/api/garden/hide", "show": "/api/home/open"},
+    "share": {"route": "/api/sharing", "list": "/api/sharing", "send": "/api/sharing/send", "assign": "/api/sharing/assign",
+              "result": "/api/sharing/result", "open": "/api/sharing/link", "close": "/api/sharing/link", "--to": "/api/sharing/preview",
+              "--code": "/api/sharing/send", "--title": "/api/sharing/preview", "--text": "/api/sharing/preview", "--conflict": "/api/sharing/preview",
+              "--program": "/api/sharing/assign", "--read-only": "/api/sharing/assign", "--check": "/api/sharing/assign"},
     "dashboard": {"outside": "starts this page"},
     "whatsnew": {"route": "/api/whatsnew", "--all": "/api/whatsnew"},
     "update": {"route": "/api/update", "--check": "/api/update", "--force": "/api/update/run", "--main": "/api/update/run", "--stable": "/api/update/run"},
@@ -174,6 +178,12 @@ class Approvals:
             waiter["answer"] = answer
             waiter["event"].set()
             return True
+
+
+def _sent(body: dict) -> dict:
+    """What a page says about one thing to send. Words that weren't changed aren't sent back."""
+    own = {name: str(body[name]) for name in ("title", "text") if body.get(name) is not None}
+    return {"to": str(body.get("to") or ""), "item_id": str(body.get("item") or ""), "conflict": str(body.get("conflict") or ""), **own}
 
 
 # ----------------------------------------------------------------------------- one open project
@@ -321,6 +331,15 @@ class DashboardApp:
             self._rooms = [other for other in self._rooms if other is not self._room] + [room]
             self._show(room)
         return {"message": said, "project": self._project()}
+
+    def assign(self, body: dict) -> dict:
+        """Without a code: what would be asked of the other project."""
+        order = sharing.WorkOrder(str(body.get("goal") or ""), str(body.get("program") or ""), body.get("review") is True,
+                                  tuple(line.strip() for line in str(body.get("check") or "").splitlines() if line.strip()))
+        to = str(body.get("to") or "")
+        if not body.get("code"):
+            return sharing.preview_work(self.ws, to, order)
+        return sharing.assign(self.ws, to, order, str(body["code"]), str(body.get("delivery") or ""), CHANNEL)
 
     def hide(self, body: dict) -> dict:
         garden_view.check()
@@ -852,6 +871,13 @@ class DashboardApp:
             ("POST", "/api/home/create"): lambda q, b: self.open_project(lambda: projects.create(str(b.get("path") or ""), b.get("provider") or None, b.get("model") or None, b.get("git_mode"), b.get("trust_project"))),
             ("POST", "/api/home/open"): lambda q, b: self.open_project(lambda: projects.open_folder(str(b.get("path") or ""))),
             ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
+            ("GET", "/api/sharing"): lambda q, b: sharing.view(ws),
+            ("POST", "/api/sharing/preview"): lambda q, b: sharing.preview(ws, **_sent(b)),
+            ("POST", "/api/sharing/send"): lambda q, b: sharing.send(ws, code=str(b.get("code") or ""), **_sent(b)),
+            ("POST", "/api/sharing/link"): lambda q, b: {"message": sharing.set_link(ws, str(b.get("to") or ""), b.get("open") is True)},
+            ("POST", "/api/sharing/assign"): lambda q, b: self.assign(b),
+            ("POST", "/api/sharing/result"): lambda q, b: (sharing.bring_back(ws, str(b.get("id") or ""), str(b["code"])) if b.get("code") else
+                                                           sharing.preview_result(ws, str(b.get("id") or ""))),
             ("GET", "/api/garden"): lambda q, b: self.garden(),
             ("POST", "/api/garden/settle"): lambda q, b: self.settle(str(b.get("choice") or ""), str(b.get("key") or "")),
             ("POST", "/api/garden/hide"): lambda q, b: self.hide(b),

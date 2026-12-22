@@ -24,6 +24,7 @@ src/mishmish/
 ├── snapshot.py        how a project stands, read without starting, upgrading or writing anything
 ├── garden_view.py     the Garden: every project side by side, names and numbers only
 ├── decisions.py       what waits for your answer in any project. It only points there: the answer is given in that project
+├── sharing.py         one lesson, skill or job from project to project: shown first, sent once for that code, with a receipt
 ├── aliases.py         other names to type (mm, or naima = one project from anywhere): launchers next to `mishmish`
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill

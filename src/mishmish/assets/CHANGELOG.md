@@ -7,6 +7,9 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **All your projects on one page.** The dashboard opens on the Garden: what needs you first, then what is at work, then the quiet ones. `mishmish garden` shows it in the terminal. It has names and numbers only, and looking starts nothing.
 - **Switch while it works.** Open another project and the job goes on in the first one. Its questions wait there, not in the project you opened.
 - **Every question in one place.** The Garden lists what waits for your answer in any project, and **Open it** takes you there. If what asked is gone, it says so. In the chat your first click counts: a second one no longer changes it.
+- **Give another project a lesson.** On the new Between projects page (or with `mishmish share`) you pick one lesson or skill, read exactly what would go, and send it. It waits for your review there. Keys, email addresses and folders of this computer are taken out.
+- **Ask another project to do something.** It becomes a mission there and waits for your approval there. Only a summary you have read comes back.
+- **Close a way.** Nothing more goes from one project to the other, or to the hive, and you are told what went before.
 - **A copy is not the original.** After you move, copy or restore a project's folder, mishmish asks whether it is the same project or one of its own. Until you say, nothing runs there by itself and old approvals don't count.
 - **Five groups instead of twelve tabs.** Garden, Chat, Work, Knowledge and Settings. Every page is still there, under its old name. The status line and "While it works" are in Settings now.
 

@@ -545,6 +545,74 @@ def cmd_garden(args) -> int:
     return 0
 
 
+def cmd_share(args) -> int:
+    """One thing from this project to another one, or to the hive. Without --code it only shows what would go."""
+    from uuid import uuid4
+
+    from . import sharing
+    from .safety import printable
+
+    ws, words = _load(args), args.what
+    try:
+        if args.action == "list":
+            found = sharing.view(ws)
+            print("Other projects (use the start of an ID after --to, or hive):")
+            for each in found["projects"]:
+                print(f"  {each['id'][:8]}  {each['title']} · {each['folder']} · link {each['link']}")
+            print("What can go:" if found["items"] else "Nothing can go yet: only lessons and skills that you let others read.")
+            for each in found["items"]:
+                print(f"  {each['id']}  {printable(each['title'])}")
+            for each in found["receipts"]:
+                print(f"  {'→' if each['way'] == 'sent' else '←'} {each['other_title']} · {each['kind']} {printable(each['title']) or each['item']} · {each['state']} · {each['id']}")
+                if each["summary"]:
+                    print(f"      {printable(each['summary'])}")
+            return 0
+        if args.action == "result":
+            shown = sharing.preview_result(ws, words[0] if words else "")
+            if args.code:
+                sharing.bring_back(ws, words[0], args.code)
+                print("Kept with this project's receipts: mishmish share")
+                return 0
+            print(f"{printable(shown['text'])}\n\nTaken out: {', '.join(shown['removed']) or 'nothing'}. Keep this summary here: add --code {shown['code']}")
+            return 0
+        if not args.to:
+            raise ValueError("Say where: --to ID (see mishmish share), or --to hive.")
+        to = sharing.named(args.to)
+        if args.action in ("open", "close"):
+            print(sharing.set_link(ws, to, args.action == "open"))
+            return 0
+        if args.action == "assign":
+            order = sharing.WorkOrder(" ".join(words), args.program, args.read_only, tuple(args.check or ()))
+            shown = sharing.preview_work(ws, to, order)
+            if args.code:
+                done = sharing.assign(ws, to, order, args.code, uuid4().hex)
+                print(f"It is in {shown['to']['title']} as mission {done['item']}, and waits for your approval there.")
+                return 0
+            print(f"For {shown['to']['title']}:\n\n{printable(shown['goal'])}\n")
+        else:
+            options = {"title": args.title, "text": args.text, "conflict": args.conflict or ""}
+            item = words[0] if words else ""
+            shown = sharing.preview(ws, to, item, **options)
+            if args.code:
+                done = sharing.send(ws, to, item, args.code, **options)
+                print(f"Sent to {shown['to']['title']}. {shown['after']} Receipt {done['id']}.")
+                return 0
+            print(f"To {shown['to']['title']}: {printable(shown['title'])}\n\n{printable(shown['text'])}\n")
+            if shown["tags"]:
+                print(f"Tags: {', '.join(shown['tags'])}")
+            if shown["conflict"]:
+                print(f"Something with that name is there:\n{printable(shown['conflict']['text'])}\nChoose: --conflict {' or --conflict '.join(shown['choices'])}")
+        if shown["removed"]:
+            print(f"Taken out: {', '.join(shown['removed'])}.")
+        if shown["mentions"]:
+            print(f"It still names: {', '.join(shown['mentions'])}.")
+        print(f"{shown['after']}\nNothing was sent. To send exactly this, add --code {shown['code']}")
+        return 0
+    except (OSError, ValueError) as error:
+        print(f"✗ {error}")
+        return 1
+
+
 def _opened(args) -> Workspace:
     """For the commands that stay open: the project joins the Garden, and one that was moved or copied says so."""
     from . import projects, registry
@@ -1914,6 +1982,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="moved | separate: say what the folder you are in is, after it was moved or copied. hide | show: a project in the list")
     s.add_argument("id", nargs="?", help="for hide and show: the ID next to the project")
     s.set_defaults(func=cmd_garden)
+
+    s = sub.add_parser("share", help="one lesson, skill or job from this project to another one, or to the hive. It shows it first")
+    s.add_argument("action", nargs="?", choices=("list", "send", "assign", "result", "open", "close"), default="list",
+                   help="send ID | assign WHAT TO DO | result RECEIPT | open or close the way to another project")
+    s.add_argument("what", nargs="*", help="the lesson or skill to send, the job in words, or the receipt")
+    s.add_argument("--to", metavar="ID", help="the other project (see: mishmish share), or hive")
+    s.add_argument("--code", help="do exactly what was shown")
+    s.add_argument("--title", help="send a lesson under this title")
+    s.add_argument("--text", help="send these words instead of the lesson's own")
+    s.add_argument("--conflict", choices=("both", "replace"), help="when something has that name there")
+    s.add_argument("--program", choices=("codex", "claude_code"), default="codex", help="who does the job")
+    s.add_argument("--read-only", action="store_true", help="the job only reads")
+    s.add_argument("--check", action="append", metavar="COMMAND", help="what must pass there before the job counts as done")
+    s.set_defaults(func=cmd_share)
 
     s = sub.add_parser("alias", help="other names to type: `mishmish alias add mm`, or `add NAME --project` to open this project from anywhere")
     s.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")

@@ -46,6 +46,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
   mishmish garden [moved|separate|hide ID|show ID]   all your projects (see: mishmish help garden)
+  mishmish share [send|assign|result|open|close]   between projects (see: mishmish help share)
   mishmish alias [add|remove] NAME   other names to type, for every project or one (see: mishmish help aliases)
   mishmish voice [setup|transcribe FILE|listen|model|language|engine|on|off|remove]   voice messages (see: mishmish help voice)
   mishmish help [topic]          this help
@@ -65,6 +66,21 @@ Looking starts nothing, and only you see it: no chat account and no brain does.
 After you move, copy or restore a project's folder, mishmish asks which project it is before anything runs there.
 Either way, what you had approved is asked again. It is the first page of the dashboard too, and you can open
 another project there while one is still working."""),
+
+    "share": ("Between projects", """\
+  mishmish share                                your other projects, what can go, and what went and came
+  mishmish share send ID --to PROJECT           show a lesson or skill as it would arrive. Add --code to send exactly that
+  mishmish share send ID --to hive              the same, for every project of this computer
+  mishmish share assign "WHAT TO DO" --to PROJECT   a job for another project (--read-only, --check COMMAND, --program)
+  mishmish share result RECEIPT                 the summary of that job, once it is done
+  mishmish share close --to PROJECT             nothing goes there any more (open undoes it)
+
+Only what you let others read can go. Keys, email addresses and folders of this computer are taken out, and you can send
+other words with --title and --text. It waits for your review in the other project, and never replaces anything there by
+itself: with the same name you choose --conflict both or --conflict replace.
+
+A job becomes a mission there, with that project's permissions, and nothing runs until you approve it there. What went
+before you closed a way stays there, as that project's own."""),
 
     "aliases": ("Other names to type", """\
 mishmish answers to other names too. `mish` and `minion` are built in. Make your own:

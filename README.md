@@ -717,6 +717,10 @@ one: a project can't give itself a command. See `mishmish help aliases`.
 move, a copy or a restored backup, it asks: `mishmish garden moved` (the same project) or `mishmish garden separate` (one of its
 own). Until then nothing runs there by itself, and approvals and linked accounts from before don't count.
 
+**Between projects.** Under Garden → Between projects (or `mishmish share`) you can give one lesson or skill to another project, or ask it
+to do something. You see the exact words first, without keys, email addresses or folders of this computer. What arrives waits for your review
+there, and a job waits for your approval there. Close a way whenever you like: nothing more goes, and you are told what went before.
+
 **Coming from the old name (minion)?** Nothing breaks. An existing `.minion/` folder is found and used in place, the
 `minion` command still works, `MINION_*` variables are still read, and an existing `~/.minion-hive` keeps being used.
 To switch a project over, run `git mv .minion .mishmish` (the folder's own `.gitignore` comes along).
@@ -842,6 +846,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 | `mishmish experience [search\|share\|export\|import\|forget]` | lessons, level and the hive |
 | `mishmish dashboard [--channels] [--port N]` | the web dashboard |
 | `mishmish garden [moved\|separate\|hide ID\|show ID]` | all your projects, and which one a moved or copied folder is |
+| `mishmish share [send\|assign\|result\|open\|close]` | one lesson, skill or job for another project, shown before it goes |
 | `mishmish launcher` | put a Mishmish icon on your Desktop to double-click |
 | `mishmish reset [--rebirth]` | clear conversations (and restore `BOOTSTRAP.md`) |
 | `mishmish help [topic]` | the built-in guide |
