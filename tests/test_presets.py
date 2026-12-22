@@ -59,7 +59,7 @@ USUAL = ["codex", "claude_code", "openai", "worker", "legume"]
 
 
 @pytest.mark.parametrize("name, order", [
-    ("off", USUAL), ("auto", USUAL), ("nonsense", USUAL),
+    ("off", USUAL), ("auto", USUAL), ("nonsense", ["worker", "legume"]), ({"x": 1}, ["worker", "legume"]),
     ("best", ["codex", "claude_code", "openai", "worker", "legume"]),
     ("economy", ["worker", "codex", "claude_code", "openai", "legume"]),
     ("private", ["worker", "legume"]),
@@ -68,7 +68,7 @@ def test_each_preset_orders_the_same_brains(team, ws, name, order):
     before = brains.resolve_chain(ws)
     preset(ws, name)
     assert names(ws) == order and names(ws) == order  # and always the same
-    if name in ("off", "auto", "nonsense"):
+    if name in ("off", "auto"):
         assert brains.resolve_chain(ws) == before
 
 
@@ -451,7 +451,8 @@ def test_a_brain_cannot_change_it_for_every_project_or_with_config(team, ws, mon
     monkeypatch.setenv("MISHMISH_TURN", "1")
     with pytest.raises(ValueError, match="Only you"):
         brain_cli.everywhere(ws)
-    assert main(["config", "brains.preset", "off"]) == 1 and "Only you" in capsys.readouterr().out
+    for key, value in (("brains.preset", "off"), ("brains.preset.x", "1"), ("brains", "{}"), ("brains.use_results", "true")):
+        assert main(["config", key, value]) == 1 and "Only you" in capsys.readouterr().out
     monkeypatch.delenv("MISHMISH_TURN")
     assert "Private stays on in the others" in brain_cli.everywhere(ws)
     ws.reload()

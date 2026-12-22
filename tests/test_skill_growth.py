@@ -429,3 +429,17 @@ def test_only_the_versions_of_the_forgotten_one_go(repo):  # noqa: F811
     said = knowledge.forget(repo, "skill:deploy")
     [left] = (repo.root / knowledge.SKILL_VERSIONS / "deploy").iterdir()
     assert "Other steps." in (left / "SKILL.md").read_text(encoding="utf-8") and "1 earlier version(s) stay" in said
+
+
+@pytest.mark.parametrize("which", ["skill", "all"])
+def test_forgetting_never_deletes_through_a_link(repo, tmp_path, which):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Steps.")
+    folder = repo.root / knowledge.SKILL_VERSIONS / ("deploy" if which == "skill" else "")
+    elsewhere = tmp_path / "elsewhere"
+    mine = elsewhere / ("" if which == "skill" else "deploy") / ("0" * 16) / "keep.txt"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine", encoding="utf-8")
+    folder.rename(tmp_path / "moved")
+    folder.symlink_to(elsewhere, target_is_directory=True)
+    skill_growth.forget(repo, "deploy", "skill:deploy")
+    assert mine.read_text(encoding="utf-8") == "mine"

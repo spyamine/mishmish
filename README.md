@@ -466,7 +466,7 @@ Switch   ask
 | **`ask`** *(default)* | Warns, then proposes the switch at 95%. Stays put until you answer | Local help only until you say yes: nothing goes to another vendor without you |
 | `off` | Warns only | A plain status reply |
 
-**Legume mode** is the last resort: a small local model that replies, reads project files, keeps notes, notifies you and
+**Legume mode** is the last resort and a limited one: a small local model that replies, reads project files, keeps notes, notifies you and
 queues bigger requests. It can't run commands, change project files or browse, and that limit is enforced in code. Set
 it up with `mishmish brain add legume`, which recommends a model for your computer and asks before downloading. When
 a real brain returns, it lists what's queued and asks before running anything, one request per message. A saved request never gets more rights than it
@@ -519,6 +519,10 @@ goes back to the automatic chain.
 | `best` | The strong model of each brain. Models on this computer come after the others |
 | `economy` | The everyday model of each brain, and what costs nothing more first: local, then subscriptions, then paid brains by the price you gave. An unknown price comes last |
 | `private` | Only a model on this computer. Chats, helpers, missions, learning and voice messages go to no other brain |
+
+`mishmish brain results` (or "How each brain did here") shows how your programs did on tracked work: what a check or you decided, and
+apart from that what nobody checked. With `mishmish brain results on`, and `auto` or `best`, a program that clearly did better comes
+first: at least 8 judged tasks of the same kind for each, with the model it uses now, and 20 points more that worked. It's off by default.
 
 A preset only orders or leaves out brains you already allowed. Your own list, your order and the brain you put first stay as they are,
 and in `ask` and `off` the first brain stays first. `mishmish brain why` says why each brain is where it is, or why it isn't used.

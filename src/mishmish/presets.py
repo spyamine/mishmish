@@ -22,7 +22,7 @@ import urllib.request
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from . import brains
+from . import brain_record, brains
 from .brains import BrainSpec
 from .workspace import Workspace
 
@@ -62,7 +62,9 @@ def chosen(ws: Workspace) -> str | None:
     if getattr(RUNTIME, "private_turn", None) == ws.root:
         return PRIVATE
     value = brains.settings(ws).get("preset")
-    return value if value in PRESETS else None
+    if value is None or value == "off":
+        return None
+    return value if isinstance(value, str) and value in PRESETS else PRIVATE  # it says something nobody can read: rather too careful
 
 
 def private(ws: Workspace) -> bool:
@@ -165,13 +167,14 @@ def arrange(ws: Workspace, chain: list[BrainSpec]) -> list[BrainSpec]:
         return chain
     if preset == PRIVATE:
         return [s for s in chain if refusal(ws, s) is None]
-    if preset == AUTO or placed_by_you(ws):
+    if placed_by_you(ws) or preset == AUTO and not brain_record.in_use(ws):
         return chain
     first = chain[0]
     stays = brains.effective_mode(ws) != "auto" or brains.settings(ws).get("prefer") in (first.name, first.project_entry)
     head, rest = ([first], chain[1:]) if stays else ([], chain)
-    # the caretaker can't work on the project, so it stays last whatever it costs
-    return head + sorted(rest, key=lambda s: (s.role == "legume", *_rank(ws, preset, s)))
+    if preset != AUTO:  # the caretaker can't work on the project, so it stays last whatever it costs
+        rest = sorted(rest, key=lambda s: (s.role == "legume", *_rank(ws, preset, s)))
+    return head + (brain_record.arrange(ws, rest) if preset in (AUTO, BEST) else rest)
 
 
 # ----------------------------------------------------------------------------- in words
@@ -189,13 +192,15 @@ def nobody(ws: Workspace) -> str:
             "Set one up with `mishmish brain add legume`, or allow the others again with `mishmish brain preset off`.")
 
 
-def _why(ws: Workspace, spec: BrainSpec, place: int, preset: str | None) -> str:
+def _why(ws: Workspace, spec: BrainSpec, place: int, preset: str | None, better: tuple[BrainSpec, str] | None) -> str:
     if brains.chain_setting(ws):
         return "in your list, in this place"
     if brains.settings(ws).get("prefer") in (spec.name, spec.project_entry) and place == 1:
         return "you put it first"
     if placed_by_you(ws):
         return "in the order you gave"
+    if better and better[0].session_key == spec.session_key:
+        return better[1]
     if spec.role == "legume":
         return "the last resort: it can't work on the project"
     if place == 1 and (preset in (None, AUTO, PRIVATE) or brains.effective_mode(ws) != "auto"):
@@ -218,9 +223,10 @@ def explain(ws: Workspace) -> list[dict]:
 
     preset, rows = chosen(ws), []
     chain = brains.resolve_chain(ws)
+    better = brain_record.better(ws, chain) if brain_record.in_use(ws) and preset in (AUTO, BEST) else None
     for place, spec in enumerate(chain, 1):
         state = brains.health(ws, spec)
-        rows.append({"entry": spec.project_entry, "label": brains.key_label(spec.project_entry), "place": place, "why": _why(ws, spec, place, preset),
+        rows.append({"entry": spec.project_entry, "label": brains.key_label(spec.project_entry), "place": place, "why": _why(ws, spec, place, preset, better),
                      "model": spec.model, "ok": state.ok, "state": brains.describe_health(spec, state)})
     there = {s.project_entry for s in chain}
     usual = {s.project_entry for s in brains.usual_chain(ws)}

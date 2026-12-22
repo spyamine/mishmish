@@ -1463,7 +1463,13 @@ function presetCard(d) {
     d.preset === "private" ? hint(d.private_limits) : null,
     el("details", { style: "margin-top:10px" }, el("summary", {}, "Why this order"),
       ...d.why.map((w) => el("div", { class: "row small", style: "padding:4px 0" }, el("span", { style: "min-width:1.5em" }, w.place || "–"), el("b", {}, w.label),
-        el("span", { class: w.place ? "" : "muted" }, w.why + (w.place && !w.ok ? ` · now: ${w.state}` : ""))))));
+        el("span", { class: w.place ? "" : "muted" }, w.why + (w.place && !w.ok ? ` · now: ${w.state}` : ""))))),
+    el("details", { style: "margin-top:10px" }, el("summary", {}, "How each brain did here"),
+      sw("Let this change the order (with Auto and Best)", d.results.on, (v) => act(() => api("/api/brains/results", { on: v }))()),
+      hint(d.results.says),
+      ...(d.results.rows.length ? d.results.rows.map((r) => el("div", { class: "row small", style: "padding:4px 0" }, el("b", {}, r.label), el("span", { class: "muted" }, `${r.model || "default model"} · ${r.kind}`),
+        el("span", {}, `${r.worked} worked, ${r.failed} failed, ${r.unknown} not checked` + (r.cut_off ? `, ${r.cut_off} cut off` : "") + (r.seconds === null ? " · time not measured" : ` · usually ${Math.max(1, Math.round(r.seconds / 60))} min`))))
+        : [hint("No tracked work yet. Start some from Work, and give it a check so that its result counts.")])));
 }
 function chainCard(d) {
   const list = [...(d.chain_list || [])];
@@ -1593,7 +1599,7 @@ async function loadLegume(holder) {
     o.current ? el("span", {}) : el("button", { class: "btn small" + (o.recommended ? " primary" : ""), disabled: !o.fits && !o.installed, onclick: () => choose(o) }, o.installed ? "Use" : "Set up")));
   const custom = el("input", { class: "text", placeholder: "Or another Ollama model, e.g. llama3.2:3b", "aria-label": "Another legume model", style: "flex:1;width:auto" });
   holder.replaceChildren(card("Legume mode",
-    hint("A small model on this computer that keeps your mishmish answering when every brain is out of allowance. It can read, take notes and answer questions about mishmish, and it saves real work for later."),
+    hint("The limited mode: a small model on this computer answers while every brain is out. It can talk, read and take notes. It can't run commands or change files, so it saves that work for later."),
     v.offer ? el("div", { class: "row" }, el("p", {}, `This computer can run ${v.offer.name} (${v.offer.size} GB): ${v.offer.blurb}.`),
       el("button", { class: "btn small", onclick: act(() => api("/api/brains/legume-later", {})) }, "Not now")) : null,
     el("p", { class: "small" }, el("b", {}, "This computer: "), v.machine.summary, ". ", el("b", {}, "In use: "), v.enabled ? (v.current || "nothing yet") : "turned off",

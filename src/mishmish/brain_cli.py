@@ -12,7 +12,7 @@ import time
 from dataclasses import replace
 from typing import Callable
 
-from . import accounts, auth, brains, homestore, legume, policy, presets, usage
+from . import accounts, auth, brain_record, brains, homestore, legume, policy, presets, usage
 from .brains import BrainSpec, resolve_chain
 from .safety import printable
 from .workspace import Workspace
@@ -262,6 +262,15 @@ def preset_text(ws: Workspace) -> str:
     lines = [f"Preset: {presets.chosen(ws) or 'none, brains are chosen as before'}.", ""]
     lines += [f"  {name:<9}{words}" for name, words in presets.WORDS.items()]
     return "\n".join([*lines, "", "Choose: mishmish brain preset auto|best|economy|private|off · why this order: mishmish brain why"])
+
+
+def set_results(ws: Workspace, value: str) -> str:
+    if policy.from_a_turn():
+        raise ValueError("Only you choose this, never a brain: it is about its own work.")
+    if value.strip().lower() not in ("on", "off"):
+        raise ValueError("Say on or off.")
+    ws.save_config({"brains": {"use_results": value.strip().lower() == "on"}})
+    return f"{'How each brain did here may now change the order.' if brain_record.in_use(ws) else 'How each brain did no longer changes the order.'} {brain_record.explain(ws)}"
 
 
 def why_text(ws: Workspace) -> str:
@@ -658,6 +667,7 @@ CHAT_USAGE = ("/brain                    show the chain\n"
               "/brain mode auto|ask|off  how switching behaves\n"
               "/brain preset auto|best|economy|private|off  what matters when brains are chosen (private: only this computer)\n"
               "/brain why                why each brain is where it is\n"
+              "/brain results [on|off]   how each brain did on tracked work, and whether that may change the order\n"
               "/brain use NAME           prefer a brain\n"
               "/brain order A B C        change the order\n"
               "/brain chain A B C        use only these brains, in this order (off = automatic)\n"
@@ -724,6 +734,8 @@ def chat_command(ws: Workspace, text: str, private: bool = True, send: Callable[
             return set_preset(ws, args[0]) if args else preset_text(ws)
         if action == "why":
             return why_text(ws)
+        if action == "results":
+            return set_results(ws, args[0]) if args else brain_record.text(ws)
         if action == "use" and args:
             return use(ws, args[0])
         if action == "order" and args:

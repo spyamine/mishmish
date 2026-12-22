@@ -15,6 +15,7 @@ src/mishmish/
 ├── router.py          which brain answers each turn: switch mode, failover, usage thresholds
 ├── brains.py          the chain of brains, and whether each one can think right now
 ├── presets.py         auto, best, economy or private: what may not answer is left out, then the rest is ranked
+├── brain_record.py    how each brain did on tracked work here, and, if you ask for it, a place in the order for that
 ├── failures.py        every brain failure becomes one plain kind (limit, auth, billing…)
 ├── usage.py           how much of a brain is left, and the run-out forecast
 ├── handoff.py         the neutral log and the note that carries a conversation across brains
@@ -609,6 +610,8 @@ Only the machine-local safety section can select a profile. Strict and read-only
 - **Brain presets** (`presets.py`): `brains.resolve_chain` is `presets.arrange(usual_chain)`, so a preset filters and orders but never adds.
   Private is checked a second time where a brain is made (`presets.check` in `build_provider`, `delegate`, `learning`, `voice`), from the
   settings on disk. Chat records written meanwhile carry `private`, and `handoff.for_a_brain` keeps them from the next brain.
+- **Brain record** (`brain_record.py`): judged attempts by program, model and kind of work, read-only. `tests/routing_evaluation.py` replays
+  fixed tasks with each preset. A default may only change when it breaks nothing there and real work shows that it is better.
 - **Skill growth** (`skill_growth.py`): `drafts` turns a reviewed lesson with 3 confirmed pieces of work into a proposal made of the
   lesson's words and your own check commands, never a worker's words. `accept` needs the code of the exact text. Approved
   texts are kept in `private/skill-versions/`. Which of them you approved, what is off and your answers are under `skills` in the

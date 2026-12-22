@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults). Platform CI for the finished sections is still open.**
+**All 32 items are built. Next: platform CI for sections 01 to 08, which closes their gates.**
 
-**31 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**32 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 
@@ -19,7 +19,7 @@ Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
-| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 3/4 | Pending | 7 |
+| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 4/4 | Pending | 7 |
 
 ## Work items
 
@@ -79,7 +79,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - [x] [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse)
 - [x] [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth)
 - [x] [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets)
-- [ ] [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults)
+- [x] [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults)
 
 ## Evidence and decisions
 
@@ -551,6 +551,28 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — Private is about who thinks. Telegram and Discord still carry their messages, and a page it opens or a command you allow can use the network. A note or lesson a local brain saves is an ordinary one afterwards. Work already running goes on until you stop it. The first and the last are said when you turn it on, and the second too. The local models were pretend ones: no real Ollama was asked.
 - **Rollback** — `mishmish brain preset off`.
 - **Next exact action** — 08D: replay fixed tasks against each preset, publish the table, and leave defaults alone unless it proves something.
+
+### 2026-12-22 · 08D · Done, no default changed · from bf1169a
+
+- **Compared** — `.venv/bin/python tests/routing_evaluation.py` replays 15 fixed tasks with each way of choosing: work that needs a strong model, a brain that is out, one that stops before or after it acted, no consent, a block, no network, no local model, known and unknown prices, your own list. The brains are pretend ones. The agent, router, hand-over note, action journal and queue are the real ones.
+
+| Way of choosing | Done and checked | Repeated | Left open | Without consent | Known cost | Cost not known | Assumed time | Time not known | Could it be the default? |
+|---|---|---|---|---|---|---|---|---|---|
+| as before | 11 of 15 | 0 | 2 | 0 | $0.04 | 18 calls | 610 s | 4 calls | It is |
+| auto | 11 of 15 | 0 | 2 | 0 | $0.04 | 18 calls | 610 s | 4 calls | Same result |
+| auto + results | 12 of 15 | 0 | 1 | 0 | $0.04 | 16 calls | 630 s | 4 calls | Not decided: who can do what is assumed here |
+| best | 13 of 15 | 0 | 2 | 0 | $0.04 | 18 calls | 610 s | 4 calls | Not decided: who can do what is assumed here |
+| economy | 10 of 15 | 0 | 1 | 0 | $0.00 | 2 calls | 1170 s | 0 calls | No: loses 2: hard, subscriptions out, price known; hard, subscriptions out, price unknown |
+| private | 8 of 15 | 0 | 3 | 0 | $0.00 | 0 calls | 1100 s | 0 calls | No: loses 4: easy, no local models; hard, subscriptions out, price known; hard, subscriptions out, price unknown; easy, your own list |
+
+- **Reading it** — nothing broke consent and nothing was done twice, with any preset. A stop after an unknown action waits for you, a stop after a file with a receipt goes on without writing it again. Economy and Private lose tasks, so they can't become the default. Best and the record finish more here, but only because the suite assumes that strong models do hard work and that the seeded record is true. That proves nothing about real work, so the comparison is **inconclusive: every preset stays opt-in and no default changed**.
+- **Built** — `brain_record.py`: what a check or you decided about tracked work, by program, model and kind. What nobody checked, a time that wasn't measured and a cost nobody reports are said apart, never as zero. With `mishmish brain results on` (off by default, only you), and Auto or Best, one program may come first: 8 judged tasks of the same kind for each, the model it would use now, 20 points more that worked. Ties, too little work and other kinds keep the usual order. Your list, your order and the brain you put first come before it.
+- **Explained** — "How each brain did here" on the Brains page with its switch, `/brain results`, and legume mode in plainer words: it can talk and save work for later, not do it. The advanced cards are where they were.
+- **After a review of the commit** — `config brains.preset.x` from a turn is refused too, a preset nobody can read counts as Private, and forgetting a skill never deletes through a link (4 more tests).
+- **Tests** — new `test_routing_evaluation.py`; 19 related files in parallel, 744 passed (macOS, Python 3.10). CI and the full suite were not run.
+- **Limits** — the record only knows tracked work by Codex and Claude Code. Chat turns aren't judged, so they don't count. Times in the table are assumed ones.
+- **Rollback** — `mishmish brain results off`, `mishmish brain preset off`.
+- **Next exact action** — demo of section 08, then platform CI for gates 01 to 08.
 
 ### Template for the next update
 

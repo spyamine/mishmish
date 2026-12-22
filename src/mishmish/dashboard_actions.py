@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import accounts, auth, brain_cli, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, presets, privacy, quota_refresh, safety, schedule, updater, usage, whatsnew
+from . import accounts, auth, brain_cli, brain_record, brains, chat_settings, experience, gitsetup, heartbeat, homestore, learning, legume, levels, owner, policy, presets, privacy, quota_refresh, safety, schedule, updater, usage, whatsnew
 from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
@@ -111,6 +111,7 @@ def brains_view(ws: Workspace) -> dict:
         inventory.append(row)
     return {
         "preset": presets.chosen(ws), "presets": presets.WORDS, "why": presets.explain(ws), "private_limits": presets.STAYS,
+        "results": {"on": brain_record.in_use(ws), "says": brain_record.explain(ws), "rows": brain_record.record(ws)},
         "mode": brains.mode(ws), "modes": list(brains.MODES), "chain": [_brain_row(ws, s, active, now) for s in chain],
         "inventory": inventory,
         "usage_refresh_at": homestore.read().get("usage_refresh_at"),
@@ -162,6 +163,8 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
         return {"message": "Fine. You can add another account in the Accounts card any time.", **brains_view(ws)}
     if action == "mode":
         message = brain_cli.set_mode(ws, str(body.get("mode") or ""))
+    elif action == "results":
+        message = brain_cli.set_results(ws, "on" if body.get("on") is True else "off")
     elif action == "preset":
         message = brain_cli.set_preset(ws, str(body.get("preset") or ""))
     elif action == "use":

@@ -65,13 +65,23 @@ def forget(ws: Workspace, name: str, item_id: str) -> str:
     if not there:  # what you turned off stays off for whatever else has that name
         said["off"].pop(name, None)
     _save(ws, said)
-    folder = ws.root / VERSIONS / name
-    for path in folder.iterdir() if folder.is_dir() else ():
-        if path.name not in left:
-            shutil.rmtree(path, ignore_errors=True)
-    if not left:
-        shutil.rmtree(folder, ignore_errors=True)
+    _remove_copies(ws, name, set(left))
     return f" {len(left)} earlier version(s) stay: they belong to your other skill called {name}." if left else ""
+
+
+def _remove_copies(ws: Workspace, name: str, left: set[str]) -> None:
+    """Only kept copies, and only here: a folder that became a link leads to files that aren't ours to delete."""
+    folder = ws.root / VERSIONS / name
+    if folder.resolve() != ws.root.resolve() / VERSIONS / name:
+        if folder.is_symlink():
+            folder.unlink()
+        return
+    for path in list(folder.iterdir()) if folder.is_dir() else ():
+        if path.name in left or not re.fullmatch(r"[0-9a-f]{16}|putting-back", path.name):
+            continue
+        path.unlink() if path.is_symlink() else shutil.rmtree(path, ignore_errors=True)
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
 
 
 # ----------------------------------------------------------------------------- drafts

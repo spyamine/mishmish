@@ -104,6 +104,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "chain": None,  # the owner's own list, accounts included, e.g. ["claude_code@work", "codex"]; replaces the above
         "level": None,  # "everyday" or "strong" on every brain (Sonnet with sol, Opus with astra); None = each brain's own
         "preset": None,  # "auto", "best", "economy" or "private" (presets.py); None = as before there were presets
+        "use_results": False,  # with auto and best: a program that clearly did better here comes first (brain_record.py)
         "prefer": None,  # `mishmish brain use NAME`: a preference, not a lock
         "blocked": [],  # brains this project must never use
         "items": {},  # API-key brains you added, each with a monthly cap

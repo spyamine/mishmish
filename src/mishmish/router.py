@@ -384,7 +384,8 @@ class Router:
     def _announce(self, spec: BrainSpec, turn: Turn) -> None:
         """One short message per switch."""
         if spec.role == "legume":
-            turn.emit(f"🌱 Using legume mode. {self._why_legume()}")
+            turn.emit(f"🌱 Using legume mode: a small model on this computer answers for now. It can't run commands or change files, and "
+                      f"saves that for later. {self._why_legume()}")
             return
         last = handoff.last_brain(self.ws, turn.session)
         chain = {s.session_key: s for s in brains.resolve_chain(self.ws)}

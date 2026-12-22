@@ -61,7 +61,7 @@ LEGUME_MODELS = [(m.min_ram, m.name, m.size) for m in LEGUME_CATALOG]
 WORKER_MODELS = [(32, "qwen3:30b-a3b", 18.0)]
 HTTP_TIMEOUT = 2
 
-LABEL = "🌱 Legume mode (small local brain: no shell, no project edits): "
+LABEL = "🌱 Legume mode (I can talk and save work for later, not do it): "
 
 SECRET_NAMES = re.compile(r"^(credentials\.json|config\.local\.json|\.env(\..*)?|\.envrc|.*\.pem|.*\.key|id_(rsa|dsa|ecdsa|ed25519)"
                           r"(\.pub)?|\.netrc|\.npmrc|\.pypirc|auth\.json|\.git-credentials)$", re.I)

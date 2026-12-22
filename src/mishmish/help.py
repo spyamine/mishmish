@@ -234,6 +234,8 @@ A mishmish can have several brains, so running out of usage costs it a brain, ne
                 What you said meanwhile isn't handed on when you turn it off. Telegram, Discord, web pages it opens and
                 commands you allow still use the network
   mishmish brain why                 why each brain is where it is, and why another isn't used
+  mishmish brain results [on|off]    how each brain did on tracked work here. On: with auto and best, one that clearly
+                                     did better comes first (it needs 8 judged tasks of the same kind for each)
   mishmish brain use NAME            prefer a brain (failover still works)
   mishmish brain order A B C         change the order
   mishmish brain chain A B C         use only these brains, accounts included, and switch by itself (off = automatic)
@@ -266,8 +268,9 @@ You can also just ask, in any chat: "use bberry first", "strong level", "switch 
 settings at once and says how to undo it, but never which program runs, where data goes, who can talk to it, or safety.
 mishmish config chat.change_settings false takes that away.
 
-Legume mode is a caretaker: it can reply, read project files, notify you, look up lessons and mishmish's own help, say
-which brains are out and when they're back, and queue requests. It can't run commands, change project files or browse.
+Legume mode is the limited mode: a small model on this computer answers while your brains are out. It can reply, read
+project files, notify you, look up lessons and mishmish's own help, say which brains are out and when they're back, and
+save requests for later. It can't run commands, change project files or browse.
 If it can't run either, you still get a plain reply saying what's out and what to do.
 
 Setting it up offers to install Ollama (Homebrew on a Mac, the official script on Linux, winget on Windows), looks at
