@@ -241,9 +241,9 @@ class ClaudeCodeBackend:
         if read_rules:
             cmd += ["--allowed-tools", *read_rules]
         if not shared and not self.task_mode:
-            from ..knowledge import IDENTITY_FILES, LEDGER, PORTABLE_FILES
+            from ..knowledge import IDENTITY_FILES, LEDGER, PORTABLE_FILES, SKILL_VERSIONS
 
-            names = [*PORTABLE_FILES, "skills/**", "experience/**", LEDGER]
+            names = [*PORTABLE_FILES, "skills/**", "experience/**", LEDGER, f"{SKILL_VERSIONS}/**"]
             if not self.ws.is_bootstrapping:
                 names.extend(IDENTITY_FILES)
             secrets.extend(f"{tool}(/{self.ws.root}/{name})" for name in names for tool in ("Edit", "Write"))

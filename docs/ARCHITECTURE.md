@@ -607,7 +607,8 @@ Only the machine-local safety section can select a profile. Strict and read-only
   at most 5 per lesson). `before` in the stats freezes what recalls had earned earlier. `growth` notes a level change and why.
 - **Skill growth** (`skill_growth.py`): `drafts` turns a reviewed lesson with 3 confirmed pieces of work into a proposal made of the
   lesson's words and your own check commands, never a worker's words. `accept` needs the code of the exact text. Approved
-  texts are kept in `private/skill-versions/`, and `private/skills-off.json` is honoured by `skills.usable` and `context.gather`.
+  texts are kept in `private/skill-versions/`. Which of them you approved, what is off and your answers are under `skills` in the
+  ledger (`private/knowledge.json`), so the turn guard protects them. `skills.usable` and `context.gather` leave out what is off.
 - **Evidence** (`evidence.py`, tables `lesson_uses` and `lesson_verdicts` in the task store): a use is one exact text of a lesson or
   skill, followed in one attempt. The worker names it in its report, and only what its brief told it is accepted. The result is
   computed on each read from `work_checks` and the owner's acceptance, so it can't disagree with the task. `Book` reads it all

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 
 from . import gitsetup, privacy
-from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, UNDO, Item,
+from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, SKILL_VERSIONS, UNDO, Item,
                                 KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, birth_identity_path, blocks,
                                 identity_path, note_origin, text_items, turns_dir)
 from .workspace import PERSONAL_PATTERNS, PRIVATE_DIR, PRIVATE_PATTERNS, Workspace
@@ -176,7 +176,7 @@ def _portable_name(ws: Workspace, path: Path) -> str | None:
 
 def refuse_records(ws: Workspace, path: Path) -> None:
     """Your approvals, what you had it forget and the undo copies are never written by a brain's tools."""
-    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, BIRTH, None):
+    for name in (LEDGER, ORIGINS, FORGOTTEN, DISCOVERY, UNDO, BIRTH, SKILL_VERSIONS, None):
         record = (ws.root / name if name else turns_dir(ws)).resolve()
         if path.resolve() == record or path.resolve().is_relative_to(record):
             raise KnowledgeError(f"{name or record} holds your human's own decisions. Only they can change them.")

@@ -28,7 +28,7 @@ from pathlib import Path
 from . import gitsetup, privacy
 # This module is the one the rest of mishmish uses. The catalog and the guard are its parts, and nobody else imports them.
 from .knowledge_catalog import (  # noqa: F401
-    BIRTH, DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED,
+    BIRTH, DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED, SKILL_VERSIONS,
     REVIEWED, SOURCES, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
     _cut, _digest, _insert, _lock, _read, _rel, _skill_files, _template, _text, _write, blocks, catalog, find, judged_skill, lesson_item,
     lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable,
@@ -41,9 +41,11 @@ KEPT_UNDOS = 20
 
 
 # ----------------------------------------------------------------------------- your approvals
-def _save_ledger(ws: Workspace, readers: dict, trusted: dict) -> None:
+def _save_ledger(ws: Workspace, readers: dict, trusted: dict, skills: dict | None = None) -> None:
+    """`skills`: what you decided on skills (skill_growth.py). It is kept here because a turn can't change this file and keep it so."""
     refuse_while_busy(ws)
-    _write(ws, LEDGER, {"readers": readers, "trusted": trusted})
+    skills = Ledger(ws).skills if skills is None else skills
+    _write(ws, LEDGER, {"readers": readers, "trusted": trusted, **({"skills": skills} if skills else {})})
     for guard in _guards(ws):
         guard.ledger = _bytes(ws.root / LEDGER)
 
@@ -318,7 +320,7 @@ LIMITS = ("What stays: your old chats say what they said (one that is still open
 def forget(ws: Workspace, item_id: str, version: str = "") -> str:
     """Out of every place it is used from, and not learned again from what was said before."""
     settle(ws)
-    from . import evidence, experience, learning
+    from . import evidence, experience, learning, skill_growth
 
     item = find(ws, item_id)
     _same(item, version)
@@ -340,7 +342,7 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
             shutil.rmtree(ws.root / item.source)
             also += _out_of_hive(ws, item)
             evidence.forget_words(ws, item.id)
-            shutil.rmtree(ws.root / PRIVATE_DIR / "skill-versions" / Path(item.source).name, ignore_errors=True)
+            skill_growth.forget(ws, Path(item.source).name)
         elif item.kind != "suggestion":
             _replace_text(ws, item, None)
             for twin in (t for t in catalog(ws) if t.kind in ("fact", "note") and len(normal(t.text)) > 20 and normal(t.text) == normal(item.text)):

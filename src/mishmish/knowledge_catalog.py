@@ -23,6 +23,7 @@ REVIEWED, UNMARKED, UNREVIEWED, QUARANTINED = "reviewed", "no record", "not revi
 VIEWS = ("identity", "personal", "project", "expertise")
 
 LEDGER = f"{PRIVATE_DIR}/knowledge.json"  # your approvals. Only `_save_ledger` writes it
+SKILL_VERSIONS = f"{PRIVATE_DIR}/skill-versions"  # what you approved, to go back to. The ledger says which of them you did
 ORIGINS = f"{PRIVATE_DIR}/origins.json"  # where things came from: to show you, never to decide anything
 FORGOTTEN = f"{PRIVATE_DIR}/forgotten.json"
 DISCOVERY = f"{PRIVATE_DIR}/discovery.json"
@@ -207,6 +208,7 @@ class Ledger:
         data = _read(ws, LEDGER)
         self.readers = data.get("readers") if isinstance(data.get("readers"), dict) else {}
         self.trusted = data.get("trusted") if isinstance(data.get("trusted"), dict) else {}
+        self.skills = data.get("skills") if isinstance(data.get("skills"), dict) else {}
         self.origins = _read(ws, ORIGINS)
 
     @staticmethod

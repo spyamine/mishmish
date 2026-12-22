@@ -4,6 +4,8 @@
   replace, who could use it and what it may do. Nothing exists before you say yes to exactly that text, and then only you use it:
   letting others read it, or sharing it, is a step of its own (knowledge.py, sharing.py).
 - **Versions**: each text of a skill that you approved is kept, and so is what a change replaces. They stay on this computer.
+- **Your decisions** (your yes and no, what is off, which versions you approved) are in the ledger of your approvals, which is put
+  back after each turn. The kept copies are only used when they are still what the ledger says.
 - **Off**: a skill that is turned off is not named in any prompt and can't be opened, and no other skill of that name steps in.
 """
 
@@ -11,7 +13,6 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
-import json
 import re
 import shutil
 import time
@@ -19,14 +20,13 @@ from pathlib import Path
 
 from . import evidence, experience, knowledge, policy, privacy, skills, tasks
 from .skills import SkillError
-from .workspace import PRIVATE_DIR, Workspace
+from .safety import printable
+from .workspace import Workspace
 
 NEEDED = 3  # separate pieces of work a lesson must have helped
 MAX_DRAFTS = 5
 KEPT = 20  # versions of one skill
-VERSIONS = f"{PRIVATE_DIR}/skill-versions"
-OFF = f"{PRIVATE_DIR}/skills-off.json"
-ANSWERS = f"{PRIVATE_DIR}/skill-drafts.json"
+VERSIONS = knowledge.SKILL_VERSIONS
 
 
 def _only_you() -> None:
@@ -38,10 +38,27 @@ def _own(ws: Workspace, name: str) -> skills.Skill | None:
     return next((s for s in skills.everything(ws) if s.source == "own" and s.path.name == name), None)
 
 
+# ----------------------------------------------------------------------------- your decisions
+def _said(ws: Workspace) -> dict[str, dict]:
+    found = knowledge.Ledger(ws).skills
+    return {key: found[key] if isinstance(found.get(key), dict) else {} for key in ("off", "declined", "grown", "versions")}
+
+
+def _save(ws: Workspace, said: dict[str, dict]) -> None:
+    book = knowledge.Ledger(ws)
+    knowledge._save_ledger(ws, book.readers, book.trusted, {key: value for key, value in said.items() if value})
+
+
+def forget(ws: Workspace, name: str) -> None:
+    """You had the skill forgotten: its earlier versions go too."""
+    shutil.rmtree(ws.root / VERSIONS / name, ignore_errors=True)
+    said = _said(ws)
+    said["versions"].pop(name, None)
+    said["off"].pop(name, None)
+    _save(ws, said)
+
+
 # ----------------------------------------------------------------------------- drafts
-def _answers(ws: Workspace) -> dict:
-    data = knowledge._read(ws, ANSWERS)
-    return {key: data[key] if isinstance(data.get(key), dict) else {} for key in ("declined", "grown")}
 
 
 def _content(ws: Workspace, name: str, lesson, checks: list[str]) -> str:
@@ -54,7 +71,7 @@ def _content(ws: Workspace, name: str, lesson, checks: list[str]) -> str:
 
 def drafts(ws: Workspace) -> list[dict]:
     """Lessons that are ready to become a skill, each with everything you need to decide."""
-    book, answers, found = evidence.Book(ws), _answers(ws), []
+    book, answers, found = evidence.Book(ws), _said(ws), []
     if not book.uses:
         return []
     taken = {s.path.name: s for s in reversed(skills.everything(ws))}
@@ -64,14 +81,20 @@ def drafts(ws: Workspace) -> list[dict]:
             continue
         if standing["version"] in (answers["declined"].get(lesson.id), (answers["grown"].get(lesson.id) or {}).get("version")):
             continue
-        found.append(_draft(ws, lesson, standing, taken, (answers["grown"].get(lesson.id) or {}).get("name")))
+        draft = _draft(ws, lesson, standing, taken, (answers["grown"].get(lesson.id) or {}).get("name"))
+        if printable(draft["text"]) == draft["text"]:  # with hidden characters you couldn't see all of what you approve
+            found.append(draft)
     return sorted(found, key=lambda d: (-len(d["examples"]), d["lesson"]))[:MAX_DRAFTS]
 
 
 def _draft(ws: Workspace, lesson, standing: dict, taken: dict, before: str | None) -> dict:
     name = before or skills.slugify(re.sub(r"[^a-z0-9]+", "-", lesson.title.lower()).strip("-")[:40].strip("-") or f"lesson-{lesson.id[-4:]}")
     base, number = name, 2
-    while name in taken and taken[name].source != "own":  # one of the hive or of mishmish keeps its name
+    ledger = knowledge.Ledger(ws)
+    # One of the hive or of mishmish keeps its name. So does one of yours that you haven't read as it is now: a yes to the draft
+    # would be a yes to the other files in its folder too.
+    while name in taken and (taken[name].source != "own"
+                             or ledger.judged(knowledge.skill_item(ws, taken[name])).trust != knowledge.REVIEWED):
         name, number = f"{base}-{number}", number + 1
     there = _own(ws, name)
     examples, checks = [], []
@@ -90,7 +113,7 @@ def _draft(ws: Workspace, lesson, standing: dict, taken: dict, before: str | Non
     return {"lesson": lesson.id, "title": lesson.title, "name": name, "text": text, "diff": diff, "replaces": there.path.name if there else "",
             "examples": examples,
             "scope": "Only you, in this project. Letting others read it, or sharing it, is a separate yes."
-                     + (f" Its other files stay as they are: {', '.join(more)}." if more else ""),
+                     + (f" Its other files, which you approved before, stay as they are: {', '.join(more)}." if more else ""),
             "permissions": "It gives no permission: whatever it says to do is still asked and refused as before."
                            + (f" It names: {', '.join(commands)}." if commands else " It names no commands."),
             "code": knowledge._digest(lesson.id, standing["version"], text, knowledge.skill_item(ws, there).version if there else "", str(there.path if there else ""))[:10]}
@@ -115,10 +138,10 @@ def accept(ws: Workspace, lesson_id: str, code: str) -> str:
             folder.mkdir(parents=True)
             (folder / skills.SKILL_FILE).write_text(draft["text"], encoding="utf-8")
         _approved(ws, folder)
-        answers = _answers(ws)
-        answers["grown"][lesson_id] = {"version": evidence.version(ws, experience.get(ws, lesson_id)), "name": draft["name"]}
-        knowledge._write(ws, ANSWERS, answers)
-        _set_off(ws, draft["name"], None)
+        said = _said(ws)
+        said["grown"][lesson_id] = {"version": evidence.version(ws, experience.get(ws, lesson_id)), "name": draft["name"]}
+        said["off"].pop(draft["name"], None)
+        _save(ws, said)
     return draft["name"]
 
 
@@ -126,9 +149,9 @@ def decline(ws: Workspace, lesson_id: str) -> None:
     """No. It isn't asked again unless the lesson's text changes and proves itself anew."""
     _only_you()
     with knowledge._lock:
-        answers = _answers(ws)
-        answers["declined"][lesson_id] = evidence.version(ws, experience.get(ws, lesson_id))
-        knowledge._write(ws, ANSWERS, answers)
+        said = _said(ws)
+        said["declined"][lesson_id] = evidence.version(ws, experience.get(ws, lesson_id))
+        _save(ws, said)
 
 
 def _approved(ws: Workspace, folder: Path, readers: bool = False) -> None:
@@ -145,24 +168,19 @@ def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = N
     if reviewed is None:
         judged = knowledge.Ledger(ws).judged(item)
         reviewed, readers = judged.trust == knowledge.REVIEWED, judged.visibility == knowledge.PROJECT
-    folder = ws.root / VERSIONS / skill.path.name / item.version[:16]
-    note = knowledge._read(ws, f"{VERSIONS}/{skill.path.name}/{item.version[:16]}/version.json")
-    if not note:
-        privacy.keep_here(ws, folder / "version.json")
+    folder, said = ws.root / VERSIONS / skill.path.name / item.version[:16], _said(ws)
+    notes = said["versions"].setdefault(skill.path.name, {})
+    note = notes.get(item.version[:16])
+    if not note or not folder.is_dir():
+        privacy.keep_here(ws, folder / skills.SKILL_FILE)
         shutil.rmtree(folder, ignore_errors=True)  # one that was cut off while it was being copied
-        shutil.copytree(skill.path, folder / "files", symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
-        note = {"at": time.time(), "why": why, "reviewed": False, "readers": False}
-    note.update(reviewed=note["reviewed"] or reviewed, readers=readers)
-    knowledge._write(ws, f"{VERSIONS}/{skill.path.name}/{item.version[:16]}/version.json", note)
-    kept = sorted(_notes(ws, skill.path.name), key=lambda row: row[1]["at"])
-    for old, _ in kept[:-KEPT]:
+        shutil.copytree(skill.path, folder, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+        note = {"at": time.time(), "why": why, "reviewed": bool(note and note.get("reviewed"))}
+    notes[item.version[:16]] = {**note, "whole": item.version, "reviewed": note["reviewed"] or reviewed, "readers": readers}
+    for old in sorted(notes, key=lambda version: notes[version]["at"])[:-KEPT]:
+        del notes[old]
         shutil.rmtree(ws.root / VERSIONS / skill.path.name / old, ignore_errors=True)
-
-
-def _notes(ws: Workspace, name: str) -> list[tuple[str, dict]]:
-    folder = ws.root / VERSIONS / name
-    rows = [(p.name, knowledge._read(ws, f"{VERSIONS}/{name}/{p.name}/version.json")) for p in folder.iterdir() if p.is_dir()] if folder.is_dir() else []
-    return [(version, note) for version, note in rows if note.get("at")]
+    _save(ws, said)
 
 
 def versions(ws: Workspace, name: str) -> list[dict]:
@@ -170,7 +188,8 @@ def versions(ws: Workspace, name: str) -> list[dict]:
     skill = _own(ws, skills.slugify(name))
     now = knowledge.skill_item(ws, skill).version[:16] if skill else ""
     found = [{"version": version, "at": note["at"], "why": note.get("why", ""), "reviewed": bool(note.get("reviewed")), "current": version == now}
-             for version, note in _notes(ws, skills.slugify(name))]
+             for version, note in _said(ws)["versions"].get(skills.slugify(name), {}).items()
+             if (ws.root / VERSIONS / skills.slugify(name) / version).is_dir()]
     if skill and now not in {row["version"] for row in found}:
         found.append({"version": now, "at": skill.file.stat().st_mtime, "why": "as it is now", "current": True,
                       "reviewed": knowledge.Ledger(ws).judged(knowledge.skill_item(ws, skill)).trust == knowledge.REVIEWED})
@@ -185,7 +204,7 @@ def text(ws: Workspace, name: str, version: str) -> str:
     skill = _own(ws, skills.slugify(name))
     if skill and knowledge.skill_item(ws, skill).version[:16] == version:
         return skill.read()
-    path = ws.root / VERSIONS / skills.slugify(name) / version / "files" / skills.SKILL_FILE
+    path = ws.root / VERSIONS / skills.slugify(name) / version / skills.SKILL_FILE
     if not path.is_file():
         raise SkillError(f"There is no version {version} of {name}.")
     return path.read_text(encoding="utf-8", errors="replace")
@@ -209,11 +228,12 @@ def restore(ws: Workspace, name: str, version: str) -> str:
             if skill:
                 keep(ws, skill, "replaced by an earlier version")
             folder = skill.path if skill else ws.root / knowledge.PROPOSED_SKILLS / name
-            part = kept / "putting-back"
+            note = _said(ws)["versions"][name][version]
+            part = ws.root / VERSIONS / name / "putting-back"
             shutil.rmtree(part, ignore_errors=True)
-            shutil.copytree(kept / "files", part / name, symlinks=True)
+            shutil.copytree(kept, part / name, symlinks=True)
             fresh = skills._load_dir(part, "own", name)
-            if not fresh or knowledge.skill_item(ws, fresh[0]).version[:16] != version:
+            if not fresh or knowledge.skill_item(ws, fresh[0]).version != note["whole"]:
                 shutil.rmtree(part, ignore_errors=True)
                 raise SkillError("That copy isn't what you reviewed any more, so nothing was put back.")
             if folder.exists():
@@ -222,27 +242,35 @@ def restore(ws: Workspace, name: str, version: str) -> str:
             shutil.move(str(part / name), str(folder))
             shutil.rmtree(part, ignore_errors=True)
             # Others read it only if they could read both that text then and the one it replaces.
-            readers = bool(judged and judged.visibility == knowledge.PROJECT
-                           and knowledge._read(ws, f"{VERSIONS}/{name}/{version}/version.json").get("readers"))
+            readers = bool(judged and judged.visibility == knowledge.PROJECT and note["readers"])
             _approved(ws, folder, readers)
         _set_off(ws, name, None)
     return f"{name} is back to the version of {dt.datetime.fromtimestamp(row['at']):%Y-%m-%d %H:%M}, and in use."
 
 
 # ----------------------------------------------------------------------------- on and off
+class _Everything(set):
+    def __contains__(self, name: object) -> bool:
+        return True
+
+
 def turned_off(ws: Workspace) -> set[str]:
-    return set(knowledge._read(ws, OFF))
+    """When your decisions can't be read, nobody knows what you turned off, so nothing is used."""
+    raw = knowledge._bytes(ws.root / knowledge.LEDGER)
+    if raw is not None and not knowledge._read(ws, knowledge.LEDGER):
+        return _Everything()
+    return set(_said(ws)["off"])
 
 
 def _set_off(ws: Workspace, name: str, why: str | None) -> None:
-    found = knowledge._read(ws, OFF)
-    if why is None and name not in found:
+    said = _said(ws)
+    if why is None and name not in said["off"]:
         return
     if why is None:
-        found.pop(name)
+        said["off"].pop(name)
     else:
-        found[name] = {"at": time.time(), "why": why}
-    knowledge._write(ws, OFF, found)
+        said["off"][name] = {"at": time.time(), "why": why}
+    _save(ws, said)
 
 
 def turn(ws: Workspace, name: str, on: bool, why: str = "") -> str:
@@ -263,8 +291,4 @@ def describe(draft: dict) -> str:
              *(f"- {time.strftime('%Y-%m-%d', time.localtime(e['at']))}: {e['goal']}" + (f" (task {e['task']})" if e["task"] else "") for e in draft["examples"][:5]),
              "", f"It would replace your skill {draft['replaces']}, which is kept:" if draft["replaces"] else f"As a new skill called {draft['name']}:",
              draft["diff"], "", f"Who: {draft['scope']}", f"What it may do: {draft['permissions']}"]
-    return "\n".join(lines)
-
-
-def as_json(ws: Workspace) -> dict:
-    return json.loads(json.dumps({"drafts": drafts(ws), "off": sorted(turned_off(ws))}))
+    return printable("\n".join(lines))
