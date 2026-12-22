@@ -162,7 +162,7 @@ changes nothing.
 
 **Work nobody is chatting about.** `WorkRequest.scheduled` has the origin `scheduled`, no conversation and no chat account.
 It is the owner's, may only start, resume and read, is refused from a brain's process, and is never looser than unattended
-work. No scheduler calls it yet.
+work. Missions run their tasks with it, and `serve` goes on with one through it.
 
 **Notices.** A pending approval is also sent to each private chat linked to the owner (`notices.py`), once per account, after
 the link and the request are checked again. The answer comes back as `/delegate approve`, through the usual checks.
@@ -477,10 +477,19 @@ flowchart LR
 - **Schedule:** `heartbeat.every_minutes` (minimum 1), `heartbeat.active_hours` (`"08:00-22:00"`, overnight ranges
   wrap, `""` = all day), in `heartbeat.timezone` or this computer's. When the clocks change, a skipped time happens as much later
   as they moved, and a repeated one happens once (`schedule.py`).
-- **Contract:** the mishmish replies exactly `HEARTBEAT_OK` when nothing needs attention; any other words are an alert. No answer
-  is not a pass.
+- **Contract:** the mishmish replies exactly `HEARTBEAT_OK` when nothing needs attention, with at most formatting or a full stop around
+  it. Any other word makes it an alert, also after the token. No answer is not a pass.
 - **State:** `watches.py` keeps the last try, last confirmed result, last success, reason and evidence apart, in the private
   task store. Only a healthy result moves the last success, and only a confirmed one keeps a check from becoming overdue.
+- **When it is due:** `watch_state.next_due` is written when you approve or resume a check, and after any change to the heartbeat
+  settings (`Workspace.save_config` calls `Watches.heartbeat_changed`), so it is made up for even if nothing ran in between. `due_at` is
+  the one answer to "when", for the scheduler and everything you see. `unmet` is the first due time without a confirmed result yet:
+  `overdue` goes by it, so trying, or being cut off, doesn't hide that a check is late.
+- **How it starts:** `Watches.begin` is the only way, by hand or on schedule. In one transaction it looks at the lease, the approval,
+  the due time and the answers of the last 24 hours, and writes the attempt down. One made by hand also answers what is due.
+- **What wasn't made:** a run or note counts the due times that were `missed` (nothing could make them) apart from those `ignored`
+  (the daily limit, an empty list). `Schedule.passed` counts them exactly, a day at a time. The latest 200 runs, the latest 200
+  that tell of such times, and everything of the last two days are kept.
 - **Delivery:** `notices.py` writes a message down for each recipient in the transaction that records the result, then sends it.
   A retry goes only to those it didn't reach, for a day. Just before each send it checks that the recipient may still get it.
   A crash during a send can repeat that one message. Approval requests use the same path, to your linked private chats only.
@@ -490,9 +499,10 @@ flowchart LR
   You are told once when a check starts failing and once when it recovers (`Watches._to_say`).
 - **One runtime:** the terminal, dashboard and `serve` each start a `Runtime`. `work_leases` lets one process make the checks
   and one (always a `serve`) go on with missions. It is replaced at once when its process ended, or after 45 seconds without
-  a sign of life, counted on a clock that ignores the time of day. `Watches.claim` reads the lease again in the transaction
+  a sign of life, counted on a clock that ignores the time of day. `Watches.begin` reads the lease again in the transaction
   that records the run, and one due time has one run at most, so a process that wakes up late can't make a check twice.
   `MissionRunner.may_continue` decides if a mission may go on: it was cut off, or a quota that refused it is back.
+  If its limits ran out meanwhile, it is only recorded as blocked and told once: no attempt starts.
 - **Inspect and stop it:** `/watch` and the Work page say which open Mishmish makes the checks (`watches.working`), what is
   overdue and what was missed. Close that window to stop it: nothing is installed that starts with the computer. A sleeping
   computer checks nothing, so for watching around the clock run `serve` on one that stays awake.

@@ -16,7 +16,7 @@ from .runtime import run_watch
 from .safety import printable
 from .schedule import DAYS
 from .tools import Tool, _schema
-from .watches import CHANGES, CHECKS, DRAFT, HEARTBEAT, MISSIONS, OFF, ON, Watches, authorize, delivery_text, heartbeat_schedule, missed_text, overdue, working
+from .watches import CHANGES, CHECKS, DRAFT, HEARTBEAT, MISSIONS, OFF, ON, Watches, authorize, delivery_text, due_at, heartbeat_schedule, missed_text, not_made_text, overdue, working
 from .work_service import WorkRefused, WorkRequest
 from .workspace import Workspace
 
@@ -54,9 +54,8 @@ def _item(ws: Workspace, watches: Watches, identity: str, now: float) -> dict:
                            if "per_day" in definition else ""}
     state = watches.state(identity)
     on = found["state"] == ON
-    since = max((state["last_attempt"] or 0, state["since"])) if state else now
     known = {name: state[name] if state else None for name in ("outcome", "last_attempt", "last_success", "last_confirmed", "skipped_at")}
-    due = (state and state["next_due"] or schedule.next(since)) if on else None
+    due = due_at(schedule, state, now) if on else None
     clock = schedule.zone
     return {"id": identity, **found, **known, "when": schedule.text(), "timezone": clock.name,
             "reason": state["reason"] if state else "", "evidence": state["evidence"] if state else "",
@@ -105,7 +104,7 @@ def one(ws: Workspace, request: WorkRequest, watch: str, now: float | None = Non
     item = _item(ws, watches, watch, time.time() if now is None else now)
     schedule = checks.schedule_of(ws, item["definition"]) if item["definition"] else heartbeat_schedule(ws)
     runs = [{**run, "at": schedule.zone.text(run["started_at"]), "missed": missed_text(schedule, run)} for run in watches.runs(watch)]
-    return {**item, "shown": shown_state(item), "runs": runs, "by": working(ws, CHECKS, now)}
+    return {**item, "shown": shown_state(item), "runs": runs, "not_made": [not_made_text(schedule, run) for run in watches.not_made(watch)], "by": working(ws, CHECKS, now)}
 
 
 # ----------------------------------------------------------------------------- in words
@@ -131,6 +130,8 @@ def text(item: dict) -> str:
     if item["runs"]:
         lines += ["Recent:", *(f"  {run['at']} · {run['outcome'] or 'being checked'}" + (f" · {run['missed']}" if run["missed"] else "")
                                for run in item["runs"][:5])]
+    if item["not_made"]:
+        lines += ["Not made:", *(f"  {said}" for said in item["not_made"][:3])]
     return "\n".join(lines)
 
 
@@ -153,8 +154,6 @@ def change(ws: Workspace, request: WorkRequest, watch: str, operation: str) -> N
         Watches(ws).change(request, watch, operation)
         return
     authorize(ws, request, "stop" if operation in ("pause", "off") else "approve", owner_only=True)
-    if CHANGES[operation] == ON and not ws.config["heartbeat"].get("enabled"):
-        Watches(ws).restarted(HEARTBEAT)
     ws.save_config({"heartbeat": {"enabled": CHANGES[operation] == ON}})
 
 

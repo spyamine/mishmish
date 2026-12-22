@@ -828,7 +828,7 @@ def cmd_reset(args) -> int:
 def cmd_heartbeat(args) -> int:
     from . import heartbeat as hb
     from .schedule import zone
-    from .watches import HEARTBEAT, Watches, heartbeat_lines
+    from .watches import heartbeat_lines
 
     ws = _load(args)
     updates: dict = {}
@@ -858,10 +858,7 @@ def cmd_heartbeat(args) -> int:
             print(e)
             return 1
     if updates:
-        switched_on = updates.get("enabled") and not ws.config["heartbeat"].get("enabled")
         ws.save_config({"heartbeat": updates})
-        if switched_on:
-            Watches(ws).restarted(HEARTBEAT)
     path = ws.ensure_heartbeat_file()
 
     if args.now:

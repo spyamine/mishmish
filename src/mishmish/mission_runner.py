@@ -121,7 +121,8 @@ class MissionRunner:
             return True
 
     def may_continue(self, mission: str) -> bool:
-        """May it go on with nobody asking? Only if it was cut off, or if all that holds up a task is a quota that is back."""
+        """May it be taken up with nobody asking? Only if it was cut off, or if all that holds up a task is a quota that is back. When
+        its limits ran out meanwhile, taking it up starts nothing: it only records why it ended, and tells the owner."""
         current = self.missions.get(mission)
         if not current["approved"] or current["wanted"] or current["state"] not in ("interrupted", "blocked", "waiting"):
             return False
@@ -130,13 +131,19 @@ class MissionRunner:
             return False
         if current["state"] == "interrupted":
             return True
-        with self.store._db() as db:
-            if budgets.refusal(db, mission):
-                return False
         # With a rule to stop, any other failure may be why it stopped, and that is for the owner to settle.
-        failed = [step for step in steps if step["state"] == "failed"]
-        return (any(self._can_start(step, True, current) for step in failed)
-                and not (current["plan"]["stop_when"] and any(step["task_state"] != QUOTA for step in failed)))
+        failed, stops = [step for step in steps if step["state"] == "failed"], current["plan"]["stop_when"]
+        if stops and any(step["task_state"] != QUOTA for step in failed):
+            return False
+        with self.store._db() as db:
+            limit = budgets.refusal(db, mission)
+        if limit:
+            return self._waits_for_quota(steps) and "task failed" not in stops and current["reason"] != limit[:500]
+        return any(self._can_start(step, True, current) for step in failed)
+
+    @staticmethod
+    def _waits_for_quota(steps: list[dict]) -> bool:
+        return any(step["state"] == "failed" and step["task_state"] == QUOTA for step in steps)
 
     def _quota_back(self, step: dict, program: str) -> bool:
         """Long enough after the last refusal, and as far as anyone can tell without asking the account."""
@@ -156,7 +163,9 @@ class MissionRunner:
         current = self.missions.get(mission)
         steps = self.missions.steps(current)
         done = [step for step in steps if step["state"] == "completed"]
-        quota = any(step["task_state"] == QUOTA for step in steps if step["state"] == "failed")
+        with self.store._db() as db:
+            limited = bool(budgets.refusal(db, mission))
+        quota = self._waits_for_quota(steps) and not limited  # with no limit left, it doesn't go on when the quota is back
         if state == "completed":
             head = ("is finished, and needs your review" if any(step["task"] and self.missions._awaits_review(step["task"]) for step in done)
                     else "is done")
@@ -169,7 +178,8 @@ class MissionRunner:
         where = ",".join(f"{step['id']}={step['state']}" for step in steps)
         runs = [] if quota else [self.store.get(step["task"])[1] for step in steps if step["task"]]
         attempts = [run["number"] for run in runs if run]
-        same = hashlib.sha256(f"{head}|{where}|{'' if quota else reason}|{attempts}".encode()).hexdigest()[:16]
+        why = "" if quota else current["limits"] if limited else reason  # which limit it says first can change by itself
+        same = hashlib.sha256(f"{head}|{where}|{why}|{attempts}".encode()).hexdigest()[:16]
         goal = " ".join(current["plan"]["objective"].split())[:200]
         text = f"🌿 {self.ws.name}: mission {mission} {head}.\n{goal}\n{len(done)} of {len(steps)} tasks are done."
         return f"mission:{mission}:{same}:{state}", (handoff.redacted(self.ws, f"{text} {reason}".strip(), notices.LIMIT - 60)
@@ -214,10 +224,10 @@ class MissionRunner:
                 return "blocked", f"'{failed[0]}' failed, and this mission stops there: {here[failed[0]]['reason']}"
             chosen = next((step for step in current["plan"]["tasks"] if step["strategy"] != DECISION
                            and step["id"] not in tried and self._can_start(here[step["id"]], unattended, current)), None)
-            if chosen is None:
-                return self._nothing_left(steps)
             with self.store._db() as db:
                 limit = budgets.refusal(db, mission)  # before anything is prepared; the claim decides
+            if chosen is None and not (limit and self._waits_for_quota(steps)):
+                return self._nothing_left(steps)
             halted = limit or self._attempt(current, chosen, here, emit, "approval needed" in stops)
             if halted:
                 return "blocked", halted

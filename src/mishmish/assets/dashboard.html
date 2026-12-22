@@ -863,6 +863,7 @@ function drawWatch(c) {
     row("Why it is unknown", c.reason), row("What it found", c.evidence), row("Last message", c.delivery), row("Skipped", c.skipped_at && c.skipped_at > (c.last_attempt || 0) ? c.skipped : ""),
     c.runs.length ? el("h3", {}, "Recent") : null,
     ...c.runs.map((r) => el("p", { class: "small" }, `${r.at} · ${r.outcome || "being checked"}${r.missed ? ` · ${r.missed}` : ""}`, el("span", { class: "muted" }, r.reason || r.evidence ? ` · ${r.reason || r.evidence}` : ""))),
+    c.not_made.length ? el("h3", {}, "Not made") : null, ...c.not_made.map((said) => el("p", { class: "small" }, said)),
   ].filter(Boolean));
 }
 function writeWatch(from) {

@@ -118,7 +118,7 @@ def test_a_process_that_ended_is_replaced_at_once_and_its_check_is_unknown(ws, c
     chat.pulse(wait=True)
     clock.runs(3601)
     watches, schedule = Watches(ws), runtime.checks.schedule_of(ws, Watches(ws).get(watch)["definition"])
-    assert watches.claim(watch, schedule, clock.now, chat.holder)
+    assert watches.begin(watch, schedule, clock.now, holder=chat.holder)[0]
     with watches._db() as db:
         db.execute("UPDATE watch_runs SET runner = ?", (dead,))
         db.execute("UPDATE work_leases SET pid = ?", (dead,))
@@ -193,10 +193,10 @@ def test_a_new_timezone_moves_the_next_check(ws, clock):
 def test_what_came_due_while_it_was_off_is_not_missed(ws, clock):
     store, watch, one = Watches(ws), watched(ws, BACKUP), clock.runtime(ws)
     one.pulse(wait=True)
-    store.change(asking(ws), watch, "pause")
+    store.change(asking(ws), watch, "pause", clock.now)
     clock.runs(5 * 3600)
     one.pulse(wait=True)
-    store.change(asking(ws), watch, "resume")
+    store.change(asking(ws), watch, "resume", clock.now)
     one.pulse(wait=True)
     assert outcomes(ws, watch) == [] and Watches(ws).state(watch)["next_due"] > clock.now
 
@@ -403,7 +403,7 @@ def test_a_deadline_that_passed_overnight_is_kept(repo, clock, monkeypatch):  # 
     cut_off(repo, mission, crew)
     monkeypatch.setattr(budgets, "now", lambda: 4102444800.0)
     background(repo, clock, crew).pulse(wait=True)
-    assert crew.ran == ["top"]
+    assert crew.ran == ["top"] and state(repo, mission)["state"] == "blocked"
 
 
 # ----------------------------------------------------------------------------- what you are told and shown

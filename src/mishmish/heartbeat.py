@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from . import garden, handoff, notices
 from .schedule import in_active_hours, parse_active_hours, zone_of  # noqa: F401  (the hours are part of this module's public face)
 from .tasks import TaskError
-from .watches import HEALTHY, HEARTBEAT, SKIPPED, UNHEALTHY, UNKNOWN, Watches
+from .watches import HEALTHY, HEARTBEAT, SKIPPED, UNHEALTHY, UNKNOWN, Watches, heartbeat_schedule
 from .workspace import Workspace
 
 OK_TOKEN = "HEARTBEAT_OK"
@@ -62,9 +62,8 @@ def build_prompt(now: dt.datetime, zone: str = "") -> str:
 
 
 def is_ok(reply: str) -> bool:
-    """All quiet? Accepts the bare token and light decoration around it. An empty reply says nothing."""
-    text = (reply or "").strip().strip("`*_ .!")
-    return text == OK_TOKEN or (text.startswith(OK_TOKEN) and len(text) <= len(OK_TOKEN) + 20)
+    """All quiet? Only the bare token, with nothing but formatting or a full stop around it. Any other word may be what is wrong."""
+    return (reply or "").strip(" \t\r\n`*_\"'.!") == OK_TOKEN
 
 
 # ----------------------------------------------------------------------------- asking a brain
@@ -107,9 +106,9 @@ def ask(agent, prompt: str, session: str, minutes: float, approver=None) -> tupl
 
 
 # ----------------------------------------------------------------------------- one beat
-def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=None, run: int | None = None) -> BeatResult:
-    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist). `run`: the scheduler claimed this
-    one (see Watches.claim), so its time has come.
+def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=None, holder: str | None = None) -> BeatResult:
+    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist). `holder`: the scheduler asks, so it
+    is only made if it is due (see Watches.begin). SKIPPED without a message means that it isn't.
 
     Scheduled beats have nobody to ask, so in careful/strict mode risky steps are skipped and the mishmish
     mentions them in its alert. A manual beat (`/heartbeat`) can pass the terminal's approver.
@@ -124,15 +123,12 @@ def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=No
         wall = now or zone.at(time.time())
         moment = wall.timestamp() if wall.tzinfo else zone.instant(wall)
         watches = Watches(ws)
-        skipped = ("outside active hours" if not force and run is None and not in_active_hours(cfg.get("active_hours"), wall) else
-                   "HEARTBEAT.md has no checks yet" if not checklist(ws) else "")
-        if skipped:
-            if run is not None:
-                watches.finish(run, SKIPPED, skipped, moment)
-            elif cfg.get("enabled"):
-                watches.skip(HEARTBEAT, skipped, moment)
+        if not force and holder is None and not in_active_hours(cfg.get("active_hours"), wall):
+            return BeatResult(SKIPPED, watches.begin(HEARTBEAT, None, moment, nothing="outside active hours")[1])
+        run, skipped = watches.begin(HEARTBEAT, heartbeat_schedule(ws) if cfg.get("enabled") else None, moment, holder=holder,
+                                     nothing="" if checklist(ws) else "HEARTBEAT.md has no checks yet")
+        if run is None:
             return BeatResult(SKIPPED, skipped)
-        run = watches.start(HEARTBEAT, moment) if run is None else run
     except (ValueError, TaskError) as error:  # a schedule it can't read, or a store it can't open
         return BeatResult(UNKNOWN, str(error))
     outcome, text = UNKNOWN, "It ended before the check was done."

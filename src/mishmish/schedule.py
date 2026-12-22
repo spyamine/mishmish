@@ -7,6 +7,7 @@ later as the clocks moved (02:30 becomes 03:30), and a time that comes twice hap
 from __future__ import annotations
 
 import datetime as dt
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -104,6 +105,15 @@ class Schedule:
         """Changes when the schedule does."""
         return f"{self.zone.name}|{self.every}|{self.hours}|{self.at}|{','.join(self.days)}"
 
+    @classmethod
+    def of(cls, stamp: str) -> Schedule | None:
+        """The schedule a stamp was made from, or None if it can't be told, like a computer's zone that has no name."""
+        try:
+            name, every, hours, at, days = stamp.split("|")
+            return cls(zone(name), float(every), hours, at, tuple(days.split(",")))
+        except ValueError:
+            return None
+
     def next(self, after: float) -> float:
         """The first time it is due after that moment. The same for whoever works it out."""
         if self.at:
@@ -119,6 +129,34 @@ class Schedule:
             return due
         return next(moment for moment in (
             self.zone.instant(dt.datetime.combine(wall.date() + dt.timedelta(days=n), window[0])) for n in range(3)) if moment > due)
+
+    def passed(self, first: float, now: float) -> tuple[int, float, float]:
+        """(how often it was due from `first`, which was one such time, to `now`; the latest of them; the next one).
+        The same as going through them with `next`, but a day at a time, so it is exact and quick also after months."""
+        count, latest = 1, first
+        while True:
+            more = self._in_a_row(latest, now)
+            count, latest = count + more, latest + more * self.every * 60
+            following = self.next(latest)
+            if following > now:
+                return count, latest, following
+            count, latest = count + 1, following
+
+    def _in_a_row(self, due: float, now: float) -> int:
+        """How many more times it surely comes at the plain interval: up to `now`, or the end of the active hours."""
+        if self.at:
+            return 0
+        step, window = self.every * 60, parse_active_hours(self.hours)
+        more = int((now - due) // step)
+        if window:
+            wall = self.zone.at(due)
+            end = self.zone.instant(dt.datetime.combine(wall.date(), window[1]))
+            if end <= due:
+                end = self.zone.instant(dt.datetime.combine(wall.date() + dt.timedelta(days=1), window[1]))
+            if not in_active_hours(self.hours, wall) or self.zone.at(end).utcoffset() != wall.utcoffset():
+                return 0  # the clocks change before then: one by one
+            more = min(more, math.ceil((end - due) / step) - 1)
+        return max(0, more)
 
     def text(self) -> str:
         if self.at:

@@ -704,13 +704,13 @@ def test_free_check_ins_are_opt_in(world, ws):
     agent, made = world
     (ws.root / "HEARTBEAT.md").write_text("- check the disk\n", encoding="utf-8")
     made["codex"].default = "HEARTBEAT_OK"
-    assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
+    assert heartbeat.beat(agent, force=True).outcome == "healthy"
     assert made["codex"].prompts and made["legume"].seen_system == []
 
     brain_cli.set_checkins(ws, True)
     made["codex"].prompts.clear()
     made["legume"].reply = "HEARTBEAT_OK"
-    assert heartbeat.beat(agent, force=True, send=lambda w, m: ()).status == "ok"
+    assert heartbeat.beat(agent, force=True).outcome == "healthy"
     assert made["codex"].prompts == [] and made["legume"].seen_system
 
 
@@ -722,8 +722,8 @@ def test_a_free_check_in_that_cannot_check_is_reported_as_skipped(world, ws):
     brain_cli.set_checkins(ws, True)
     made["legume"].calls = [("bash", {"command": "pytest"})]
     made["legume"].reply = "HEARTBEAT_OK"
-    result = heartbeat.beat(agent, force=True, send=lambda w, m: ())
-    assert result.status == "alert" and "SKIPPED" in result.message
+    result = heartbeat.beat(agent, force=True)
+    assert result.outcome == "unknown" and "SKIPPED" in result.message
 
 
 # ----------------------------------------------------------------------------- choosing several answers on chat

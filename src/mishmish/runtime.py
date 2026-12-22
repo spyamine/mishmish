@@ -17,7 +17,7 @@ from .mission_runner import MissionRunner
 from .missions import QUOTA, Missions
 from .safety import printable
 from .tasks import TaskError
-from .watches import CHECKS, HEARTBEAT, LOST, MISSIONS, ON, PAUSED, SKIPPED, UNKNOWN, Watches, heartbeat_schedule
+from .watches import CHECKS, HEARTBEAT, LOST, MISSIONS, ON, SKIPPED, UNKNOWN, Watches, heartbeat_schedule
 from .work_service import WorkRefused, WorkRequest
 from .workspace import Workspace
 
@@ -36,22 +36,16 @@ def _question(definition: dict, shown: str) -> str:
             "- If you couldn't find out, say so. Never report as fine what you didn't check.")
 
 
-def run_watch(ws: Workspace, watch: str, agent=None, now: float | None = None, run: int | None = None) -> BeatResult:
-    """Make one check and record it. Only `ask` needs a brain: the others read a file. `run`: the runtime claimed this one."""
+def run_watch(ws: Workspace, watch: str, agent=None, now: float | None = None, holder: str | None = None) -> BeatResult:
+    """Make one check and record it. Only `ask` needs a brain: the others read a file. `holder`: the scheduler asks, so it is
+    only made if it is due. SKIPPED without a message means that it isn't."""
     watches, now = Watches(ws), time.time() if now is None else now
-    found = watches.get(watch)
-    definition = found["definition"]
-    if found["state"] not in (ON, PAUSED):
-        raise TaskError("Approve this check first. Nothing was done.")
+    definition = watches.get(watch)["definition"]
     title, asking = definition["title"], definition["check"]["kind"] == "ask"
-    if asking and watches.answers_today(watch, now, run) >= definition["per_day"]:
-        reason = f"it already asked your brain {definition['per_day']} times in 24 hours"
-        if run is None:
-            watches.skip(watch, reason, now)
-        else:
-            watches.finish(run, SKIPPED, reason, now)
-        return BeatResult(SKIPPED, reason, title=title)
-    run, began, outcome, text = watches.start(watch, now) if run is None else run, time.monotonic(), UNKNOWN, NOT_DONE
+    run, why = watches.begin(watch, checks.schedule_of(ws, definition), now, holder=holder, per_day=definition["per_day"] if asking else None)
+    if run is None:
+        return BeatResult(SKIPPED, why, title=title)
+    began, outcome, text = time.monotonic(), UNKNOWN, NOT_DONE
     key = ""
     try:
         if not asking:
@@ -135,7 +129,7 @@ class Runtime:
     def hold(self, ws: Workspace, job: str) -> bool:
         watches = Watches(ws)
         if job == CHECKS and not ws.config["heartbeat"].get("enabled") and (watches.state(HEARTBEAT) or {}).get("next_due"):
-            watches.restarted(HEARTBEAT)  # what comes due while it is off isn't missed
+            watches.heartbeat_changed()  # switched off by hand in the file: what comes due meanwhile isn't missed
         if not (scheduled(ws) if job == CHECKS else open_missions(ws)):
             lease = watches.lease(job)
             if lease is None or lease["holder"] != self.holder:
@@ -163,19 +157,16 @@ class Runtime:
             self._quietly(lambda: self._check(ws, watches, watch))  # one that can't be read doesn't hold up the others
 
     def _check(self, ws: Workspace, watches: Watches, watch: str) -> None:
-        if watch != HEARTBEAT and watches.get(watch)["state"] != ON:
-            return  # paused while the ones before it were made
-        schedule = heartbeat_schedule(ws) if watch == HEARTBEAT else checks.schedule_of(ws, watches.get(watch)["definition"])
-        run = watches.claim(watch, schedule, self.clock(), self.holder)
-        if run is None:
-            return
         if watch != HEARTBEAT:
-            result = run_watch(ws, watch, self.agent, self.clock(), run)
-        elif self.agent is None:
+            result = run_watch(ws, watch, self.agent, self.clock(), self.holder)
+        elif self.agent is not None:
+            result = beat(self.agent, heartbeat_schedule(ws).zone.at(self.clock()), holder=self.holder)
+        else:
+            run, _ = watches.begin(HEARTBEAT, heartbeat_schedule(ws), self.clock(), holder=self.holder)
+            if run is None:
+                return
             watches.finish(run, UNKNOWN, NO_BRAIN, self.clock())
             result = BeatResult(UNKNOWN, NO_BRAIN)
-        else:
-            result = beat(self.agent, schedule.zone.at(self.clock()), run=run)
         if self.on_result and result.outcome != SKIPPED:
             self.on_result(result)
 
@@ -195,14 +186,22 @@ class Runtime:
 
 
 def open_missions(ws: Workspace) -> list[str]:
-    """Those that were cut off, or wait for a quota. `MissionRunner.may_continue` decides if one may go on now."""
+    """Those that were cut off, or wait for a quota, also when their limits ran out meanwhile: then the owner must know that they
+    no longer go on by themselves. `MissionRunner.may_continue` decides if one may go on now."""
     missions = Missions(ws)
     if not missions.store.path.is_file():
         return []
     with missions.store._db() as db:
         names = [row["id"] for row in db.execute(
             "SELECT id FROM missions WHERE state IN ('running', 'interrupted', 'blocked', 'waiting') ORDER BY created_at, rowid")]
-        found = [missions._read(db, name) for name in names if not budgets.refusal(db, name)]
+        found = [missions._read(db, name) for name in names]
     return [current["id"] for current in found if current["approved"] and (
         current["state"] in ("running", "interrupted") or current["state"] in ("blocked", "waiting")
-        and any(step["task_state"] == QUOTA for step in missions.steps(current)))]
+        and any(step["task_state"] == QUOTA for step in missions.steps(current)) and not _settled(missions, current))]
+
+
+def _settled(missions: Missions, current: dict) -> bool:
+    """Its limits are used up, and that is what it says already."""
+    with missions.store._db() as db:
+        limit = budgets.refusal(db, current["id"])
+    return bool(limit) and current["reason"] == limit[:500]

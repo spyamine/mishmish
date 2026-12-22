@@ -17,7 +17,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
-| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (local passed, CI not run) | 5 |
+| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
@@ -426,6 +426,23 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Limits** — The full suite and CI were not run. No real message, brain or worker was used. Windows and Linux were not tried.
 - **Also** — `test_checking_and_drilling_run_as_tasks` gave a task 4 seconds and failed twice on a very busy computer. It now waits up to 20.
 - **Next exact action** — 07A. Section 06's gate needs CI on all platforms.
+
+### 2026-12-22 · Section 06 · Consolidation · from cd22078
+
+A static review named six gaps. Each was reproduced with a failing test on cd22078 before anything was changed. All six were real.
+
+- **1 · Due times** — `next_due` was only written at the scheduler's first look, so what came due before that was lost. It is now written when a check is approved or resumed, and after any change to the heartbeat settings, whichever way they are changed. Approving a check that is already on used to clear it, and now changes nothing.
+- **2 · Limits** — counting the answers and writing the attempt down were two transactions, so two at once could both take the last one. `Watches.begin` is now the only way a check starts, by hand or on schedule, in one transaction. Runs of the last two days are never thrown away, so the count can't lose any.
+- **3 · HEARTBEAT_OK** — up to 20 more characters passed, like "HEARTBEAT_OK but disk full". Only the bare token with formatting or a full stop around it passes now. Anything else is an alert, so its words reach you.
+- **4 · Overdue** — the scheduler went by `next_due`, and `overdue` worked out its own time. Both now use `due_at`, with `unmet`, the first due time without a confirmed result. A check made by hand also answers what is due, so it isn't made twice.
+- **5 · Missions** — one cut off whose limits ran out was filtered out before anyone looked, and stayed "interrupted" without a word. `serve` now records it as blocked and tells you once, and does the same for one that waits for a quota. No attempt starts.
+- **6 · What was missed** — the count stopped at 1000 and was thrown away after 200 runs, and entries for left-out checks grew without end. Times are now counted exactly, a day at a time. `missed` and `ignored` are apart, and shown under "Not made" in `/watch` and on the Work page.
+- **Store** — schema 12 adds `watch_state.unmet` and `watch_runs.ignored`, after the usual copy (`tasks.sqlite3.v11.bak`). An older Mishmish refuses the upgraded store.
+- **Tests** — new `test_watch_times.py` (42): eight checks by hand and the scheduler at once, crashes, restarts, changed settings, the upgrade from 11, and counting by the day against one by one across both clock changes. Full suite, one process per file, macOS, Python 3.10: **2545 passed, 1 skipped**. At cd22078 it was 2494 passed, 2 failed, 1 skipped: two tests in `test_more_brains.py` still called `beat` the way it was before 06A, and are corrected.
+- **Tried for real** — in a throwaway project with the installed command: a check approved with nothing running and its saved time moved back six hours was overdue, was made once by `serve`, and read the same after `kill -9`. No real message, brain or account was used. The new lines on the Work page were not looked at in a browser, only their script was parsed.
+- **Checked against the plan** — the pass criteria of 06A to 06D are met locally. **The gate stays pending: CI on Linux, macOS and Windows, with Python 3.10 and 3.13, has not run.**
+- **Limits** — only `serve` settles a mission, so with just a chat or dashboard open it still shows as interrupted. Settings changed by hand in the file count from when an open Mishmish next looks. Counts that an earlier version cut at 1000 stay so. What a brain claims to have checked is taken at its word: a tool refused to a real brain isn't recorded as it is for the small local one.
+- **Next exact action** — 07A, when the owner asks for it. CI once the work is pushed.
 
 ### Template for the next update
 

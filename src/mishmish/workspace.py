@@ -669,6 +669,14 @@ class Workspace:
                     if name == LOCAL_CONFIG_FILE:  # a change made here, by you (e.g. /brain mode), isn't tampering
                         self._accept_owner_change(part)
             self.config = self._read_config()
+        if "heartbeat" in updates:  # whoever changed it: a command, a chat, the dashboard or `mishmish config`
+            from .tasks import TaskError
+            from .watches import Watches
+
+            try:
+                Watches(self).heartbeat_changed()
+            except (ValueError, OSError, TaskError):
+                pass  # hours it can't read, or a store it can't open. The setting is saved, and the check-ins say what is wrong.
 
     def move_local_settings(self, approved: list[str] | tuple[str, ...] = ()) -> list[str]:
         """Import the approved channel sections (telegram, discord) that older mishmishes kept in config.json.

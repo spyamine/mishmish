@@ -70,6 +70,8 @@ def test_bad_active_hours():
 
 @pytest.mark.parametrize("reply,ok", [
     ("HEARTBEAT_OK", True), ("  `HEARTBEAT_OK`  ", True), ("**HEARTBEAT_OK**.", True), ("", False),
+    ("```\nHEARTBEAT_OK\n```", True), ('"HEARTBEAT_OK"', True), ("HEARTBEAT_OK but disk full", False),
+    ("HEARTBEAT_OK\nSKIPPED: disk", False), ("HEARTBEAT_OK?", False), ("All fine: HEARTBEAT_OK", False), ("heartbeat_ok", False),
     ("HEARTBEAT_OK, but also the disk is 95% full and the tests fail", False),
     ("Tests are failing: 2 errors in test_cart.py", False),
 ])
@@ -237,6 +239,8 @@ def test_you_hear_once_that_it_cannot_check_and_once_that_it_can_again(ws, phone
 
 def test_quiet_hours_are_skipped_not_missed(ws):
     watching(ws)
+    with Watches(ws)._db() as db:  # switched on that morning
+        Watches(ws)._restarted(db, "heartbeat", heartbeat_schedule(ws), PARIS.instant(NOON))
     hb.beat(FakeAgent(ws), now=dt.datetime(2026, 10, 30, 21, 50))
     late, agent = dt.datetime(2026, 10, 30, 23, 0), FakeAgent(ws)
     assert hb.beat(agent, now=late).outcome == "skipped" and agent.runs == []
