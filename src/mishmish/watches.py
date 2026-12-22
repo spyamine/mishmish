@@ -69,6 +69,11 @@ ACCOUNTED = (
            AND r.occurrence > MAX(watch_state.since, COALESCE(watch_state.last_confirmed, 0))
            AND (COALESCE(r.outcome, '') != 'skipped' OR r.missed > 0))""",
 )
+# The due times a line of history speaks of, apart from when it was written. Empty in older ones, where nobody noted them.
+SPANNED = (
+    "ALTER TABLE watch_runs ADD COLUMN missed_to REAL",
+    "ALTER TABLE watch_runs ADD COLUMN ignored_from REAL",
+)
 CHECKS, MISSIONS = "checks", "missions"  # what one process at a time does for a project
 LOST = 45  # seconds without a sign of life before another process takes the job over
 LATE = 12 * 3600  # a check missed longer ago than this isn't made up for, only noted
@@ -112,7 +117,10 @@ class Watches:
 
         You are told once when it goes wrong, after `after` failures in a row, and once when it is well again. `every_time`: a
         check-in whose words are the message itself is passed on each time. `quiet`: you already heard why it is unknown.
-        `tell` is False when it says nothing about the check, like closing Mishmish in the middle of it."""
+        `tell` is False when it says nothing about the check, like closing Mishmish in the middle of it.
+
+        Checks can overlap, and count in the order they started, which is that of their numbers. One that ends after a newer one
+        keeps its place in the history, and changes only what the newer ones left open: see `_late`."""
         noted = handoff.redacted(self.ws, text, TEXT)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -124,22 +132,45 @@ class Watches:
             reason, evidence = ("", noted) if outcome in CONFIRMED else (noted, "")
             db.execute("UPDATE watch_runs SET ended_at = ?, outcome = ?, reason = ?, evidence = ? WHERE id = ?",
                        (now, outcome, reason, evidence, run))
-            failures = 0 if outcome == HEALTHY else state["failures"] + 1
-            told, say = self._to_say(state["told"], outcome, failures >= after, every_time, quiet)
+            newer = [found["outcome"] for found in db.execute(
+                "SELECT outcome FROM watch_runs WHERE watch = ? AND id > ? AND outcome IN (?, ?, ?)", (watch, run, HEALTHY, UNHEALTHY, UNKNOWN))]
+            confirms = outcome in CONFIRMED and not any(found in CONFIRMED for found in newer)
+            about, words = outcome, text if outcome == UNHEALTHY else noted
+            if newer:
+                failures, told, say = self._late(state, outcome, newer, confirms, after, every_time)
+                if outcome != UNHEALTHY or not (confirms or every_time):  # then it only adds to the count of what is wrong now
+                    about, words = state["outcome"], state["reason"] or state["evidence"]
+                reason, evidence = state["reason"], state["evidence"]
+            else:
+                failures = 0 if outcome == HEALTHY else state["failures"] + 1
+                told, say = self._to_say(state["told"], outcome, failures >= after, every_time, quiet)
             if not tell:
                 told, say = state["told"], ""
             key = f"watch:{watch}:{run}" if say and audience else ""
+            # `message` is the one that says how things stand, so any other about this check is out of date (notices._check_stands).
+            message = key or None if told != state["told"] or key and not newer else state["message"]
             db.execute("""UPDATE watch_state SET outcome = ?, reason = ?, evidence = ?, failures = ?, told = ?,
                               last_confirmed = CASE WHEN ? THEN ? ELSE last_confirmed END,
                               last_success = CASE WHEN ? THEN ? ELSE last_success END,
                               unmet = CASE WHEN ? AND unmet <= ? THEN NULL ELSE unmet END,
-                              message = COALESCE(?, message) WHERE watch = ?""",
-                       (outcome, reason, evidence, failures, told, outcome in CONFIRMED, now, outcome == HEALTHY, now,
-                        outcome in CONFIRMED, row["started_at"], key or None, watch))
+                              message = ? WHERE watch = ?""",
+                       (state["outcome"] if newer else outcome, reason, evidence, failures, told, confirms, now,
+                        confirms and outcome == HEALTHY, now, confirms, row["started_at"], message, watch))
             if key:
-                notices.enqueue(db, self.ws, key, self._message(title, outcome, text if outcome == UNHEALTHY else noted, say), audience)
+                notices.enqueue(db, self.ws, key, self._message(title, about, words, say), audience)
             self._prune(db, watch, now)
             return key
+
+    def _late(self, state, outcome: str, newer: list[str], confirms: bool, after: int, every_time: bool) -> tuple[int, str, str]:
+        """(failures in a row, what you now know, what to say) for a check that started before `newer` ones that are done."""
+        if outcome == UNHEALTHY and every_time:  # its words are the message, and nobody has read them yet
+            return state["failures"] + (HEALTHY not in newer), state["told"], "alert"
+        if HEALTHY in newer:
+            return state["failures"], state["told"], ""
+        if outcome == HEALTHY:  # the newer ones that failed still did: that isn't a recovery
+            return len(newer), state["told"], ""
+        failures = state["failures"] + 1
+        return failures, *self._to_say(state["told"], outcome if confirms else state["outcome"], failures >= after, False, False)
 
     @staticmethod
     def _to_say(told: str, outcome: str, enough: bool, every_time: bool, quiet: bool) -> tuple[str, str]:
@@ -265,22 +296,22 @@ class Watches:
             self.finish(row["id"], UNKNOWN, CUT_OFF, now, tell=False)
 
     # ------------------------------------------------------------------------- the one way a check starts
-    def _plan(self, db, watch: str, schedule: Schedule, now: float) -> tuple[float | None, int, float]:
-        """(the due time to make now or None, how many before it were missed, the first of all). Moves the next time on, so each
-        due time is taken once. Times are counted by the schedule they were due under, also if it changed since."""
+    def _plan(self, db, watch: str, schedule: Schedule, now: float) -> tuple[float | None, int, float, float | None]:
+        """(the due time to make now or None, how many before it were missed, the first of all, the last one missed). Moves the
+        next time on, so each due time is taken once. Times are counted by the schedule they were due under, also if it changed since."""
         state = db.execute("SELECT * FROM watch_state WHERE watch = ?", (watch,)).fetchone()
         first = due_at(schedule, state, now)
         if first > now:
             if (first, schedule.stamp) != (state["next_due"], state["schedule"]):
                 db.execute("UPDATE watch_state SET next_due = ?, schedule = ? WHERE watch = ?", (first, schedule.stamp, watch))
-            return None, 0, first
+            return None, 0, first, None
         rule = schedule if state["schedule"] in ("", schedule.stamp) else Schedule.of(state["schedule"]) or schedule
-        count, due, following = rule.passed(first, now)
+        count, due, following, before = rule.passed(first, now)
         if rule is not schedule or not in_active_hours(schedule.hours, schedule.zone.at(now)):
             following = schedule.next(now)
         db.execute("UPDATE watch_state SET next_due = ?, schedule = ?, unmet = COALESCE(unmet, ?) WHERE watch = ?",
                    (following, schedule.stamp, first, watch))
-        return due, count - 1, first
+        return due, count - 1, first, before
 
     def begin(self, watch: str, schedule: Schedule | None, now: float, *, holder: str | None = None, per_day: int | None = None,
               nothing: str = "") -> tuple[int | None, str]:
@@ -305,14 +336,14 @@ class Watches:
                     raise TaskError(NOT_APPROVED)
                 schedule = schedule if state == ON else None
             self._seen(db, watch, now)
-            due, missed, first = self._plan(db, watch, schedule, now) if schedule else (None, 0, now)
+            due, missed, first, last = self._plan(db, watch, schedule, now) if schedule else (None, 0, now, None)
             if due is not None and db.execute("SELECT 1 FROM watch_runs WHERE watch = ? AND occurrence = ?", (watch, due)).fetchone():
                 due = None  # the clock was set back: this one was made already
             if holder and due is None:
                 return None, ""
             since = first if missed else None
             if holder and (now - due >= LATE or not in_active_hours(schedule.hours, schedule.zone.at(now))):
-                self._not_made(db, watch, MISSED, now, due, missed=missed + 1, since=first)
+                self._not_made(db, watch, MISSED, now, due, missed=missed + 1, since=first, until=due)
                 return None, MISSED
             why = nothing
             if not why and per_day is not None and self._answers(db, watch, now) >= per_day:
@@ -321,11 +352,11 @@ class Watches:
                 db.execute("UPDATE watch_state SET skipped_at = ?, skipped = ?, unmet = CASE WHEN ? THEN NULL ELSE unmet END WHERE watch = ?",
                            (now, why, bool(nothing) and due is not None, watch))
                 if due is not None:
-                    self._not_made(db, watch, why, now, due, missed=missed, since=since, ignored=1)
+                    self._not_made(db, watch, why, now, due, missed=missed, since=since, until=last, ignored=1)
                 return None, why
             db.execute("UPDATE watch_state SET last_attempt = ? WHERE watch = ?", (now, watch))
-            return db.execute("""INSERT INTO watch_runs (watch, started_at, runner, occurrence, missed, missed_from)
-                                 VALUES (?, ?, ?, ?, ?, ?)""", (watch, now, os.getpid(), due, missed, since)).lastrowid, ""
+            return db.execute("""INSERT INTO watch_runs (watch, started_at, runner, occurrence, missed, missed_from, missed_to)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?)""", (watch, now, os.getpid(), due, missed, since, last)).lastrowid, ""
 
     @staticmethod
     def _answers(db, watch: str, now: float) -> int:
@@ -334,15 +365,16 @@ class Watches:
                              AND COALESCE(outcome, '') != 'skipped'""", (watch, now - 86400)).fetchone()[0]
 
     def _not_made(self, db, watch: str, why: str, now: float, due: float, *, missed: int = 0, since: float | None = None,
-                  ignored: int = 0) -> None:
+                  until: float | None = None, ignored: int = 0) -> None:
         """Note due times that had no run. Those left out one after the other for the same reason are one line that grows."""
         last = db.execute("SELECT * FROM watch_runs WHERE watch = ? ORDER BY id DESC LIMIT 1", (watch,)).fetchone()
-        if last and ignored and not missed and last["outcome"] == SKIPPED and last["ignored"] and last["reason"] == why:
-            db.execute("UPDATE watch_runs SET ignored = ignored + ?, occurrence = ?, ended_at = ? WHERE id = ?", (ignored, due, now, last["id"]))
+        if last and ignored and not missed and last["outcome"] == SKIPPED and last["ignored"] and last["reason"] == why and due > last["occurrence"]:
+            db.execute("""UPDATE watch_runs SET ignored_from = CASE WHEN ignored = 1 THEN occurrence ELSE ignored_from END,
+                              ignored = ignored + ?, occurrence = ?, ended_at = ? WHERE id = ?""", (ignored, due, now, last["id"]))
             return
-        db.execute("""INSERT INTO watch_runs (watch, started_at, ended_at, outcome, reason, runner, occurrence, missed, missed_from, ignored)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                   (watch, now, now, SKIPPED, why, os.getpid(), due, missed, since, ignored))
+        db.execute("""INSERT INTO watch_runs (watch, started_at, ended_at, outcome, reason, runner, occurrence, missed, missed_from, missed_to, ignored, ignored_from)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (watch, now, now, SKIPPED, why, os.getpid(), due, missed, since, until, ignored, due if ignored else None))
         self._prune(db, watch, now)
 
     @staticmethod
@@ -404,14 +436,20 @@ def missed_text(schedule: Schedule, run: dict) -> str:
 
 
 def not_made_text(schedule: Schedule, run: dict) -> str:
-    """What became of the due times this run or note stands for."""
-    at, said = schedule.zone.text, []
+    """What became of the due times this run or note stands for. The ranges are due times; when it was made is said apart.
+    What an older Mishmish didn't note is said that way, not guessed."""
+    at, said, due = schedule.zone.text, [], run["occurrence"]
     if run["missed"]:
-        until = run["occurrence"] if run["reason"] == MISSED else run["started_at"]
-        said.append(f"{run['missed']} missed from {at(run['missed_from'])} to {at(until)}. Mishmish was closed, asleep or busy"
-                    + ("" if run["outcome"] == SKIPPED else ", and made up for by one check"))
+        first, last = run["missed_from"], run["missed_to"]
+        if last is None and run["reason"] == MISSED:
+            last = due  # it was missed as well
+        when = f"at {at(first)}" if run["missed"] == 1 else f"from {at(first)} to {at(last)}" if last else f"from {at(first)}, before the one due at {at(due)}"
+        said.append(f"{run['missed']} missed {when}. Mishmish was closed, asleep or busy"
+                    + ("" if run["outcome"] == SKIPPED else f". One check at {at(run['started_at'])} made up for them, the one due at {at(due)}"))
     if run["ignored"]:
-        said.append(f"{run['ignored']} left out from {at(run['started_at'])} to {at(run['occurrence'])}: {run['reason']}")
+        first = run["ignored_from"]
+        when = f" at {at(due)}" if run["ignored"] == 1 else f" from {at(first)} to {at(due)}" if first else f", the last at {at(due)}"
+        said.append(f"{run['ignored']} left out{when}: {run['reason']}")
     return " · ".join(said)
 
 

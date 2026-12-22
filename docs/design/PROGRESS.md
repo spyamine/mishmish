@@ -444,6 +444,18 @@ A static review named six gaps. Each was reproduced with a failing test on cd220
 - **Limits** — only `serve` settles a mission, so with just a chat or dashboard open it still shows as interrupted. Settings changed by hand in the file count from when an open Mishmish next looks. Counts that an earlier version cut at 1000 stay so. What a brain claims to have checked is taken at its word: a tool refused to a real brain isn't recorded as it is for the small local one.
 - **Next exact action** — 07A, when the owner asks for it. CI once the work is pushed.
 
+### 2026-12-22 · Section 06 · Second review · from 183e2e8
+
+A second static review named three remaining risks. All three were real, and each was reproduced with failing tests first.
+
+- **1 · Checks that overlap** — the last one to end won, so an older result could undo a newer one, with a false alert or recovery. A check cut off by a crash did the same when it was closed after a restart. Results now count in the order the checks started, decided in the transaction of `Watches.finish`. Holding a second check back was considered and left out: one by hand can wait hours for an answer, and a lock that runs out would let them overlap again. Every attempt keeps its line in the history and counts against the limit.
+- **2 · Messages out of date** — a retry never asked if a check message was still true. `notices.WANTED` now has a rule for them too: only the message `watch_state.message` names may leave, and others are `dropped` with a reason. It also holds for messages an earlier version wrote. What a check-in said in its own words is always sent. "Fine again" waits while the alert before it is still being sent.
+- **3 · Times in the history** — ranges mixed due times with the time of handling, and could run backwards. Both ends are now due times, one alone is shown as a time, and when it was made is said apart. In the hour that comes twice, the offset is shown. In older entries an end that nobody noted is said to be missing, not guessed.
+- **Store** — schema 13 adds `watch_runs.missed_to` and `ignored_from`, after the usual copy (`tasks.sqlite3.v12.bak`).
+- **Tests** — new `test_watch_order.py` (24): every order in which three overlapping checks can end, six processes ending at once, a crash and restart, and the upgrade from 12. Together with the 21 test files around it: 866 passed, 1 skipped (macOS, Python 3.10). **Full suite not run again since 183e2e8, CI not run, so the gate stays pending.**
+- **Limits** — someone whose alert never got through can hear "fine again" without it. A send that broke off after it arrived is still repeated if it is still true. An answer that comes after its check was given up as cut off isn't used.
+- **Next exact action** — 07A, when the owner asks for it. CI once the work is pushed.
+
 ### Template for the next update
 
 Copy this block for each work item or gate.

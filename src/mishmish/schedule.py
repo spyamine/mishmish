@@ -30,7 +30,13 @@ class Zone:
         return wall.replace(tzinfo=self.info, fold=0).timestamp()
 
     def text(self, moment: float | None) -> str:
-        return f"{self.at(moment).strftime('%Y-%m-%d %H:%M')} {self.name}" if moment is not None else "never"
+        if moment is None:
+            return "never"
+        wall = self.at(moment)
+        plain = wall.replace(tzinfo=None)
+        first, second = (plain.replace(tzinfo=self.info, fold=n) if self.info else plain.replace(fold=n).astimezone() for n in (0, 1))
+        twice = first.utcoffset() != second.utcoffset()  # the hour the clocks go through again: say which of the two
+        return f"{wall.strftime('%Y-%m-%d %H:%M')} {self.name}" + (f" (UTC{wall.isoformat()[-6:]})" if twice else "")
 
 
 def zone(name: str) -> Zone:
@@ -130,17 +136,19 @@ class Schedule:
         return next(moment for moment in (
             self.zone.instant(dt.datetime.combine(wall.date() + dt.timedelta(days=n), window[0])) for n in range(3)) if moment > due)
 
-    def passed(self, first: float, now: float) -> tuple[int, float, float]:
-        """(how often it was due from `first`, which was one such time, to `now`; the latest of them; the next one).
+    def passed(self, first: float, now: float) -> tuple[int, float, float, float | None]:
+        """(how often it was due from `first`, which was one such time, to `now`; the latest of them; the next one; the one before
+        the latest, if there was more than one).
         The same as going through them with `next`, but a day at a time, so it is exact and quick also after months."""
-        count, latest = 1, first
+        count, latest, before = 1, first, None
         while True:
             more = self._in_a_row(latest, now)
-            count, latest = count + more, latest + more * self.every * 60
+            if more:
+                count, latest, before = count + more, latest + more * self.every * 60, latest + (more - 1) * self.every * 60
             following = self.next(latest)
             if following > now:
-                return count, latest, following
-            count, latest = count + 1, following
+                return count, latest, following, before
+            count, latest, before = count + 1, following, latest
 
     def _in_a_row(self, due: float, now: float) -> int:
         """How many more times it surely comes at the plain interval: up to `now`, or the end of the active hours."""

@@ -284,10 +284,10 @@ def test_waiting_for_a_quota_ends_when_the_limit_does(repo, clock, owner_phone, 
 def test_counting_by_the_day_is_the_same_as_one_by_one(plan, start):
     first = plan.next(PARIS.instant(start))
     for hours in (0, 0.5, 30, 24 * 5, 24 * 9):
-        now, count, due = first + hours * 3600, 1, first
+        now, count, due, before = first + hours * 3600, 1, first, None
         while plan.next(due) <= now:
-            count, due = count + 1, plan.next(due)
-        assert plan.passed(first, now) == (count, pytest.approx(due), pytest.approx(plan.next(due)))
+            count, due, before = count + 1, plan.next(due), due
+        assert plan.passed(first, now) == (count, pytest.approx(due), pytest.approx(plan.next(due)), before and pytest.approx(before))
     assert schedule.Schedule.of(plan.stamp) == plan
 
 
@@ -349,7 +349,8 @@ def test_a_store_of_version_11_keeps_its_history_and_what_is_owed(ws, clock):  #
                    (watch, due, due, due))
         db.execute("UPDATE watch_state SET next_due = ?, last_attempt = ?", (due + 3600, due))
         db.execute("ALTER TABLE watch_state DROP COLUMN unmet")
-        db.execute("ALTER TABLE watch_runs DROP COLUMN ignored")
+        for column in ("ignored", "ignored_from", "missed_to"):
+            db.execute(f"ALTER TABLE watch_runs DROP COLUMN {column}")
         db.execute("PRAGMA user_version = 11")
     found, plan = store.state(watch), watch_view.checks.schedule_of(ws, store.get(watch)["definition"])
     assert found["unmet"] == due and due_at(plan, found, due + 700) == due + 3600 and overdue(plan, found, due + 700)

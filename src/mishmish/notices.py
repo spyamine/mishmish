@@ -73,7 +73,22 @@ def _mission_stands(store, db, key: str) -> bool:
     return Missions(store.ws)._read(db, mission)["state"] == state
 
 
-WANTED = {"approval": _approval_pending, "mission": _mission_stands}
+def _check_stands(store, db, key: str) -> bool:
+    """Is this still the last thing to know about the check? What a check-in had to say stands by itself, whatever the next one finds."""
+    from .watches import HEARTBEAT, UNHEALTHY
+
+    _, watch, run = key.split(":")
+    state = db.execute("SELECT message FROM watch_state WHERE watch = ?", (watch,)).fetchone()
+    if state and state["message"] == key:
+        return True
+    return watch == HEARTBEAT and db.execute("SELECT 1 FROM watch_runs WHERE id = ? AND outcome = ?", (run, UNHEALTHY)).fetchone() is not None
+
+
+WANTED = {"approval": _approval_pending, "mission": _mission_stands, "watch": _check_stands}
+
+
+def _kind(row) -> str:
+    return row["kind"] or ("watch" if row["key"].startswith("watch:") else "")
 
 
 # ----------------------------------------------------------------------------- the one way out
@@ -88,20 +103,27 @@ def enqueue(db, ws: Workspace, key: str, text: str, audience: str = OWNER, kind:
 def _due(db, now: float, key: str | None) -> list:
     from .tasks import _alive
 
-    rows = db.execute("SELECT * FROM work_messages WHERE state IN ('waiting', 'sending')" + (" AND key = ?" if key else ""),
-                      (key,) if key else ()).fetchall()
-    return [row for row in rows if (row["next_at"] <= now if row["state"] == "waiting" else
-                                    not _alive(row["holder"]) or row["held_at"] < now - HELD)]
+    def leaving(row) -> bool:
+        return row["state"] == "sending" and _alive(row["holder"]) and row["held_at"] >= now - HELD
+
+    def about(row) -> tuple:
+        return row["key"].rpartition(":")[0], row["channel"], row["person"]
+
+    rows = db.execute("SELECT * FROM work_messages WHERE state IN ('waiting', 'sending') ORDER BY rowid").fetchall()
+    # What another process is sending about the same check arrives first, or "fine again" could come before what was wrong.
+    busy = {about(row) for row in rows if leaving(row) and _kind(row) == "watch"}
+    return [row for row in rows if (key is None or row["key"] == key) and not leaving(row) and about(row) not in busy
+            and (row["state"] == "sending" or row["next_at"] <= now)]
 
 
 def _refused(store, ws: Workspace, row) -> str:
     """Why this message must not leave any more, or ""."""
     if (row["channel"], row["person"]) not in recipients(ws, row["audience"]):
         return "They may no longer get it."
-    if row["kind"] in WANTED:
+    if _kind(row) in WANTED:
         with store._db() as db:
-            if not WANTED[row["kind"]](store, db, row["key"]):
-                return "There was no reason to send it any more."
+            if not WANTED[_kind(row)](store, db, row["key"]):
+                return "Something newer was found before it could be sent." if _kind(row) == "watch" else "There was no reason to send it any more."
     return ""
 
 

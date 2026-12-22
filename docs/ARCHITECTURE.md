@@ -487,11 +487,19 @@ flowchart LR
   `overdue` goes by it, so trying, or being cut off, doesn't hide that a check is late.
 - **How it starts:** `Watches.begin` is the only way, by hand or on schedule. In one transaction it looks at the lease, the approval,
   the due time and the answers of the last 24 hours, and writes the attempt down. One made by hand also answers what is due.
+- **Checks that overlap:** they aren't held back, since one made by hand can wait hours for your answer. They count in the order they
+  started, which is that of `watch_runs.id`. `Watches.finish` looks for newer ones that are done in its own transaction: an older
+  result then stays in the history, and only adds to the count of failures in a row or, if the newer ones found nothing out, still counts
+  as the last confirmed one (`Watches._late`). This also goes for one that is closed as cut off after a restart.
 - **What wasn't made:** a run or note counts the due times that were `missed` (nothing could make them) apart from those `ignored`
   (the daily limit, an empty list). `Schedule.passed` counts them exactly, a day at a time. The latest 200 runs, the latest 200
-  that tell of such times, and everything of the last two days are kept.
+  that tell of such times, and everything of the last two days are kept. `missed_from`/`missed_to` and `ignored_from`/`occurrence` are
+  due times, `started_at` and `ended_at` are when it was handled. `not_made_text` puts them in words for `/watch` and the Work page, and
+  says so when an older version didn't note one. In the hour that comes twice, a shown time also has its offset (`Zone.text`).
 - **Delivery:** `notices.py` writes a message down for each recipient in the transaction that records the result, then sends it.
-  A retry goes only to those it didn't reach, for a day. Just before each send it checks that the recipient may still get it.
+  A retry goes only to those it didn't reach, for a day. Just before each send it checks that the recipient may still get it,
+  and that `watch_state.message` still names this message: if not, a newer result took its place, and it is `dropped` with the reason.
+  What a check-in had to say in its own words is always sent. A message waits while an earlier one about the same check is on its way.
   A crash during a send can repeat that one message. Approval requests use the same path, to your linked private chats only.
 - **Checks of your own:** `checks.py` allows three kinds. `file` and `tests` read one file inside the project and use no brain;
   `ask` is one unattended turn, with a limit on minutes and on answers in 24 hours. A definition is never changed, so an ID
