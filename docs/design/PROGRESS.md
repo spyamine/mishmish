@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse). Platform CI for the finished sections is still open.**
+**Next up — [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth). Platform CI for the finished sections is still open.**
 
-**28 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**29 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 
@@ -19,7 +19,7 @@ Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
-| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
+| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 1/4 | Pending | 7 |
 
 ## Work items
 
@@ -76,7 +76,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 ### 08 · Verified learning and brain selection
 
-- [ ] [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse)
+- [x] [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse)
 - [ ] [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth)
 - [ ] [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets)
 - [ ] [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults)
@@ -513,6 +513,18 @@ A second static review named three remaining risks. All three were real, and eac
 - **Tests** — three new ones in `test_sharing.py`, failing first. Run: sharing, growth, dashboard_parity, garden_page, knowledge, dashboard (159 passed). CI was not run.
 - **Limit** — the older `mishmish skills share NAME` and `experience share` still replace what is in the hive, as they always did.
 - **Next exact action** — unchanged: CI on all platforms, then 08A.
+
+### 2026-12-22 · 08A · Done · from 853ba78
+
+- **Built** — `evidence.py` keeps each time a lesson or skill was followed: which text of it, which task and attempt, what was done with it, what came of it and when. A worker names what it followed under "What I used", and only what its brief told it counts. What came of it is read from the task's own checks and your acceptance each time, never from the worker. Nothing says so: unsure.
+- **Counting** — the last attempt that says something speaks for its work, and the same goal asked again is the same work. A new text starts at zero, with the history kept under the old one. States: worked, didn't work, both, unsure, worked before its text changed, worked more than 180 days ago.
+- **Your word** — `mishmish experience worked|failed ID [why]`, or "Did it help?" under each lesson on the page. It outranks what was noted before it, and is only added. A brain can't give it. In a chat it can say it followed a lesson (`lesson_applied`), which stays unsure until you answer.
+- **Changed** — lessons that are recalled often no longer rank higher. Confirmed ones do, and one that failed is recalled with a warning.
+- **Store** — schema 14 adds `lesson_uses` and `lesson_verdicts`, after the usual copy (`tasks.sqlite3.v13.bak`).
+- **Tests** — new `test_evidence.py` (21), with a real Git project, real checks and a pretend worker. 24 related files in parallel, then the fixed ones with nine more (macOS, Python 3.10): 1122 tests in the first round, 5 of them failing. Those five passed in the second round of 14 files, 400 passed. CI was not run.
+- **Limits** — a passed check says the work was right, not that the lesson was the reason. A worker that doesn't name a lesson leaves no trace but "given".
+- **Rollback** — an older Mishmish can't open the upgraded store: put the copy back. Lessons themselves didn't change.
+- **Next exact action** — 08B: XP from confirmed uses with earlier progress kept, skill proposals, versions, turning a skill off.
 
 ### Template for the next update
 

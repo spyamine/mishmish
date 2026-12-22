@@ -99,7 +99,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "experience": {"route": "/api/lessons", "list": "/api/lessons", "search": "/api/lessons", "share": "/api/lessons/share",
                    "export": "/api/lessons/export", "import": "/api/lessons/import", "forget": "/api/lessons/forget",
                    "review": "/api/lessons/review", "learn": "/api/lessons/learn", "about": "/api/preferences",
-                   "unlearn": "/api/preferences/forget"},
+                   "unlearn": "/api/preferences/forget", "evidence": "/api/lessons/evidence", "worked": "/api/lessons/judge",
+                   "failed": "/api/lessons/judge"},
     "garden": {"route": "/api/garden", "list": "/api/garden", "moved": "/api/garden/settle", "separate": "/api/garden/settle",
                "hide": "/api/garden/hide", "show": "/api/home/open"},
     "share": {"route": "/api/sharing", "list": "/api/sharing", "send": "/api/sharing/send", "assign": "/api/sharing/assign",
@@ -418,12 +419,14 @@ class DashboardApp:
                 "version": data._version(s.file.read_bytes())}
 
     def lessons(self, query: str = "") -> list[dict]:
-        from . import context, experience, knowledge
+        from . import context, evidence, experience, knowledge
 
-        uses = experience.stats(self.ws)["uses"]
+        uses, book = experience.stats(self.ws)["uses"], evidence.Book(self.ws)
+        brief = ("state", "words", "verified", "failed", "unsure")
         found = ([l for _, l in experience.search(self.ws, query, limit=50, who=context.at_this_computer(self.ws))] if query.strip()
                  else list(reversed(experience.all_lessons(self.ws))))
         return [{**l.as_dict(int(uses.get(l.id, 0))), "unreviewed": experience.unreviewed(l),
+                 "standing": {key: value for key, value in evidence.standing(self.ws, l, book).items() if key in brief},
                  "version": knowledge.lesson_item(self.ws, l).version if experience.unreviewed(l) else None} for l in found]
 
     def _is_running(self, session_id: str) -> bool:
@@ -846,6 +849,16 @@ class DashboardApp:
             experience.forget(ws, str(body.get("id", "")))
             return {"ok": True}
 
+        def lesson_evidence(name: str):
+            from . import evidence
+
+            return evidence.standing(ws, evidence._find(ws, name))
+
+        def judge_lesson(body: dict):
+            from . import evidence
+
+            return {"message": evidence.judge(ws, str(body.get("id", "")), str(body.get("verdict", "")), str(body.get("note") or ""))}
+
         def share_lessons(body: dict):
             shared, skipped = experience.share(ws, body.get("ids") or None)
             return {"shared": shared, "skipped": skipped}
@@ -968,6 +981,8 @@ class DashboardApp:
             ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
             ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),
             ("POST", "/api/lessons/forget"): lambda q, b: forget(b),
+            ("GET", "/api/lessons/evidence"): lambda q, b: lesson_evidence(q("id")),
+            ("POST", "/api/lessons/judge"): lambda q, b: judge_lesson(b),
             ("POST", "/api/lessons/learn"): lambda q, b: self.task("Reading your project docs and past chats", lambda say: actions.learn_task(ws, say)),
             ("GET", "/api/preferences"): lambda q, b: actions.preferences_view(ws),
             ("POST", "/api/preferences/forget"): lambda q, b: actions.forget_preference(ws, str(b.get("trait", ""))),

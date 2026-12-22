@@ -43,7 +43,7 @@ Re-run the ritual any time:  mishmish reset --rebirth"""),
   mishmish config [key] [value]  show or change settings
   mishmish reset [--rebirth]     clear conversations (and restore BOOTSTRAP.md)
   mishmish skills [show|new|install|share|remove]   skills it knows (see: mishmish help skills)
-  mishmish experience [search|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
+  mishmish experience [search|evidence|worked|failed|share|export|import|forget|review|learn|about|unlearn]   lessons and level (see: mishmish help experience)
   mishmish dashboard             open the web dashboard (see: mishmish help dashboard)
   mishmish garden [moved|separate|hide ID|show ID]   all your projects (see: mishmish help garden)
   mishmish share [send|assign|result|open|close]   between projects (see: mishmish help share)
@@ -457,6 +457,7 @@ DISCORD_BOT_TOKEN, DISCORD_WEBHOOK_URL."""),
   setup_channel, channel_status   connect and inspect chat channels
   use_skill, create_skill          open or save a skill
   record_lesson, recall_lessons    learn from work, and remember it next time
+  lesson_applied                   say which lesson it followed (a check or you decide if it worked)
   share_experience                 share lessons/skills with the hive (careful mode asks first)
 
 Add your own tools from Python:  Mishmish.load().agent.toolbox.add(Tool(...))"""),
@@ -501,6 +502,10 @@ Rules written for agents can become preferences; the rest of the docs only becom
 
   /learn history (terminal chat)        review active and archived chats and project docs; choose what to save
 
+Recalling a lesson doesn't prove it helped. A lesson counts as confirmed when a worker says it followed it and the
+task's check passed or you accepted the result, or when you say so yourself. The same work counts once. Correct a
+lesson and it starts again, with its history kept.
+
 Existing users are offered this review once in terminal chat. Later and Skip dismiss the offer;
 /learn history remains available. Suggestions are drafts until you choose which ones to save.
 
@@ -508,6 +513,8 @@ Existing users are offered this review once in terminal chat. Later and Skip dis
   mishmish experience about             what it has learned about you (unlearn TRAIT drops one)
   mishmish experience learn             read your project docs and past chats and learn from them now
   mishmish experience search WORDS      find lessons
+  mishmish experience evidence [ID]     which lessons really helped, in which work, and what was done with them
+  mishmish experience worked ID [WHY]   your own word on a lesson, or on one use of it (or: failed ID [WHY])
   mishmish experience review [ID]       what it learned by itself is private; read it, then let it travel and be shared
   mishmish experience share [IDS]       share lessons with the hive (private ones never leave)
   mishmish experience export [FILE]     a .zip of lessons and skills another mishmish can import

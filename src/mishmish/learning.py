@@ -203,8 +203,8 @@ def prompt_block(ws: Workspace, chosen: set[str]) -> str | None:
 def recall_note(ws: Workspace) -> str:
     """Appended to recalled lessons: whether the brain should say it is using one."""
     if mode(ws) == "verbose":
-        return " If you use one, say so in one short line in your own voice, once, before you act."
-    return " Use them quietly: don't mention them."
+        return " If you use one, say so in one short line in your own voice, once, before you act, and note it with lesson_applied."
+    return " Use them quietly: don't mention them, but note with lesson_applied the ones you followed."
 
 
 # ----------------------------------------------------------------------------- the reflection

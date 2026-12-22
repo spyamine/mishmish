@@ -302,7 +302,7 @@ LIMITS = ("What stays: your old chats say what they said (one that is still open
 def forget(ws: Workspace, item_id: str, version: str = "") -> str:
     """Out of every place it is used from, and not learned again from what was said before."""
     settle(ws)
-    from . import experience, learning
+    from . import evidence, experience, learning
 
     item = find(ws, item_id)
     _same(item, version)
@@ -319,6 +319,7 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
                 if lesson.id == item.id.split(":", 1)[1] or normal(lesson.title) == normal(item.title):
                     lesson.path.unlink()
             also += _out_of_hive(ws, item)
+            evidence.forget_words(ws, item.id)
         elif item.kind == "skill":
             shutil.rmtree(ws.root / item.source)
             also += _out_of_hive(ws, item)

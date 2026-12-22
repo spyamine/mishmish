@@ -1826,13 +1826,40 @@ async function searchLessons() {
         l.where === "hive" ? el("span", { class: "tag" }, `🐝 from ${l.source || "the hive"}`) : null,
         l.private ? el("span", { class: "tag" }, "🔒 private") : null,
         l.unreviewed ? el("span", { class: "chip warn" }, "not reviewed: only you see it") : null,
-        el("span", { class: "small muted" }, `${l.created} · recalled ${l.uses}×`), el("span", { class: "spacer" }),
+        el("span", { class: "small muted" }, `${l.created} · recalled ${l.uses}×`), standingChip(l.standing), el("span", { class: "spacer" }),
+        el("button", { class: "btn small", onclick: (e) => showEvidence(l, e.target) }, "Did it help?"),
         l.unreviewed ? el("button", { class: "btn small", title: "It can then travel with the project, be shared, and be read in groups", onclick: act(() => api("/api/lessons/review", { id: l.id, version: l.version }), "Trusted") }, "Trust it") : null,
         l.where === "own" && !l.private && !l.unreviewed ? el("button", { class: "btn small", onclick: act(async () => { const r = await api("/api/lessons/share", { ids: [l.id] }); return { message: r.shared.length ? "🐝 Shared" : `Not shared: ${r.skipped[0] || "skipped"}` }; }) }, "Share") : null,
         l.where === "own" ? el("button", { class: "btn small danger", onclick: () => forget(l.id) }, "Forget") : null),
       el("h4", {}, l.title), el("p", {}, l.body),
-      el("div", {}, l.tags.map((t) => el("span", { class: "tag" }, "#" + t)))))
+      el("div", {}, l.tags.map((t) => el("span", { class: "tag" }, "#" + t))), el("div", { class: "evidence", hidden: "" })))
       : [el("div", { class: "empty" }, q ? "No lessons match." : "🌰 No lessons yet. Your mishmish learns from your chats as you go. To catch up on old chats and your project's docs, press Learn from my project docs and past chats.")]));
+  } catch (e) { fail(e); }
+}
+function standingChip(s) {
+  if (!s || s.state === "never used") return null;
+  return el("span", { class: "chip" + (s.state === "worked" ? " ok" : s.state === "failed" || s.state === "mixed" ? " warn" : "") }, s.words);
+}
+async function showEvidence(l, button) {
+  const box = button.closest(".lesson").querySelector(".evidence");
+  if (!box.hidden) { box.hidden = true; return; }
+  try {
+    const found = await api(`/api/lessons/evidence?id=${encodeURIComponent(l.id)}`);
+    const why = el("input", { class: "text", "aria-label": "Why", placeholder: "Why? (optional)", style: "flex:1;width:auto;min-width:160px" });
+    const say = (id, verdict) => act(() => api("/api/lessons/judge", { id, verdict, note: why.value }));
+    box.replaceChildren(
+      hint(`${found.words[0].toUpperCase()}${found.words.slice(1)}. A lesson counts as confirmed when work that followed it passed its check, or when you say so. Being recalled doesn't count.`),
+      ...found.uses.map((u) => el("div", { class: "row small", style: "margin:6px 0" },
+        el("span", { class: "chip" + (u.result === "worked" ? " ok" : u.result === "failed" ? " warn" : "") }, u.result),
+        el("span", {}, `${new Date(u.at * 1000).toLocaleDateString()} · ${u.how || "(forgotten)"}${u.by ? ` · according to ${u.by}` : ""}${u.note ? ` · “${u.note}”` : ""}${u.current ? "" : " · an earlier text"}${u.superseded ? " · you corrected this later" : ""}`),
+        el("span", { class: "spacer" }),
+        u.task ? el("a", { href: `#work/${u.task}` }, "Open the work") : null,
+        u.result !== "worked" ? el("button", { class: "btn small", onclick: say(u.id, "worked") }, "It worked") : null,
+        u.result !== "failed" ? el("button", { class: "btn small", onclick: say(u.id, "failed") }, "It didn't") : null)),
+      el("div", { class: "row", style: "margin-top:8px" }, why,
+        el("button", { class: "btn small", onclick: say(l.id, "worked") }, "This lesson works"),
+        el("button", { class: "btn small", onclick: say(l.id, "failed") }, "This lesson is wrong")));
+    box.hidden = false;
   } catch (e) { fail(e); }
 }
 async function forget(id) { if (!confirm("Forget this lesson?")) return; try { await api("/api/lessons/forget", { id }); searchLessons(); refreshPill(); } catch (e) { fail(e); } }

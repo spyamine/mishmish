@@ -604,6 +604,10 @@ Only the machine-local safety section can select a profile. Strict and read-only
   matches inside `<experience>` to the message, not the system prompt, so the cached prefix is untouched.
   Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn). XP and the level are computed
   from files and counts; the runtime block shows them.
+- **Evidence** (`evidence.py`, tables `lesson_uses` and `lesson_verdicts` in the task store): a use is one exact text of a lesson or
+  skill, followed in one attempt. The worker names it in its report, and only what its brief told it is accepted. The result is
+  computed on each read from `work_checks` and the owner's acceptance, so it can't disagree with the task. `Book` reads it all
+  once, `standing` adds it up: per piece of work, not per attempt. `judge` is the owner's word and only adds rows.
 - **The hive** is a plain folder (`~/.mishmish-hive`, `experience.hive`, or `$MISHMISH_HIVE`) with `lessons/` and
   `skills/`. Recall searches it alongside the mishmish's own lessons. Sharing refuses private lessons and anything that
   matches a secret pattern.

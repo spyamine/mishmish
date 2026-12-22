@@ -39,7 +39,7 @@ SHELL_OK_WORDS = {"ok", "okay"}
 
 READ_ONLY_TOOLS = {"read_file", "list_dir", "web_fetch", "channel_status", "use_skill", "recall_lessons", "whats_new", "queue_request",
                    "propose_delegation", "draft_mission", "draft_watch", "recall_chats", "show_settings"}  # these only write a note: the real decision is asked for separately
-OWN_FOLDER_TOOLS = {"record_lesson", "create_skill", "write_note", "set_statusline", "new_chat", "change_settings",
+OWN_FOLDER_TOOLS = {"record_lesson", "lesson_applied", "create_skill", "write_note", "set_statusline", "new_chat", "change_settings",
                     "undo_settings_change"}  # set_statusline only proposes commands: you approve them  # only write inside the mishmish's own folder
 FILE_WRITE_TOOLS = {"write_file", "edit_file"}
 SHELL_OPERATORS = (";", "&", "|", ">", "<", "`", "$(", "\n")

@@ -41,6 +41,7 @@ SHARED_TOOLS = (*FILE_TOOLS, "transcribe_audio", "web_fetch", "notify", "use_ski
 OWNER_ONLY = {"bash": "run shell commands", "setup_channel": "connect a chat channel", "change_settings": "change settings",
               "undo_settings_change": "change settings", "manage_voice": "change settings", "set_statusline": "change settings",
               "record_lesson": "teach lessons that other conversations read", "create_skill": "teach skills that other conversations read",
+              "lesson_applied": "say which of the owner's lessons helped",
               "write_note": "write in the owner's notes"}  # how to say it
 # In the project, what programs run or follow by themselves. In the mishmish's own folder everything steers it.
 # `_steers` adds what learning.py takes your preferences from.

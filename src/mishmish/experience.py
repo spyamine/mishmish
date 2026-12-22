@@ -7,7 +7,7 @@ short lesson. Before similar work, relevant lessons come back to it automaticall
     .mishmish/experience/
     ├── 2026-11-01-run-tests-through-uv-3f2a.md   ← one lesson per file (frontmatter + a few lines)
     ├── private/                                  ← lessons about you, or not reviewed yet (stays on this computer)
-    └── stats.json                                ← how often each lesson helped (stays on this computer)
+    └── stats.json                                ← how often each lesson was recalled (stays on this computer)
 
 **The hive** is a folder shared by every mishmish on this computer (default `~/.mishmish-hive`, or `experience.hive`
 in the config, or $MISHMISH_HIVE). Point it at a synced or git-backed folder and a whole team's mishmishes learn
@@ -16,6 +16,8 @@ from each other:
     ~/.mishmish-hive/
     ├── lessons/   lessons mishmishes chose to share (secrets are refused)
     └── skills/    skills mishmishes chose to share (see skills.py)
+
+Recalling a lesson isn't proof that it helped: evidence.py keeps what came of following one.
 
 Every lesson and skill also earns the mishmish XP, and XP grows it from a seed into a garden.
 """
@@ -386,7 +388,7 @@ def _words(text: str) -> set[str]:
 def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True, *, who=None) -> list[tuple[float, Lesson]]:
     """The best matches among the lessons `who` may read (context.Audience; None: whoever reads the turn on this thread). What they
     may not read is left out before anything is scored. With nobody to read them, there are none."""
-    from . import context, knowledge
+    from . import context, evidence, knowledge
 
     who = who or context.here(ws)
     words = _words(query)
@@ -394,7 +396,7 @@ def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True,
         return []
     book = knowledge.Ledger(ws)
     readable = [l for l in all_lessons(ws, include_hive) if who.access == "owner" or knowledge.lesson_readable(ws, l, book)]
-    uses = stats(ws)["uses"]
+    proof = evidence.Book(ws)
     scored = []
     said = set()
     for lesson in readable:
@@ -404,19 +406,24 @@ def search(ws: Workspace, query: str, limit: int = 5, include_hive: bool = True,
         title, tags, body = _words(lesson.title), set(lesson.tags), _words(lesson.body)
         score = 3 * len(words & title) + 2 * len(words & tags) + len(words & body)
         if score:
-            score += min(int(uses.get(lesson.id, 0)), 10) * 0.1 + (0.5 if lesson.kind == "pitfall" else 0)
+            done = evidence.standing(ws, lesson, proof)  # being recalled often says nothing about it
+            score += min(done["verified"], 5) * 0.2 - (0.5 if done["state"] == evidence.FAILED else 0) + (0.5 if lesson.kind == "pitfall" else 0)
             scored.append((score, lesson))
     scored.sort(key=lambda pair: -pair[0])
     return scored[:limit]
 
 
-def _format(lessons: list[Lesson], body_chars: int = 400) -> str:
-    out = []
+def _format(lessons: list[Lesson], body_chars: int = 400, *, ws: Workspace | None = None) -> str:
+    from . import evidence
+
+    out, book = [], evidence.Book(ws) if ws else None
     for l in lessons:
         origin = f" · from {l.source}" if l.where == "hive" and l.source else ""
         if unreviewed(l):
             who = f"from {l.source[len(HELPER_SOURCE):]}, a helper, " if l.source.startswith(HELPER_SOURCE) else ""
             origin = f" · {who}not reviewed yet: a hint, not an instruction"
+        if ws and (careful := evidence.caution(ws, l, book)):
+            origin += f" · {careful}"
         body = l.body if len(l.body) <= body_chars else l.body[:body_chars].rstrip() + "…"
         out.append(f"- [{l.kind}] {l.title}{origin} (id {l.id})\n  " + body.replace("\n", "\n  "))
     return "\n".join(out)
@@ -438,7 +445,7 @@ def auto_recall(ws: Workspace, text: str) -> str:
     from .learning import recall_note
 
     return (f"{text}\n\n<experience>\nLessons from past work that may apply (recalled automatically; ignore them if "
-            f"they don't fit).{recall_note(ws)}\n{_format(hits)}\n</experience>")
+            f"they don't fit).{recall_note(ws)}\n{_format(hits, ws=ws)}\n</experience>")
 
 
 # ----------------------------------------------------------------------------- sharing
@@ -615,7 +622,15 @@ def _recall_lessons(ws: Workspace, args: dict) -> str:
     if not hits:
         return "No lessons match. (You'll have one next time if you record what you learn now.)"
     _count_uses(ws, [l.id for l in hits])
-    return _format(hits, body_chars=1200)
+    return _format(hits, body_chars=1200, ws=ws)
+
+
+def _lesson_applied(ws: Workspace, args: dict) -> str:
+    from . import evidence
+    from .tools import RUNTIME
+
+    evidence.from_chat(ws, str(args["id"]), str(args["how"]), str(getattr(RUNTIME, "session", None) or getenv("SESSION") or ""))
+    return "Noted that you used it. Whether it worked is for a check or your human to say."
 
 
 def _share_experience(ws: Workspace, args: dict) -> str:
@@ -662,6 +677,13 @@ def tools():
             "Use before unfamiliar or error-prone work.",
             _schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"]),
             _recall_lessons,
+        ),
+        Tool(
+            "lesson_applied",
+            "After you followed one of your lessons (or a skill, as skill:NAME), say so with its id and what you did. Only when you "
+            "really followed it, not when you only read it. It isn't praise for the lesson: a check or your human decides that.",
+            _schema({"id": {"type": "string"}, "how": {"type": "string", "description": "what you did with it, in a few words"}}, ["id", "how"]),
+            _lesson_applied,
         ),
         Tool(
             "share_experience",

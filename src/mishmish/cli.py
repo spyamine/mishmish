@@ -1197,6 +1197,17 @@ def cmd_experience(args) -> int:
                     print(f"\n  [{lesson.kind}] {garden.bold(printable(lesson.title))}  {garden.dim(lesson.id + ' · ' + lesson.source)}"
                           f"\n    {printable(lesson.body)}")
                 print(garden.dim("\n   Trust one: mishmish experience review ID · drop one: mishmish experience forget ID"))
+        elif args.action == "evidence":
+            from . import evidence
+
+            print(evidence.report(ws, args.ids[0] if args.ids else ""))
+        elif args.action in ("worked", "failed"):
+            from . import evidence
+
+            if not args.ids:
+                print(f"Usage: mishmish experience {args.action} ID [why]   (ids: mishmish experience evidence)")
+                return 1
+            print(f"{garden.paint('✓', 'leaf')} {evidence.judge(ws, args.ids[0], args.action, ' '.join(args.ids[1:]))}")
         elif args.action == "forget":
             for lesson_id in args.ids:
                 xp.forget(ws, lesson_id)
@@ -1941,9 +1952,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_knowledge)
 
     s = sub.add_parser("experience", help="lessons learned and level: search, share, export, import, forget")
-    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review", "learn", "about", "unlearn"),
+    s.add_argument("action", nargs="?", choices=("list", "search", "share", "export", "import", "forget", "review", "learn", "about", "unlearn",
+                                                      "evidence", "worked", "failed"),
                    default="list")
-    s.add_argument("ids", nargs="*", help="lesson ids, search words, or a file/folder")
+    s.add_argument("ids", nargs="*", help="lesson ids, search words, or a file/folder. worked and failed take one id and, if you like, why")
     s.set_defaults(func=cmd_experience)
 
     s = sub.add_parser("dashboard", help="open the web dashboard (local, private link)")

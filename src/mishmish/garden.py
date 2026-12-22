@@ -98,6 +98,7 @@ TOOL_VERBS: dict[str, tuple[str, str, str]] = {
     "manage_voice": ("tuning the songbirds", "♪", "sky"),
     "create_skill": ("saving seeds for next season", "❀", "leaf"),
     "record_lesson": ("pressing a flower", "❁", "sunflower"),
+    "lesson_applied": ("pressing a flower", "❁", "sunflower"),
     "recall_lessons": ("remembering past seasons", "✿", "leaf"),
     "share_experience": ("sharing pollen with the hive", "❁", "marigold"),
     "channel_status": ("checking the flowerbeds", "✿", "leaf"),

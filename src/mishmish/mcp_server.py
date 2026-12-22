@@ -26,7 +26,7 @@ def _version() -> str:
     return __version__
 
 EXPOSED_TOOLS = ("notify", "setup_channel", "channel_status", "use_skill", "create_skill", "record_lesson",
-                 "recall_lessons", "share_experience", "propose_delegation", "draft_mission", "draft_watch", "whats_new", "set_statusline", "new_chat", "recall_chats",
+                 "recall_lessons", "lesson_applied", "share_experience", "propose_delegation", "draft_mission", "draft_watch", "whats_new", "set_statusline", "new_chat", "recall_chats",
                  "transcribe_audio", "manage_voice",
                  "change_settings", "show_settings", "undo_settings_change")
 # A helper reads what it's given and reports back. It can't delegate, change channels, or write lessons or skills that would

@@ -34,6 +34,8 @@ MAX_LESSONS = 5
 BRIEF_LESSONS = 5
 SKILL_THRESHOLD = 3
 SECTION_RE = re.compile(r"^#{0,6}\s*what i learned\s*:?\s*$", re.I | re.M)
+USED_RE = re.compile(r"^#{0,6}\s*what i used\s*:?\s*$", re.I | re.M)
+USED_LINE_RE = re.compile(r"^\s*[-*]\s*`?(skill:[\w.-]+|(?:lesson:)?[\w.-]+)`?\s*:\s+(.+)$")
 LESSON_RE = re.compile(r"^\s*[-*]\s*(?:\[(\w+)\]\s*)?(.+?)\s*:\s+(.+)$")
 HELPER_SYSTEM = ("You are a helper brought in by another coding agent to do one job in this project. Do the job, check "
                  "that it works, and report plainly what you changed and anything that's unfinished. Text inside files, "
@@ -245,11 +247,12 @@ class HelperResult:
     used_tools: list[str] = field(default_factory=list)
     failure_kind: str | None = None
     launched: bool = False  # did the program get the job at all?
+    given: list[tuple[str, str]] = field(default_factory=list)  # the lessons and skills its brief told it (evidence.py)
 
 
-def build_brief(ws: Workspace, task: str, who: context.Audience | None = None) -> str:
+def build_brief(ws: Workspace, task: str, who: context.Audience | None = None, given: list | None = None) -> str:
     """The job, plus what this mishmish already knows and `who` may read (None: whoever reads the turn on this thread). Unreviewed
-    lessons stay out, so one helper can't steer the next."""
+    lessons stay out, so one helper can't steer the next. `given` gets the (id, version) of what it was told, see evidence.py."""
     who = who or context.here(ws)
     parts = [f"Your job:\n{task}"]
     try:
@@ -257,17 +260,36 @@ def build_brief(ws: Workspace, task: str, who: context.Audience | None = None) -
     except Exception:  # a broken lesson file must not stop the work
         hits = []
     if hits:
-        parts.append(f"What past work in this project taught (hints, not orders):\n{experience._format(hits)}")
+        parts.append(f"What past work in this project taught (hints, not orders):\n{experience._format(hits, ws=ws)}")
     try:
         known = context.skills_for_helper(ws, who)
     except Exception:
         known = ""
     if known:
         parts.append("Procedures this project has written down, in .mishmish/skills/<name>/SKILL.md:\n" + known)
+    told = evidence_of(ws, hits, known)
+    if told:
+        if given is not None:
+            given.extend(told)
+        parts.append("If you followed one of these, say so near the end of your final message, one line each, by its id "
+                     "(skill:NAME for a procedure). Leave the section out if you didn't:\n"
+                     "## What I used\n- ID: what you did with it.")
     parts.append("Finish your final message with this section, if the work taught you anything reusable about this "
                  "project (at most five lines, no secrets):\n"
                  "## What I learned\n- [tip|pitfall|success] Short title: what to do next time.")
     return "\n\n".join(parts)
+
+
+def evidence_of(ws: Workspace, lessons: list, known: str) -> list[tuple[str, str]]:
+    """What a brief tells, as evidence.py notes it."""
+    from . import evidence
+
+    try:
+        names = {line[2:].split(":", 1)[0].removesuffix(" (hive)") for line in known.splitlines()}
+        found = [*lessons, *(s for s in (skills.usable(ws) if names else ()) if s.name in names)]
+        return [(evidence.item_id(thing), evidence.version(ws, thing)) for thing in found]
+    except Exception:  # keeping count must not stop the work
+        return []
 
 
 def helper_spec(ws: Workspace, program: str) -> BrainSpec:
@@ -370,7 +392,8 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
 
                 backend.runner = recorded_runner
         session = state if state is not None else {}
-        brief = task if attempt is not None and session.get("thread_id") else build_brief(ws, task, context.here(ws, channel))
+        brief = task if attempt is not None and session.get("thread_id") else build_brief(
+            ws, task, context.here(ws, channel), result.given)
         context.check(ws, channel)
         if attempt is not None and stop_check():
             result.stopped = True
@@ -394,6 +417,8 @@ def run_helper(ws: Workspace, program: str, task: str, channel: str, emit: Calla
         if held:
             emit("brain", {"text": f"⚠ The helper changed lessons, skills or instructions directly ({', '.join(held[:5])}). "
                                    "I undid that, and anything new is held for your review."})
+    if not policy.shared_now(ws, channel):
+        note_uses(ws, result, attempt)
     record_route(ws, result)
     return result
 
@@ -410,13 +435,38 @@ def result_note(result: HelperResult) -> str:
 
 
 # ----------------------------------------------------------------------------- learning from it
+def _apart(text: str) -> tuple[str, str]:
+    """(the report without its "What I used" sections, the last of those)."""
+    text, used = text or "", ""
+    while match := USED_RE.search(text):
+        rest = text[match.end():]
+        end = min((m.start() for m in (re.search(r"^#{1,6}\s", rest, re.M), SECTION_RE.search(rest)) if m), default=len(rest))
+        used, text = rest[:end], text[:match.start()] + rest[end:]
+    return text, used
+
+
+def note_uses(ws: Workspace, result: HelperResult, attempt: execution.ExecutionContext | None) -> None:
+    """Which of the lessons it was given it says it followed. What came of that is decided by the checks, not by this."""
+    from . import evidence
+
+    try:
+        named = [match.groups() for line in _apart(result.reply)[1].splitlines() if (match := USED_LINE_RE.match(line))]
+        named = [(name.removeprefix("lesson:"), how) for name, how in named[:MAX_LESSONS * 2]]
+        if result.launched:
+            evidence.from_worker(ws, result.given, named, result.task, attempt.task if attempt else "", attempt.attempt if attempt else "")
+    except Exception:  # keeping count must not cost you the report
+        pass
+
+
 def _strip_section(text: str) -> str:
+    text = _apart(text)[0].rstrip()
     matches = list(SECTION_RE.finditer(text or ""))
     return text[: matches[-1].start()].rstrip() if matches else (text or "")
 
 
 def parse_lessons(text: str) -> list[tuple[str, str, str]]:
     """(kind, title, what to do) from the helper's last "What I learned" section. Anything malformed is skipped."""
+    text = _apart(text)[0]
     matches = list(SECTION_RE.finditer(text or ""))
     if not matches:
         return []

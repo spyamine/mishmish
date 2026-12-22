@@ -27,7 +27,7 @@ HELP = ("/delegate review WORKER TASK · /delegate list · /delegate status ID �
         "/delegate stop ID ATTEMPT · /delegate steer ID ATTEMPT NOTE · /delegate approve ID ATTEMPT REQUEST yes|no")
 
 
-SCHEMA = 13  # 0 is the store from before it had a version
+SCHEMA = 14  # 0 is the store from before it had a version
 BASE_TABLES = (
     "CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, goal TEXT, base TEXT, request TEXT UNIQUE)",
     """CREATE TABLE IF NOT EXISTS runs (
@@ -200,10 +200,10 @@ def migrate(path: Path) -> None:
             if version < 8:
                 for statement in BUDGET_STATEMENTS:
                     db.execute(statement)
-            from . import watches
+            from . import evidence, watches
 
             for since, statements in ((9, watches.STATEMENTS), (10, watches.DEFINED), (11, watches.SCHEDULED), (12, watches.ACCOUNTED),
-                                      (13, watches.SPANNED)):
+                                      (13, watches.SPANNED), (14, evidence.STATEMENTS)):
                 for statement in statements if version < since else ():
                     db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA}")

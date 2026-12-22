@@ -281,6 +281,7 @@ TOOL_WORDS = {
     "use_skill": "Following a saved skill",
     "create_skill": "Saving a new skill",
     "record_lesson": "Writing down a lesson",
+    "lesson_applied": "Noting that a lesson was used",
     "recall_lessons": "Looking through past lessons",
     "share_experience": "Sharing a lesson",
     "set_statusline": "Changing the status line",
