@@ -213,13 +213,14 @@ def create(ws: Workspace, name: str, description: str, body: str | None = None, 
     from . import knowledge, skill_growth
 
     knowledge.refuse_while_busy(ws)
-    skill_growth.name_is_free(ws, slugify(name))
+    free = skill_growth.off_for_nothing(ws)
     if not readers:
         skill = propose(ws, name, description, body)
     else:
         skill = _write(ws, own_dir(ws), name, description, body)
         knowledge.owner_wrote(ws, f"skills/{skill.name}")
     knowledge.approve(ws, knowledge.skill_item(ws, skill), readers=readers)
+    skill_growth.starts_on(ws, [skill.path.name], free)
     return skill
 
 
@@ -233,7 +234,7 @@ def propose(ws: Workspace, name: str, description: str, body: str | None = None)
 
 
 def remove(ws: Workspace, name: str) -> Path:
-    from . import knowledge, skill_growth
+    from . import knowledge
 
     knowledge.settle(ws)  # later, it would bring the skill back
     skill = get(ws, name)
@@ -242,7 +243,6 @@ def remove(ws: Workspace, name: str) -> Path:
     if skill.source != "own":
         raise SkillError(f"'{name}' lives in the hive, not in this mishmish. Remove it there: {skill.path}")
     shutil.rmtree(skill.path)
-    skill_growth.name_is_free(ws, skill.path.name)
     return skill.path
 
 
@@ -270,8 +270,7 @@ def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
     from . import knowledge, skill_growth
 
     knowledge.refuse_while_busy(ws)
-    for name in skill_growth._said(ws)["off"]:
-        skill_growth.name_is_free(ws, name)
+    free = skill_growth.off_for_nothing(ws)
     if overwrite:  # which ones it replaces is known only once it has been fetched
         for skill in _load_dir(own_dir(ws), "own"):
             skill_growth.keep(ws, skill, "before an install that may replace it")
@@ -279,6 +278,7 @@ def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
     knowledge.owner_wrote(ws, *(f"skills/{name}" for name in names))
     for name in names:
         knowledge.note_origin(ws, f"skill:{name}", "import", "installed", "owner")
+    skill_growth.starts_on(ws, names, free)
     return names
 
 

@@ -309,13 +309,25 @@ def _set_off(ws: Workspace, name: str, why: str | None) -> None:
     _save(ws, said)
 
 
-def name_is_free(ws: Workspace, name: str) -> None:
-    """Nothing has this name (any more), so a skill that gets it later is a new one and starts turned on. Only for what you do yourself:
-    a brain that removes a skill can't undo what you turned off."""
+def off_for_nothing(ws: Workspace) -> set[str]:
+    """Names you turned off that no skill has now. A place that can't be looked at may have it, so the name isn't free."""
+    if not knowledge.Ledger(ws).readable:
+        return set()
+    roots = (ws.root / knowledge.PROPOSED_SKILLS, skills.own_dir(ws), skills.hive_dir(ws), skills.builtin_dir())
+    try:
+        there = {path.name for root in roots if root.is_dir() for path in root.iterdir()}
+    except OSError:
+        return set()
+    return turned_off(ws) - there
+
+
+def starts_on(ws: Workspace, names: list[str], free: set[str]) -> None:
+    """You just added these. One whose name was free before (`off_for_nothing`) is a new skill, so what you said about an earlier one of
+    that name doesn't hold for it. Every other name stays off, and so does all of it when a brain is behind this."""
     if policy.from_a_turn():
         return
     with knowledge._lock:
-        if knowledge.Ledger(ws).readable and name in turned_off(ws) and not any(s.path.name == name for s in skills.everything(ws)):
+        for name in free.intersection(names):
             _set_off(ws, name, None)
 
 

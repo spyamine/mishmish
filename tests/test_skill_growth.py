@@ -515,7 +515,6 @@ def test_a_new_skill_is_not_off_because_a_removed_one_of_that_name_was(repo, tmp
     skills.create(repo, "deploy", "x", "Steps.")
     skill_growth.turn(repo, "deploy", False)
     skills.remove(repo, "deploy")
-    assert skill_growth.turned_off(repo) == set()
     skills.install(repo, str(source))
     assert usable(repo) == {"deploy"}
 
@@ -544,3 +543,19 @@ def test_what_you_turned_off_stays_off_while_something_has_that_name_and_it_says
     assert main(["skills", "new", "deploy"]) == 0 and "mishmish skills on deploy" in capsys.readouterr().out
     skills.remove(repo, "deploy")
     assert DashboardApp(repo).routes()[("POST", "/api/skills/install")](None, {"source": "deploy"})["off"] == ["deploy"]
+
+
+def test_adding_one_skill_turns_no_other_on(repo, tmp_path):  # noqa: F811
+    """The hive may be out of reach for a moment. What you turned off there is still off when it is back."""
+    skills.create(repo, "deploy", "x", "Steps.")
+    skills.share(repo, "deploy")
+    skill_growth.turn(repo, "deploy", False)
+    skills.remove(repo, "deploy")
+    hive, source = skills.hive_dir(repo), tmp_path / "third"
+    source.mkdir()
+    (source / "SKILL.md").write_text("---\nname: third\ndescription: x\n---\n\nSteps.\n", encoding="utf-8")
+    hive.rename(hive.with_name("away"))
+    skills.create(repo, "other", "x", "Steps.")
+    skills.install(repo, str(source))
+    hive.with_name("away").rename(hive)
+    assert skill_growth.turned_off(repo) == {"deploy"} and usable(repo) == {"other", "third"}
