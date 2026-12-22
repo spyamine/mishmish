@@ -108,13 +108,19 @@ def everywhere(ws: Workspace) -> str:
     """This project's brain settings become this computer's, for every project, and this project follows them."""
     from .workspace import _deep_merge
 
-    own = ws.own_local_section("brains")
-    shared = {k: v for k, v in _deep_merge(homestore.computer_brains(), own).items() if k not in PROJECT_ONLY}
+    if policy.from_a_turn():
+        raise ValueError("Only you choose this, never a brain: it holds for every project.")
+    own, before = ws.own_local_section("brains"), homestore.computer_brains()
+    shared = {k: v for k, v in _deep_merge(before, own).items() if k not in PROJECT_ONLY}
+    stays = before.get("preset") == presets.PRIVATE and shared.get("preset") != presets.PRIVATE
+    if stays:  # turning that off everywhere takes more than copying another project's settings
+        shared["preset"] = presets.PRIVATE
     shared.setdefault("order", [brains.main_kind(ws)])  # so the main brain comes along, not only the backups
     homestore.set_computer_brains(shared)
-    ws.replace_local_section("brains", {k: own[k] for k in PROJECT_ONLY if k in own})
+    ws.replace_local_section("brains", {k: own[k] for k in (*PROJECT_ONLY, *(("preset",) if stays else ())) if k in own})
     return ("These brain settings now apply to every project on this computer. "
-            "A change you make in one project stays in that project.")
+            + ("Private stays on in the others: turn it off there with `mishmish brain preset off`. " if stays else "")
+            + "A change you make in one project stays in that project.")
 
 
 def scope(ws: Workspace) -> str:
@@ -1052,6 +1058,8 @@ def prefer_best(ws: Workspace, kind: str) -> tuple[BrainSpec, int]:
     """Apply the owner's choice to this project only, then verify the resolved account."""
     from . import quota_refresh
 
+    if presets.private_now(ws):
+        raise ValueError("Private is on, so no account elsewhere is asked. To change that: mishmish brain preset off")
     if kind not in brains.PROGRAMS:
         raise ValueError("Use /brain best claude_code or /brain best codex, optionally followed by a task.")
     if quota_refresh.is_stale(ws):

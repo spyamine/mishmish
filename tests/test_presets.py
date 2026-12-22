@@ -305,6 +305,49 @@ def test_with_nothing_local_it_says_why_and_sends_nothing(team, ws, monkeypatch)
     assert "Your list has no model" in agent.run("hello") and agent.asked == []
 
 
+def test_a_brain_made_before_private_is_not_used_after(team, ws, monkeypatch):
+    """The router keeps what it built. The model can move to another computer, or be found out to run on one."""
+    agent, made = team
+    preset(ws, "economy")
+    agent.run("hello")
+    monkeypatch.setattr(legume, "remote_models", lambda w: set(LOCAL))
+    preset(ws, "private")
+    before = len(made["worker"].seen_system)
+    assert "Private is on" in agent.run("secret") and len(made["worker"].seen_system) == before
+    assert not homestore.cooldown(brains._spec(ws, "worker", "ollama", "worker").key)
+
+
+def test_a_message_sent_in_private_stays_so_when_it_is_turned_off_meanwhile(team, ws):
+    agent, made = team
+    preset(ws, "private")
+
+    def fails(*args):
+        brain_cli.set_preset(ws, "off")  # you, on the page, while it works
+        raise ConnectionError("gone")
+
+    made["worker"].step = made["legume"].step = fails
+    reply = agent.run("the red key")
+    assert made["codex"].prompts == made["claude_code"].prompts == [] and "nothing was sent" in reply
+    assert all(entry.get("private") for entry in handoff.entries(ws, "terminal"))
+    agent.run("hello")
+    assert "red key" not in made["codex"].prompts[-1]
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_a_local_brain_that_moved_away_forgets_what_it_heard_in_private(team, ws, monkeypatch, moved):
+    agent, made = team
+    heard = []
+    step = made["worker"].step
+    made["worker"].step = lambda system, messages, tools: heard.append(str(messages)) or step(system, messages, tools)
+    preset(ws, "private")
+    agent.run("the red key")
+    if moved:
+        monkeypatch.setenv("MISHMISH_OLLAMA_URL", "http://192.168.1.4:11434")
+    preset(ws, "economy")
+    agent.run("hello again")
+    assert len(heard) == 2 and ("red key" in heard[-1]) is not moved
+
+
 # ----------------------------------------------------------------------------- leaving private
 def test_what_was_said_in_private_is_not_handed_on(team, ws):
     agent, made = team
@@ -397,3 +440,25 @@ def test_the_commands_and_the_page_say_the_same(team, ws, monkeypatch, capsys):
     assert [row["entry"] for row in shown["brains"]["why"] if row["place"]] == ["worker", "legume"]
     with pytest.raises(ValueError):
         brain_cli.set_preset(ws, "secret")
+
+
+def test_a_brain_cannot_change_it_for_every_project_or_with_config(team, ws, monkeypatch, capsys):
+    from mishmish.cli import main
+
+    monkeypatch.chdir(ws.root.parent)
+    homestore.set_computer_brains({"preset": "private"})
+    brain_cli.set_preset(ws, "off")
+    monkeypatch.setenv("MISHMISH_TURN", "1")
+    with pytest.raises(ValueError, match="Only you"):
+        brain_cli.everywhere(ws)
+    assert main(["config", "brains.preset", "off"]) == 1 and "Only you" in capsys.readouterr().out
+    monkeypatch.delenv("MISHMISH_TURN")
+    assert "Private stays on in the others" in brain_cli.everywhere(ws)
+    ws.reload()
+    assert homestore.computer_brains()["preset"] == "private" and presets.chosen(ws) is None  # here it's off, as you said
+
+
+def test_best_account_is_not_looked_up_in_private(team, ws):
+    preset(ws, "private")
+    with pytest.raises(ValueError, match="Private"):
+        brain_cli.prefer_best(ws, "codex")

@@ -202,19 +202,27 @@ def _write(ws: Workspace, name: str, data: dict) -> None:
 
 
 def ledger_bytes(ws: Workspace) -> bytes | None:
-    """Your approvals as you left them. While a turn runs here, a brain may have written over the file, so memory speaks."""
+    """Your approvals as you left them; None: there are none, and nothing (b""): they can't be read. While a turn runs here, a brain may have written over the file, so memory speaks."""
     from .knowledge_guard import _guards
 
     guard = next(iter(_guards(ws)), None)
-    return guard.ledger if guard else _bytes(ws.root / LEDGER)
+    if guard:
+        return b"" if guard.ledger is None and guard.ledger_unreadable else guard.ledger
+    return b"" if ledger_unreadable(ws) else _bytes(ws.root / LEDGER)
+
+
+def ledger_unreadable(ws: Workspace) -> bool:
+    """Something is there and can't be read. That isn't the same as never having decided anything."""
+    return os.path.lexists(ws.root / LEDGER) and _bytes(ws.root / LEDGER) is None
 
 
 class Ledger:
     """Your approvals, read once for a whole operation."""
 
     def __init__(self, ws: Workspace):
+        raw = ledger_bytes(ws)
         try:
-            data = json.loads(ledger_bytes(ws) or b"{}")
+            data = {} if raw is None else json.loads(raw)
         except ValueError:
             data = None
         self.readable = isinstance(data, dict)

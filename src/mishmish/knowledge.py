@@ -44,7 +44,11 @@ KEPT_UNDOS = 20
 def _save_ledger(ws: Workspace, readers: dict, trusted: dict, skills: dict | None = None) -> None:
     """`skills`: what you decided on skills (skill_growth.py). It is kept here because a turn can't change this file and keep it so."""
     refuse_while_busy(ws)
-    skills = Ledger(ws).skills if skills is None else skills
+    book = Ledger(ws)
+    if not book.readable:  # writing a new one would drop every decision in it, also what you turned off
+        raise KnowledgeError(f"The file with your approvals ({LEDGER}) can't be read, so nothing was changed. Put it back from a backup, or "
+                             "move it away to start without approvals.")
+    skills = book.skills if skills is None else skills
     _write(ws, LEDGER, {"readers": readers, "trusted": trusted, **({"skills": skills} if skills else {})})
     for guard in _guards(ws):
         guard.ledger = _bytes(ws.root / LEDGER)
@@ -328,7 +332,7 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
         raise KnowledgeError(EDIT_ELSEWHERE["identity"])
     if item.id.startswith(("hive-", "builtin-")):
         raise KnowledgeError(f"That isn't this project's: remove it there yourself ({item.source}).")
-    also = []
+    also, kept = [], ""
     with _Change(ws, f"forgot “{item.title}”"):
         if item.kind == "preference":
             learning.drop_preference(ws, item.title)
@@ -342,7 +346,7 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
             shutil.rmtree(ws.root / item.source)
             also += _out_of_hive(ws, item)
             evidence.forget_words(ws, item.id)
-            skill_growth.forget(ws, Path(item.source).name)
+            kept = skill_growth.forget(ws, Path(item.source).name, item.id)
         elif item.kind != "suggestion":
             _replace_text(ws, item, None)
             for twin in (t for t in catalog(ws) if t.kind in ("fact", "note") and len(normal(t.text)) > 20 and normal(t.text) == normal(item.text)):
@@ -351,7 +355,7 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
         _drop_suggestions(ws, item)
         _withdraw(ws, item.id)
         reject(ws, item.kind, item.title if item.kind not in ("fact", "note") else "", item.text[:600], item.origin)
-    return f"Forgotten: “{item.title}”." + (f" Also removed: {', '.join(also)}." if also else "") + f"\n{LIMITS}"
+    return f"Forgotten: “{item.title}”." + (f" Also removed: {', '.join(also)}." if also else "") + kept + f"\n{LIMITS}"
 
 
 def _drop_suggestions(ws: Workspace, item: Item) -> None:

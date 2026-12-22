@@ -77,10 +77,12 @@ class Router:
     # ---------------------------------------------------------------- building a brain
     def _provider(self, spec: BrainSpec):
         """Providers are kept per brain, account and model. Raises if this brain can't be built."""
-        key = (spec.name, spec.account, spec.model)
+        spec = self._resolved(spec)
+        presets.check(self.ws, spec)  # also for one that was made before Private was turned on
+        key = (spec.name, spec.account, spec.model, brains.ollama_url(self.ws) if spec.is_local else "")
         with self._guard:
             if key not in self._providers:
-                self._providers[key] = self.factory(self.ws, self._resolved(spec))
+                self._providers[key] = self.factory(self.ws, spec)
             return self._providers[key]
 
     def _resolved(self, spec: BrainSpec) -> BrainSpec:
@@ -109,6 +111,8 @@ class Router:
         try:
             self._provider(spec)
             return True
+        except presets.NotPrivate:
+            return False  # nothing is wrong with it
         except Exception as e:  # "this brain is unavailable", never a failed startup
             homestore.set_cooldown(spec.key, self.clock() + DEFAULT_COOLDOWN["unknown"], "unknown", str(e))
             return False

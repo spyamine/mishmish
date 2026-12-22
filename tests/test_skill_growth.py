@@ -384,3 +384,48 @@ def test_a_skill_with_its_own_git_folder_can_be_put_back(repo):  # noqa: F811
     skill.file.write_text(skill.read().replace("Good", "Newer"), encoding="utf-8")
     skill_growth.restore(repo, "deploy", old)
     assert "Good steps." in skills.get(repo, "deploy").read()
+
+
+@pytest.mark.parametrize("damage", ["empty", "folder", "link", "text"])
+def test_decisions_that_cannot_be_read_turn_everything_off_and_are_not_written_over(repo, tmp_path, damage):  # noqa: F811
+    from test_knowledge_corrections import turn
+
+    skills.create(repo, "deploy", "x", "Steps.")
+    skill_growth.turn(repo, "deploy", False)
+    ledger, kept = repo.root / knowledge.LEDGER, tmp_path / "ledger"
+    ledger.rename(kept)
+    if damage == "folder":
+        ledger.mkdir()
+    elif damage == "link":
+        ledger.symlink_to(kept)
+    else:
+        ledger.write_text("" if damage == "empty" else "{oh", encoding="utf-8")
+    assert usable(repo) == set() and "deploy" in skill_growth.turned_off(repo)
+    with pytest.raises(knowledge.KnowledgeError, match="can't be read"):
+        skill_growth.turn(repo, "deploy", True)
+    turn(repo, lambda: None if usable(repo) == set() else pytest.fail("a turn could use it"))
+    if damage in ("folder", "link"):
+        ledger.rmdir() if damage == "folder" and ledger.is_dir() else ledger.unlink()
+    kept.replace(ledger)
+    assert skill_growth.turned_off(repo) == {"deploy"}
+
+
+def test_a_proposal_nobody_reviewed_does_not_keep_what_you_forgot(repo):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Steps.")
+    draft = repo.root / knowledge.PROPOSED_SKILLS / "deploy"
+    draft.mkdir(parents=True)
+    (draft / "SKILL.md").write_text("---\nname: deploy\ndescription: x\n---\n\nOther steps.\n", encoding="utf-8")
+    knowledge.forget(repo, "skill:deploy")
+    assert not (repo.root / knowledge.SKILL_VERSIONS / "deploy").exists() and not knowledge.Ledger(repo).skills.get("versions")
+
+
+def test_only_the_versions_of_the_forgotten_one_go(repo):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Steps.")
+    draft = repo.root / knowledge.PROPOSED_SKILLS / "deploy"
+    draft.mkdir(parents=True)
+    (draft / "SKILL.md").write_text("---\nname: deploy\ndescription: x\n---\n\nOther steps.\n", encoding="utf-8")
+    knowledge.approve(repo, knowledge.find(repo, "proposed-skill:deploy"), readers=False)
+    assert len(list((repo.root / knowledge.SKILL_VERSIONS / "deploy").iterdir())) == 2
+    said = knowledge.forget(repo, "skill:deploy")
+    [left] = (repo.root / knowledge.SKILL_VERSIONS / "deploy").iterdir()
+    assert "Other steps." in (left / "SKILL.md").read_text(encoding="utf-8") and "1 earlier version(s) stay" in said

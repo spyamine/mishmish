@@ -49,15 +49,29 @@ def _save(ws: Workspace, said: dict[str, dict]) -> None:
     knowledge._save_ledger(ws, book.readers, book.trusted, {key: value for key, value in said.items() if value})
 
 
-def forget(ws: Workspace, name: str) -> None:
-    """You had the skill forgotten: its earlier versions go too. Not while another one of that name is there: they may be its own."""
-    if any(skill.path.name == name for skill in skills.everything(ws)):
-        return
-    shutil.rmtree(ws.root / VERSIONS / name, ignore_errors=True)
-    said = _said(ws)
-    said["versions"].pop(name, None)
-    said["off"].pop(name, None)
+def forget(ws: Workspace, name: str, item_id: str) -> str:
+    """You had the skill forgotten: its earlier versions go too. Those of another skill of yours with that name stay, and it says so."""
+    book, said = knowledge.Ledger(ws), _said(ws)
+    there = [skill for skill in skills.everything(ws) if skill.path.name == name]
+    others = any(s.source == "own" and book.judged(knowledge.skill_item(ws, s)).trust == knowledge.REVIEWED for s in there)
+    notes = said["versions"].pop(name, {})
+    left = {}
+    for version, note in notes.items() if others else ():
+        items = [i for i in note.get("items", []) if i != item_id]
+        if items or not note.get("items"):  # whose it is wasn't always written down
+            left[version] = {**note, "items": items}
+    if left:
+        said["versions"][name] = left
+    if not there:  # what you turned off stays off for whatever else has that name
+        said["off"].pop(name, None)
     _save(ws, said)
+    folder = ws.root / VERSIONS / name
+    for path in folder.iterdir() if folder.is_dir() else ():
+        if path.name not in left:
+            shutil.rmtree(path, ignore_errors=True)
+    if not left:
+        shutil.rmtree(folder, ignore_errors=True)
+    return f" {len(left)} earlier version(s) stay: they belong to your other skill called {name}." if left else ""
 
 
 # ----------------------------------------------------------------------------- drafts
@@ -178,7 +192,8 @@ def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = N
         shutil.rmtree(folder, ignore_errors=True)  # one that was cut off while it was being copied
         shutil.copytree(skill.path, folder, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
         note = {"at": time.time(), "why": why, "reviewed": bool(note and note.get("reviewed"))}
-    notes[item.version[:16]] = {**note, "whole": item.version, "reviewed": note["reviewed"] or reviewed, "readers": readers}
+    notes[item.version[:16]] = {**note, "whole": item.version, "reviewed": note["reviewed"] or reviewed, "readers": readers,
+                               "items": sorted({*note.get("items", []), item.id})}
     for old in sorted(notes, key=lambda version: notes[version]["at"])[:-KEPT]:
         del notes[old]
         shutil.rmtree(ws.root / VERSIONS / skill.path.name / old, ignore_errors=True)
@@ -268,10 +283,10 @@ def turned_off(ws: Workspace) -> set[str]:
 
 def _set_off(ws: Workspace, name: str, why: str | None) -> None:
     said = _said(ws)
-    if why is None and name not in said["off"]:
+    if why is None and name not in said["off"] and knowledge.Ledger(ws).readable:
         return
     if why is None:
-        said["off"].pop(name)
+        said["off"].pop(name, None)
     else:
         said["off"][name] = {"at": time.time(), "why": why}
     _save(ws, said)

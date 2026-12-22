@@ -296,7 +296,7 @@ def _check_private(ws: Workspace, spec: BrainSpec) -> None:
 
     try:
         presets.check(ws, spec)
-    except PermissionError as error:
+    except presets.NotPrivate as error:
         raise DelegationError(str(error)) from None
 
 

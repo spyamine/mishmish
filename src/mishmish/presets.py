@@ -19,6 +19,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import urllib.request
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from . import brains
@@ -38,7 +39,28 @@ STAYS = ("What this doesn't cover: messages you send through Telegram or Discord
 _CLOUD_MODEL = re.compile(r"[:-]cloud$", re.I)
 
 
+class NotPrivate(PermissionError):
+    """Private is on, and this would think somewhere else."""
+
+
+@contextmanager
+def whole_turn(ws: Workspace):
+    """A message sent while Private was on stays private to its end, also when you turn it off meanwhile: on this thread it is still on."""
+    from .tools import RUNTIME
+
+    before = getattr(RUNTIME, "private_turn", None)
+    RUNTIME.private_turn = ws.root if private_now(ws) else None
+    try:
+        yield
+    finally:
+        RUNTIME.private_turn = before
+
+
 def chosen(ws: Workspace) -> str | None:
+    from .tools import RUNTIME
+
+    if getattr(RUNTIME, "private_turn", None) == ws.root:
+        return PRIVATE
     value = brains.settings(ws).get("preset")
     return value if value in PRESETS else None
 
@@ -78,8 +100,11 @@ def address_problem(ws: Workspace) -> str | None:
 
 def refusal(ws: Workspace, spec: BrainSpec, ask: bool = False) -> str | None:
     """Why this brain may not think while Private is on, or None. `ask`: also ask Ollama where the model runs. No answer is a no."""
-    if not private(ws):
-        return None
+    return outside(ws, spec, ask) if private(ws) else None
+
+
+def outside(ws: Workspace, spec: BrainSpec, ask: bool = False) -> str | None:
+    """Why this brain can't be taken for one on this computer, whatever the preset."""
     if not spec.is_local:
         return "kept out by Private, because it thinks outside this computer"
     problem = address_problem(ws)
@@ -102,7 +127,7 @@ def check(ws: Workspace, spec: BrainSpec) -> None:
     """Raises where a brain is about to be made. The last word: whatever chose it, and however long ago."""
     reason = refusal(Workspace(ws.root), spec, ask=True)
     if reason:
-        raise PermissionError(f"{spec.label} is {reason}. To change that: mishmish brain preset off")
+        raise NotPrivate(f"{spec.label} is {reason}. To change that: mishmish brain preset off")
 
 
 # ----------------------------------------------------------------------------- the order
@@ -158,7 +183,7 @@ def nobody(ws: Workspace) -> str:
     if not kept:
         what = "Your list has no model that runs on this computer." if brains.chain_setting(ws) else "No model on this computer is set up."
     else:
-        states = {s.label: refusal(ws, s) or brains.describe_health(s, legume.health(ws, s)) for s in kept}
+        states = {s.label: refusal(ws, s, ask=True) or brains.describe_health(s, legume.health(ws, s)) for s in kept}
         what = " ".join(f"{label}: {state}." for label, state in states.items())
     return (f"🔒 Private is on and no model on this computer can answer, so nothing was sent anywhere. {what} "
             "Set one up with `mishmish brain add legume`, or allow the others again with `mishmish brain preset off`.")

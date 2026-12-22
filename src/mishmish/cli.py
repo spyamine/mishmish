@@ -916,6 +916,11 @@ def cmd_config(args) -> int:
     update: dict = {}
     node = update
     parts = args.key.split(".")
+    from .policy import from_a_turn
+
+    if parts in (["brains"], ["brains", "preset"]) and from_a_turn():
+        print("✗ Only you change this, never a brain or anything it starts: it decides where what you say may go.")
+        return 1
     for part in parts[:-1]:
         node = node.setdefault(part, {})
     node[parts[-1]] = value

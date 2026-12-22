@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from . import gitsetup, privacy
 from .knowledge_catalog import (BIRTH, DISCOVERY, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, PORTABLE_FILES, PROPOSED, PROPOSED_SKILLS, SKILL_VERSIONS, UNDO, Item,
                                 KnowledgeError, _bytes, _insert, _lock, _read, _rel, _skill_files, _text, _write, birth_identity_path, blocks,
-                                identity_path, note_origin, text_items, turns_dir)
+                                identity_path, ledger_unreadable, note_origin, text_items, turns_dir)
 from .workspace import PERSONAL_PATTERNS, PRIVATE_DIR, PRIVATE_PATTERNS, Workspace
 
 def _alive_elsewhere(ws: Workspace) -> bool:
@@ -389,7 +389,7 @@ class Guard(privacy.Watch):
     def _snapshot(self) -> dict:
         return {"before": {name: base64.b64encode(data).decode("ascii") for name, data in self.before.items()},
                 "ledger": base64.b64encode(self.ledger).decode("ascii") if self.ledger is not None else None,
-                "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
+                "ledger_unreadable": self.ledger_unreadable, "forgotten": self.forgotten, "stage": self.stage, "moves": self.moves, "committed": self.committed,
                 "birth": self.birth, "modes": self.modes, "staged_changes": sorted(self.staged_changes),
                 "links": self.links, "failed": sorted(self.failed),
                 "drafts": {name: base64.b64encode(data).decode("ascii") for name, data in self.drafts.items()}}
@@ -398,6 +398,7 @@ class Guard(privacy.Watch):
         ws = self.ws
         self.before = {name: base64.b64decode(data) for name, data in saved["before"].items()} if saved else self._now()
         self.ledger = (base64.b64decode(saved["ledger"]) if saved["ledger"] is not None else None) if saved else _bytes(ws.root / LEDGER)
+        self.ledger_unreadable = bool(saved.get("ledger_unreadable")) if saved else ledger_unreadable(ws)
         self.forgotten = saved["forgotten"] if saved else _read(ws, FORGOTTEN).get("items") or []
         self.drafts = ({name: base64.b64decode(data) for name, data in saved["drafts"].items()} if "drafts" in saved
                        else {name: data for name, path in self._birth_files().items() if (data := _bytes(path)) is not None})
@@ -779,6 +780,10 @@ class Guard(privacy.Watch):
 
     def _restore_ledger(self) -> None:
         path = self.ws.root / LEDGER
+        if self.ledger is None and self.ledger_unreadable:
+            if not ledger_unreadable(self.ws):  # nobody could read it before, so what is there now isn't yours: still unreadable
+                self._put_back(LEDGER, b"")
+            return
         if _bytes(path) != self.ledger or path.is_symlink():
             if path.is_dir() and not path.is_symlink():
                 shutil.move(str(path), str(privacy._shelf(self.ws, path.name)))

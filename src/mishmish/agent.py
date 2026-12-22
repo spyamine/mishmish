@@ -510,6 +510,12 @@ class Agent:
 
     def _run_routed(self, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver,
                     required: str | None = None) -> str:
+        from . import presets
+
+        with presets.whole_turn(self.ws):
+            return self._run_turn(raw_text, session_id, channel, emit, approver, required)
+
+    def _run_turn(self, raw_text: str, session_id: str, channel: str, emit: EventHandler, approver, required: str | None) -> str:
         turn = Turn(session_id, channel, approver, lambda text: self._say(text, channel, emit))
         turn.required = required
         text = self._with_experience(raw_text)
@@ -988,6 +994,8 @@ class Agent:
         if state.get("thread_id") and state.get("permission_profile", "legacy") != policy.grants(self.ws, turn.channel):
             seen = 0
             key = ""  # the new provider thread also needs this account's own earlier messages
+        if self._drop_private_history(brain, session_id, key, meta):
+            seen, key = 0, ""
         words = meta.get("last_words") if isinstance(meta.get("last_words"), dict) else {}
         from . import context
 
@@ -998,6 +1006,22 @@ class Agent:
         if brain.is_legume and turn.channel == "heartbeat":
             text += legume.HEARTBEAT_NOTE
         return f"{note}\n\n{text}" if note else text
+
+    def _drop_private_history(self, brain: Brain, session_id: str, key: str, meta: dict) -> bool:
+        """A brain on this computer keeps its own copy of the chat. If it has moved elsewhere since, what it heard in Private can't go along."""
+        from . import presets
+
+        heard = set(meta.get("heard_private") or ())
+        if presets.private(self.ws):
+            if key not in heard:
+                self.sessions.update_meta(session_id, heard_private=sorted({*heard, key}))
+            return False
+        if key not in heard or not presets.outside(self.ws, self.router._resolved(brain.spec), ask=True):
+            return False
+        self.sessions.save_state(session_id, key, {})
+        self.sessions.save(session_id, key, [])
+        self.sessions.update_meta(session_id, heard_private=sorted(heard - {key}))
+        return True
 
     def _with_queue(self, brain: Brain, text: str, turn: Turn, manual=False) -> str:
         """Requests saved while no real brain could do them. They may be stale, so nothing runs without asking."""
