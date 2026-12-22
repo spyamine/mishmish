@@ -15,7 +15,6 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable
 
 from . import garden, handoff, notices
 from .schedule import in_active_hours, parse_active_hours, zone_of  # noqa: F401  (the hours are part of this module's public face)
@@ -35,6 +34,8 @@ class BeatResult:
     outcome: str  # healthy, unhealthy, unknown or skipped (see watches.py)
     message: str = ""
     delivered_to: tuple[str, ...] = ()
+    title: str = ""  # which check, when it isn't the check-in
+    news: bool = False  # you are told about this one
 
 
 # ----------------------------------------------------------------------------- checklist
@@ -106,8 +107,9 @@ def ask(agent, prompt: str, session: str, minutes: float, approver=None) -> tupl
 
 
 # ----------------------------------------------------------------------------- one beat
-def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=None) -> BeatResult:
-    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist).
+def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=None, run: int | None = None) -> BeatResult:
+    """Run one heartbeat. `force` ignores enabled/active hours (but still needs a checklist). `run`: the scheduler claimed this
+    one (see Watches.claim), so its time has come.
 
     Scheduled beats have nobody to ask, so in careful/strict mode risky steps are skipped and the mishmish
     mentions them in its alert. A manual beat (`/heartbeat`) can pass the terminal's approver.
@@ -122,13 +124,15 @@ def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=No
         wall = now or zone.at(time.time())
         moment = wall.timestamp() if wall.tzinfo else zone.instant(wall)
         watches = Watches(ws)
-        skipped = ("outside active hours" if not force and not in_active_hours(cfg.get("active_hours"), wall) else
+        skipped = ("outside active hours" if not force and run is None and not in_active_hours(cfg.get("active_hours"), wall) else
                    "HEARTBEAT.md has no checks yet" if not checklist(ws) else "")
         if skipped:
-            if cfg.get("enabled"):
+            if run is not None:
+                watches.finish(run, SKIPPED, skipped, moment)
+            elif cfg.get("enabled"):
                 watches.skip(HEARTBEAT, skipped, moment)
             return BeatResult(SKIPPED, skipped)
-        run = watches.start(HEARTBEAT, moment)
+        run = watches.start(HEARTBEAT, moment) if run is None else run
     except (ValueError, TaskError) as error:  # a schedule it can't read, or a store it can't open
         return BeatResult(UNKNOWN, str(error))
     outcome, text = UNKNOWN, "It ended before the check was done."
@@ -145,50 +149,7 @@ def beat(agent, now: dt.datetime | None = None, force: bool = False, approver=No
         text = garden.pun("idle")
     elif outcome == UNKNOWN:
         text = handoff.redacted(ws, text, 500)
-    return BeatResult(outcome, text, notices.flush(ws, key) if key else ())
-
-
-# ----------------------------------------------------------------------------- the scheduler
-class Heartbeat:
-    """Background thread that beats every `heartbeat.every_minutes` while the mishmish runs."""
-
-    def __init__(self, agent, on_result: Callable[[BeatResult], None] | None = None,
-                 clock: Callable[[], dt.datetime | None] = lambda: None):
-        self.agent = agent
-        self.on_result = on_result or (lambda r: None)
-        self.clock = clock
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self.last: BeatResult | None = None
-
-    def interval_seconds(self) -> float:
-        value = self.agent.ws.config["heartbeat"].get("every_minutes")
-        minutes = 30.0 if value is None else float(value)
-        return max(minutes, MIN_MINUTES) * 60
-
-    def start(self) -> "Heartbeat":
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._run, daemon=True, name="mishmish-heartbeat")
-            self._thread.start()
-        return self
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval_seconds()):
-            self.tick()
-
-    def tick(self) -> BeatResult:
-        try:
-            result = beat(self.agent, now=self.clock())
-        except Exception as e:  # never let the scheduler die
-            result = BeatResult(UNKNOWN, f"{type(e).__name__}: {e}")
-        self.last = result
-        notices.flush(self.agent.ws)  # what couldn't be sent earlier
-        if result.outcome != SKIPPED:
-            self.on_result(result)
-        return result
-
-    def stop(self) -> None:
-        self._stop.set()
+    return BeatResult(outcome, text, notices.flush(ws, key) if key else (), news=bool(key))
 
 
 def describe(ws: Workspace) -> str:

@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
-from . import budgets, delegate, handoff, policy, tasks, verify
+from . import brains, budgets, delegate, handoff, policy, tasks, verify
 from .execution import REVIEW, SCHEDULED, WORKTREE
 from .missions import CONTROLS, DECISION, MissionError, Missions
 from .work_service import WorkRefused, WorkRequest, WorkService
 from .workspace import Workspace
 
 REPORT_CHARS = 1200
+QUOTA = "waiting for quota"  # its worker was refused before anything uncertain could happen, so another try is safe
+WAIT, LONGEST_WAIT = 15 * 60, 6 * 3600  # after a quota refusal, doubled each time in a row
 # The same files always give the same commit, so a result passed on twice is recognised as one.
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
             for what, value in (("NAME", "Mishmish"), ("EMAIL", "mishmish@localhost"), ("DATE", "2000-01-01T00:00:00+0000"))}
@@ -69,11 +72,12 @@ def combined(store: tasks.Tasks, commits: list[str]) -> str:
 
 # ----------------------------------------------------------------------------- the runner
 class MissionRunner:
-    def __init__(self, ws: Workspace, *, helper_factory=None, read_usage=None, stop_check=lambda: False):
+    def __init__(self, ws: Workspace, *, helper_factory=None, read_usage=None, stop_check=lambda: False, clock=time.time):
         self.ws = ws
         self.missions = Missions(ws)
         self.store = self.missions.store
         self.helper_factory, self.read_usage = helper_factory, read_usage
+        self.clock = clock
         self.stop_check = stop_check  # the conversation that runs it was cancelled, which stops the mission too
 
     def run(self, request: WorkRequest, mission: str, emit=None) -> dict:
@@ -94,6 +98,7 @@ class MissionRunner:
 
     def _take(self, mission: str, unattended: bool) -> bool:
         """Become the one process that carries it out. False when it is already complete."""
+        going_on = unattended and self.may_continue(mission)
         with self.store._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = self.missions._read(db, mission)
@@ -103,7 +108,7 @@ class MissionRunner:
                 raise MissionError("Look at the plan and approve this version first. Nothing was started.")
             if current["state"] == "running":
                 raise MissionError("This mission is already running.")
-            if unattended and current["state"] != "interrupted":
+            if unattended and (current["state"] not in ("interrupted", "blocked", "waiting") or not going_on):
                 raise MissionError("Only the owner can start or resume this mission.")
             base = current["base"]
             if base is None and any(step["strategy"] == WORKTREE for step in current["plan"]["tasks"]):
@@ -111,6 +116,36 @@ class MissionRunner:
             db.execute("UPDATE missions SET state = 'running', reason = '', wanted = '', runner = ?, base = ? WHERE id = ?",
                        (os.getpid(), base, mission))
             return True
+
+    def may_continue(self, mission: str) -> bool:
+        """May it go on with nobody asking? Only if it was cut off, or if all that holds up a task is a quota that is back."""
+        current = self.missions.get(mission)
+        if not current["approved"] or current["wanted"] or current["state"] not in ("interrupted", "blocked", "waiting"):
+            return False
+        steps = self.missions.steps(current)
+        if any(step["state"] == "running" for step in steps):  # a worker that outlived its Mishmish
+            return False
+        if current["state"] == "interrupted":
+            return True
+        with self.store._db() as db:
+            if budgets.refusal(db, mission):
+                return False
+        # With a rule to stop, any other failure may be why it stopped, and that is for the owner to settle.
+        failed = [step for step in steps if step["state"] == "failed"]
+        return (any(self._can_start(step, True, current) for step in failed)
+                and not (current["plan"]["stop_when"] and any(step["task_state"] != QUOTA for step in failed)))
+
+    def _quota_back(self, step: dict, program: str) -> bool:
+        """Long enough after the last refusal, and as far as anyone can tell without asking the account."""
+        with self.store._db() as db:
+            rows = db.execute("SELECT state, ended_at FROM runs WHERE task = ? ORDER BY number DESC LIMIT 20", (step["task"],)).fetchall()
+        refused = next((n for n, row in enumerate(rows) if row["state"] != QUOTA), len(rows))
+        if refused and self.clock() < (rows[0]["ended_at"] or 0) + min(LONGEST_WAIT, WAIT * 2 ** (refused - 1)):
+            return False
+        try:
+            return brains.health(self.ws, delegate.helper_spec(self.ws, program), self.clock()).ok
+        except delegate.DelegationError:
+            return False
 
     def _leave(self, mission: str, state: str, reason: str) -> None:
         with self.store._db() as db:
@@ -138,11 +173,11 @@ class MissionRunner:
                     return "blocked", f"'{step['id']}' is still being worked on (task {step['task']}). Resume when it has ended."
             # With nobody asking, a failure from before a restart still counts. The owner resuming is a new try.
             failed = [step["id"] for step in steps if step["state"] == "failed"
-                      and (step["id"] in tried or unattended and not self._can_start(step, unattended))]
+                      and (step["id"] in tried or unattended and not self._can_start(step, unattended, current))]
             if failed and "task failed" in stops:
                 return "blocked", f"'{failed[0]}' failed, and this mission stops there: {here[failed[0]]['reason']}"
             chosen = next((step for step in current["plan"]["tasks"] if step["strategy"] != DECISION
-                           and step["id"] not in tried and self._can_start(here[step["id"]], unattended)), None)
+                           and step["id"] not in tried and self._can_start(here[step["id"]], unattended, current)), None)
             if chosen is None:
                 return self._nothing_left(steps)
             with self.store._db() as db:
@@ -152,11 +187,14 @@ class MissionRunner:
                 return "blocked", halted
             tried.add(chosen["id"])
 
-    @staticmethod
-    def _can_start(step: dict, unattended: bool) -> bool:
-        if step["state"] == "failed":  # with nobody asking, only what a restart cut off is taken up again
-            return not unattended or step["task_state"] == "interrupted"
-        return step["state"] == "ready"
+    def _can_start(self, step: dict, unattended: bool, current: dict) -> bool:
+        if step["state"] != "failed" or not unattended:
+            return step["state"] in ("ready", "failed")
+        # With nobody asking, only what a restart cut off is taken up again, or what a quota refused.
+        if step["task_state"] == "interrupted":
+            return True
+        program = next(item.get("program") for item in current["plan"]["tasks"] if item["id"] == step["id"])
+        return step["task_state"] == QUOTA and "task failed" not in current["plan"]["stop_when"] and self._quota_back(step, program)
 
     @staticmethod
     def _nothing_left(steps: list[dict]) -> tuple[str, str]:

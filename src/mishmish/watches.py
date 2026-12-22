@@ -11,13 +11,14 @@ import json
 import os
 import re
 import time
+from typing import Callable
 from uuid import uuid4
 
 from . import checks, handoff, notices, policy
 from .checks import HEALTHY, SKIPPED, UNHEALTHY, UNKNOWN  # noqa: F401
 from .safety import printable
-from .schedule import Schedule, zone_of
-from .tasks import TaskError, Tasks
+from .schedule import Schedule, in_active_hours, zone_of
+from .tasks import TaskError, Tasks, _alive
 from .workspace import Workspace
 
 CONFIRMED = (HEALTHY, UNHEALTHY)  # it found out, one way or the other
@@ -46,6 +47,23 @@ DEFINED = (
         id TEXT PRIMARY KEY, definition TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'draft', origin TEXT,
         request TEXT UNIQUE, created_at REAL NOT NULL, approved_at REAL)""",
 )
+# `next_due` is kept, so closing Mishmish doesn't start the wait again. `occurrence` is that moment, and has one run at most.
+SCHEDULED = (
+    "ALTER TABLE watch_state ADD COLUMN next_due REAL",
+    "ALTER TABLE watch_state ADD COLUMN schedule TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE watch_runs ADD COLUMN occurrence REAL",
+    "ALTER TABLE watch_runs ADD COLUMN missed INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE watch_runs ADD COLUMN missed_from REAL",
+    "CREATE UNIQUE INDEX one_run_per_occurrence ON watch_runs (watch, occurrence)",
+    """CREATE TABLE work_leases (
+        job TEXT PRIMARY KEY, holder TEXT NOT NULL, pid INTEGER NOT NULL, place TEXT NOT NULL, started_at REAL NOT NULL,
+        renewed_at REAL NOT NULL)""",
+)
+CHECKS, MISSIONS = "checks", "missions"  # what one process at a time does for a project
+LATE = 12 * 3600  # a check missed longer ago than this isn't made up for, only noted
+MOST_MISSED = 1000  # counted one by one up to here
+MISSED = "Missed: nothing was running to make it in time."
+CUT_OFF = "Mishmish closed before it was done."
 DRAFT, ON, PAUSED, OFF = "draft", "on", "paused", "off"
 CHANGES = {"approve": ON, "resume": ON, "pause": PAUSED, "off": OFF}  # what the owner can do to one
 
@@ -90,11 +108,12 @@ class Watches:
                               (watch, now, os.getpid())).lastrowid
 
     def finish(self, run: int, outcome: str, text: str, now: float, *, audience: str | None = notices.ALERTS, after: int = 1,
-               every_time: bool = False, quiet: bool = False, title: str = "") -> str:
+               every_time: bool = False, quiet: bool = False, title: str = "", tell: bool = True) -> str:
         """Record how it went and, in the same transaction, write down the message it calls for. Returns that message's key, or "".
 
         You are told once when it goes wrong, after `after` failures in a row, and once when it is well again. `every_time`: a
-        check-in whose words are the message itself is passed on each time. `quiet`: you already heard why it is unknown."""
+        check-in whose words are the message itself is passed on each time. `quiet`: you already heard why it is unknown.
+        `tell` is False when it says nothing about the check, like closing Mishmish in the middle of it."""
         noted = handoff.redacted(self.ws, text, TEXT)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -103,11 +122,17 @@ class Watches:
                 return ""  # it was given up as cut off: a late answer changes nothing
             watch = row["watch"]
             state = db.execute("SELECT * FROM watch_state WHERE watch = ?", (watch,)).fetchone()
+            if outcome == SKIPPED:
+                db.execute("UPDATE watch_runs SET ended_at = ?, outcome = ?, reason = ? WHERE id = ?", (now, outcome, noted, run))
+                db.execute("UPDATE watch_state SET skipped_at = ?, skipped = ? WHERE watch = ?", (now, noted, watch))
+                return ""
             reason, evidence = ("", noted) if outcome in CONFIRMED else (noted, "")
             db.execute("UPDATE watch_runs SET ended_at = ?, outcome = ?, reason = ?, evidence = ? WHERE id = ?",
                        (now, outcome, reason, evidence, run))
             failures = 0 if outcome == HEALTHY else state["failures"] + 1
             told, say = self._to_say(state["told"], outcome, failures >= after, every_time, quiet)
+            if not tell:
+                told, say = state["told"], ""
             key = f"watch:{watch}:{run}" if say and audience else ""
             db.execute("""UPDATE watch_state SET outcome = ?, reason = ?, evidence = ?, failures = ?, told = ?,
                               last_confirmed = CASE WHEN ? THEN ? ELSE last_confirmed END,
@@ -180,13 +205,96 @@ class Watches:
             if db.execute("""UPDATE watches SET state = ?, approved_at = CASE WHEN ? = 'approve' THEN ? ELSE approved_at END
                              WHERE id = ? AND state = ?""", (wanted, operation, now, watch, found["state"])).rowcount and wanted == ON:
                 self._seen(db, watch, now)
-                db.execute("UPDATE watch_state SET since = ? WHERE watch = ?", (now, watch))  # not overdue for the time it was off
+                self._restarted(db, watch, now)
         return self.get(watch)
 
-    def answers_today(self, watch: str, now: float) -> int:
-        """How often the brain was asked in the last 24 hours."""
+    @staticmethod
+    def _restarted(db, watch: str, now: float) -> None:
+        """It counts from now: what came due while it was off was neither missed nor is it overdue."""
+        db.execute("UPDATE watch_state SET since = ?, next_due = NULL WHERE watch = ?", (now, watch))
+
+    def restarted(self, watch: str) -> None:
+        if self.store.path.is_file():
+            with self.store._db() as db:
+                self._restarted(db, watch, time.time())
+
+    # ------------------------------------------------------------------------- one process at a time
+    def lease(self, job: str) -> dict | None:
+        if not self.store.path.is_file():
+            return None
+        with self.store._db() as db:
+            row = db.execute("SELECT * FROM work_leases WHERE job = ?", (job,)).fetchone()
+            return dict(row) if row else None
+
+    def hold(self, job: str, holder: str, place: str, now: float, gone: Callable[[dict], bool]) -> bool:
+        """Keep or take the job. `gone` says whether whoever has it can be taken for lost."""
         with self._db() as db:
-            return db.execute("SELECT COUNT(*) FROM watch_runs WHERE watch = ? AND started_at > ?", (watch, now - 86400)).fetchone()[0]
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM work_leases WHERE job = ?", (job,)).fetchone()
+            if row and row["holder"] == holder:
+                db.execute("UPDATE work_leases SET renewed_at = ? WHERE job = ?", (now, job))
+                return True
+            if row and not gone(dict(row)):
+                return False
+            if row and job == CHECKS:  # what it was doing can no longer be told apart from work that hangs
+                db.execute("UPDATE watch_runs SET runner = NULL WHERE outcome IS NULL AND occurrence IS NOT NULL AND runner = ?", (row["pid"],))
+            db.execute("INSERT OR REPLACE INTO work_leases VALUES (?, ?, ?, ?, ?, ?)", (job, holder, os.getpid(), place, now, now))
+            return True
+
+    def let_go(self, holder: str) -> None:
+        if self.store.path.is_file():
+            with self.store._db() as db:
+                db.execute("DELETE FROM work_leases WHERE holder = ?", (holder,))
+
+    def cut_off(self, now: float) -> None:
+        """Close the checks whose process is gone. One isn't made again before its next time: nobody knows how far it got."""
+        if not self.store.path.is_file():
+            return
+        with self.store._db() as db:
+            found = [row for row in db.execute("SELECT * FROM watch_runs WHERE outcome IS NULL").fetchall() if not _alive(row["runner"])]
+        for row in found:
+            self.finish(row["id"], UNKNOWN, CUT_OFF, now, tell=False)
+
+    def claim(self, watch: str, schedule: Schedule, now: float, holder: str) -> int | None:
+        """The run to make now, or None. What came due while nothing ran is made up for once, by the latest one. The others, and
+        one that is too old or falls outside the active hours by now, are noted as missed."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            lease = db.execute("SELECT holder FROM work_leases WHERE job = ?", (CHECKS,)).fetchone()
+            if lease is None or lease["holder"] != holder:
+                return None
+            self._seen(db, watch, now)
+            state = db.execute("SELECT * FROM watch_state WHERE watch = ?", (watch,)).fetchone()
+            first = state["next_due"]
+            if first is None or first > now and state["schedule"] != schedule.stamp:  # new, or changed. What is due already stays due.
+                first = schedule.next(now)
+                db.execute("UPDATE watch_state SET next_due = ?, schedule = ? WHERE watch = ?", (first, schedule.stamp, watch))
+            if first > now:
+                return None
+            due, missed, following = first, 0, schedule.next(first)
+            while following <= now and missed < MOST_MISSED:
+                due, missed, following = following, missed + 1, schedule.next(following)
+            if following <= now:
+                due, following = now, schedule.next(now)
+            open_now = in_active_hours(schedule.hours, schedule.zone.at(now))
+            run_it = open_now and now - due < LATE
+            if not open_now:
+                following = schedule.next(now)
+            db.execute("UPDATE watch_state SET next_due = ?, schedule = ? WHERE watch = ?", (following, schedule.stamp, watch))
+            made = db.execute("""INSERT OR IGNORE INTO watch_runs (watch, started_at, runner, occurrence, missed, missed_from, ended_at, outcome, reason)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                              (watch, now, os.getpid(), due, missed + (not run_it), first if missed or not run_it else None,
+                               *((None, None, "") if run_it else (now, SKIPPED, MISSED))))
+            if not made.rowcount or not run_it:
+                return None
+            db.execute("UPDATE watch_state SET last_attempt = ? WHERE watch = ?", (now, watch))
+            return made.lastrowid
+
+    def answers_today(self, watch: str, now: float, besides: int | None = None) -> int:
+        """How often the brain was asked in the last 24 hours, not counting the run about to ask."""
+        with self._db() as db:
+            return db.execute("""SELECT COUNT(*) FROM watch_runs WHERE watch = ? AND started_at > ?
+                                 AND COALESCE(outcome, '') != 'skipped' AND id != ?""", (watch, now - 86400, besides or 0)).fetchone()[0]
 
     # ------------------------------------------------------------------------- what is known
     def state(self, watch: str) -> dict | None:

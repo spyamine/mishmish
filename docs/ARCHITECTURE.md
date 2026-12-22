@@ -40,7 +40,7 @@ src/mishmish/
 ├── heartbeat.py       scheduled check-ins driven by HEARTBEAT.md
 ├── schedule.py        named timezones, active hours, and when something is due next
 ├── checks.py          what a scheduled check may look at (a file's age, a test report, a question), checked before it is saved
-├── runtime.py         makes the checks
+├── runtime.py         what runs by itself while Mishmish is open: due checks, and missions to go on with (`serve` only)
 ├── watch_view.py      what you see of the checks, the `/watch` commands, and the tool a brain drafts one with
 ├── watches.py         what became of each check: last try, last success, why it is unknown, and whether you were told
 ├── notices.py         the one way a check alert, approval or mission update reaches you, tracked for each recipient
@@ -488,6 +488,11 @@ flowchart LR
   `ask` is one unattended turn, with a limit on minutes and on answers in 24 hours. A definition is never changed, so an ID
   always stands for what the owner approved. A brain can draft one (`draft_watch`), and never approve, pause or switch one off.
   You are told once when a check starts failing and once when it recovers (`Watches._to_say`).
+- **One runtime:** the terminal, dashboard and `serve` each start a `Runtime`. `work_leases` lets one process make the checks
+  and one (always a `serve`) go on with missions. It is replaced at once when its process ended, or after 45 seconds without
+  a sign of life, counted on a clock that ignores the time of day. `Watches.claim` reads the lease again in the transaction
+  that records the run, and one due time has one run at most, so a process that wakes up late can't make a check twice.
+  `MissionRunner.may_continue` decides if a mission may go on: it was cut off, or a quota that refused it is back.
 - **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
   each beat's context small; continuity comes from the daily note, where the mishmish logs what it checked and alerted.
 - **Where it runs:** a daemon thread (`Heartbeat`) inside `mishmish chat` and `mishmish serve`; `mishmish heartbeat --now`

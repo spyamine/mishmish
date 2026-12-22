@@ -294,7 +294,7 @@ mishmish watch approve ID                  # also: run, pause, resume, off (or /
 
 It can watch a file's age, a saved test report (`pytest --junitxml=FILE`), or ask your brain a question within limits you set.
 
-It runs while `mishmish chat` or `mishmish serve` is running. While the checklist is empty, beats are skipped and cost nothing.
+It runs while `mishmish chat`, `mishmish dashboard` or `mishmish serve` is open, by one of them at a time. Nothing runs while the computer sleeps: when it wakes, the latest missed check is made once. `mishmish serve` also goes on with a mission you started when its window closed or a subscription limit is back. While the checklist is empty, beats are skipped and cost nothing.
 
 ## 🌸 The garden
 

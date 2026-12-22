@@ -516,26 +516,34 @@ def _start_new_channels(agent: Agent) -> None:
 
 
 def _show_beat(agent: Agent, result, quiet_ok: bool = True) -> None:
+    what = result.title or "heartbeat"
     if result.outcome == "unhealthy":
         sent = f" · sent via {', '.join(result.delivered_to)}" if result.delivered_to else ""
-        print(f"\n  {garden.paint('❀', 'sunflower')} {garden.dim('heartbeat' + sent)}\n"
+        print(f"\n  {garden.paint('❀', 'sunflower')} {garden.dim(what + sent)}\n"
               f"{_mishmish_prefix(agent)} {result.message}\n")
     elif result.outcome == "unknown":
-        print(f"\n  {garden.paint('✗', 'poppy')} {garden.dim(f'heartbeat could not check: {result.message}')}")
+        print(f"\n  {garden.paint('✗', 'poppy')} {garden.dim(f'{what} could not be checked: {result.message}')}")
+    elif result.title and result.outcome == "healthy":
+        print(f"\n  {garden.paint('✿', 'leaf')} {garden.dim(f'{what}: fine again')}")
     elif not quiet_ok:
         said = "all quiet" if result.outcome == "healthy" else "skipped"
         print(f"  {garden.paint('✿', 'leaf')} {garden.dim(f'heartbeat: {said} ({result.message})')}")
 
 
-def _start_heartbeat(agent: Agent, reprompt: bool = True):
-    """Beats in the background while the terminal is open; only alerts and errors are shown."""
-    if not agent.ws.config["heartbeat"].get("enabled"):
-        return None
-    from ..heartbeat import Heartbeat
+def _start_runtime(agent: Agent, reprompt: bool = True):
+    """Makes the scheduled checks while the terminal is open, also one you approve meanwhile. Only news is shown."""
+    from ..runtime import Runtime
 
     shown = {"why": ""}
 
     def on_result(result) -> None:
+        if result.title and not result.news:
+            return
+        if result.title:
+            _show_beat(agent, result)
+            if reprompt:
+                print(_you_prompt(), end="", flush=True)
+            return
         why, shown["why"] = shown["why"], result.message if result.outcome == "unknown" else ""
         if why and why == shown["why"]:
             return  # it still can't check, for the same reason
@@ -543,7 +551,7 @@ def _start_heartbeat(agent: Agent, reprompt: bool = True):
         if reprompt and result.outcome in ("unhealthy", "unknown"):
             print(_you_prompt(), end="", flush=True)  # re-show the prompt we interrupted
 
-    return Heartbeat(agent, on_result=on_result).start()
+    return Runtime(agent.ws, agent, "terminal", on_result=on_result).start()
 
 
 def _channels_line(agent: Agent) -> str:
@@ -608,7 +616,7 @@ def run_terminal(agent: Agent) -> None:
     # typed while it works is handed to the run (it reads it at its next step); /stop stops it. Piped input and
     # tests keep the simple one-turn-at-a-time behaviour.
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        _start_heartbeat(agent)
+        _start_runtime(agent)
         _chat(agent, None)
         return
     live = _Live()
@@ -621,7 +629,7 @@ def run_terminal(agent: Agent) -> None:
 
     live.bar = StatusBar(ws, brain=shown_brain).start()
     tools.SECRET_PROMPT = live.secret
-    _start_heartbeat(agent, reprompt=False)  # the prompt redraws itself
+    _start_runtime(agent, reprompt=False)  # the prompt redraws itself
     # Once for the whole chat, not around each prompt: closing it can drop a line a run is printing as you press Enter.
     try:
         with patch_stdout(raw=True):

@@ -62,7 +62,7 @@ def approve(ws, mission, **fields):
 
 def without_watches(db):
     """Take version 9 out of a store, to see an older one being upgraded."""
-    for table in ("watch_state", "watch_runs", "work_messages", "watches"):
+    for table in ("watch_state", "watch_runs", "work_messages", "watches", "work_leases"):
         db.execute(f"DROP TABLE {table}")
     db.execute(tasks.NOTICE_STATEMENTS[1])
 

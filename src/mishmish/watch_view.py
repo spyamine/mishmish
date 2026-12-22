@@ -129,6 +129,8 @@ def change(ws: Workspace, request: WorkRequest, watch: str, operation: str) -> N
         Watches(ws).change(request, watch, operation)
         return
     authorize(ws, request, "stop" if operation in ("pause", "off") else "approve", owner_only=True)
+    if CHANGES[operation] == ON and not ws.config["heartbeat"].get("enabled"):
+        Watches(ws).restarted(HEARTBEAT)
     ws.save_config({"heartbeat": {"enabled": CHANGES[operation] == ON}})
 
 

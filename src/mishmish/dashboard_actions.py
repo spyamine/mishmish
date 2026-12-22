@@ -19,6 +19,7 @@ from .brain_cli import active_brain, model_text, usage_text
 from .brains import BrainSpec, resolve_chain
 from .channels import manager as channels
 from .help import TOPICS
+from .watches import HEARTBEAT, Watches
 from .workspace import DEFAULT_CONFIG, DEFAULT_MODELS, Workspace, split_local
 
 Say = Callable[[str], None]
@@ -539,6 +540,8 @@ def settings_updates(ws: Workspace, body: dict) -> dict:
         updates["heartbeat"] = beat
     if isinstance(body.get("auto_recall"), bool):
         updates["experience"] = {"auto_recall": body["auto_recall"]}
+    if beat.get("enabled") and not ws.config["heartbeat"].get("enabled"):
+        Watches(ws).restarted(HEARTBEAT)
     if updates:
         ws.save_config(updates)
     if isinstance(body.get("safety_channel"), dict):

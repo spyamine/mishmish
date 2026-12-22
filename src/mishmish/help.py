@@ -271,6 +271,9 @@ dashboard's Work page (New mission). A brain can only draft: it can't approve, s
   /mission extend ID attempts=N minutes=N usage=N deadline=TIME   allow it more
   /mission new FILE | edit ID VERSION FILE   on this computer: read the plan from a JSON file
 
+`mishmish serve` goes on with a mission you started when the window that ran it closed, or when a subscription limit that
+stopped it is back. It never starts one, and never repeats an attempt that was cut off: that one waits for you to look.
+
 The same words work after `mishmish mission`. Each task is an ordinary tracked job, so `/delegate status ID` shows it in full.
 "Verified" means its checks passed and still hold, or that you accepted it. "Blocked" means something went wrong before it.
 "Skipped" means you said no to something it needed; you can still change that to a yes.
@@ -356,6 +359,10 @@ switch one off.
   /watch run ID                 make it now
   /watch pause ID | resume ID | off ID
   /watch new FILE               on this computer: read one from a JSON file
+
+Checks are made while `mishmish chat`, `mishmish dashboard` or `mishmish serve` is open, by one of them at a time. While
+the computer sleeps or all are closed, nothing is checked. When it is back, the latest missed check is made once, unless
+it is more than 12 hours late, and the ones missed are listed.
 
 The same words work after `mishmish watch`. "unknown" means it couldn't find out. That never counts as fine.
 To change a check, make a new one and switch the old one off: an ID always stands for what you approved."""),

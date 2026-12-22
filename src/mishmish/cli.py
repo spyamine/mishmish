@@ -624,7 +624,7 @@ def cmd_chat(args) -> int:
     MANAGER.attach(agent)  # lets the mishmish start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
         MANAGER.start_enabled()
-    run_terminal(agent)  # starts the heartbeat too, when it's on
+    run_terminal(agent)  # makes the scheduled checks too
     return 0
 
 
@@ -645,7 +645,9 @@ def cmd_serve(args) -> int:
     from .channels.manager import MANAGER
 
     from .activity import ActivityLog, LONG_PREVIEW_CHARS, is_live_terminal, preview, serving_bar, showing_status
-    from .heartbeat import Heartbeat, describe
+    from .heartbeat import describe
+    from .runtime import Runtime, open_missions, scheduled
+    from .watches import CHECKS, HEARTBEAT, MISSIONS
 
     ws = _load(args)
     _announce_rehome(ws)
@@ -657,25 +659,31 @@ def cmd_serve(args) -> int:
     _start_comeback(agent, lambda text: activity.say("legume", text))
     MANAGER.attach(agent)
     started = MANAGER.start_enabled()
-    beating = bool(ws.config["heartbeat"].get("enabled"))
+    due, missions = scheduled(ws), open_missions(ws)
+    working = bool(due or missions)
     if started:
         _whatsnew_message(ws)
-    if not started and not beating:
-        print("Nothing to serve: no channels and no heartbeat. Run `mishmish setup telegram` or `mishmish heartbeat --on`.")
+    if not started and not working:
+        print("Nothing to serve: no channels, no heartbeat, no checks and no mission to go on with. Run `mishmish setup telegram` or `mishmish heartbeat --on`.")
         return 1
 
     def log(result) -> None:
-        activity.say("heartbeat", f"{result.outcome}: {preview(result.message, LONG_PREVIEW_CHARS)}"
+        activity.say("heartbeat", f"{f'{result.title}: ' if result.title else ''}{result.outcome}: {preview(result.message, LONG_PREVIEW_CHARS)}"
                      + (f" (sent via {', '.join(result.delivered_to)})" if result.delivered_to else ""))
 
-    if beating:
-        Heartbeat(agent, on_result=log).start()
-    parts = started + ([f"heartbeat ({describe(ws)})"] if beating else [])
+    runtime = Runtime(ws, agent, "serve", (CHECKS, MISSIONS), log).start()
+    own = len([watch for watch in due if watch != HEARTBEAT])
+    parts = started + ([f"heartbeat ({describe(ws)})"] if HEARTBEAT in due else []) + (
+        [f"{own} scheduled check{'s' if own != 1 else ''}"] if own else []) + (
+        [f"{len(missions)} mission{'s' if len(missions) != 1 else ''} to go on with"] if missions else [])
     print(f"{ws.name} is serving: {', '.join(parts)} (Ctrl-C to stop)")
     _print_brain_summary(ws)
-    with showing_status(serving_bar(ws, activity), activity):
-        while (any(MANAGER.is_running(name) for name in started)) or (beating and not started):
-            time.sleep(1)
+    try:
+        with showing_status(serving_bar(ws, activity), activity):
+            while (any(MANAGER.is_running(name) for name in started)) or (working and not started):
+                time.sleep(1)
+    finally:
+        runtime.stop()
     return 1
 
 
@@ -820,7 +828,7 @@ def cmd_reset(args) -> int:
 def cmd_heartbeat(args) -> int:
     from . import heartbeat as hb
     from .schedule import zone
-    from .watches import heartbeat_lines
+    from .watches import HEARTBEAT, Watches, heartbeat_lines
 
     ws = _load(args)
     updates: dict = {}
@@ -850,7 +858,10 @@ def cmd_heartbeat(args) -> int:
             print(e)
             return 1
     if updates:
+        switched_on = updates.get("enabled") and not ws.config["heartbeat"].get("enabled")
         ws.save_config({"heartbeat": updates})
+        if switched_on:
+            Watches(ws).restarted(HEARTBEAT)
     path = ws.ensure_heartbeat_file()
 
     if args.now:

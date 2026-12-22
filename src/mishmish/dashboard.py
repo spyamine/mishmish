@@ -654,10 +654,10 @@ class DashboardApp:
         return {"message": MANAGER.stop(name), "channels": actions.channels_view(self.ws)}
 
     def start_heartbeat(self) -> dict:
-        from .heartbeat import Heartbeat
+        from .runtime import Runtime
 
         if self.heartbeat is None:
-            self.heartbeat = Heartbeat(self._thinking_agent()).start()
+            self.heartbeat = Runtime(self.ws, self._thinking_agent(), "dashboard").start()
         return self.overview()
 
     def stop_heartbeat(self) -> dict:
@@ -1027,12 +1027,12 @@ def run_dashboard(ws: Workspace | None, host: str = "127.0.0.1", port: int = 776
 
     if ws is not None and with_channels and app.agent is not None:
         from .channels.manager import MANAGER
-        from .heartbeat import Heartbeat
+        from .runtime import Runtime
 
         MANAGER.attach(app.agent)
         started = MANAGER.start_enabled()
+        app.heartbeat = Runtime(ws, app.agent, "dashboard").start()  # also for a check you approve while it is open
         if ws.config["heartbeat"].get("enabled"):
-            app.heartbeat = Heartbeat(app.agent).start()
             started.append("heartbeat")
         if started:
             print(garden.dim(f"  also running: {', '.join(started)}"))

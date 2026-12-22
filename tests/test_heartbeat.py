@@ -360,16 +360,6 @@ def test_the_timezone_is_the_computers_until_you_name_one(ws, monkeypatch):
     assert hb.beat(agent, now=NOON).outcome == "unknown" and agent.runs == [] and "Mars" in hb.describe(ws)
 
 
-def test_scheduler_tick_reports_only_real_beats(ws):
-    seen = []
-    pulse = hb.Heartbeat(FakeAgent(ws, reply="Alert!"), on_result=seen.append, clock=lambda: NOON)
-    assert pulse.tick().outcome == "skipped" and seen == []  # off: nothing reported
-    ws.save_config({"heartbeat": {"enabled": True, "notify": False, "every_minutes": 0}})
-    add_checks(ws, "x")
-    assert pulse.tick().outcome == "unhealthy" and [r.outcome for r in seen] == ["unhealthy"]
-    assert pulse.interval_seconds() == 60  # clamped to the 1-minute minimum
-
-
 def test_cli_heartbeat(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("MISHMISH_HOME", raising=False)

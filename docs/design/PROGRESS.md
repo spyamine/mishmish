@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler). Platform CI for sections 01 to 05 is still open.**
+**Next up — [06D · Show the schedule and announce the results](plans/project-intelligence/06-watches.md). Platform CI for sections 01 to 05 is still open.**
 
-**22 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**23 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -17,7 +17,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
-| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 2/4 | Pending | 5 |
+| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 3/4 | Pending | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
@@ -64,7 +64,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - [x] [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting)
 - [x] [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks)
-- [ ] [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler)
+- [x] [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler)
 - [ ] [06D · Make unattended work visible](plans/project-intelligence/06-watches.md#06d--make-unattended-work-visible)
 
 ### 07 · The personal Garden
@@ -408,6 +408,14 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Decisions** — An ID stands for one definition that never changes, so approving needs no code. Pausing and switching off are the owner's too, so a brain can't hide a failure. Going back and forth between failing and unknown isn't told again. A missing file is a failure for a freshness check, and unknown for a test report. No shell command as a check: a file or a report covers it, and nothing new runs with your rights.
 - **Limits** — until 06C a check is made only when asked (`run`).
 - **Next exact action** — 06C.
+
+### 2026-12-22 · 06C · Done · from 8fff752
+
+- **Built** — `Runtime` in `runtime.py` replaces the timer each window had. Schema 11: leases, kept due times, one run per due time, and how many were missed. `MissionRunner.may_continue` for missions in the background.
+- **Tests** — new `test_scheduler.py`, with fake clocks: two processes, one that ended, one that is slow or wakes up late, a night asleep, a changed timezone, months away, a check that hangs; and missions cut off, refused by a quota, stopped, paused, past their deadline, or with a worker still running.
+- **Decisions** — A check cut off halfway is unknown and isn't made again before its next time. A daily check more than 12 hours late is noted, not made. Only `serve` goes on with missions, so opening a chat never spends your subscription on one. After a quota refusal the wait is 15 minutes, doubled each time, up to 6 hours, and never before the account says it is back. A rule to stop when a task fails also covers a quota refusal.
+- **Limits** — An attempt cut off in the middle always waits for you, even one that only read files. A mission that was cut off long ago goes on at the next `serve`, within its limits: stop it if you no longer want it.
+- **Next exact action** — 06D.
 
 ### Template for the next update
 
