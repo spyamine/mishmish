@@ -105,3 +105,10 @@ def test_the_logo_is_see_through_and_compact():
     assert "." in "".join(garden_art.LOGO) and "W" not in "".join(garden_art.LOGO)
     top_row = garden_art.render()[0]
     assert top_row.startswith("\033[0m    ") and "255;255;255" not in top_row  # the empty corner draws nothing, not a white block
+
+
+def test_ordinary_text_keeps_the_terminals_own_color():
+    """The brand's ink is nearly black: on a dark terminal nobody could read it."""
+    assert garden.paint("Working 3s", "ink", enabled=True) == "Working 3s"
+    assert garden.paint("Working 3s", "ink", bold=True, enabled=True) == "\033[1mWorking 3s\033[0m"
+    assert "38;2;" in garden.paint("ready", "leaf", enabled=True)

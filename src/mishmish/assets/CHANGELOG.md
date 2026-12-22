@@ -13,6 +13,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **Private means this computer only.** Chats, helpers, missions, learning and voice messages go to no brain elsewhere. If no model on this computer can answer, you are told, and nothing is sent. What you said meanwhile isn't handed to the next brain when you turn it off.
 - **XP you can't get by repeating.** Kept lessons, skills in use, sharing, and confirmed help earn it. Recalling a lesson or trying the same work again doesn't. What you had earned stays, and the Lessons page shows what each point is for and why the level changed.
 - **Your saved tasks are upgraded once.** A copy from before is kept next to them. An older mishmish can't open the upgraded file.
+- **The status line is readable on dark terminals.** Parts of it were almost black. They now use your terminal's own text color.
 
 ## 2026-12-22 · A garden for all your projects
 

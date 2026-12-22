@@ -16,7 +16,7 @@ from pathlib import Path
 
 # ----------------------------------------------------------------------------- palette
 PALETTE = {
-    "ink": "#3A2A26",       # outlines, text
+    "ink": "#3A2A26",       # outlines, text (in a terminal: its own text color, see paint)
     "white": "#FFFFFF",     # backgrounds
     "sky": "#1B9BD8",       # working, links
     "marigold": "#F7A21B",  # flower hearts
@@ -36,11 +36,14 @@ def colors_enabled(stream=None) -> bool:
 
 
 def paint(text: str, color: str, bold: bool = False, enabled: bool | None = None) -> str:
-    """Truecolor ANSI text in a brand color (plain text when colors are off)."""
+    """Truecolor ANSI text in a brand color (plain text when colors are off). Ink is for ordinary text, so it is the terminal's
+    own text color: the brand's is nearly black, and unreadable on a dark background."""
     if enabled is None:
         enabled = colors_enabled()
     if not enabled:
         return text
+    if color == "ink":
+        return f"\033[1m{text}\033[0m" if bold else text
     hexcode = PALETTE.get(color, color).lstrip("#")
     r, g, b = (int(hexcode[i : i + 2], 16) for i in (0, 2, 4))
     return f"\033[{'1;' if bold else ''}38;2;{r};{g};{b}m{text}\033[0m"
