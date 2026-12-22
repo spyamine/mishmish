@@ -15,6 +15,7 @@ from .brains import PROGRAMS
 from .compat import getenv
 from .execution import WORKTREE
 from .missions import ACTIONS as ALLOWED
+from .missions import QUOTA
 from .missions import CONTROLS, DECISION, HOW, STOPS, TO_REVIEW, MissionError, Missions, in_order, preview_text
 from .safety import printable
 from .tools import RUNTIME, Tool, _schema
@@ -123,6 +124,9 @@ def _next(found: dict, refusal: str) -> dict:
     if refusal and any(item["state"] != "completed" for item in items):
         return say("extend", refusal, f"/mission extend {mission} " + (
             "deadline=2027-01-15T18:00+01:00" if budgets.passed(found["limits"]["deadline"]) else "attempts=N minutes=N"))
+    if "task failed" not in found["plan"]["stop_when"] and any(item["state"] == "failed" and item["task_state"] == QUOTA for item in items):
+        return say("resume", "A subscription limit stopped it. `mishmish serve` goes on with it once the limit is back, or resume it "
+                             "yourself.", f"/mission resume {mission}")
     return say("resume", "Resume it to go on.", f"/mission resume {mission}")
 
 

@@ -360,8 +360,8 @@ switch one off.
   /watch pause ID | resume ID | off ID
   /watch new FILE               on this computer: read one from a JSON file
 
-Checks are made while `mishmish chat`, `mishmish dashboard` or `mishmish serve` is open, by one of them at a time. While
-the computer sleeps or all are closed, nothing is checked. When it is back, the latest missed check is made once, unless
+Checks are made while `mishmish chat` or `mishmish serve` is open, or the dashboard after "Make them here" on its Work page
+(or started with --channels), by one of them at a time. While the computer sleeps or all are closed, nothing is checked. When it is back, the latest missed check is made once, unless
 it is more than 12 hours late, and the ones missed are listed.
 
 The same words work after `mishmish watch`. "unknown" means it couldn't find out. That never counts as fine.

@@ -60,6 +60,7 @@ SCHEDULED = (
         renewed_at REAL NOT NULL)""",
 )
 CHECKS, MISSIONS = "checks", "missions"  # what one process at a time does for a project
+LOST = 45  # seconds without a sign of life before another process takes the job over
 LATE = 12 * 3600  # a check missed longer ago than this isn't made up for, only noted
 MOST_MISSED = 1000  # counted one by one up to here
 MISSED = "Missed: nothing was running to make it in time."
@@ -314,6 +315,20 @@ class Watches:
 def overdue(schedule: Schedule, state: dict | None, now: float) -> bool:
     """Its time passed since it last found out, and it hasn't found out again. Trying isn't enough."""
     return state is not None and now > schedule.next(max(state["last_confirmed"] or 0, state["since"])) + GRACE
+
+
+PLACES = {"terminal": "an open chat", "dashboard": "an open dashboard", "serve": "mishmish serve"}
+
+
+def working(ws: Workspace, job: str, now: float | None = None) -> str:
+    """Which open Mishmish does that job at the moment, or "". Only one that gave a sign of life lately counts."""
+    lease = Watches(ws).lease(job)
+    alive = lease and _alive(lease["pid"]) and (time.time() if now is None else now) - lease["renewed_at"] < 2 * LOST
+    return PLACES.get(lease["place"], lease["place"]) if alive else ""
+
+
+def missed_text(schedule: Schedule, run: dict) -> str:
+    return f"{run['missed']} missed since {schedule.zone.text(run['missed_from'])}" if run["missed"] else ""
 
 
 DELIVERY = {"sent": "delivered", "waiting": "will be tried again", "sending": "being sent", "failed": "not delivered",

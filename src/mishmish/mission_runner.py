@@ -7,19 +7,20 @@ owner asked. A task starts from the results of those before it, put together in 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import time
 from pathlib import Path
 
-from . import brains, budgets, delegate, handoff, policy, tasks, verify
+from . import brains, budgets, delegate, handoff, notices, policy, tasks, verify
 from .execution import REVIEW, SCHEDULED, WORKTREE
-from .missions import CONTROLS, DECISION, MissionError, Missions
+from .missions import CONTROLS, DECISION, QUOTA, MissionError, Missions
+from .safety import CHAT_CHANNELS
 from .work_service import WorkRefused, WorkRequest, WorkService
 from .workspace import Workspace
 
 REPORT_CHARS = 1200
-QUOTA = "waiting for quota"  # its worker was refused before anything uncertain could happen, so another try is safe
 WAIT, LONGEST_WAIT = 15 * 60, 6 * 3600  # after a quota refusal, doubled each time in a row
 # The same files always give the same commit, so a result passed on twice is recognised as one.
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
@@ -93,7 +94,9 @@ class MissionRunner:
         try:
             state, reason = self._work(mission, unattended, emit)
         finally:
-            self._leave(mission, state, reason)
+            told = self._leave(mission, state, reason, tell=request.origin not in CHAT_CHANNELS)  # a chat gets the answer itself
+            if told:
+                notices.in_background(self.ws, told)
         return self.missions.progress(request, mission)
 
     def _take(self, mission: str, unattended: bool) -> bool:
@@ -147,14 +150,47 @@ class MissionRunner:
         except delegate.DelegationError:
             return False
 
-    def _leave(self, mission: str, state: str, reason: str) -> None:
+    def _news(self, mission: str, state: str, reason: str) -> tuple[str, str]:
+        """(key, text) of what the owner hears when it can't go on without them. The same standstill always has the same key, so
+        it is told once, however often it is resumed for nothing."""
+        current = self.missions.get(mission)
+        steps = self.missions.steps(current)
+        done = [step for step in steps if step["state"] == "completed"]
+        quota = any(step["task_state"] == QUOTA for step in steps if step["state"] == "failed")
+        if state == "completed":
+            head = ("is finished, and needs your review" if any(step["task"] and self.missions._awaits_review(step["task"]) for step in done)
+                    else "is done")
+        elif state == "waiting":
+            head = "needs your decision"
+        elif all(step["state"] in ("completed", "skipped") for step in steps):
+            head = "has ended, without what you said no to"
+        else:
+            head = "waits for a subscription limit" if quota else "is blocked"
+        where = ",".join(f"{step['id']}={step['state']}" for step in steps)
+        runs = [] if quota else [self.store.get(step["task"])[1] for step in steps if step["task"]]
+        attempts = [run["number"] for run in runs if run]
+        same = hashlib.sha256(f"{head}|{where}|{'' if quota else reason}|{attempts}".encode()).hexdigest()[:16]
+        goal = " ".join(current["plan"]["objective"].split())[:200]
+        text = f"🌿 {self.ws.name}: mission {mission} {head}.\n{goal}\n{len(done)} of {len(steps)} tasks are done."
+        return f"mission:{mission}:{same}:{state}", (handoff.redacted(self.ws, f"{text} {reason}".strip(), notices.LIMIT - 60)
+                                                    + f"\n/mission status {mission}")
+
+    def _leave(self, mission: str, state: str, reason: str, *, tell: bool = False) -> str:
+        """Let go of it. Returns the key of the message this calls for, or ""."""
+        key = text = ""
+        if tell and state in ("completed", "waiting", "blocked"):
+            try:
+                key, text = self._news(mission, state, reason)
+            except (tasks.TaskError, OSError):
+                pass  # what can't be told must not keep the mission from being let go
         with self.store._db() as db:
             db.execute("BEGIN IMMEDIATE")
             wanted = self.missions._read(db, mission)["wanted"]
             if wanted and state != "completed":
-                state, reason = CONTROLS[wanted], ""
-            db.execute("UPDATE missions SET state = ?, reason = ?, wanted = '', runner = NULL WHERE id = ? AND runner = ?",
-                       (state, reason[:500], mission, os.getpid()))
+                state, reason, key = CONTROLS[wanted], "", ""  # you did that yourself
+            left = db.execute("UPDATE missions SET state = ?, reason = ?, wanted = '', runner = NULL WHERE id = ? AND runner = ?",
+                              (state, reason[:500], mission, os.getpid())).rowcount
+            return key if left and key and notices.enqueue(db, self.ws, key, text, kind="mission") else ""
 
     def _work(self, mission: str, unattended: bool, emit) -> tuple[str, str]:
         tried: set[str] = set()  # each task gets one attempt per run, so nothing is retried in a loop

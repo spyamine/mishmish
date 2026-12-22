@@ -294,7 +294,7 @@ mishmish watch approve ID                  # also: run, pause, resume, off (or /
 
 It can watch a file's age, a saved test report (`pytest --junitxml=FILE`), or ask your brain a question within limits you set.
 
-It runs while `mishmish chat`, `mishmish dashboard` or `mishmish serve` is open, by one of them at a time. Nothing runs while the computer sleeps: when it wakes, the latest missed check is made once. `mishmish serve` also goes on with a mission you started when its window closed or a subscription limit is back. While the checklist is empty, beats are skipped and cost nothing.
+It runs while `mishmish chat`, `mishmish dashboard --channels` or `mishmish serve` is open, by one of them at a time. Nothing runs while the computer sleeps: when it wakes, the latest missed check is made once. `mishmish serve` also goes on with a mission you started when its window closed or a subscription limit is back. While the checklist is empty, beats are skipped and cost nothing.
 
 ## 🌸 The garden
 
@@ -809,7 +809,7 @@ Both validate the token, store it, enable the channel, then pair when you send t
 |---|---|
 | `mishmish init` | create a mishmish in `./.mishmish`, pick a brain, meet it |
 | `mishmish chat` | talk in the terminal; connected channels run alongside (`--no-channels` to skip) |
-| `mishmish serve` | run Telegram/Discord and the heartbeat without a terminal (servers), printing the model and what it's working on |
+| `mishmish serve` | run Telegram/Discord, the scheduled checks and unfinished missions without a terminal (servers), printing the model and what it's working on |
 | `mishmish heartbeat [--on\|--off\|--every MIN\|--hours HH:MM-HH:MM\|--timezone NAME\|--now]` | scheduled check-ins |
 | `mishmish brain [list\|mode\|use\|add\|remove\|block\|order\|model\|accounts\|login\|doctor\|drill\|queue\|checkins]` | the chain of brains (see [It never goes dead](#-it-never-goes-dead)) |
 | `mishmish delegate codex\|claude_code "..."` | hand a coding job to another program |

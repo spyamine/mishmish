@@ -493,9 +493,14 @@ flowchart LR
   a sign of life, counted on a clock that ignores the time of day. `Watches.claim` reads the lease again in the transaction
   that records the run, and one due time has one run at most, so a process that wakes up late can't make a check twice.
   `MissionRunner.may_continue` decides if a mission may go on: it was cut off, or a quota that refused it is back.
+- **Inspect and stop it:** `/watch` and the Work page say which open Mishmish makes the checks (`watches.working`), what is
+  overdue and what was missed. Close that window to stop it: nothing is installed that starts with the computer. A sleeping
+  computer checks nothing, so for watching around the clock run `serve` on one that stays awake.
+- **Mission messages:** `MissionRunner._leave` writes one message to the owner in the transaction that ends the run, with a key
+  made from where the mission stands, so the same standstill is told once.
 - **Cost control:** no checks, outside hours or switched off means no model call. `fresh_session` (default on) keeps
   each beat's context small; continuity comes from the daily note, where the mishmish logs what it checked and alerted.
-- **Where it runs:** a daemon thread (`Heartbeat`) inside `mishmish chat` and `mishmish serve`; `mishmish heartbeat --now`
+- **Where it runs:** a daemon thread (`Runtime`) inside `mishmish chat`, `mishmish serve`, and the dashboard with `--channels` or "Make them here"; `mishmish heartbeat --now`
   and `/heartbeat` run a single beat on demand.
 
 ## 6. The garden layer

@@ -2,6 +2,17 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-22 · It keeps an eye on things, and says when it couldn't
+
+- **Checks that need no brain.** "Tell me if the nightly backup is late" becomes a check on that file's date, or on a saved test report. It uses none of your subscription. You approve each check before it starts, with `/watch` or on the Work page.
+- **One message when it breaks, one when it is fine again.** Not one every half hour. A message that couldn't be sent is tried again, without making the check again.
+- **"Couldn't check" is no longer "all quiet".** No brain, no answer or no time left now shows as unknown. A check that is late shows as overdue.
+- **Several windows, one check.** With a chat and the dashboard both open, each check is made once. After a night asleep the latest missed one is made, and you see how many were missed.
+- **Missions go on without a window.** `mishmish serve` goes on with a mission you started when its window closed, or when your subscription limit is back. It never starts one, and never repeats something that was cut off halfway: that waits for you. A mission you left unfinished goes on too, so stop the ones you no longer want.
+- **You hear how a mission ended.** Your own private chats get one message when it is done, blocked, or needs a decision or a review.
+- **Your timezone.** Set one for the check-ins on the Garden page or with `mishmish heartbeat --timezone Europe/Paris`.
+- **Your saved tasks are upgraded once.** An older mishmish can't open them afterwards. The old record is kept next to the new one.
+
 ## 2026-12-19 · Give it a goal, and come back to a result
 
 - **Missions.** Tell your mishmish a goal with several tasks and ask for a mission, or write one on the Work page. You read the plan, its checks and its limits, and approve it once. It then works through the tasks by itself.

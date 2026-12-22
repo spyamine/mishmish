@@ -13,16 +13,15 @@ from uuid import uuid4
 
 from . import budgets, checks, notices, tasks
 from .heartbeat import OK_TOKEN, BeatResult, ask, beat
-from .mission_runner import QUOTA, MissionRunner
-from .missions import Missions
+from .mission_runner import MissionRunner
+from .missions import QUOTA, Missions
 from .safety import printable
 from .tasks import TaskError
-from .watches import CHECKS, HEARTBEAT, MISSIONS, ON, PAUSED, SKIPPED, UNKNOWN, Watches, heartbeat_schedule
+from .watches import CHECKS, HEARTBEAT, LOST, MISSIONS, ON, PAUSED, SKIPPED, UNKNOWN, Watches, heartbeat_schedule
 from .work_service import WorkRefused, WorkRequest
 from .workspace import Workspace
 
 PULSE = 10  # seconds between looks at what is due
-LOST = 45  # seconds without a sign of life before another process takes over
 NOT_DONE = "It ended before the check was done."
 NO_BRAIN = "No brain is set up here."
 

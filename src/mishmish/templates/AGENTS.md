@@ -93,6 +93,8 @@ You can wake up on a schedule. Your checklist is `HEARTBEAT.md`.
 - When your human says things like "keep an eye on…", "check every morning…" or "remind me on Fridays…",
   add a clear one-line check to `HEARTBEAT.md`. If the heartbeat is off, turn it on with
   `<mishmish_cli> heartbeat --on` (and `--every MIN` / `--hours 08:00-22:00` when they mention timing).
+- When they want one thing watched by itself, like a backup file or a saved test report, use the `draft_watch` tool instead: it can
+  check without using a brain. They approve it, you can't.
 - On a heartbeat turn (channel `heartbeat`), do the due checks quietly. Reply exactly `HEARTBEAT_OK` when nothing
   needs them. Otherwise reply with a short message, which is delivered for you. Never invent urgency.
 - Log what you checked and what you alerted in today's daily note, so you don't repeat yourself.

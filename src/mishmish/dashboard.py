@@ -257,7 +257,7 @@ class DashboardApp:
         from .channels.manager import MANAGER, channel_status
         from .heartbeat import checklist, describe
         from .schedule import computer_zone
-        from .watches import heartbeat_lines
+        from .watches import CHECKS, heartbeat_lines, working
         from .safety import mode_for
 
         cfg = self.ws.config
@@ -276,7 +276,7 @@ class DashboardApp:
             "model": model_text(self.ws, active) if active else "-",
             "safety": mode_for(self.ws, CHANNEL), "safety_default": mode_for(self.ws, None),
             "heartbeat": describe(self.ws), "heartbeat_enabled": bool(beat.get("enabled")),
-            "heartbeat_running": self.heartbeat is not None, "heartbeat_every": beat.get("every_minutes", 30),
+            "heartbeat_running": self.heartbeat is not None, "checks_by": working(self.ws, CHECKS), "heartbeat_every": beat.get("every_minutes", 30),
             "heartbeat_hours": beat.get("active_hours") or "", "heartbeat_timezone": beat.get("timezone") or "",
             "computer_timezone": computer_zone().name, "heartbeat_state": heartbeat_lines(self.ws),
             "heartbeat_has_checks": bool(checklist(self.ws)),
@@ -657,7 +657,11 @@ class DashboardApp:
         from .runtime import Runtime
 
         if self.heartbeat is None:
-            self.heartbeat = Runtime(self.ws, self._thinking_agent(), "dashboard").start()
+            try:
+                agent = self._thinking_agent()
+            except RuntimeError:
+                agent = None  # a check that only reads a file needs no brain, and the others say what is missing
+            self.heartbeat = Runtime(self.ws, agent, "dashboard").start()
         return self.overview()
 
     def stop_heartbeat(self) -> dict:

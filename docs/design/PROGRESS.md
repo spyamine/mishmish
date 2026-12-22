@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [06D · Show the schedule and announce the results](plans/project-intelligence/06-watches.md). Platform CI for sections 01 to 05 is still open.**
+**Next up — [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries). Platform CI for sections 01 to 06 is still open.**
 
-**23 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**24 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -17,7 +17,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [03 · Knowledge and project understanding](plans/project-intelligence/03-knowledge.md) | 4/4 | Pending (local passed, CI not run) | 2 |
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
-| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 3/4 | Pending | 5 |
+| [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (local passed, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 0/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
@@ -65,7 +65,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - [x] [06A · Separate check execution from alerting](plans/project-intelligence/06-watches.md#06a--separate-check-execution-from-alerting)
 - [x] [06B · Add predictable checks](plans/project-intelligence/06-watches.md#06b--add-predictable-checks)
 - [x] [06C · Coordinate the scheduler](plans/project-intelligence/06-watches.md#06c--coordinate-the-scheduler)
-- [ ] [06D · Make unattended work visible](plans/project-intelligence/06-watches.md#06d--make-unattended-work-visible)
+- [x] [06D · Make unattended work visible](plans/project-intelligence/06-watches.md#06d--make-unattended-work-visible)
 
 ### 07 · The personal Garden
 
@@ -416,6 +416,16 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 - **Decisions** — A check cut off halfway is unknown and isn't made again before its next time. A daily check more than 12 hours late is noted, not made. Only `serve` goes on with missions, so opening a chat never spends your subscription on one. After a quota refusal the wait is 15 minutes, doubled each time, up to 6 hours, and never before the account says it is back. A rule to stop when a task fails also covers a quota refusal.
 - **Limits** — An attempt cut off in the middle always waits for you, even one that only read files. A mission that was cut off long ago goes on at the next `serve`, within its limits: stop it if you no longer want it.
 - **Next exact action** — 06D.
+
+### 2026-12-22 · 06D · Done · from 23591a0
+
+- **Built** — the Work page and `/watch` show which open Mishmish makes the checks, the next and last times, what was missed, delivery, and approvals that wait. "Make them here" on the page. One private message when a mission is done, blocked, waits for a limit, or needs a decision or review. Changelog entry for the whole section.
+- **Tests** — `test_scheduler.py` has one night with a closed window, a quota, a sleep and a recovery, with every run and message counted. Also: no message after your own pause or stop, or once the mission moved on; a check made by hand with no runtime; a waiting approval shown and still waiting. The affected files passed in two groups.
+- **Tried for real** — in a throwaway project: new check, approval and "Make them here" in a browser, no console errors. The dashboard was then killed with `kill -9`, and `mishmish serve` took the checks over.
+- **Decisions** — A mission run from Telegram or Discord isn't announced, since that chat gets the answer. A plain `mishmish dashboard` still doesn't start the checks by itself: the page says so and has the button.
+- **Limits** — The full suite and CI were not run. No real message, brain or worker was used. Windows and Linux were not tried.
+- **Also** — `test_checking_and_drilling_run_as_tasks` gave a task 4 seconds and failed twice on a very busy computer. It now waits up to 20.
+- **Next exact action** — 07A. Section 06's gate needs CI on all platforms.
 
 ### Template for the next update
 

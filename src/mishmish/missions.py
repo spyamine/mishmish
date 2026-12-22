@@ -66,6 +66,9 @@ def redo_later(store: tasks.Tasks, db, mission: str, task: str) -> None:
                    (f"'{row['step']}' was done again. Resuming does what came after it again: {', '.join(again)}."[:500], mission))
 
 
+QUOTA = "waiting for quota"  # its worker was refused before anything uncertain could happen, so another try is safe
+
+
 class MissionError(tasks.TaskError):
     """The plan doesn't hold together, or the mission isn't in a state for that."""
 

@@ -16,7 +16,7 @@ from .runtime import run_watch
 from .safety import printable
 from .schedule import DAYS
 from .tools import Tool, _schema
-from .watches import CHANGES, DRAFT, HEARTBEAT, OFF, ON, Watches, authorize, delivery_text, heartbeat_schedule, overdue
+from .watches import CHANGES, CHECKS, DRAFT, HEARTBEAT, MISSIONS, OFF, ON, Watches, authorize, delivery_text, heartbeat_schedule, missed_text, overdue, working
 from .work_service import WorkRefused, WorkRequest
 from .workspace import Workspace
 
@@ -56,13 +56,14 @@ def _item(ws: Workspace, watches: Watches, identity: str, now: float) -> dict:
     on = found["state"] == ON
     since = max((state["last_attempt"] or 0, state["since"])) if state else now
     known = {name: state[name] if state else None for name in ("outcome", "last_attempt", "last_success", "last_confirmed", "skipped_at")}
+    due = (state and state["next_due"] or schedule.next(since)) if on else None
     clock = schedule.zone
     return {"id": identity, **found, **known, "when": schedule.text(), "timezone": clock.name,
             "reason": state["reason"] if state else "", "evidence": state["evidence"] if state else "",
-            "skipped": state["skipped"] if state else "", "next_due": schedule.next(since) if on else None,
+            "skipped": state["skipped"] if state else "", "next_due": due,
             "overdue": on and overdue(schedule, state, now), "delivery": delivery_text(state["delivery"]) if state else "",
             "times": {name: clock.text(value) for name, value in (("last_attempt", known["last_attempt"]), ("last_success", known["last_success"]),
-                                                                  ("next_due", schedule.next(since) if on else None))}}
+                                                                  ("next_due", due))}}
 
 
 def shown_state(item: dict) -> str:
@@ -83,7 +84,18 @@ def overview(ws: Workspace, request: WorkRequest, now: float | None = None) -> d
             found.append({**item, "shown": shown_state(item)})
         except ValueError as error:  # a timezone or hours this computer can't read
             problems.append(f"{identity}: {error}")
-    return {"checks": found, "problems": problems}
+    return {"checks": found, "problems": problems, "by": working(ws, CHECKS, now), "missions_by": working(ws, MISSIONS, now),
+            "approvals": _approvals(watches.store)}
+
+
+def _approvals(store: tasks.Tasks) -> list[dict]:
+    """What a worker waits for. Answering one goes through its task, like always."""
+    if not store.path.is_file():
+        return []
+    with store._db() as db:
+        rows = db.execute("SELECT id, task, attempt, summary FROM work_approvals WHERE state = 'pending' AND expires > ? ORDER BY rowid",
+                          (time.time(),)).fetchall()
+        return [{**dict(row), "summary": printable(row["summary"])[:200]} for row in rows if store.active_attempt(db, row["task"], row["attempt"])]
 
 
 def one(ws: Workspace, request: WorkRequest, watch: str, now: float | None = None) -> dict:
@@ -91,9 +103,9 @@ def one(ws: Workspace, request: WorkRequest, watch: str, now: float | None = Non
     ws = Workspace(ws.root)
     watches = Watches(ws)
     item = _item(ws, watches, watch, time.time() if now is None else now)
-    clock = checks.schedule_of(ws, item["definition"]).zone if item["definition"] else heartbeat_schedule(ws).zone
-    runs = [{**run, "at": clock.text(run["started_at"])} for run in watches.runs(watch)]
-    return {**item, "shown": shown_state(item), "runs": runs}
+    schedule = checks.schedule_of(ws, item["definition"]) if item["definition"] else heartbeat_schedule(ws)
+    runs = [{**run, "at": schedule.zone.text(run["started_at"]), "missed": missed_text(schedule, run)} for run in watches.runs(watch)]
+    return {**item, "shown": shown_state(item), "runs": runs, "by": working(ws, CHECKS, now)}
 
 
 # ----------------------------------------------------------------------------- in words
@@ -111,16 +123,28 @@ def text(item: dict) -> str:
     if item["delivery"]:
         lines.append(f"Last message: {item['delivery']}")
     if item["state"] == ON:
-        lines.append(f"Next: {item['times']['next_due']}")
+        lines += [f"Next: {item['times']['next_due']}", by_text(item["by"])]
     elif item["state"] == DRAFT:
         lines += ["Not approved. It isn't made before you approve it.", f"/watch approve {item['id']}"]
     elif item["id"] != HEARTBEAT:
         lines.append(f"/watch {'approve' if item['state'] == OFF else 'resume'} {item['id']}")
+    if item["runs"]:
+        lines += ["Recent:", *(f"  {run['at']} · {run['outcome'] or 'being checked'}" + (f" · {run['missed']}" if run["missed"] else "")
+                               for run in item["runs"][:5])]
     return "\n".join(lines)
 
 
+def by_text(by: str) -> str:
+    return f"Checks are made by {by}." if by else "Nothing makes the checks now. Leave `mishmish chat` or `mishmish serve` open."
+
+
 def list_text(found: dict) -> str:
-    return "\n".join([*(f"{item['id']} · {item['shown']} · {item['title']} · {item['when']}" for item in found["checks"]), *found["problems"]])
+    waiting = [f"Waits for your approval: {item['summary']} · /delegate status {item['task']}" for item in found["approvals"]]
+    if any(item["state"] == ON for item in found["checks"]):
+        waiting.insert(0, by_text(found["by"]))
+    if found["missions_by"]:
+        waiting.append(f"Missions go on by themselves in {found['missions_by']}.")
+    return "\n".join([*(f"{item['id']} · {item['shown']} · {item['title']} · {item['when']}" for item in found["checks"]), *found["problems"], *waiting])
 
 
 # ----------------------------------------------------------------------------- commands

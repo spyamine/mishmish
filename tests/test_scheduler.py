@@ -3,16 +3,19 @@ fake brains and fake workers only."""
 
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
 
-from mishmish import brains, budgets, runtime, tasks, watch_view
+from mishmish import brains, budgets, notices, runtime, tasks, watch_view
 from mishmish.missions import Missions
 from mishmish.runtime import Runtime
 from mishmish.watches import CHECKS, HEARTBEAT, MISSIONS, Watches
+from mishmish.work_service import WorkRequest
 from mishmish.workspace import Workspace
 
+from conftest import link
 from test_delegation import world  # noqa: F401
 from test_heartbeat import FakeAgent, add_checks, phone  # noqa: F401
 from test_missions import asking
@@ -224,8 +227,6 @@ def test_nothing_to_do_writes_nothing(ws, clock):
 
 
 def test_a_check_that_hangs_keeps_the_job_and_leaves_missions_free(ws, clock):
-    import threading
-
     release, agent = threading.Event(), FakeAgent(ws)
     answer = agent.run
     agent.run = lambda *a, **k: (release.wait(20), answer(*a, **k))[1]
@@ -403,3 +404,120 @@ def test_a_deadline_that_passed_overnight_is_kept(repo, clock, monkeypatch):  # 
     monkeypatch.setattr(budgets, "now", lambda: 4102444800.0)
     background(repo, clock, crew).pulse(wait=True)
     assert crew.ran == ["top"]
+
+
+# ----------------------------------------------------------------------------- what you are told and shown
+@pytest.fixture
+def owner_phone(repo, phone):  # noqa: F811
+    link(repo, person=7)
+    repo.save_config({"telegram": {"enabled": True, "notify_chat_ids": []}})
+    repo.save_credentials(discord_webhook_url="")
+    return phone
+
+
+def settled():
+    for thread in threading.enumerate():
+        if thread.name in ("mishmish-notice", "mishmish-messages"):
+            thread.join(5)
+
+
+def missions_told(phone):  # noqa: F811
+    settled()
+    return [text for _, text in phone.sent if "mission" in text]
+
+
+@pytest.mark.parametrize("steps, acts, said", [
+    ((task("top", checks=["exit 0"]),), {}, "is done"), ((task("top"),), {}, "needs your review"), ((task("top"),), {"top": fails}, "is blocked"),
+    ((task("top"), task("ship", "top", strategy="decision")), {}, "needs your decision")])
+def test_the_owner_hears_once_how_a_mission_ended(repo, owner_phone, steps, acts, said):  # noqa: F811
+    actions = ["read", "change", "check"]
+    mission = approved(repo, *steps, actions=actions)
+    run(repo, mission, Crew(**acts))
+    told = missions_told(owner_phone)
+    assert len(told) == 1 and said in told[0] and f"/mission status {mission}" in told[0] and owner_phone.sent[0][0] == "7"
+
+
+def test_a_pause_a_stop_and_a_chat_that_gets_the_answer_need_no_message(repo, owner_phone):  # noqa: F811
+    mission = approved(repo, *DIAMOND)
+    run(repo, mission, Crew(top=lambda folder, stop: Missions(repo).control(asking(repo), mission, "stop") and None))
+    chat = WorkRequest("resume", repo.root, "telegram", "telegram-7", True, person="7")
+    run(repo, approved(repo, task("one")), Crew(), chat)
+    assert missions_told(owner_phone) == []
+
+
+def test_a_message_about_a_mission_that_moved_on_is_not_sent(repo, owner_phone):  # noqa: F811
+    owner_phone.down = {"7"}
+    crew, mission = Crew(top=fails), approved(repo, task("top"))
+    run(repo, mission, crew)
+    settled()
+    Missions(repo).control(asking(repo), mission, "stop")
+    owner_phone.down = set()
+    notices.flush(Workspace(repo.root), now=time.time() + 61)
+    assert missions_told(owner_phone) == []
+
+
+def test_a_night_with_a_closed_window_a_quota_and_a_sleep(repo, clock, owner_phone, monkeypatch):  # noqa: F811
+    """The whole section at once: what ran, what was missed, and one message for each thing worth knowing."""
+    monkeypatch.setattr("mishmish.runtime.MissionRunner", lambda ws, **k: MissionRunnerAt(ws, clock, **k))
+    write(repo, "backup.db")
+    watch = watched(repo, {**BACKUP, "tell": "owner"})
+    crew, mission = Crew(right=fails), approved(repo, *DIAMOND)
+    cut_off(repo, mission, crew)
+    served = background(repo, clock, crew)
+    served.pulse(wait=True)
+    refused(repo, mission, "right", clock)
+    owner_phone.sent.clear()
+    limited = brains.Health("cooling", "5h limit reached")
+    healthy = brains.health
+    monkeypatch.setattr(brains, "health", lambda *a, **k: limited)
+    clock.runs(3601)
+    served.pulse(wait=True)
+    assert crew.ran == ["top", "left", "right"] and outcomes(repo, watch) == ["healthy"]
+
+    clock.sleeps(6 * 3600)
+    (repo.project_root / "backup.db").unlink()
+    monkeypatch.setattr(brains, "health", healthy)
+    del crew.acts["right"]
+    for _ in range(3):
+        served.pulse(wait=True)
+    assert state(repo, mission)["state"] == "completed" and [crew.ran.count(name) for name in ("top", "left", "right", "join")] == [1, 1, 2, 1]
+    found = watch_view.one(repo, asking(repo), watch, now=clock.now)
+    assert [run["outcome"] for run in found["runs"]] == ["unhealthy", "healthy"] and "5 missed since" in found["runs"][0]["missed"]
+    assert "5 missed since" in watch_view.text(found) and "mishmish serve" in watch_view.text(found)
+    assert len(missions_told(owner_phone)) == 1 and len([1 for _, text in owner_phone.sent if "backup.db" in text]) == 1
+
+
+def test_waiting_for_a_quota_is_told_once(repo, clock, owner_phone):  # noqa: F811
+    mission = approved(repo, task("top"))
+    runner = MissionRunnerAt(repo, clock, helper_factory=Crew(top=fails))
+    runner.run(asking(repo), mission)
+    refused(repo, mission, "top", clock)
+    first = runner._news(mission, "blocked", "limit, back at 10:00")
+    runner.run(asking(repo), mission)
+    refused(repo, mission, "top", clock)
+    again = runner._news(mission, "blocked", "limit, back at 15:00")
+    assert first[0] == again[0] and "subscription limit" in first[1]
+
+
+def test_what_makes_the_checks_is_shown_and_nothing_is_said_so(ws, clock):
+    watch = watched(ws, BACKUP)
+    assert "Nothing makes the checks now" in watch_view.command(ws, asking(ws), "list")
+    one = clock.runtime(ws, place="dashboard")
+    one.pulse(wait=True)
+    assert "by an open dashboard" in watch_view.command(ws, asking(ws), "status", watch)
+    one.stop()
+    assert watch_view.overview(ws, asking(ws))["by"] == ""
+    assert "unhealthy" in watch_view.command(ws, asking(ws), "run", watch)  # by hand it works without any of that
+
+
+def test_a_waiting_approval_is_shown_and_not_granted(repo):  # noqa: F811
+    store = tasks.Tasks(repo)
+    made, _ = store.create("Change it")
+    number = store.claim(made, "codex", "default", None, "careful")[0]
+    with store._db() as db:
+        db.execute("""INSERT INTO work_approvals (id, project, task, attempt, action, scope, summary, expires, state)
+                      VALUES ('aaaaaaaaaa', ?, ?, ?, '', '', 'run make release', ?, 'pending')""",
+                   (str(repo.root), made, number, time.time() + 600))
+    assert "run make release" in watch_view.command(repo, asking(repo), "list")
+    assert [item["task"] for item in watch_view.overview(repo, asking(repo))["approvals"]] == [made]
+    assert store.pending_approvals(made, number) == ["aaaaaaaaaa"]

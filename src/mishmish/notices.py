@@ -65,7 +65,15 @@ def _approval_pending(store, db, key: str) -> bool:
     return row is not None and store.active_attempt(db, row["task"], row["attempt"])
 
 
-WANTED = {"approval": _approval_pending}
+def _mission_stands(store, db, key: str) -> bool:
+    """Is the mission still where the message says?"""
+    from .missions import Missions
+
+    _, mission, _, state = key.split(":")
+    return Missions(store.ws)._read(db, mission)["state"] == state
+
+
+WANTED = {"approval": _approval_pending, "mission": _mission_stands}
 
 
 # ----------------------------------------------------------------------------- the one way out

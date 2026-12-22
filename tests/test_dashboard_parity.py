@@ -118,7 +118,7 @@ def post(app, path, **body):
 
 
 def wait_for(app, task_id):
-    for _ in range(200):
+    for _ in range(1000):  # a busy computer can take a while
         state = app.route("GET", f"/api/tasks/{task_id}", {}, {})
         if state["done"]:
             return state

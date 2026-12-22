@@ -381,12 +381,13 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 
 <section id="work">
   <div class="split wide">
-    <div class="card"><div class="row"><h3>Missions</h3><span class="spacer"></span><button class="btn small" id="mission-new">New mission</button></div>
+    <div class="card"><div class="list" id="work-approvals"></div><div class="row"><h3>Missions</h3><span class="spacer"></span><button class="btn small" id="mission-new">New mission</button></div>
       <div class="list" id="mission-list"></div>
       <p class="small muted">A goal with several tasks and limits. Write one here, or tell your mishmish the goal in the chat and it drafts one. Nothing runs before you approve it.</p>
       <div class="row"><h3>Checks</h3><span class="spacer"></span><button class="btn small" id="watch-new">New check</button></div>
       <div class="list" id="watch-list"></div>
-      <p class="small muted">Looked at on a schedule. Set one up here, or tell your mishmish what to keep an eye on. A check that couldn't be made is shown as unknown, never as fine.</p>
+      <p class="small" id="watch-by"></p>
+      <p class="small muted">Looked at on a schedule, while something makes them: a chat, a server, or this page. Nothing is checked while the computer sleeps. Set one up here, or tell your mishmish what to keep an eye on. A check that couldn't be made is shown as unknown, never as fine.</p>
       <h3>Jobs</h3><div class="list" id="work-list"></div>
       <p class="small muted">Tracked jobs from here, the terminal and your private chats. One-off jobs aren't listed: they work directly in your folder and report back in the chat.</p></div>
     <div class="card" id="work-detail"></div>
@@ -620,7 +621,7 @@ async function loadGarden() {
       el("button", { class: "btn small", onclick: () => show("settings") }, "Per channel, and what's always allowed")),
     card("Heartbeat", sw("Check in on its own", o.heartbeat_enabled, (v) => set({ heartbeat: v }, v ? "Heartbeat on" : "Heartbeat off")),
       hint(o.heartbeat), ...o.heartbeat_state.map((line) => hint(line)),
-      o.heartbeat_enabled ? el("p", { class: "small" }, el("span", { class: "dot " + (o.heartbeat_running ? "ok" : "warn") }), o.heartbeat_running ? "Beating from this dashboard." : "Not beating from this dashboard. It may be beating from another mishmish window.") : null,
+      o.heartbeat_enabled ? el("p", { class: "small" }, el("span", { class: "dot " + (o.checks_by ? "ok" : "warn") }), o.checks_by ? `Checks are made by ${o.checks_by}.` : "Nothing is making the checks right now.") : null,
       o.heartbeat_has_checks ? null : hint("HEARTBEAT.md has no checks yet, so check-ins are skipped. Add some in Files."),
       el("label", { class: "field stacked" }, el("span", { class: "small" }, "Minutes between check-ins"), every),
       el("label", { class: "field stacked" }, el("span", { class: "small" }, "Active hours, like 08:00-22:00"), hours),
@@ -822,6 +823,9 @@ async function loadWork() {
     if (heldMission) $("mission-list").querySelector(`[data-mission="${heldMission}"]`)?.focus();
     $("watch-list").replaceChildren(...watches.checks.map((c) => el("button", { class: c.id === openWatch ? "on" : "", "data-watch": c.id, "aria-current": c.id === openWatch ? "true" : null,
       onclick: () => pickWork(null, null, c.id) }, c.title, el("div", { class: "small muted" }, `${c.shown} · ${c.when}`))), ...watches.problems.map((problem) => hint(problem)));
+    $("watch-by").replaceChildren(el("span", { class: "dot " + (watches.by ? "ok" : "warn") }), watches.by ? `Checks are made by ${watches.by}.` : "Nothing is making the checks right now. ",
+      ...(watches.by ? [] : [el("button", { class: "btn small", onclick: act(() => api("/api/heartbeat/start", {}), "Checks are made here while this dashboard is open") }, "Make them here")]), watches.missions_by ? ` Missions go on by themselves in ${watches.missions_by}.` : "");
+    $("work-approvals").replaceChildren(...watches.approvals.map((a) => el("button", { onclick: () => pickWork(null, a.task) }, "A worker waits for your approval", el("div", { class: "small muted" }, a.summary))));
     if (heldWatch) $("watch-list").querySelector(`[data-watch="${heldWatch}"]`)?.focus();
     $("work-list").replaceChildren(...(w.tasks.length ? w.tasks.map((t) => el("button", { class: t.id === openWork && !openMission && !openWatch ? "on" : "", "data-work": t.id, "aria-current": t.id === openWork && !openMission && !openWatch ? "true" : null,
       onclick: () => pickWork(null, t.id) }, t.goal.slice(0, 90), el("div", { class: "small muted" }, `${t.state} · ${t.id}`))) : [el("div", { class: "muted small" }, "No tracked work yet.")]));
@@ -858,7 +862,7 @@ function drawWatch(c) {
     row("Next", c.state === "on" ? c.times.next_due : ""), row("Last success", c.times.last_success), row("Last try", c.last_attempt ? `${c.times.last_attempt} · ${c.outcome}` : "never"),
     row("Why it is unknown", c.reason), row("What it found", c.evidence), row("Last message", c.delivery), row("Skipped", c.skipped_at && c.skipped_at > (c.last_attempt || 0) ? c.skipped : ""),
     c.runs.length ? el("h3", {}, "Recent") : null,
-    ...c.runs.map((r) => el("p", { class: "small" }, `${r.at} · ${r.outcome || "being checked"}`, el("span", { class: "muted" }, r.reason || r.evidence ? ` · ${r.reason || r.evidence}` : ""))),
+    ...c.runs.map((r) => el("p", { class: "small" }, `${r.at} · ${r.outcome || "being checked"}${r.missed ? ` · ${r.missed}` : ""}`, el("span", { class: "muted" }, r.reason || r.evidence ? ` · ${r.reason || r.evidence}` : ""))),
   ].filter(Boolean));
 }
 function writeWatch(from) {
