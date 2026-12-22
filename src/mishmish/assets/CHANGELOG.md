@@ -2,6 +2,14 @@
 
 Written for people using mishmish. The newest entry goes first, under a heading like `## 2026-11-03 · A short title`.
 
+## 2026-12-22 · It grows on what really helped
+
+- **Did a lesson help?** Under each lesson you now see whether work that followed it passed its checks, failed, or can't say. "Did it help?" shows each time, and you can say so yourself. What you say outranks the rest. Looking a lesson up doesn't count as help.
+- **A lesson that proved itself can become a skill.** After three separate pieces of work you are offered a draft on the Skills page (or `mishmish skills grow`), with the examples, who could use it, and every line it adds or removes. Nothing is saved before your yes, and then only you use it.
+- **Turn a skill off, or go back.** `mishmish skills off NAME` stops it without removing it. Each version you approved is kept, and "Earlier versions" puts one back.
+- **XP you can't get by repeating.** Kept lessons, skills in use, sharing, and confirmed help earn it. Recalling a lesson or trying the same work again doesn't. What you had earned stays, and the Lessons page shows what each point is for and why the level changed.
+- **Your saved tasks are upgraded once.** A copy from before is kept next to them. An older mishmish can't open the upgraded file.
+
 ## 2026-12-22 · A garden for all your projects
 
 - **All your projects on one page.** The dashboard opens on the Garden: what needs you first, then what is at work, then the quiet ones. `mishmish garden` shows it in the terminal. It has names and numbers only, and looking starts nothing.

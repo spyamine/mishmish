@@ -114,14 +114,6 @@ def test_a_dropped_marker_or_a_new_account_link_widens_nothing(legacy):
     assert {i.id: i.visibility for i in knowledge.catalog(legacy)} == before
 
 
-def test_the_strictest_source_decides(born):
-    assert knowledge.strictest(PROJECT, OWNER) == OWNER and knowledge.strictest() == OWNER and knowledge.strictest(PROJECT, PROJECT) == PROJECT
-    lessons = [experience.record(born, f"Migrations {i}", f"Do {i}.", private=i == 1) for i in range(3)]
-    skill = delegate.create_skill(born, {"name": "migrations", "word": "migrations", "lessons": lessons})
-    item = one(born, "Migrations 1: Do 1.")
-    assert item.visibility == OWNER and not item.travels and item.trust == knowledge.REVIEWED and skill.path.is_relative_to(born.root / "private")
-
-
 def test_a_source_must_say_who_may_read_it():
     with pytest.raises(ValueError, match="doesn't say who may read it"):
         knowledge.Source("new", "project", "", lambda ws: [])

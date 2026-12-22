@@ -182,11 +182,6 @@ class Item:
         return {name: getattr(self, name) for name in names}
 
 
-def strictest(*found: str) -> str:
-    """What comes from several sources may be read only by those who may read all of them."""
-    return PROJECT if found and all(value == PROJECT for value in found) else OWNER
-
-
 # ----------------------------------------------------------------------------- private records
 def _read(ws: Workspace, name: str) -> dict:
     try:

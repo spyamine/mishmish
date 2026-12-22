@@ -400,7 +400,12 @@ page. Private lessons (`private: true`) never leave the mishmish, and anything t
 lesson and skill with its source. Correct it, forget it, or let others read it. Groups only get what you said they may read, in
 the exact words you saw. What the mishmish writes by itself waits for you.
 
-**Growth:** lessons, skills, sharing and recalls earn XP, and the mishmish grows
+**Did it help?** When a helper follows a lesson, mishmish notes it and looks at how that work ended: checks passed, failed, or
+nothing to go by. `mishmish experience evidence` shows it, and `worked ID` or `failed ID` lets you say so yourself. A lesson that
+helped in three separate pieces of work is offered to you as a **skill**: `mishmish skills grow` shows the whole draft, and
+nothing is saved before your yes. `mishmish skills off NAME` turns one off, `versions` and `restore` bring an earlier one back.
+
+**Growth:** lessons you keep, skills in use, sharing and confirmed help earn XP, and the mishmish grows
 🌰 Seed → 🌱 Sprout → 🌿 Seedling → 🌷 Bud → 🌼 Bloom → 💐 Bouquet → 🏡 Garden.
 
 ```bash

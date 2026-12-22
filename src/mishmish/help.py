@@ -484,6 +484,11 @@ Easiest: after it works something out, say "save that as a skill".
   mishmish skills install SOURCE        from a folder, another project, a git URL, or a hive skill name
   mishmish skills share NAME            put it in the hive for every mishmish on this computer
   mishmish skills remove NAME
+  mishmish skills grow                  lessons that proved themselves in 3 separate jobs, each as a draft you can read
+  mishmish skills grow LESSON CODE      save that draft (or: skills decline LESSON)
+  mishmish skills off NAME              stop using a skill, without removing it (skills on NAME)
+  mishmish skills versions NAME         every version you approved
+  mishmish skills restore NAME VERSION  go back to one
 
 Skills travel with the project like the rest of the mishmish, so teammates get them too."""),
 

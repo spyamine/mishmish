@@ -91,7 +91,8 @@ CLI_COVERAGE: dict[str, dict[str, str]] = {
     "rules": {"route": "/api/safety", "--remove": "/api/rules/remove", "--clear": "/api/rules/remove"},
     "skills": {"route": "/api/skills", "list": "/api/skills", "show": "/api/skill", "new": "/api/skills",
                "install": "/api/skills/install", "share": "/api/skills/share", "remove": "/api/skills/remove",
-               "--description": "/api/skills", "--force": "/api/skills/install"},
+               "--description": "/api/skills", "--force": "/api/skills/install", "grow": "/api/skills/growth", "decline": "/api/skills/decline",
+               "versions": "/api/skills/versions", "restore": "/api/skills/restore", "off": "/api/skills/turn", "on": "/api/skills/turn"},
     "knowledge": {"route": "/api/knowledge", "list": "/api/knowledge", "review": "/api/knowledge", "show": "/api/knowledge/item",
                   "correct": "/api/knowledge/action", "forget": "/api/knowledge/action", "trust": "/api/knowledge/action",
                   "promote": "/api/knowledge/preview", "take-back": "/api/knowledge/action", "undo": "/api/knowledge/action",
@@ -383,9 +384,9 @@ class DashboardApp:
             "computer_timezone": computer_zone().name, "heartbeat_state": heartbeat_lines(self.ws),
             "heartbeat_has_checks": bool(checklist(self.ws)),
             "auto_recall": bool((cfg.get("experience") or {}).get("auto_recall", True)),
-            "channels": channels, "growth": experience.xp(self.ws),
+            "channels": channels, "growth": experience.growth(self.ws),
             "hive": str(experience.hive_root(self.ws)), "hive_lessons": len(experience.hive_lessons(self.ws)),
-            "skills": len(skills.all_skills(self.ws)),
+            "skills": len(skills.known_to_you(self.ws)),
             "sessions": len(data.session_ids(self.ws)), "hidden_files": data.hidden_count(self.ws),
             "attention": actions.attention(self.ws), "agent_error": self._agent_error,
         }
@@ -406,10 +407,12 @@ class DashboardApp:
         return data.save_file(self.ws, name, content, version)
 
     def skills(self) -> list[dict]:
-        from . import skills
+        from . import evidence, skill_growth, skills
 
-        return [{"name": s.name, "description": s.description, "source": s.source, "files": s.files()}
-                for s in skills.all_skills(self.ws)]
+        off, book = skill_growth.turned_off(self.ws), evidence.Book(self.ws)
+        return [{"name": s.name, "description": s.description, "source": s.source, "files": s.files(), "off": s.path.name in off,
+                 "standing": {key: value for key, value in evidence.standing(self.ws, s, book).items() if key in ("state", "words")}}
+                for s in skills.known_to_you(self.ws)]
 
     def skill(self, name: str) -> dict:
         from . import skills
@@ -796,7 +799,7 @@ class DashboardApp:
     # ---------------------------------------------------------------- routing
     def routes(self) -> dict[tuple[str, str], Callable[[Callable, dict], Any]]:
         """Every fixed address, in one table, so the parity test can check CLI_COVERAGE against what really exists."""
-        from . import context, discovery, experience, knowledge, skills
+        from . import context, discovery, experience, knowledge, skill_growth, skills
         from .whatsnew import mark_seen
 
         ws = self.ws
@@ -811,10 +814,11 @@ class DashboardApp:
                 if body.get("version") is not None and body["version"] != data._version(s.file.read_bytes()):
                     raise Conflict(f"{s.name} changed after you opened it. Reload it before saving.")
                 others = knowledge.skill_readable(ws, s)
+                skill_growth.keep(ws, s, "before you edited it")
                 s.file.write_text(str(body.get("content", "")), encoding="utf-8")
-                knowledge.owner_wrote(ws, f"skills/{s.path.name}")
-                if others:  # they still may, because you wrote exactly what they will read
-                    knowledge.approve(ws, knowledge.skill_item(ws, s))
+                if s.path.parent == skills.own_dir(ws):
+                    knowledge.owner_wrote(ws, f"skills/{s.path.name}")
+                knowledge.approve(ws, knowledge.skill_item(ws, s), readers=others)  # you wrote exactly what they will read
                 return {"saved": s.name, "version": data._version(s.file.read_bytes())}
 
         def new_chat(body: dict):
@@ -977,6 +981,12 @@ class DashboardApp:
             ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},
             ("POST", "/api/skill"): lambda q, b: own_skill(b),
             ("POST", "/api/skills/remove"): lambda q, b: remove_skill(b),
+            ("GET", "/api/skills/growth"): lambda q, b: {"drafts": skill_growth.drafts(ws)},
+            ("POST", "/api/skills/grow"): lambda q, b: {"name": skill_growth.accept(ws, str(b.get("lesson", "")), str(b.get("code", "")))},
+            ("POST", "/api/skills/decline"): lambda q, b: (skill_growth.decline(ws, str(b.get("lesson", ""))), {"ok": True})[1],
+            ("GET", "/api/skills/versions"): lambda q, b: {"versions": [{**v, "text": skill_growth.text(ws, q("name"), v["version"])} for v in skill_growth.versions(ws, q("name"))]},
+            ("POST", "/api/skills/restore"): lambda q, b: {"message": skill_growth.restore(ws, str(b.get("name", "")), str(b.get("version", "")))},
+            ("POST", "/api/skills/turn"): lambda q, b: {"message": skill_growth.turn(ws, str(b.get("name", "")), bool(b.get("on")))},
             ("POST", "/api/skills/share"): lambda q, b: {"path": str(skills.share(ws, str(b.get("name", ""))))},
             ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
             ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),

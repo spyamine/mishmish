@@ -31,7 +31,7 @@ from .knowledge_catalog import (  # noqa: F401
     BIRTH, DISCOVERY, EACH, FORGOTTEN, IDENTITY_FILES, LEDGER, ORIGINS, OWNER, PORTABLE_FILES, PROJECT, PROPOSED, PROPOSED_SKILLS, QUARANTINED,
     REVIEWED, SOURCES, UNDO, UNMARKED, UNREVIEWED, VIEWS, Block, Item, KnowledgeError, Ledger, Source, _BULLET, _HEADING, _bytes,
     _cut, _digest, _insert, _lock, _read, _rel, _skill_files, _template, _text, _write, blocks, catalog, find, judged_skill, lesson_item,
-    lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable, strictest,
+    lesson_readable, load, normal, note_origin, open_to_others, preference_id, render, skill_id, skill_item, skill_readable,
     called, for_others, identity_path, shipped, text_items, turns_dir, who_it_is)
 from .knowledge_guard import (  # noqa: F401
     Guard, _guards, _keep_skill, hold_write, owner_wrote, refuse_records, refuse_while_busy, settle)
@@ -59,6 +59,22 @@ def approve(ws: Workspace, *items: Item, readers: bool = True) -> None:
             if not readers:
                 book.readers.pop(item.id, None)
         _save_ledger(ws, book.readers, book.trusted)
+        for item in items:
+            if item.kind == "skill" and item.id.startswith(("skill:", "proposed-skill:")):
+                _keep_version(ws, item, readers)
+
+
+def _keep_version(ws: Workspace, item: Item, readers: bool) -> None:
+    """So that you can come back to what you approved (skill_growth.py). It must not cost you the approval."""
+    from . import skill_growth, skills
+
+    folder = ws.root / item.source
+    try:
+        for skill in skills._load_dir(folder.parent, "own", folder.name):
+            if skill_item(ws, skill).version == item.version:
+                skill_growth.keep(ws, skill, "you approved it", True, readers)
+    except (OSError, ValueError):
+        pass
 
 
 def _withdraw(ws: Workspace, *ids: str, trust_too: bool = True) -> None:
@@ -323,6 +339,8 @@ def forget(ws: Workspace, item_id: str, version: str = "") -> str:
         elif item.kind == "skill":
             shutil.rmtree(ws.root / item.source)
             also += _out_of_hive(ws, item)
+            evidence.forget_words(ws, item.id)
+            shutil.rmtree(ws.root / PRIVATE_DIR / "skill-versions" / Path(item.source).name, ignore_errors=True)
         elif item.kind != "suggestion":
             _replace_text(ws, item, None)
             for twin in (t for t in catalog(ws) if t.kind in ("fact", "note") and len(normal(t.text)) > 20 and normal(t.text) == normal(item.text)):

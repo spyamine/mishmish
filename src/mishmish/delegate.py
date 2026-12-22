@@ -32,7 +32,6 @@ MUCH_MORE_LEFT = 30.0  # percentage points: "the other program has clearly more 
 MAX_TASK_CHARS = 600  # a proposal's task must fit in the question: you approve exactly what will run, never a cut-off version
 MAX_LESSONS = 5
 BRIEF_LESSONS = 5
-SKILL_THRESHOLD = 3
 SECTION_RE = re.compile(r"^#{0,6}\s*what i learned\s*:?\s*$", re.I | re.M)
 USED_RE = re.compile(r"^#{0,6}\s*what i used\s*:?\s*$", re.I | re.M)
 USED_LINE_RE = re.compile(r"^\s*[-*]\s*`?(skill:[\w.-]+|(?:lesson:)?[\w.-]+)`?\s*:\s+(.+)$")
@@ -495,41 +494,10 @@ def learn(ws: Workspace, result: HelperResult) -> list[experience.Lesson]:
 
 
 def suggest_skill(ws: Workspace) -> dict | None:
-    """When similar lessons keep recurring, a skill may be worth writing down. Only ever a proposal to the owner."""
-    declined = [set(ids) for ids in experience.stats(ws).get("declined_skills") or [] if isinstance(ids, list)]
-    groups: dict[str, list[experience.Lesson]] = {}
-    for lesson in experience.own_lessons(ws):
-        if experience.unreviewed(lesson):  # a skill is followed as instructions, so it can't be a way around review
-            continue
-        for word in experience._words(lesson.title) | (set(lesson.tags) - {experience.HELPER_TAG}):
-            groups.setdefault(word, []).append(lesson)
-    known = {s.name for s in skills.everything(ws)}
-    for word, lessons in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
-        name, ids = skills.slugify(word), {l.id for l in lessons}
-        # Mostly the same lessons under another word is the same question, so a no covers it too.
-        repeat = any(len(ids & no) * 2 > len(ids) for no in declined)
-        if len(lessons) >= SKILL_THRESHOLD and name not in known and not repeat:
-            return {"name": name, "word": word, "lessons": lessons}
-    return None
+    """A lesson that proved itself often enough to be worth writing down as a skill. Only ever a proposal to the owner."""
+    from . import skill_growth
 
-
-def decline_skill(ws: Workspace, suggestion: dict) -> None:
-    data = experience.stats(ws)
-    data["declined_skills"] = [*(data.get("declined_skills") or []), [l.id for l in suggestion["lessons"]]]
-    experience._save_stats(ws, data)
-
-
-def skill_listing(suggestion: dict) -> str:
-    """Exactly what the skill will say, for the question and for the file: what you see is what gets saved."""
-    return "\n".join(f"- [{l.kind}] {l.title}: {l.body}" for l in suggestion["lessons"])
-
-
-def create_skill(ws: Workspace, suggestion: dict) -> skills.Skill:
-    body = (f"# {suggestion['word'].capitalize()}\n\nGathered from lessons that kept coming up. Rewrite it as steps "
-            "when you next use it.\n\n" + skill_listing(suggestion))
-    # It may be read by those who may read every lesson it is made of, and by nobody else.
-    readers = knowledge.strictest(*(knowledge.PROJECT if knowledge.lesson_readable(ws, l) else knowledge.OWNER for l in suggestion["lessons"]))
-    return skills.create(ws, suggestion["name"], f"What past work taught about {suggestion['word']}.", body, readers=readers == knowledge.PROJECT)
+    return next(iter(skill_growth.drafts(ws)), None)
 
 
 # ----------------------------------------------------------------------------- the routing record

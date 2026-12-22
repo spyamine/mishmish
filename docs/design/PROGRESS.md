@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth). Platform CI for the finished sections is still open.**
+**Next up — [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets). Platform CI for the finished sections is still open.**
 
-**29 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**30 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 
@@ -19,7 +19,7 @@ Sections 01 to 07 are built. Their gates still require the platform CI matrix.
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
 | [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 4/4 | Pending (affected files passed locally on macOS, CI not run) | 6 |
-| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 1/4 | Pending | 7 |
+| [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 2/4 | Pending | 7 |
 
 ## Work items
 
@@ -77,7 +77,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 ### 08 · Verified learning and brain selection
 
 - [x] [08A · Measure reuse](plans/project-intelligence/08-growth.md#08a--measure-reuse)
-- [ ] [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth)
+- [x] [08B · Promote skills and revise growth](plans/project-intelligence/08-growth.md#08b--promote-skills-and-revise-growth)
 - [ ] [08C · Introduce brain presets](plans/project-intelligence/08-growth.md#08c--introduce-brain-presets)
 - [ ] [08D · Evaluate before changing defaults](plans/project-intelligence/08-growth.md#08d--evaluate-before-changing-defaults)
 
@@ -525,6 +525,18 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — a passed check says the work was right, not that the lesson was the reason. A worker that doesn't name a lesson leaves no trace but "given".
 - **Rollback** — an older Mishmish can't open the upgraded store: put the copy back. Lessons themselves didn't change.
 - **Next exact action** — 08B: XP from confirmed uses with earlier progress kept, skill proposals, versions, turning a skill off.
+
+### 2026-12-22 · 08B · Done · from a30f0a4
+
+- **Built** — `skill_growth.py`. A reviewed lesson that helped in three separate pieces of work, with nothing against it, is offered as a skill: its examples, who could use it, which commands it names, and the full diff. A yes needs the code of that exact text and makes it yours only; reading by others and sharing stay separate steps. A no is remembered for that text of the lesson. It replaces the old offer after three lessons that share a word.
+- **Going back** — each approved text of a skill is kept on this computer (20 per skill), and so is what an edit, an install or a draft replaces. Only a version you reviewed can be restored. `skills off` takes a skill out of every prompt and out of sharing, and no hive skill of the same name steps in.
+- **XP** — accepted lessons, skills in use, each shared lesson once, and confirmed help (at most five per lesson or skill). Recalls earn nothing any more; what they had earned is frozen and kept. The page lists what each point is for and why the level changed.
+- **Everywhere** — `mishmish skills grow|decline|versions|restore|off|on`, buttons on the Skills page, a line in the Garden.
+- **Tests** — new `test_skill_growth.py` (19). Tests of the old offer in `test_delegation.py`, `test_knowledge.py` and `test_growth.py` were changed on purpose. Last run: 13 related files in parallel, 475 passed (macOS, Python 3.10). CI was not run.
+- **Found on the way** — a private skill that was turned off vanished from the list, `skills versions` crashed in the terminal, and the newer sharing page would have sent a skill that is off. All three are fixed and tested.
+- **Limits** — the draft is the lesson in a skill's shape, so it is as good as the lesson. A level change is noted when somebody looks at it, not at the moment it happens.
+- **Rollback** — turn the skill off or restore a version. Removing the feature leaves lessons and skills as they are.
+- **Next exact action** — 08C: presets in `brains.py`, filter first and then rank, Private checked at the one place where a brain is made.
 
 ### Template for the next update
 

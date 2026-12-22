@@ -7,6 +7,7 @@ import builtins
 import getpass
 import json
 import sys
+import time
 from dataclasses import replace
 from typing import Callable
 from pathlib import Path
@@ -662,7 +663,6 @@ def _consent_flow(ws: Workspace) -> None:
 def _start_login_checks(agent) -> None:
     """Now and then, run the vendors' free status commands, so an expired login shows up before it's needed."""
     import threading
-    import time
 
     from .router import LOGIN_SWEEP_SECONDS
     from .tools import send_notification
@@ -743,7 +743,6 @@ def _print_brain_summary(ws) -> None:
 
 def cmd_serve(args) -> int:
     """Run every enabled channel without a terminal REPL (e.g. on a server)."""
-    import time
 
     from .channels.manager import MANAGER
 
@@ -1097,7 +1096,7 @@ def cmd_rules(args) -> int:
 
 
 def cmd_skills(args) -> int:
-    from . import skills
+    from . import skill_growth, skills
 
     ws = _load(args)
     try:
@@ -1119,20 +1118,44 @@ def cmd_skills(args) -> int:
             for name in skills.install(ws, args.target, overwrite=args.force):
                 print(f"{garden.paint('✓', 'leaf')} installed {name}")
             print(garden.dim("   You can use it now. Groups and the hive get it once you look at it: mishmish knowledge review"))
+        elif args.action == "grow":
+            found = skill_growth.drafts(ws)
+            if args.target:
+                print(f"{garden.paint('✓', 'leaf')} Saved the skill {skill_growth.accept(ws, args.target, args.version or '')}. Only you use it so far.")
+            for draft in found if not args.target else ():
+                print(f"{skill_growth.describe(draft)}\n")
+                print(garden.dim(f"   Yes: mishmish skills grow {draft['lesson']} {draft['code']}\n   No:  mishmish skills decline {draft['lesson']}\n"))
+            if not found and not args.target:
+                print(f"No lesson is ready. One is offered once it helped in {skill_growth.NEEDED} separate pieces of work: mishmish experience evidence")
+        elif args.action == "decline":
+            skill_growth.decline(ws, args.target or "")
+            print("Fine. It isn't offered again unless the lesson changes.")
+        elif args.action in ("on", "off"):
+            print(skill_growth.turn(ws, args.target or "", args.action == "on"))
+        elif args.action == "versions":
+            for row in skill_growth.versions(ws, args.target or ""):
+                print(f"  {row['version']}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(row['at']))}  "
+                      + ("in use · " if row["current"] else "") + ("reviewed" if row["reviewed"] else "not reviewed") + garden.dim(f" · {row['why']}"))
+            print(garden.dim("   Go back: mishmish skills restore NAME VERSION"))
+        elif args.action == "restore":
+            print(skill_growth.restore(ws, args.target or "", args.version or ""))
         elif args.action == "remove":
             print(f"Removed {skills.remove(ws, args.target or '')}")
         elif args.action == "share":
             print(f"{garden.paint('✓', 'leaf')} shared with the hive: {skills.share(ws, args.target or '')}")
         else:
-            found = skills.all_skills(ws)
+            found, off = skills.known_to_you(ws), skill_growth.turned_off(ws)
             if not found:
                 print("No skills yet. Ask your mishmish to \"save that as a skill\", or: mishmish skills new NAME")
                 return 0
             width = max(len(s.name) for s in found)
             for s in found:
-                where = garden.dim(f" ({s.source})") if s.source != "own" else ""
+                where = garden.dim((f" ({s.source})" if s.source != "own" else "") + (" (off)" if s.path.name in off else ""))
                 print(f"  {garden.paint('✿', 'leaf')} {s.name:<{width}}  {s.description}{where}")
-            print(garden.dim("\n   mishmish skills show NAME · new · install · share · remove"))
+            ready = len(skill_growth.drafts(ws))
+            if ready:
+                print(f"\n   {ready} lesson(s) proved themselves and could become a skill: mishmish skills grow")
+            print(garden.dim("\n   mishmish skills show NAME · new · install · share · remove · grow · versions · restore · off · on"))
     except (ValueError, OSError) as e:
         print(f"✗ {e}")
         return 1
@@ -1937,9 +1960,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--clear", action="store_true")
     s.set_defaults(func=cmd_rules)
 
-    s = sub.add_parser("skills", help="skills your mishmish knows: list, show, new, install, share, remove")
-    s.add_argument("action", nargs="?", choices=("list", "show", "new", "install", "share", "remove"), default="list")
-    s.add_argument("target", nargs="?", help="skill name, or for install: a folder, git URL or hive skill name")
+    s = sub.add_parser("skills", help="skills your mishmish knows: list, show, new, install, share, grow, versions, off, remove")
+    s.add_argument("action", nargs="?", choices=("list", "show", "new", "install", "share", "remove", "grow", "decline", "versions", "restore", "off", "on"),
+                   default="list")
+    s.add_argument("target", nargs="?", help="skill name, or for install: a folder, git URL or hive skill name, or for grow and decline: a lesson's id")
+    s.add_argument("version", nargs="?", help="for `restore`: the version, for `grow`: the code of the text you read")
     s.add_argument("--description", help="for `new`: what it does and when to use it")
     s.add_argument("--force", action="store_true", help="for `install`: replace a skill with the same name")
     s.set_defaults(func=cmd_skills)

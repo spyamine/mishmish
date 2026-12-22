@@ -25,7 +25,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import experience, homestore, knowledge, policy, registry, skills
+from . import experience, homestore, knowledge, policy, registry, skill_growth, skills
 from .workspace import CONFIG_FILE, Workspace, WorkspaceError
 
 HIVE = "hive"
@@ -207,6 +207,8 @@ def _chosen(ws: Workspace, item_id: str) -> knowledge.Item:
         raise SharingError("Only this project's own lessons and skills can go to another one. Teach a fact as a lesson first.")
     if item.visibility != knowledge.PROJECT:
         raise SharingError(f"“{item.title}” is only yours here. Let others read it first, on the Knowledge page: then it can go.")
+    if item.kind == "skill" and Path(item.source).name in skill_growth.turned_off(ws):
+        raise SharingError(f"You turned “{item.title}” off. Turn it on before sharing it.")
     return item
 
 

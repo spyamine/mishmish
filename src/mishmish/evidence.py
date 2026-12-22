@@ -82,7 +82,7 @@ def _find(ws: Workspace, name: str):
 
     kind, _, rest = name.partition(":")
     if kind == "skill":
-        found = next((s for s in skills.all_skills(ws) if s.path.name == rest), None)
+        found = next((s for s in skills.everything(ws) if s.path.name == rest), None)
         if found is None:
             raise EvidenceError(f"No skill named '{rest}'.")
         return found
@@ -203,6 +203,9 @@ class Book:
                 own = [v for v in self.verdicts.get(use["item"], ()) if v["use_id"] == use["id"]]
                 if own:
                     use.update(result=own[-1]["verdict"], by="you", note=own[-1]["note"])
+                whole = next((v for v in reversed(self.verdicts.get(use["item"], ())) if v["whole"] and v["version"] == use["version"]), None)
+                use["superseded"] = bool(whole and use["id"] != whole["use_id"] and use["at"] < whole["at"]
+                                         and use["result"] not in (UNSURE, whole["verdict"]))
                 self.uses.setdefault(use["item"], []).append(use)
 
 
@@ -219,25 +222,32 @@ def _came_of(store: tasks.Tasks, db, task: str, attempt: int) -> tuple[str, str]
     return UNSURE, ""
 
 
+def _by_work(rows: list[dict]) -> dict[str, dict]:
+    """The last attempt that says something speaks for its work."""
+    found: dict[str, dict] = {}
+    for row in rows:
+        if row["how"] is None or row["superseded"]:
+            continue
+        last = found.get(row["work"])
+        if last is None or row["result"] != UNSURE or last["result"] == UNSURE:
+            found[row["work"]] = row
+    return found
+
+
+def confirmed(ws: Workspace) -> dict[str, int]:
+    """How much separate work each lesson and skill helped, over all its texts, also when it is gone by now."""
+    book = Book(ws)
+    return {item: count for item, rows in book.uses.items() if (count := sum(1 for r in _by_work(rows).values() if r["result"] == WORKED))}
+
+
 def standing(ws: Workspace, thing, book: Book | None = None) -> dict:
     """How this lesson or skill has done, as it is written now, and everything ever noted about it, newest first."""
     book, item, text = book or Book(ws), item_id(thing), version(ws, thing)
     rows = book.uses.get(item, [])
     verdicts = book.verdicts.get(item, [])
-    whole = next((v for v in reversed(verdicts) if v["whole"] and v["version"] == text), None)
-    uses, by_work = [], {}
-    for row in rows:
-        if row["how"] is None:
-            continue
-        current = row["version"] == text
-        superseded = bool(whole and current and row["id"] != whole["use_id"] and row["at"] < whole["at"]
-                          and row["result"] not in (UNSURE, whole["verdict"]))
-        uses.append({key: row[key] for key in ("id", "task", "attempt", "how", "version", "at", "result", "by", "note")}
-                    | {"current": current, "superseded": superseded})
-        if current and not superseded:
-            last = by_work.get(row["work"])
-            if last is None or row["result"] != UNSURE or last["result"] == UNSURE:
-                by_work[row["work"]] = row  # the last attempt that says something speaks for that work
+    uses = [{key: row[key] for key in ("id", "task", "attempt", "how", "version", "at", "result", "by", "note", "superseded")}
+            | {"current": row["version"] == text} for row in rows if row["how"] is not None]
+    by_work = _by_work([row for row in rows if row["version"] == text])
     found = {result: [r for r in by_work.values() if r["result"] == result] for result in (WORKED, FAILED, UNSURE)}
     good, bad = found[WORKED], found[FAILED]
     if good and bad:

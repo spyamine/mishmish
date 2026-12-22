@@ -131,11 +131,20 @@ def all_skills(ws: Workspace) -> list[Skill]:
     return found
 
 
+def known_to_you(ws: Workspace) -> list[Skill]:
+    """Every skill you have: also the ones only you may use, and the ones you turned off. Not a proposal you haven't read yet."""
+    from . import context
+
+    found = usable(ws, context.at_this_computer(ws), with_off=True)
+    names = {s.name for s in found}
+    return found + [s for s in all_skills(ws) if s.name not in names]
+
+
 def get(ws: Workspace, name: str) -> Skill:
-    for skill in all_skills(ws):
+    for skill in known_to_you(ws):
         if skill.name == name or skill.path.name == name:
             return skill
-    known = ", ".join(s.name for s in all_skills(ws)) or "none yet"
+    known = ", ".join(s.name for s in known_to_you(ws)) or "none yet"
     raise SkillError(f"No skill named '{name}'. Known skills: {known}.")
 
 
@@ -147,13 +156,17 @@ def everything(ws: Workspace) -> list[Skill]:
             *_load_dir(builtin_dir(), "built-in")]
 
 
-def usable(ws: Workspace, who=None) -> list[Skill]:
+def usable(ws: Workspace, who=None, with_off: bool = False) -> list[Skill]:
     """What `who` (context.Audience; None: whoever reads the turn on this thread) may open. What others may not read is gone before
     names are compared, so it can't hide one they may use. A proposal counts once you trusted it, and only for you."""
     from . import context, knowledge
+    from .skill_growth import turned_off
 
     who, book, found = who or context.here(ws), knowledge.Ledger(ws), {}
+    off = set() if with_off else turned_off(ws)
     for skill in everything(ws) if who else ():
+        if skill.path.name in off:
+            continue
         item = knowledge.judged_skill(ws, skill, book)
         if context.may_read(ws, who, item) and item.trust != knowledge.UNREVIEWED:
             found.setdefault(skill.name, skill)
@@ -255,6 +268,11 @@ def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
     from . import knowledge
 
     knowledge.refuse_while_busy(ws)
+    if overwrite:  # which ones it replaces is known only once it has been fetched
+        from . import skill_growth
+
+        for skill in _load_dir(own_dir(ws), "own"):
+            skill_growth.keep(ws, skill, "before an install that may replace it")
     names = _install(ws, source, overwrite)
     knowledge.owner_wrote(ws, *(f"skills/{name}" for name in names))
     for name in names:
@@ -305,12 +323,16 @@ def share(ws: Workspace, name: str, overwrite: bool = True, *, receipt: bool = T
 
     knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     skill = get(ws, name)
+    from .skill_growth import turned_off
+
+    if skill.path.name in turned_off(ws):
+        raise SkillError(f"You turned '{name}' off. Turn it on before sharing it.")
     if skill.source != "own":
         raise SkillError(f"'{name}' is already in the hive." if skill.source == "hive" else f"'{name}' already comes with every mishmish.")
     from .experience import scrub
 
     if not knowledge.skill_readable(ws, skill):
-        raise SkillError(f"You haven't let others read '{name}' as it is now. Look at it first: mishmish knowledge promote skill:{skill.path.name}")
+        raise SkillError(f"You haven't let others read '{name}' as it is now. Look at it first: mishmish knowledge promote {knowledge.skill_id(ws, skill)}")
     if scrub(skill.read()) != skill.read():
         raise SkillError(f"'{name}' looks like it contains a secret (key or token). Remove it before sharing.")
     dest_root = hive_dir(ws)

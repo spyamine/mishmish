@@ -23,7 +23,7 @@ from .brains import resolve_chain as brains_resolve
 from .failures import classify
 from .providers import Provider
 from .router import Brain, Router, Turn, one_shot_request
-from .safety import ALLOW, ALWAYS, is_plain, mode_for
+from .safety import ALLOW, ALWAYS, DENY, is_plain, mode_for
 from .tools import ToolBox
 from .mission_runner import MissionRunner
 from .work_service import WorkRequest, WorkService
@@ -963,19 +963,20 @@ class Agent:
             suggestion = delegate.suggest_skill(self.ws)
             if not suggestion:
                 return
-            listing = delegate.skill_listing(suggestion)
-            question = f"These lessons about {suggestion['word']} keep coming up:\n{listing}\nSave them as a skill?"
-            if approver is None or len(question) > MAX_QUESTION_CHARS or not is_plain(question, max_lines=30):
+            from . import skill_growth
+
+            question = f"{skill_growth.describe(suggestion)}\n\nSave it as a skill?"
+            if approver is None or len(question) > MAX_QUESTION_CHARS or not is_plain(question, max_lines=60):
                 # Too long to show in full here means it isn't offered here: a skill is followed as instructions.
-                say(f"💡 Lessons about {suggestion['word']} keep coming up. To save them as a skill: "
-                    f"`mishmish skills new {suggestion['name']}`.")
+                say(f"💡 “{suggestion['title']}” worked {len(suggestion['examples'])} times and could become a skill. Read it first: "
+                    "the Skills page, or `mishmish skills grow`.")
                 return
-            request = one_shot_request(f"saving a skill called {suggestion['name']}", question, "similar lessons keep coming up")
-            if approver(request) in (ALLOW, ALWAYS):
-                skill = delegate.create_skill(self.ws, suggestion)
-                say(f"🌿 Saved the skill {skill.name}.")
-            else:
-                delegate.decline_skill(self.ws, suggestion)
+            request = one_shot_request(f"saving a skill called {suggestion['name']}", question, "the lesson it is made of proved itself")
+            answer = approver(request)
+            if answer in (ALLOW, ALWAYS):
+                say(f"🌿 Saved the skill {skill_growth.accept(self.ws, suggestion['lesson'], suggestion['code'])}. Only you use it so far.")
+            elif answer == DENY:  # no answer in time isn't a no
+                skill_growth.decline(self.ws, suggestion["lesson"])
         except Exception:
             pass
 

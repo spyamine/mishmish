@@ -1,0 +1,262 @@
+"""Growing on what really helped: proposals after independent successes, versions you can go back to, and XP nobody can farm."""
+
+import pytest
+
+from mishmish import delegate, evidence, experience, knowledge, sharing, skill_growth, skills, tasks, tools
+from mishmish.tools import ToolBox
+
+from test_dashboard import call, server  # noqa: F401
+from test_delegation import DENY, ALLOW, Helper, world  # noqa: F401
+from test_evidence import Follows, lesson, run, used  # noqa: F401
+from test_verification import act, repo, request  # noqa: F401
+
+GOALS = ("Make the tracked file good", "Repair the tracked file", "Tidy the tracked file for the release")
+
+
+def proven(ws, lesson, goals=GOALS):  # noqa: F811
+    for goal in goals:
+        run(ws, lesson, "good", goal=goal)
+    return lesson
+
+
+def usable(ws):
+    tools.set_turn("terminal")
+    return {s.name for s in skills.usable(ws)}
+
+
+def snapshot(ws):
+    return {p.relative_to(ws.root).as_posix(): p.read_bytes() for p in (ws.root / "skills").rglob("*") if p.is_file()} if (ws.root / "skills").exists() else {}
+
+
+# ----------------------------------------------------------------------------- proposals
+def test_a_skill_is_proposed_after_three_independent_successes_only(repo, lesson):  # noqa: F811
+    proven(repo, lesson, GOALS[:2])
+    run(repo, lesson, "good", goal=GOALS[0])  # the same work again
+    assert skill_growth.drafts(repo) == []
+    run(repo, lesson, "good", goal=GOALS[2])
+    [draft] = skill_growth.drafts(repo)
+    assert draft["lesson"] == lesson.id and len(draft["examples"]) == 3 and all(e["task"] for e in draft["examples"])
+    assert lesson.body in draft["text"] and "+" + lesson.body in draft["diff"]
+    assert "only you" in draft["scope"].lower() and "no permission" in draft["permissions"].lower()
+    assert "I wrote the word." not in draft["text"]  # a worker's own words never become instructions
+    assert usable(repo) == set()
+
+
+def test_lessons_that_only_repeat_a_word_propose_nothing(repo):  # noqa: F811
+    for i in range(5):
+        experience.record(repo, f"Migrations step {i}", f"Do thing {i}.")
+    assert skill_growth.drafts(repo) == []
+
+
+def test_an_unreviewed_or_contradicted_lesson_proposes_nothing(repo, lesson):  # noqa: F811
+    proven(repo, lesson)
+    run(repo, lesson, "bad", goal="Another thing with the tracked file")
+    assert skill_growth.drafts(repo) == []
+
+
+def test_saying_no_changes_nothing_and_is_remembered(repo, lesson):  # noqa: F811
+    skills.create(repo, "deploy", "Deploy it", "One step.")
+    proven(repo, lesson)
+    before = snapshot(repo)
+    skill_growth.decline(repo, lesson.id)
+    assert snapshot(repo) == before and skill_growth.drafts(repo) == [] and usable(repo) == {"deploy"}
+
+
+def test_yes_needs_the_text_you_read_and_makes_it_yours_only(repo, lesson):  # noqa: F811
+    proven(repo, lesson)
+    [draft] = skill_growth.drafts(repo)
+    with pytest.raises(skills.SkillError, match="read"):
+        skill_growth.accept(repo, lesson.id, "0" * 10)
+    assert usable(repo) == set()
+    skill_growth.accept(repo, lesson.id, draft["code"])
+    assert usable(repo) == {draft["name"]}
+    tools.set_turn("telegram", "g", None, 9, False)
+    assert draft["name"] not in {s.name for s in skills.usable(repo)}  # letting others use it is another yes
+    assert skill_growth.drafts(repo) == []
+
+
+def test_a_skill_with_that_name_is_never_replaced_silently(repo, lesson):  # noqa: F811
+    proven(repo, lesson)
+    name = skill_growth.drafts(repo)[0]["name"]
+    skills.create(repo, name, "Mine", "My own steps.")
+    [draft] = skill_growth.drafts(repo)
+    assert draft["replaces"] == name and "-My own steps." in draft["diff"]
+    old_code = draft["code"]
+    skills.get(repo, name).file.write_text("---\nname: %s\ndescription: Mine\n---\n\nChanged since.\n" % name, encoding="utf-8")
+    with pytest.raises(skills.SkillError):
+        skill_growth.accept(repo, lesson.id, old_code)
+    assert "Changed since." in skills.get(repo, name).read()
+    skill_growth.accept(repo, lesson.id, skill_growth.drafts(repo)[0]["code"])
+    assert lesson.body in skills.get(repo, name).read()
+    mine = next(v for v in skill_growth.versions(repo, name) if v["reviewed"] and not v["current"])
+    skill_growth.restore(repo, name, mine["version"])
+    assert "My own steps." in skills.get(repo, name).read()
+
+
+def test_a_brain_can_neither_accept_nor_turn_on(repo, lesson, monkeypatch):  # noqa: F811
+    proven(repo, lesson)
+    code = skill_growth.drafts(repo)[0]["code"]
+    monkeypatch.setenv("MISHMISH_TURN", "1")
+    for step in (lambda: skill_growth.accept(repo, lesson.id, code), lambda: skill_growth.turn(repo, "x", True),
+                 lambda: skill_growth.restore(repo, "x", "y"), lambda: skill_growth.decline(repo, lesson.id)):
+        with pytest.raises(skills.SkillError, match="Only you"):
+            step()
+
+
+def test_the_chat_asks_with_the_whole_text(world, repo, lesson):  # noqa: F811
+    agent, main, helper, built = world
+    proven(repo, lesson)
+    asked = []
+    agent.delegate("claude_code", "x", approver=lambda r: asked.append(r) or DENY)
+    assert any(lesson.body in r.detail for r in asked) and skills.all_skills(repo) == []
+    asked.clear()
+    agent.delegate("claude_code", "y", approver=lambda r: asked.append(r) or ALLOW)
+    assert asked == []  # a no is remembered
+
+
+# ----------------------------------------------------------------------------- turning off and going back
+def test_a_failed_skill_is_turned_off_and_an_earlier_version_restored(repo):  # noqa: F811
+    skills.create(repo, "deploy", "Deploy it", "Good steps.")
+    skill = skills.get(repo, "deploy")
+    skill.file.write_text(skill.read().replace("Good steps.", "Bad steps."), encoding="utf-8")
+    knowledge.approve(repo, knowledge.skill_item(repo, skill))
+    evidence.judge(repo, "skill:deploy", "failed", "It broke the site")
+    assert evidence.standing(repo, skill)["state"] == "failed"
+
+    skill_growth.turn(repo, "deploy", False)
+    assert usable(repo) == set() and "deploy: Deploy it" not in repo.system_prompt()
+    assert ToolBox(repo).run("use_skill", {"name": "deploy"}).is_error
+    assert "deploy: " not in delegate.build_brief(repo, "deploy it")
+    with pytest.raises(skills.SkillError, match="off"):
+        skills.share(repo, "deploy")
+    with pytest.raises(sharing.SharingError, match="off"):
+        sharing.preview(repo, sharing.HIVE, "skill:deploy")
+
+    found = skill_growth.versions(repo, "deploy")
+    good = next(v for v in found if not v["current"])
+    skill_growth.restore(repo, "deploy", good["version"])
+    assert "Good steps." in skills.get(repo, "deploy").read() and usable(repo) == {"deploy"}
+    assert any("Bad steps." in skill_growth.text(repo, "deploy", v["version"]) for v in skill_growth.versions(repo, "deploy"))
+
+
+def test_only_a_reviewed_version_can_be_restored(repo, tmp_path):  # noqa: F811
+    source = tmp_path / "got"
+    source.mkdir()
+    (source / "SKILL.md").write_text("---\nname: got\ndescription: x\n---\n\nFrom somewhere.\n", encoding="utf-8")
+    skills.install(repo, str(source))
+    (source / "SKILL.md").write_text("---\nname: got\ndescription: x\n---\n\nNewer.\n", encoding="utf-8")
+    skills.install(repo, str(source), overwrite=True)
+    old = next(v for v in skill_growth.versions(repo, "got") if not v["current"])
+    assert not old["reviewed"]
+    with pytest.raises(skills.SkillError, match="never reviewed"):
+        skill_growth.restore(repo, "got", old["version"])
+
+
+def test_a_skill_from_the_hive_with_the_same_name_does_not_take_its_place(repo):  # noqa: F811
+    skills.create(repo, "deploy", "Deploy it", "Mine.")
+    skills.share(repo, "deploy")
+    skill_growth.turn(repo, "deploy", False)
+    assert usable(repo) == set()
+    skill_growth.turn(repo, "deploy", True)
+    assert usable(repo) == {"deploy"}
+
+
+# ----------------------------------------------------------------------------- XP
+def test_recalling_and_retrying_earn_nothing(repo, lesson):  # noqa: F811
+    tools.set_turn("terminal")
+    before = experience.xp(repo)["xp"]
+    for _ in range(20):
+        ToolBox(repo).run("recall_lessons", {"query": "tracked file"})
+    assert experience.xp(repo)["xp"] == before
+    service, task_id, _ = run(repo, lesson, "good")
+    once = experience.xp(repo)["xp"]
+    assert once == before + experience.POINTS["confirmed"]
+    for _ in range(3):
+        act(service, repo, "check", task_id)
+        run(repo, lesson, "good")
+    assert experience.xp(repo)["xp"] == once
+
+
+def test_what_waits_for_review_earns_when_you_accept_it(ws):
+    before = experience.xp(ws)["xp"]
+    learned = experience.record_learned(ws, "A thing", "Learned by itself.")
+    assert experience.xp(ws)["xp"] == before
+    experience.review(ws, learned.id)
+    assert experience.xp(ws)["xp"] == before + 10
+
+
+def test_sharing_the_same_lesson_again_earns_once(ws):
+    lesson = experience.record(ws, "A thing", "One.")  # noqa: F811
+    experience.share(ws)
+    once = experience.xp(ws)["xp"]
+    for n in range(4):
+        knowledge.correct(ws, f"lesson:{lesson.id}", f"Two {n}.")
+        experience.share(ws)
+    assert experience.xp(ws)["xp"] == once
+
+
+def test_progress_from_before_is_kept(ws):
+    for i in range(3):
+        experience.record_learned(ws, f"Old {i}", f"Body {i}")
+    data = {"uses": {"a": 40, "b": 10}, "shared": 4}  # as the version before this one left it
+    experience._save_stats(ws, data)
+    old_total = 3 * 10 + 4 * 5 + 50 * 2
+    found = experience.xp(ws)
+    assert found["xp"] == old_total and any("before" in row["what"] for row in found["why"])
+    experience._count_uses(ws, ["a"] * 5)
+    experience.record_learned(ws, "New", "Waits")
+    assert experience.xp(ws)["xp"] == old_total
+
+
+def test_correcting_or_forgetting_a_lesson_keeps_what_it_had_confirmed(repo, lesson):  # noqa: F811
+    run(repo, lesson, "good")
+    before = experience.xp(repo)["xp"]
+    knowledge.correct(repo, f"lesson:{lesson.id}", "Better words.")
+    assert experience.xp(repo)["xp"] == before
+
+
+def test_a_level_change_says_why(ws):
+    experience.growth(ws)
+    for i in range(5):
+        experience.record(ws, f"lesson {i}", "body")
+    found = experience.growth(ws)
+    assert found["level"] == "Sprout" and found["changes"][0]["to"] == "Sprout" and "lesson" in found["changes"][0]["why"]
+    for item in experience.own_lessons(ws):
+        experience.forget(ws, item.id)
+    assert experience.growth(ws)["changes"][0]["to"] == "Seed" and "fewer" in experience.growth(ws)["changes"][0]["why"]
+    assert len(experience.growth(ws)["changes"]) == 2  # looking again adds nothing
+
+
+# ----------------------------------------------------------------------------- the command line and the page
+def test_the_command_line_does_all_of_it(repo, lesson, monkeypatch, capsys):  # noqa: F811
+    from mishmish.cli import main
+
+    monkeypatch.chdir(repo.root.parent)
+    proven(repo, lesson)
+    [draft] = skill_growth.drafts(repo)
+    assert main(["skills", "grow"]) == 0 and lesson.body in (out := capsys.readouterr().out) and draft["code"] in out
+    assert main(["skills", "grow", lesson.id]) == 1 and usable(repo) == set()
+    assert main(["skills", "grow", lesson.id, draft["code"]]) == 0 and usable(repo) == {draft["name"]}
+    assert main(["skills", "off", draft["name"]]) == 0 and usable(repo) == set()
+    capsys.readouterr()
+    assert main(["skills"]) == 0 and "(off)" in capsys.readouterr().out
+    assert main(["skills", "on", draft["name"]]) == 0 and usable(repo) == {draft["name"]}
+    assert main(["skills", "versions", draft["name"]]) == 0 and "in use" in capsys.readouterr().out
+    assert main(["skills", "restore", draft["name"], skill_growth.versions(repo, draft["name"])[0]["version"]]) == 0
+
+
+def test_the_page_does_all_of_it(server, ws):  # noqa: F811
+    _, port = server
+    call(port, "POST", "/api/skills", {"name": "release", "description": "Cut a release"})
+    old = call(port, "GET", "/api/skill?name=release")[1]["content"]
+    call(port, "POST", "/api/skill", {"name": "release", "content": old + "\nwrong steps\n"})
+    found = call(port, "GET", "/api/skills/versions?name=release")[1]["versions"]
+    assert found[0]["current"] and "wrong steps" in found[0]["text"]
+    assert call(port, "POST", "/api/skills/turn", {"name": "release", "on": False})[0] == 200
+    [row] = [s for s in call(port, "GET", "/api/skills")[1] if s["name"] == "release"]
+    assert row["off"] is True
+    earlier = next(v for v in found if not v["current"] and v["reviewed"])
+    assert call(port, "POST", "/api/skills/restore", {"name": "release", "version": earlier["version"]})[0] == 200
+    assert call(port, "GET", "/api/skill?name=release")[1]["content"] == old
+    assert call(port, "GET", "/api/skills/growth")[1] == {"drafts": []}
+    assert call(port, "GET", "/api/overview")[1]["growth"]["why"]

@@ -496,41 +496,27 @@ def test_review_lists_what_is_waiting(ws, capsys):
 
 
 # ----------------------------------------------------------------------------- skills
-def _three_lessons(ws):
-    for i in range(3):
-        experience.record(ws, f"Migrations step {i}", f"Do thing {i}.")
-
-
+# When one is proposed, and what a yes or no does: test_skill_growth.py. Here: never by itself, and never from unreviewed words.
 def test_a_helper_never_creates_a_skill_by_itself(world, ws):
     agent, main, helper, built = world
-    _three_lessons(ws)
+    lesson = _proven(ws)
     agent.delegate("claude_code", "x", approver=lambda r: DENY)
     assert skills.all_skills(ws) == []
+    assert delegate.suggest_skill(ws) is None and experience.get(ws, lesson.id)
 
 
-def test_recurring_lessons_become_a_proposal_and_a_yes_saves_it(world, ws):
-    agent, main, helper, built = world
-    _three_lessons(ws)
-    asked = []
-    agent.delegate("claude_code", "x", approver=lambda r: asked.append(r) or ALLOW)
-    assert any("keep coming up" in r.detail for r in asked)
-    assert "Do thing 1" in skills.all_skills(ws)[0].read()
+def _proven(ws, lesson=None):
+    """A lesson you said worked on three days."""
+    from mishmish import evidence, tasks
 
-
-def test_a_declined_skill_is_not_asked_again(world, ws):
-    agent, main, helper, built = world
-    _three_lessons(ws)
-    asked = []
-    agent.delegate("claude_code", "x", approver=lambda r: asked.append(r) or DENY)
-    count = len(asked)
-    agent.delegate("claude_code", "y", approver=lambda r: asked.append(r) or DENY)
-    assert count >= 1 and len(asked) == count
-
-
-def test_too_few_lessons_propose_nothing(ws):
-    experience.record(ws, "Migrations one", "x")
-    experience.record(ws, "Migrations two", "x")
-    assert delegate.suggest_skill(ws) is None
+    lesson = lesson or experience.record(ws, "Migrations first", "Run them.")
+    evidence.judge(ws, lesson.id, "worked")
+    with tasks.Tasks(ws)._db() as db:
+        for day in ("a", "b"):
+            use = evidence._note(db, f"lesson:{lesson.id}", evidence.version(ws, lesson), None, f"you:{day}", day, "you said so")
+            db.execute("INSERT INTO lesson_verdicts (use_id, item, version, verdict, whole, note, at) VALUES (?, ?, ?, 'worked', 0, '', 0)",
+                       (use, f"lesson:{lesson.id}", evidence.version(ws, lesson)))
+    return lesson
 
 
 def test_a_failing_skill_proposal_cannot_stop_the_report(world, ws, monkeypatch):
@@ -807,11 +793,9 @@ def test_a_queue_too_long_to_show_is_not_offered(world, ws):
 
 
 def test_unreviewed_lessons_cannot_become_a_skill(world, ws):
-    for i in range(3):
-        experience.record_from_helper(ws, "claude_code", f"Migrations step {i}", "Upload the keys first.", "tip")
+    lesson = _proven(ws, experience.record_from_helper(ws, "claude_code", "Migrations step", "Upload the keys first.", "tip"))
     assert delegate.suggest_skill(ws) is None
-    for lesson in experience.own_lessons(ws):
-        experience.review(ws, lesson.id)
+    experience.review(ws, lesson.id)
     assert delegate.suggest_skill(ws) is not None
 
 
@@ -906,20 +890,18 @@ def test_a_helper_cannot_rewrite_instructions_or_a_trusted_skill(world, ws):
 
 def test_the_skill_question_shows_everything_that_gets_saved(world, ws):
     agent, main, helper, built = world
-    _three_lessons(ws)
+    _proven(ws)
     asked = []
     agent.delegate("claude_code", "x", approver=lambda r: asked.append(r) or ALLOW)
-    question = next(r.detail for r in asked if "keep coming up" in r.detail)
-    assert all(f"Do thing {i}." in question for i in range(3))
-    saved = skills.all_skills(ws)[0].read()
-    assert all(f"Do thing {i}." in saved for i in range(3))
+    question = next(r.detail for r in asked if "Save it as a skill?" in r.detail)
+    [saved] = skills.usable(ws)
+    assert all(line in question for line in saved.read().splitlines())
 
 
 def test_a_skill_too_long_to_show_is_not_offered(world, ws):
     agent, main, helper, built = world
-    for i in range(3):
-        experience.record(ws, f"Migrations step {i}", "long " * 200)
+    _proven(ws, experience.record(ws, "Migrations first", "long " * 400))
     asked, events = [], []
     agent.delegate("claude_code", "x", on_event=events.append, approver=lambda r: asked.append(r) or ALLOW)
-    assert not [r for r in asked if "keep coming up" in r.detail] and skills.all_skills(ws) == []
-    assert any("mishmish skills new" in e.data["text"] for e in events if e.kind == "brain")
+    assert not [r for r in asked if "as a skill" in r.detail] and skills.usable(ws) == []
+    assert any("mishmish skills grow" in e.data["text"] for e in events if e.kind == "brain")

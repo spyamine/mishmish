@@ -602,8 +602,12 @@ Only the machine-local safety section can select a profile. Strict and read-only
 - **Experience** (`experience.py`): one Markdown file per lesson in `.mishmish/experience/`. `Agent.run` passes each
   user message through `auto_recall`, which keyword-scores lessons (title ×3, tags ×2, body ×1) and appends the best
   matches inside `<experience>` to the message, not the system prompt, so the cached prefix is untouched.
-  Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn). XP and the level are computed
-  from files and counts; the runtime block shows them.
+  Recall counts live in `experience/stats.json` (git-ignored, so commits don't churn) and earn nothing. XP and the level are
+  computed on each read: accepted lessons, skills in use, lessons shared (each id once) and confirmed help (`evidence.confirmed`,
+  at most 5 per lesson). `before` in the stats freezes what recalls had earned earlier. `growth` notes a level change and why.
+- **Skill growth** (`skill_growth.py`): `drafts` turns a reviewed lesson with 3 confirmed pieces of work into a proposal made of the
+  lesson's words and your own check commands, never a worker's words. `accept` needs the code of the exact text. Approved
+  texts are kept in `private/skill-versions/`, and `private/skills-off.json` is honoured by `skills.usable` and `context.gather`.
 - **Evidence** (`evidence.py`, tables `lesson_uses` and `lesson_verdicts` in the task store): a use is one exact text of a lesson or
   skill, followed in one attempt. The worker names it in its report, and only what its brief told it is accepted. The result is
   computed on each read from `work_checks` and the owner's acceptance, so it can't disagree with the task. `Book` reads it all

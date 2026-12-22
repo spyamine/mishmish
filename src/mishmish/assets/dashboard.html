@@ -290,6 +290,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 <section id="channels"><div class="stack" id="channels-body"></div></section>
 
 <section id="skills">
+  <div class="card" id="skill-drafts" style="margin-bottom:14px" hidden></div>
   <div class="split">
     <div class="card">
       <h3>Skills</h3><div class="list" id="skill-list"></div>
@@ -312,9 +313,12 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
       <div class="row"><b id="skill-name">Pick a skill</b><span class="spacer"></span>
         <button class="btn" id="skill-copy" hidden>Install a copy</button>
         <button class="btn" id="skill-share" disabled>Share to hive</button>
+        <button class="btn" id="skill-turn" hidden>Turn off</button>
+        <button class="btn" id="skill-versions" hidden>Earlier versions</button>
         <button class="btn danger" id="skill-remove" disabled>Remove</button>
         <button class="btn primary" id="skill-save" disabled>Save</button></div>
       <p class="small muted" id="skill-meta">Skills are procedures your mishmish can repeat. Only their name and description sit in its prompt; it opens the rest when a task matches.</p>
+      <div id="skill-history" hidden></div>
       <textarea id="skill-text" class="code" aria-label="Skill contents" style="min-height:50vh" disabled></textarea>
     </div>
   </div>
@@ -808,7 +812,7 @@ async function loadProject() {
         el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
         el("div", { class: "small muted" }, g.next_level ? `${g.xp} XP · ${g.next_xp - g.xp} more to grow into a ${g.next_level}` : `${g.xp} XP · fully grown`),
         el("div", { class: "stats" },
-          ...[["lessons", g.lessons], ["skills", g.skills], ["recalls", g.recalls], ["shared", g.shared], ["conversations", o.sessions]].map(([k, v]) => el("div", {}, el("b", {}, v), el("span", { class: "small muted" }, k)))))),
+          ...[["lessons", g.lessons], ["skills", g.skills], ["times helped", g.confirmed], ["shared", g.shared], ["conversations", o.sessions]].map(([k, v]) => el("div", {}, el("b", {}, v), el("span", { class: "small muted" }, k)))))),
     o.bootstrapping ? card("Not born yet", el("p", {}, "Your mishmish hasn't finished its birth ritual. Say hello in Chat to start it.")) : null,
     card("Brain", el("div", { class: "big" }, o.brain), el("div", { class: "muted small" }, `model: ${o.model}`),
       o.agent_error ? el("p", { class: "small", style: "color:var(--poppy)" }, `Can't think yet: ${o.agent_error}.`) : null,
@@ -1679,20 +1683,56 @@ async function loadSkills() {
   try {
     const list = await api("/api/skills");
     $("skill-list").replaceChildren(...(list.length ? list.map((s) => el("button", { class: s.name === openSkill ? "on" : "", title: s.description, "data-name": s.name, onclick: () => showSkill(s.name) },
-      (s.source === "hive" ? "🐝 " : s.source === "built-in" ? "🌱 " : "✿ ") + s.name)) : [el("div", { class: "muted small" }, "No skills yet. Ask your mishmish to “save that as a skill”, or create one below.")]));
+      (s.source === "hive" ? "🐝 " : s.source === "built-in" ? "🌱 " : "✿ ") + s.name,
+      s.off ? el("div", { class: "small muted" }, "turned off") : s.standing.state !== "never used" ? el("div", { class: "small muted" }, s.standing.words) : null)) : [el("div", { class: "muted small" }, "No skills yet. Ask your mishmish to “save that as a skill”, or create one below.")]));
+    skillRows = Object.fromEntries(list.map((s) => [s.name, s]));
+    showDrafts((await api("/api/skills/growth")).drafts);
   } catch (e) { fail(e); }
+}
+let skillRows = {};
+function showDrafts(drafts) {
+  const box = $("skill-drafts");
+  box.hidden = !drafts.length;
+  box.replaceChildren(el("h3", {}, "Ready to become a skill"), ...drafts.flatMap((d) => [
+    el("p", {}, el("b", {}, d.title), ` helped in ${d.examples.length} separate pieces of work:`),
+    el("ul", { class: "small" }, ...d.examples.map((x) => el("li", {}, `${new Date(x.at * 1000).toLocaleDateString()}: ${x.goal} `, x.task ? el("a", { href: `#work/${x.task}` }, "Open") : null))),
+    hint(d.replaces ? `It would replace your skill ${d.replaces}. That version is kept. Lines with − go, lines with + are new:` : `It would be saved as a new skill called ${d.name}, with exactly this text:`),
+    el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, d.replaces ? d.diff : d.text),
+    hint(`Who: ${d.scope}`), hint(`What it may do: ${d.permissions}`),
+    el("div", { class: "row", style: "margin-bottom:14px" },
+      el("button", { class: "btn small primary", onclick: act(() => api("/api/skills/grow", { lesson: d.lesson, code: d.code }), "🌿 Saved as a skill, only for you") }, "Save this skill"),
+      el("button", { class: "btn small", onclick: act(() => api("/api/skills/decline", { lesson: d.lesson }), "Fine, it isn't offered again") }, "No"))]));
 }
 async function showSkill(name) {
   try {
+    $("skill-history").hidden = true;
     const s = await api(`/api/skill?name=${encodeURIComponent(name)}`);
     openSkill = s.name; openSkillSource = s.source; openSkillVersion = s.version; $("skill-name").textContent = s.name;
     const own = s.source === "own";
     $("skill-meta").textContent = (own ? "This mishmish's skill" : s.source === "built-in" ? "Comes with mishmish, for every project: read-only here. Install a copy to change it." : "From the hive: read-only here. Install a copy to change it.") + (s.files.length ? ` · files: ${s.files.join(", ")} (see Files)` : "");
     $("skill-text").value = s.content; $("skill-text").disabled = !own;
     $("skill-save").disabled = !own; $("skill-remove").disabled = !own; $("skill-share").disabled = !own; $("skill-copy").hidden = own;
+    const off = (skillRows[s.name] || {}).off;
+    $("skill-turn").hidden = false; $("skill-turn").textContent = off ? "Turn on" : "Turn off"; $("skill-turn").dataset.on = off ? "1" : "";
+    $("skill-versions").hidden = !own;
     document.querySelectorAll("#skill-list button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
   } catch (e) { fail(e); }
 }
+$("skill-turn").addEventListener("click", async () => {
+  try { toast((await api("/api/skills/turn", { name: openSkill, on: !!$("skill-turn").dataset.on })).message); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); }
+});
+$("skill-versions").addEventListener("click", async () => {
+  const box = $("skill-history");
+  if (!box.hidden) { box.hidden = true; return; }
+  try {
+    const found = (await api(`/api/skills/versions?name=${encodeURIComponent(openSkill)}`)).versions;
+    box.replaceChildren(...found.map((v) => el("details", { style: "margin:6px 0" },
+      el("summary", {}, `${new Date(v.at * 1000).toLocaleString()} · ${v.current ? "in use" : v.reviewed ? "you approved it" : "never reviewed"} · ${v.why}`),
+      el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, v.text),
+      !v.current && v.reviewed ? el("button", { class: "btn small", onclick: async () => { try { toast((await api("/api/skills/restore", { name: openSkill, version: v.version })).message); await loadSkills(); showSkill(openSkill); } catch (e) { fail(e); } } }, "Go back to this version") : null)));
+    box.hidden = false;
+  } catch (e) { fail(e); }
+});
 $("skill-save").addEventListener("click", act(async () => { openSkillVersion = (await api("/api/skill", { name: openSkill, content: $("skill-text").value, version: openSkillVersion })).version; }, "Skill saved"));
 $("skill-share").addEventListener("click", act(() => api("/api/skills/share", { name: openSkill }), "🐝 Shared with the hive"));
 $("skill-copy").addEventListener("click", async () => { try { await api("/api/skills/install", { source: openSkill }); toast("Installed"); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
@@ -1799,7 +1839,10 @@ async function loadExperience() {
   $("xp-card").replaceChildren(el("h3", {}, "Growth"),
     el("div", { class: "row" }, el("span", { style: "font-size:34px" }, g.flower), el("div", {}, el("div", { class: "big" }, g.level), el("div", { class: "small muted" }, `${g.xp} XP`))),
     el("div", { class: "bar" }, el("div", { style: `width:${pct(g)}%` })),
-    hint("XP: lesson learned +10 · skill +25 · lesson shared +5 · lesson recalled +2 · lesson imported +3."));
+    ...g.why.map((w) => el("div", { class: "row small" }, el("span", {}, `${w.count} ${w.what}`), el("span", { class: "spacer" }), el("span", { class: "muted" }, `${w.xp} XP`))),
+    g.waiting ? hint(`${g.waiting} lesson(s) wait for your review. They earn XP once you accept them.`) : null,
+    ...g.changes.slice(0, 3).map((c) => hint(`${c.at}: from ${c.from} to ${c.to}, with ${c.why}.`)),
+    hint("What you keep and what proves itself earns XP. Recalling a lesson, or trying the same work again, earns nothing."));
   loadAbout();
   searchLessons();
 }

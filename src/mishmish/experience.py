@@ -174,6 +174,7 @@ def _store(ws: Workspace, lesson: Lesson) -> Lesson:
     """Write a lesson where its privacy says. Becoming private, or being reviewed, moves the file."""
     folder = private_dir(ws) if lesson.private else own_dir(ws)
     folder.mkdir(parents=True, exist_ok=True)
+    _keep_earned(ws)
     before, lesson.path = lesson.path, folder / f"{lesson.id}.md"
     if lesson.private:
         from . import privacy
@@ -222,6 +223,23 @@ def stats(ws: Workspace) -> dict:
     return data
 
 
+def _before(ws: Workspace, data: dict) -> dict:
+    """What was earned while recalls and lessons nobody reviewed still counted. It is kept, and doesn't grow any more."""
+    if isinstance(data.get("before"), dict):
+        return data["before"]
+    own = own_lessons(ws)
+    hive = {l.id for l in hive_lessons(ws)}
+    return {"recalls": sum(int(v) for v in data["uses"].values()), "shared": int(data["shared"]),
+            "lessons": [l.id for l in own if unreviewed(l)], "in_hive": [l.id for l in own if l.id in hive]}
+
+
+def _keep_earned(ws: Workspace) -> None:
+    """Write that down once, before anything new could be taken for it."""
+    data = stats(ws)
+    if "before" not in data:
+        _save_stats(ws, {**data, "before": _before(ws, data)})
+
+
 def _save_stats(ws: Workspace, data: dict) -> None:
     path = _stats_path(ws)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +251,7 @@ def _save_stats(ws: Workspace, data: dict) -> None:
 def _count_uses(ws: Workspace, ids: list[str]) -> None:
     if not ids:
         return
+    _keep_earned(ws)
     data = stats(ws)
     for lesson_id in ids:
         data["uses"][lesson_id] = int(data["uses"].get(lesson_id, 0)) + 1
@@ -458,6 +477,7 @@ def share(ws: Workspace, ids: list[str] | None = None, *, receipt: bool = True) 
 
     knowledge.settle(ws)  # what leaves the project is what you approved, not what an unfinished turn left
     book = knowledge.Ledger(ws)
+    _keep_earned(ws)
     dest = hive_lessons_dir(ws)
     dest.mkdir(parents=True, exist_ok=True)
     shared, skipped = [], []
@@ -484,6 +504,7 @@ def share(ws: Workspace, ids: list[str] | None = None, *, receipt: bool = True) 
     if shared:
         data = stats(ws)
         data["shared"] = int(data.get("shared", 0)) + len(shared)
+        data["shared_ids"] = sorted({*(data.get("shared_ids") or []), *shared} - set(data["before"]["in_hive"]))
         _save_stats(ws, data)
     return shared, skipped
 
@@ -575,16 +596,30 @@ def _import_folder(ws: Workspace, root: Path) -> tuple[int, list[str]]:
 
 
 # ----------------------------------------------------------------------------- growth
-def xp(ws: Workspace) -> dict:
-    from . import skills
+POINTS = {"lesson": 10, "imported": 3, "skill": 25, "shared": 5, "confirmed": 10}
+MOST_CONFIRMED = 5  # pieces of work that count for one lesson or skill
 
-    own = own_lessons(ws)
-    learned = sum(1 for l in own if not l.source or l.source == ws.name)
-    imported = len(own) - learned
-    data = stats(ws)
-    uses = sum(int(v) for v in data["uses"].values())
-    own_skills = sum(1 for s in skills.all_skills(ws) if s.source == "own")
-    total = learned * 10 + imported * 3 + own_skills * 25 + int(data.get("shared", 0)) * 5 + uses * 2
+
+def xp(ws: Workspace) -> dict:
+    """What it earned, and for what. Only what you accepted and what proved itself counts: recalling, retrying and sharing the
+    same thing again earn nothing."""
+    from . import evidence, skill_growth, skills
+
+    own, data = own_lessons(ws), stats(ws)
+    before = _before(ws, data)
+    counted = [l for l in own if not unreviewed(l) or l.id in before["lessons"]]
+    learned = sum(1 for l in counted if not l.source or l.source == ws.name or l.source.startswith(HELPER_SOURCE))
+    imported = len(counted) - learned
+    off = skill_growth.turned_off(ws)
+    own_skills = sum(1 for s in skills.usable(ws, _me(ws)) if s.source == "own" and s.path.name not in off)
+    shared = int(before["shared"]) + len(data.get("shared_ids") or [])
+    helped = sum(min(count, MOST_CONFIRMED) for count in evidence.confirmed(ws).values())
+    why = [{"what": what, "count": count, "xp": count * each} for what, count, each in (
+        ("lessons you kept", learned, POINTS["lesson"]), ("lessons from other projects you kept", imported, POINTS["imported"]),
+        ("skills in use", own_skills, POINTS["skill"]), ("lessons shared", shared, POINTS["shared"]),
+        ("times a lesson or skill helped, confirmed", helped, POINTS["confirmed"]),
+        ("recalls from before only confirmed help counted", int(before["recalls"]), 2)) if count]
+    total = sum(row["xp"] for row in why)
     current = LEVELS[0]
     nxt = None
     for i, level in enumerate(LEVELS):
@@ -595,15 +630,43 @@ def xp(ws: Workspace) -> dict:
         "xp": total, "level": current[1], "flower": current[2], "level_number": LEVELS.index(current) + 1,
         "next_level": nxt[1] if nxt else None, "next_xp": nxt[0] if nxt else None, "level_xp": current[0],
         "lessons": len(own), "learned": learned, "imported": imported, "skills": own_skills,
-        "recalls": uses, "shared": int(data.get("shared", 0)),
+        "recalls": sum(int(v) for v in data["uses"].values()), "shared": shared, "confirmed": helped, "why": why,
+        "waiting": len(own) - len(counted),
     }
+
+
+def _me(ws: Workspace):
+    from .context import at_this_computer
+
+    return at_this_computer(ws)
+
+
+def growth(ws: Workspace) -> dict:
+    """The same, and why the level changed the last times. A change is noted when somebody looks."""
+    found = xp(ws)
+    data = stats(ws)
+    seen = data.get("level_seen") if isinstance(data.get("level_seen"), dict) else None
+    now = {"level": found["level"], "counts": {row["what"]: row["count"] for row in found["why"]}}
+    changes = data.get("levels") or []
+    if seen is None or seen.get("level") != now["level"]:
+        if seen:
+            then = seen.get("counts") or {}
+            parts = [f"{abs(n)} {'more' if n > 0 else 'fewer'} {what}" for what in dict.fromkeys([*now["counts"], *then])
+                     if (n := now["counts"].get(what, 0) - int(then.get(what, 0)))]
+            changes = [{"at": dt.date.today().isoformat(), "from": seen["level"], "to": now["level"], "why": ", ".join(parts)}, *changes][:20]
+        _keep_earned(ws)
+        try:
+            _save_stats(ws, {**stats(ws), "level_seen": now, "levels": changes})
+        except OSError:
+            pass
+    return {**found, "changes": changes}
 
 
 def describe(ws: Workspace) -> str:
     g = xp(ws)
     tail = f", {g['next_xp'] - g['xp']} XP to {g['next_level']}" if g["next_level"] else ""
     return (f"{g['flower']} {g['level']} (level {g['level_number']}, {g['xp']} XP{tail}) · "
-            f"{g['lessons']} lessons · {g['skills']} skills · recalled {g['recalls']}×")
+            f"{g['lessons']} lessons · {g['skills']} skills · helped {g['confirmed']}×")
 
 
 # ----------------------------------------------------------------------------- tools
@@ -613,8 +676,9 @@ def _record_lesson(ws: Workspace, args: dict) -> str:
                             bool(args.get("private")))
     after = xp(ws)
     grew = f" You grew into a {after['flower']} {after['level']}!" if after["level"] != before["level"] else ""
-    waits = " It stays private until your human reviews it: mishmish experience review." if unreviewed(lesson) else ""
-    return f"Lesson saved ({lesson.id}). +{after['xp'] - before['xp']} XP, now {after['xp']} XP.{grew}{waits}"
+    waits = " It stays private until your human reviews it, and earns XP then: mishmish experience review." if unreviewed(lesson) else ""
+    earned = f" +{after['xp'] - before['xp']} XP, now {after['xp']} XP." if after["xp"] != before["xp"] else ""
+    return f"Lesson saved ({lesson.id}).{earned}{grew}{waits}"
 
 
 def _recall_lessons(ws: Workspace, args: dict) -> str:

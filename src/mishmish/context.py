@@ -138,12 +138,16 @@ def gather(ws: Workspace, who: Audience | None, sources: tuple[str, ...], query:
     out = Chosen(budget=total or budget(ws))
     if who is None or who.project != str(ws.root):
         return out
-    book, words, seen = knowledge.Ledger(ws), _words(query), set()
+    from .skill_growth import turned_off
+
+    book, words, seen, off = knowledge.Ledger(ws), _words(query), set(), turned_off(ws)
     rows: list[tuple[str, Item]] = []
     for source in sources:
         for item in _items(ws, who, source, book):
             if not may_read(ws, who, item) or not _wanted(source, item):
                 continue  # before anything below sees it, and without a trace for people who mustn't know
+            if item.kind == "skill" and item.source.rsplit("/", 1)[-1] in off:
+                continue
             key = normal(item.text)
             if len(item.text) >= REPEAT_CHARS and item.kind in ("fact", "note") and key in seen:
                 out.left_out.append({"id": item.id, "source": source, "chars": _cost(item), "reason": "said already"})

@@ -72,7 +72,7 @@ def test_record_and_recall(ws):
     tb = ToolBox(ws)
     res = tb.run("record_lesson", {"title": "Run pytest through uv", "kind": "pitfall", "tags": ["pytest", "uv"],
                                    "lesson": "Plain pytest misses the deps; use `uv run pytest`."})
-    assert not res.is_error and "+10 XP" in res.content
+    assert not res.is_error and "earns XP then" in res.content  # once you accept it
     out = tb.run("recall_lessons", {"query": "the pytest suite fails to import"}).content
     assert "Run pytest through uv" in out
     assert xp.stats(ws)["uses"]  # recall is counted
