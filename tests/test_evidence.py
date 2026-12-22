@@ -190,6 +190,22 @@ def test_saying_it_ten_times_a_day_counts_once(repo, lesson):
     assert evidence.standing(repo, lesson)["verified"] == 1
 
 
+def test_saying_it_on_other_days_is_not_more_work(repo, lesson, monkeypatch):
+    days = iter(range(1, 4))
+
+    class Days(evidence.dt.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, next(days))
+
+    monkeypatch.setattr(evidence.dt, "date", Days)
+    for _ in range(3):
+        evidence.judge(repo, lesson.id, "worked")
+    found = evidence.standing(repo, lesson)
+    assert (found["verified"], len(found["uses"]), len(found["verdicts"])) == (1, 3, 3)  # each is in the history
+    assert evidence.confirmed(repo) == {f"lesson:{lesson.id}": 1}
+
+
 def test_only_you_judge_a_lesson(repo, lesson, monkeypatch):
     monkeypatch.setenv("MISHMISH_TURN", "1")
     with pytest.raises(evidence.EvidenceError, match="Only"):

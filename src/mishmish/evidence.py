@@ -6,7 +6,7 @@ accepted (tasks.py), each time somebody asks. Until one of those says so, a use 
 
 A use belongs to one exact text. Correct a lesson and it starts again, with its history kept under the old text. The same work
 counts once, however often it is retried, checked or asked for again. Your own word (`judge`) comes last and only adds: nothing
-older is changed or removed.
+older is changed or removed. About the whole lesson it counts as one piece of work, on however many days you say it.
 
 It is all in the private task store, which stays on this computer.
 """
@@ -229,9 +229,10 @@ def _by_work(rows: list[dict]) -> dict[str, dict]:
     for row in rows:
         if row["how"] is None or row["superseded"]:
             continue
-        last = found.get(row["work"])
+        work = "you" if row["attempt"].startswith("you:") else row["work"]  # your word about the whole lesson is no new work
+        last = found.get(work)
         if last is None or row["result"] != UNSURE or last["result"] == UNSURE:
-            found[row["work"]] = row
+            found[work] = row
     return found
 
 
