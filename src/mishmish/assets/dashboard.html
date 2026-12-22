@@ -1750,7 +1750,7 @@ $("skill-versions").addEventListener("click", async () => {
     box.hidden = false;
   } catch (e) { fail(e); }
 });
-$("skill-save").addEventListener("click", act(async () => { openSkillVersion = (await api("/api/skill", { name: openSkill, content: $("skill-text").value, version: openSkillVersion })).version; }, "Skill saved"));
+$("skill-save").addEventListener("click", async () => { try { const r = await api("/api/skill", { name: openSkill, content: $("skill-text").value, version: openSkillVersion }); openSkillVersion = r.version; toast(r.message); } catch (e) { fail(e); } });
 $("skill-share").addEventListener("click", act(() => api("/api/skills/share", { name: openSkill }), "🐝 Shared with the hive"));
 $("skill-copy").addEventListener("click", async () => { try { await api("/api/skills/install", { source: openSkill }); toast("Installed"); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
 $("skill-remove").addEventListener("click", async () => {

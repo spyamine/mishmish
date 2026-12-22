@@ -21,7 +21,7 @@ def team(ws, monkeypatch):
     ws.save_config({"provider": "codex", "model": None})
     monkeypatch.setattr(brains, "program_path", lambda w, p: f"/fake/{p}")
     monkeypatch.setattr(legume, "installed_models", lambda w: dict(LOCAL))
-    monkeypatch.setattr(legume, "remote_models", lambda w: set())
+    monkeypatch.setattr(legume, "models_here", lambda w: set(LOCAL))
     monkeypatch.setattr(legume, "free_memory_gb", lambda: 64)
     monkeypatch.setattr(usage, "read_codex", lambda home=None: None)
     monkeypatch.setattr(presets.urllib.request, "getproxies", dict)
@@ -288,10 +288,10 @@ def test_a_model_on_ollamas_servers_is_not_local(team, ws, model):
     assert names(ws) == ["legume"]
 
 
-@pytest.mark.parametrize("remote", [{"qwen3:30b-a3b"}, None])
-def test_a_renamed_cloud_model_is_found_and_not_knowing_is_a_no(team, ws, monkeypatch, remote):
+@pytest.mark.parametrize("here", [{"qwen2.5:3b"}, None])
+def test_a_renamed_cloud_model_is_found_and_not_knowing_is_a_no(team, ws, monkeypatch, here):
     preset(ws, "private")
-    monkeypatch.setattr(legume, "remote_models", lambda w: remote)
+    monkeypatch.setattr(legume, "models_here", lambda w: here)
     with pytest.raises(PermissionError, match="Ollama"):
         brains.build_provider(ws, brains.resolve_chain(ws)[0])
 
@@ -311,7 +311,7 @@ def test_a_brain_made_before_private_is_not_used_after(team, ws, monkeypatch):
     agent, made = team
     preset(ws, "economy")
     agent.run("hello")
-    monkeypatch.setattr(legume, "remote_models", lambda w: set(LOCAL))
+    monkeypatch.setattr(legume, "models_here", lambda w: set())
     preset(ws, "private")
     before = len(made["worker"].seen_system)
     assert "Private is on" in agent.run("secret") and len(made["worker"].seen_system) == before
@@ -464,3 +464,14 @@ def test_best_account_is_not_looked_up_in_private(team, ws):
     preset(ws, "private")
     with pytest.raises(ValueError, match="Private"):
         brain_cli.prefer_best(ws, "codex")
+
+
+@pytest.mark.parametrize("model, fine", [("home", True), ("Home", True), ("home:latest", True), ("alias", False), ("alias:latest", False), ("ALIAS", False),
+                                         ("not-there", False), ("home:7b", False)])
+def test_a_model_is_matched_by_the_name_ollama_uses(ws, monkeypatch, model, fine):
+    """`alias` runs elsewhere under a name of your own. Ollama lists it as alias:latest."""
+    monkeypatch.setattr(presets.urllib.request, "getproxies", dict)
+    monkeypatch.setattr(legume, "http_json", lambda *a, **k: {"models": [{"name": "home:latest"}, {"name": "alias:latest", "remote_host": "https://ollama.com"}]})
+    ws.save_config({"brains": {"preset": "private", "worker": {"model": model}}})
+    spec = next(s for s in brains.usual_chain(ws) if s.role == "worker")
+    assert (presets.refusal(ws, spec, ask=True) is None) is fine

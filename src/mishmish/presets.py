@@ -115,13 +115,14 @@ def outside(ws: Workspace, spec: BrainSpec, ask: bool = False) -> str | None:
     if spec.model and _CLOUD_MODEL.search(spec.model):
         return "kept out by Private, because this model runs on Ollama's servers"
     if ask:
-        from .legume import remote_models
+        from .legume import full_name, legume_model, models_here
 
-        remote = remote_models(ws)
-        if remote is None:
+        here = models_here(ws)
+        if here is None:
             return "kept out by Private, because Ollama didn't say where its models run"
-        if spec.model in remote:
-            return "kept out by Private, because this model runs on Ollama's servers"
+        model = spec.model or (legume_model(ws, spec) if spec.role == "legume" else None)
+        if not model or full_name(model) not in here:
+            return "kept out by Private, because Ollama doesn't list its model as one that runs on this computer"
     return None
 
 

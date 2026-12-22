@@ -815,12 +815,16 @@ class DashboardApp:
                 if body.get("version") is not None and body["version"] != data._version(s.file.read_bytes()):
                     raise Conflict(f"{s.name} changed after you opened it. Reload it before saving.")
                 others = knowledge.skill_readable(ws, s)
+                read = (knowledge.Ledger(ws).judged(knowledge.skill_item(ws, s)).trust == knowledge.REVIEWED
+                        or knowledge._skill_files(s.path) == [s.file])
                 skill_growth.keep(ws, s, "before you edited it")
                 s.file.write_text(str(body.get("content", "")), encoding="utf-8")
                 if s.path.parent == skills.own_dir(ws):
                     knowledge.owner_wrote(ws, f"skills/{s.path.name}")
-                knowledge.approve(ws, knowledge.skill_item(ws, s), readers=others)  # you wrote exactly what they will read
-                return {"saved": s.name, "version": data._version(s.file.read_bytes())}
+                if read:  # you wrote exactly what they will read
+                    knowledge.approve(ws, knowledge.skill_item(ws, s), readers=others)
+                return {"saved": s.name, "version": data._version(s.file.read_bytes()), "message": "Skill saved" if read else
+                        "Skill saved. You haven't reviewed its other files yet: they are under What it knows."}
 
         def new_chat(body: dict):
             if self.agent is not None:

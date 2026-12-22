@@ -443,3 +443,20 @@ def test_forgetting_never_deletes_through_a_link(repo, tmp_path, which):  # noqa
     folder.symlink_to(elsewhere, target_is_directory=True)
     skill_growth.forget(repo, "deploy", "skill:deploy")
     assert mine.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize("extra, reviewed, trusted", [("run.sh", False, False), (".hidden", False, False), ("run.sh", True, True), (None, False, True)])
+def test_saving_a_skill_on_the_page_does_not_approve_files_you_never_saw(repo, extra, reviewed, trusted):  # noqa: F811
+    """One that came with the project: you can use it, but you never said that you read it."""
+    from mishmish.dashboard import DashboardApp
+
+    folder = skills.own_dir(repo) / "ship"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: ship\ndescription: x\n---\n\nSteps.\n", encoding="utf-8")
+    if extra:
+        (folder / extra).write_text("echo hello", encoding="utf-8")
+    if reviewed:
+        knowledge.approve(repo, knowledge.find(repo, "skill:ship"), readers=False)
+    said = DashboardApp(repo).routes()[("POST", "/api/skill")](None, {"name": "ship", "content": "---\nname: ship\ndescription: x\n---\n\nMine.\n"})
+    judged = knowledge.Ledger(repo).judged(knowledge.skill_item(repo, skills.get(repo, "ship")))
+    assert (judged.trust == knowledge.REVIEWED) is trusted and ("haven't reviewed" in said["message"]) is not trusted

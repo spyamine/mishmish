@@ -185,7 +185,7 @@ def replay(task: Task, way: dict, folder: Path, patch: pytest.MonkeyPatch) -> di
         patch.delenv(name, raising=False)
     patch.setattr(brains, "program_path", lambda w, p: f"/pretend/{p}")
     patch.setattr(legume, "installed_models", lambda w: None if task.no_local else {SMALL: 1, BIG: 1})
-    patch.setattr(legume, "remote_models", lambda w: set())
+    patch.setattr(legume, "models_here", lambda w: None if task.no_local else {SMALL, BIG})
     patch.setattr(legume, "free_memory_gb", lambda: 64)
     patch.setattr(usage, "read_codex", lambda home=None: None)
     patch.setattr(presets.urllib.request, "getproxies", dict)

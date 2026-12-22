@@ -574,6 +574,7 @@ A second static review named three remaining risks. All three were real, and eac
 - **Rollback** — `mishmish brain results off`, `mishmish brain preset off`.
 - **Demo** — pretend project and brains, headless browser and terminal. A lesson that helped 4 times was not offered as a skill until it was reviewed, then offered with its whole text, saved with one click, and listed with its version. Auto with the record on put Claude Code first and said why; with Best it changed nothing, because the record is about another model. Private left the two local models, a brain could not turn it off, and with no Ollama running the reply said that nothing was sent. The correction (turning a skill off, going back) is covered by tests, not by the demo.
 - **Found by the demo and fixed** — a stray "null" and a badly wrapped line in the Growth card, buttons wider than their card under "Move lessons", and a Private reply that called a model "ready" right after it had failed.
+- **After a last review** — Private now needs Ollama to list the model, by the name Ollama uses, as one that runs on this computer; an alias without its tag could pass before. Saving a skill on the page no longer approves other files in its folder that you never reviewed (12 more tests).
 - **Next exact action** — platform CI for gates 01 to 08.
 
 ### Template for the next update

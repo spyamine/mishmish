@@ -429,11 +429,18 @@ def installed_models(ws: Workspace) -> dict[str, int] | None:
     return {m["name"]: int(m.get("size") or 0) for m in models if isinstance(m, dict) and m.get("name")}
 
 
-def remote_models(ws: Workspace) -> set[str] | None:
-    """Models in Ollama's list that really run on somebody else's computer. None when it can't be asked."""
+def full_name(model: str) -> str:
+    """As Ollama reads it: capitals don't matter, and without a tag it is the latest."""
+    model = model.strip().lower()
+    return model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+
+
+def models_here(ws: Workspace) -> set[str] | None:
+    """Full names of the models that run on Ollama's own computer. It also lists some that run elsewhere. None when it can't be asked."""
     try:
         data = http_json("GET", f"{ollama_url(ws)}/api/tags", timeout=HTTP_TIMEOUT)
-        return {m["name"] for m in data["models"] if m.get("remote_host") or m.get("remote_model")}
+        elsewhere = {full_name(m["name"]) for m in data["models"] if m.get("remote_host") or m.get("remote_model")}
+        return {full_name(m["name"]) for m in data["models"]} - elsewhere
     except Exception:
         return None
 
