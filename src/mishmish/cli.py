@@ -1112,6 +1112,8 @@ def cmd_skills(args) -> int:
             skill = skills.create(ws, args.target, args.description or "")
             print(f"{garden.paint('✓', 'leaf')} New skill: {skill.file}")
             print(garden.dim("   Write the steps in SKILL.md (or ask your mishmish to). Helper scripts go in the same folder."))
+            for line in skill_growth.still_off(ws, [skill.path.name]):
+                print(f"   {line}")
         elif args.action == "show":
             skill = skills.get(ws, args.target or "")
             print(skill.read().rstrip())
@@ -1122,7 +1124,11 @@ def cmd_skills(args) -> int:
                 return 1
             for name in skills.install(ws, args.target, overwrite=args.force):
                 print(f"{garden.paint('✓', 'leaf')} installed {name}")
-            print(garden.dim("   You can use it now. Groups and the hive get it once you look at it: mishmish knowledge review"))
+            off = skill_growth.still_off(ws, names)
+            for line in off:
+                print(f"   {line}")
+            print(garden.dim(("   " if len(off) == len(names) else "   You can use it now. " if not off else "   You can use the others now. ")
+                             + "Groups and the hive get it once you look at it: mishmish knowledge review"))
         elif args.action == "grow":
             found = skill_growth.drafts(ws)
             if args.target:

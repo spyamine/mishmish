@@ -210,9 +210,10 @@ def _write(ws: Workspace, root: Path, name: str, description: str, body: str | N
 
 def create(ws: Workspace, name: str, description: str, body: str | None = None, *, readers: bool = True) -> Skill:
     """A skill you wrote or said yes to. `readers`: others may read it too. Without that, it doesn't travel either."""
-    from . import knowledge
+    from . import knowledge, skill_growth
 
     knowledge.refuse_while_busy(ws)
+    skill_growth.name_is_free(ws, slugify(name))
     if not readers:
         skill = propose(ws, name, description, body)
     else:
@@ -232,7 +233,7 @@ def propose(ws: Workspace, name: str, description: str, body: str | None = None)
 
 
 def remove(ws: Workspace, name: str) -> Path:
-    from . import knowledge
+    from . import knowledge, skill_growth
 
     knowledge.settle(ws)  # later, it would bring the skill back
     skill = get(ws, name)
@@ -241,6 +242,7 @@ def remove(ws: Workspace, name: str) -> Path:
     if skill.source != "own":
         raise SkillError(f"'{name}' lives in the hive, not in this mishmish. Remove it there: {skill.path}")
     shutil.rmtree(skill.path)
+    skill_growth.name_is_free(ws, skill.path.name)
     return skill.path
 
 
@@ -265,12 +267,12 @@ def _copy_skill(src: Path, dest_root: Path, overwrite: bool) -> str:
 def install(ws: Workspace, source: str, overwrite: bool = False) -> list[str]:
     """Install skills from a folder, another mishmish, a git URL, or the hive (by name). You can use them at once. Others can
     read them when you say so (see knowledge.py)."""
-    from . import knowledge
+    from . import knowledge, skill_growth
 
     knowledge.refuse_while_busy(ws)
+    for name in skill_growth._said(ws)["off"]:
+        skill_growth.name_is_free(ws, name)
     if overwrite:  # which ones it replaces is known only once it has been fetched
-        from . import skill_growth
-
         for skill in _load_dir(own_dir(ws), "own"):
             skill_growth.keep(ws, skill, "before an install that may replace it")
     names = _install(ws, source, overwrite)

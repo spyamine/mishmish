@@ -1745,6 +1745,7 @@ $("skill-versions").addEventListener("click", async () => {
     const found = (await api(`/api/skills/versions?name=${encodeURIComponent(openSkill)}`)).versions;
     box.replaceChildren(...found.map((v) => el("details", { style: "margin:6px 0" },
       el("summary", {}, `${new Date(v.at * 1000).toLocaleString()} · ${v.current ? "in use" : v.reviewed ? "you approved it" : "never reviewed"} · ${v.why}`),
+const offWords = (r) => (r.off || []).length ? `. You turned ${r.off.join(", ")} off before, so press “Turn on” to use it` : "";
       el("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere" }, v.text),
       !v.current && v.reviewed ? el("button", { class: "btn small", onclick: async () => { try { toast((await api("/api/skills/restore", { name: openSkill, version: v.version })).message); await loadSkills(); showSkill(openSkill); } catch (e) { fail(e); } } }, "Go back to this version") : null)));
     box.hidden = false;
@@ -1752,7 +1753,7 @@ $("skill-versions").addEventListener("click", async () => {
 });
 $("skill-save").addEventListener("click", async () => { try { const r = await api("/api/skill", { name: openSkill, content: $("skill-text").value, version: openSkillVersion }); openSkillVersion = r.version; toast(r.message); } catch (e) { fail(e); } });
 $("skill-share").addEventListener("click", act(() => api("/api/skills/share", { name: openSkill }), "🐝 Shared with the hive"));
-$("skill-copy").addEventListener("click", async () => { try { await api("/api/skills/install", { source: openSkill }); toast("Installed"); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
+$("skill-copy").addEventListener("click", async () => { try { const r = await api("/api/skills/install", { source: openSkill }); toast("Installed" + offWords(r)); await loadSkills(); showSkill(openSkill); refreshPill(); } catch (e) { fail(e); } });
 $("skill-remove").addEventListener("click", async () => {
   if (!confirm(`Remove the skill “${openSkill}”?`)) return;
   try { await api("/api/skills/remove", { name: openSkill }); openSkill = null; $("skill-text").value = ""; $("skill-name").textContent = "Pick a skill"; ["skill-text", "skill-save", "skill-remove", "skill-share"].forEach((id) => $(id).disabled = true); loadSkills(); refreshPill(); toast("Removed"); } catch (e) { fail(e); }
@@ -1761,14 +1762,14 @@ $("skill-create").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills", { name: $("skill-new-name").value, description: $("skill-new-desc").value });
     $("skill-new-name").value = ""; $("skill-new-desc").value = "";
-    await loadSkills(); showSkill(r.name); refreshPill(); toast("New skill: write its steps, then Save");
+    await loadSkills(); showSkill(r.name); refreshPill(); toast("New skill: write its steps, then Save" + offWords(r));
   } catch (e) { fail(e); }
 });
 $("skill-install").addEventListener("click", async () => {
   try {
     const r = await api("/api/skills/install", { source: $("skill-source").value, force: $("skill-force").checked });
     $("skill-source").value = ""; $("skill-force").checked = false;
-    toast(`Installed: ${r.installed.join(", ")}`); loadSkills(); refreshPill();
+    toast(`Installed: ${r.installed.join(", ")}` + offWords(r)); loadSkills(); refreshPill();
   } catch (e) { fail(e); }
 });
 loaders.skills = loadSkills;

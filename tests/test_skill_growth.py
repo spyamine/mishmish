@@ -1,5 +1,7 @@
 """Growing on what really helped: proposals after independent successes, versions you can go back to, and XP nobody can farm."""
 
+import shutil
+
 import pytest
 
 from mishmish import delegate, evidence, experience, knowledge, sharing, skill_growth, skills, tasks, tools
@@ -504,3 +506,41 @@ def test_forgetting_one_skill_keeps_what_was_said_about_the_other_of_that_name(r
     knowledge.forget(repo, "proposed-skill:deploy")
     said = words(repo, "skill:deploy")
     assert "Mine is fine" in said and "The other is not" not in said
+
+
+def test_a_new_skill_is_not_off_because_a_removed_one_of_that_name_was(repo, tmp_path):  # noqa: F811
+    source = tmp_path / "deploy"
+    source.mkdir()
+    (source / "SKILL.md").write_text("---\nname: deploy\ndescription: x\n---\n\nSteps.\n", encoding="utf-8")
+    skills.create(repo, "deploy", "x", "Steps.")
+    skill_growth.turn(repo, "deploy", False)
+    skills.remove(repo, "deploy")
+    assert skill_growth.turned_off(repo) == set()
+    skills.install(repo, str(source))
+    assert usable(repo) == {"deploy"}
+
+    skill_growth.turn(repo, "deploy", False)
+    for add in (lambda: skills.install(repo, str(source)), lambda: skills.create(repo, "deploy", "x", "Steps.")):
+        shutil.rmtree(skills.own_dir(repo) / "deploy")  # gone without `remove`
+        add()
+        assert usable(repo) == {"deploy"}
+        skill_growth.turn(repo, "deploy", False)
+
+
+def test_what_you_turned_off_stays_off_while_something_has_that_name_and_it_says_so(repo, monkeypatch, capsys):  # noqa: F811
+    from mishmish.cli import main
+    from mishmish.dashboard import DashboardApp
+
+    monkeypatch.chdir(repo.root.parent)
+    skills.create(repo, "deploy", "x", "Steps.")
+    skills.share(repo, "deploy")
+    skill_growth.turn(repo, "deploy", False)
+    skills.remove(repo, "deploy")
+    assert skill_growth.turned_off(repo) == {"deploy"} and usable(repo) == set()  # the one of the hive doesn't step in
+    assert main(["skills", "install", "deploy"]) == 0
+    said = capsys.readouterr().out
+    assert "mishmish skills on deploy" in said and "You can use it now" not in said and usable(repo) == set()
+    skills.remove(repo, "deploy")
+    assert main(["skills", "new", "deploy"]) == 0 and "mishmish skills on deploy" in capsys.readouterr().out
+    skills.remove(repo, "deploy")
+    assert DashboardApp(repo).routes()[("POST", "/api/skills/install")](None, {"source": "deploy"})["off"] == ["deploy"]

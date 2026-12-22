@@ -309,6 +309,22 @@ def _set_off(ws: Workspace, name: str, why: str | None) -> None:
     _save(ws, said)
 
 
+def name_is_free(ws: Workspace, name: str) -> None:
+    """Nothing has this name (any more), so a skill that gets it later is a new one and starts turned on. Only for what you do yourself:
+    a brain that removes a skill can't undo what you turned off."""
+    if policy.from_a_turn():
+        return
+    with knowledge._lock:
+        if knowledge.Ledger(ws).readable and name in turned_off(ws) and not any(s.path.name == name for s in skills.everything(ws)):
+            _set_off(ws, name, None)
+
+
+def still_off(ws: Workspace, names: list[str]) -> list[str]:
+    """Which of these you turned off, in words, for when you just added them."""
+    off = turned_off(ws)
+    return [f"{name} is turned off, so it isn't used. Turn it on: mishmish skills on {name}" for name in names if name in off]
+
+
 def turn(ws: Workspace, name: str, on: bool, why: str = "") -> str:
     _only_you()
     skill = next((s for s in skills.everything(ws) if name in (s.path.name, s.name)), None)

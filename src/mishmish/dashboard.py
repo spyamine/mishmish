@@ -872,6 +872,11 @@ class DashboardApp:
             shared, skipped = experience.share(ws, body.get("ids") or None)
             return {"shared": shared, "skipped": skipped}
 
+        def with_off(names: list[str], key: str) -> dict:
+            off = skill_growth.turned_off(ws)
+            off = [name for name in names if name in off]
+            return {key: names[0] if key == "name" else names, **({"off": off} if off else {})}
+
         def remove_skill(body: dict):
             skills.remove(ws, str(body.get("name", "")))
             return {"ok": True}
@@ -983,7 +988,7 @@ class DashboardApp:
             ("POST", "/api/work/check"): lambda q, b: self.decide_work("check", b),
             ("POST", "/api/session/clear"): lambda q, b: self.clear_session(str(b.get("id", ""))),
             ("POST", "/api/reset"): lambda q, b: self.reset(b),
-            ("POST", "/api/skills"): lambda q, b: {"name": skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name},
+            ("POST", "/api/skills"): lambda q, b: with_off([skills.create(ws, str(b.get("name", "")), str(b.get("description", "")), b.get("instructions") or None).name], "name"),
             ("POST", "/api/skill"): lambda q, b: own_skill(b),
             ("POST", "/api/skills/remove"): lambda q, b: remove_skill(b),
             ("GET", "/api/skills/growth"): lambda q, b: {"drafts": skill_growth.drafts(ws)},
@@ -993,7 +998,7 @@ class DashboardApp:
             ("POST", "/api/skills/restore"): lambda q, b: {"message": skill_growth.restore(ws, str(b.get("name", "")), str(b.get("version", "")))},
             ("POST", "/api/skills/turn"): lambda q, b: {"message": skill_growth.turn(ws, str(b.get("name", "")), bool(b.get("on")))},
             ("POST", "/api/skills/share"): lambda q, b: {"path": str(skills.share(ws, str(b.get("name", ""))))},
-            ("POST", "/api/skills/install"): lambda q, b: {"installed": skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force")))},
+            ("POST", "/api/skills/install"): lambda q, b: with_off(skills.install(ws, str(b.get("source", "")).strip(), overwrite=bool(b.get("force"))), "installed"),
             ("POST", "/api/lessons"): lambda q, b: experience.record(ws, str(b.get("title", "")), str(b.get("lesson", "")), str(b.get("kind") or "tip"), b.get("tags"), bool(b.get("private"))).as_dict(),
             ("POST", "/api/lessons/forget"): lambda q, b: forget(b),
             ("GET", "/api/lessons/evidence"): lambda q, b: lesson_evidence(q("id")),
