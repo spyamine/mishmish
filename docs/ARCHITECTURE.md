@@ -23,6 +23,7 @@ src/mishmish/
 ├── projects.py        the projects you opened, and one row about each
 ├── snapshot.py        how a project stands, read without starting, upgrading or writing anything
 ├── garden_view.py     the Garden: every project side by side, names and numbers only
+├── decisions.py       what waits for your answer in any project. It only points there: the answer is given in that project
 ├── aliases.py         other names to type (mm, or naima = one project from anywhere): launchers next to `mishmish`
 ├── accounts.py        one vendor config folder per signed-in account
 ├── brain_cli.py       `mishmish brain`, `/brain`, status lines, doctor and fire drill

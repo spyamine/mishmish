@@ -40,6 +40,8 @@ MAX_IMPORT_BODY = 60_000_000  # a whole export of lessons and skills, as base64
 KEPT_JOBS = 20
 PORTS_TO_TRY = 10  # how far to look for a free port, or for a dashboard already running, when opened by double-click
 ALWAYS_OPEN = {"/api/quit", "/api/garden", "/api/garden/hide"}  # these also work before a project is open
+# and these when the project a page shows is no longer open: they are about none in particular, or name the one they mean
+ABOUT_NONE = ALWAYS_OPEN | {f"/api/home{what}" for what in ("", "/inspect", "/pick-folder", "/create", "/open", "/switch")}
 
 # Every command and option of the CLI, and where it is on the page. A new one fails the parity test until it gets a line here.
 # "route" entries are checked against the server. "outside" entries say why a command has no button.
@@ -139,9 +141,10 @@ class Approvals:
             self._pending[request.id] = waiter
         timeout = int(self.ws.config["safety"].get("timeout_seconds") or 600)
         try:
-            if not waiter["event"].wait(timeout):
-                return "no answer in time"
-            return waiter["answer"] or safety.DENY
+            waiter["event"].wait(timeout)
+            with self._lock:  # either your answer came first or the end of the wait did, and `answer` says the same
+                self._pending.pop(request.id, None)
+                return waiter["answer"] or ("no answer in time" if not waiter["event"].is_set() else safety.DENY)
         finally:
             with self._lock:
                 self._pending.pop(request.id, None)
@@ -158,18 +161,19 @@ class Approvals:
 
         with self._lock:
             waiter = self._pending.get(request_id)
-        if not waiter:
-            return False
-        request = waiter["request"]
-        if request.choices:
-            allowed = {value for value, _ in request.choices} | {safety.DENY}
-        else:
-            allowed = {safety.ALLOW, safety.DENY} | ({safety.ALWAYS} if request.offer_always else set())
-        if answer not in allowed:
-            return False
-        waiter["answer"] = answer
-        waiter["event"].set()
-        return True
+            if not waiter:
+                return False
+            request = waiter["request"]
+            if request.choices:
+                allowed = {value for value, _ in request.choices} | {safety.DENY}
+            else:
+                allowed = {safety.ALLOW, safety.DENY} | ({safety.ALWAYS} if request.offer_always else set())
+            if answer not in allowed:
+                return False
+            del self._pending[request_id]  # the first answer decides: a second click finds no question
+            waiter["answer"] = answer
+            waiter["event"].set()
+            return True
 
 
 # ----------------------------------------------------------------------------- one open project
@@ -304,11 +308,13 @@ class DashboardApp:
     def garden(self) -> dict:
         rooms = {room.name: {"busy": room.busy(), "questions": len(room.approvals.pending())} for room in list(self._rooms) if room.ws is not None}
         found = garden_view.overview(rooms, self._room.name)
-        return {**found, "question": registry.question(self.ws) if self.ws is not None and not found["error"] else None}
+        return {**found, "key": self._room.name, "question": registry.question(self.ws) if self.ws is not None and not found["error"] else None}
 
-    def settle(self, choice: str) -> dict:
-        """Say which project the open folder is."""
+    def settle(self, choice: str, key: str) -> dict:
+        """Say which project the open folder is. `key` is the folder the page asked about: another one may be shown by now."""
         with self._work_lock:
+            if not key or key != self._room.name:
+                raise Conflict("This question was about another folder. Reload the page.")
             self._refuse_if_busy()
             said = registry.settle(self.ws, choice)
             room = Room(Workspace(self.ws.root))
@@ -847,7 +853,7 @@ class DashboardApp:
             ("POST", "/api/home/open"): lambda q, b: self.open_project(lambda: projects.open_folder(str(b.get("path") or ""))),
             ("POST", "/api/home/switch"): lambda q, b: self.switch_project(),
             ("GET", "/api/garden"): lambda q, b: self.garden(),
-            ("POST", "/api/garden/settle"): lambda q, b: self.settle(str(b.get("choice") or "")),
+            ("POST", "/api/garden/settle"): lambda q, b: self.settle(str(b.get("choice") or ""), str(b.get("key") or "")),
             ("POST", "/api/garden/hide"): lambda q, b: self.hide(b),
             ("POST", "/api/quit"): lambda q, b: self.quit(),
             ("GET", "/api/launcher"): lambda q, b: launcher.view(),
@@ -1066,7 +1072,7 @@ def make_handler(app: DashboardApp):
                     return self._send(400, {"error": "bad JSON"})
             shown = unquote(self.headers.get("X-Mishmish-Project") or "")
             try:
-                with app.at(shown, lenient=url.path.startswith(("/api/home", "/api/garden")) or url.path in ALWAYS_OPEN) if shown else nullcontext():
+                with app.at(shown, lenient=url.path in ABOUT_NONE) if shown else nullcontext():
                     return self._send(200, app.route(method, url.path, query, body))
             except KeyError:
                 return self._send(404, {"error": "not found"})

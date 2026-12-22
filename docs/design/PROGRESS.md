@@ -2,9 +2,9 @@
 
 [Execution plan](plans/2026-12-16-project-intelligence.md) · [Product review](specs/2026-12-16-project-intelligence.md)
 
-**Next up — [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions). Platform CI for the finished sections is still open.**
+**Next up — [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work). Platform CI for the finished sections is still open.**
 
-**26 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
+**27 of 32 items done · 0 of 8 section gates passed · 0 active · 0 blocked**
 
 Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 
@@ -18,7 +18,7 @@ Sections 01 to 05 are built. Their gates still require the platform CI matrix.
 | [04 · Durable work and verified recovery](plans/project-intelligence/04-recovery.md) | 4/4 | Pending (affected files passed, CI not run) | 3 |
 | [05 · Missions and spending limits](plans/project-intelligence/05-missions.md) | 4/4 | Pending (local passed but one older test, CI not run) | 4 |
 | [06 · Watches and optional background runtime](plans/project-intelligence/06-watches.md) | 4/4 | Pending (consolidated, full suite passed locally on macOS, CI not run) | 5 |
-| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 2/4 | Pending | 6 |
+| [07 · The personal Garden](plans/project-intelligence/07-garden.md) | 3/4 | Pending | 6 |
 | [08 · Verified learning and brain selection](plans/project-intelligence/08-growth.md) | 0/4 | Pending | 7 |
 
 ## Work items
@@ -71,7 +71,7 @@ Unchecked means queued. Append Active, Blocked with the reason, or Review while 
 
 - [x] [07A · Aggregate local summaries](plans/project-intelligence/07-garden.md#07a--aggregate-local-summaries)
 - [x] [07B · Build Garden and simplify navigation](plans/project-intelligence/07-garden.md#07b--build-garden-and-simplify-navigation)
-- [ ] [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions)
+- [x] [07C · Centralize pending decisions](plans/project-intelligence/07-garden.md#07c--centralize-pending-decisions)
 - [ ] [07D · Share explicitly and assign work](plans/project-intelligence/07-garden.md#07d--share-explicitly-and-assign-work)
 
 ### 08 · Verified learning and brain selection
@@ -479,6 +479,19 @@ A second static review named three remaining risks. All three were real, and eac
 - **Limits** — the Garden reads every project again at each look, up to 100. Linux and Windows weren't tried, and CI was not run.
 - **Rollback** — `mishmish garden` and `/api/garden` only read. Without them every project still opens as before.
 - **Next exact action** — 07C: pending decisions of all projects in one place, answered in their own project.
+
+### 2026-12-22 · 07C · Done · from e281574
+
+- **Built** — `decisions.py` lists what waits for an answer in any settled project: a job's question, the chat's, a mission's plan and a scheduled check. A row holds the project, the job's ID and the time left, never what is asked. **Open it** goes to that job in its own project, where it is read and answered as before. `mishmish garden` lists them too.
+- **Nothing here approves** — the answer still goes through `work_approval.answer` and `safety.check`, which look again at the project's identity, the job, the attempt, the action, the time and today's permissions. What a linked chat account may answer didn't change.
+- **When nobody listens** — a question whose program ended, or that was told to stop, is shown as such, with "resume the job". Answering it does nothing and says so.
+- **Fixed** — in the chat, a second click could replace the first answer before the brain had read it, and a click just as the time ran out was called received when it wasn't. One answer decides now, under one lock.
+- **Also fixed, from an automated review of 07B** — "which project is this?" could be answered for another folder from a page left open. The answer now names the folder it is about, and only listed addresses work for a page whose project isn't open any more. A failing test came first.
+- **Tests** — new `test_decisions.py` (10): expired, wrong project, stale tab, two clicks at once with the same approval ID waiting in another project, a dead program, no private text. Files run: decisions, garden_page, dashboard, dashboard_parity, project_isolation, policy, work_contract, access_change, safety, whatsnew, cli_and_discord, watches, missions, mission_view (649 passed), then garden_page, dashboard, dashboard_parity, launcher, decisions, dashboard_truth after the last fix.
+- **Browser** — with one pretend project shown, a question of another was opened from the Garden and answered with a double click: approved once.
+- **Limits** — a question asked in a terminal chat can only be answered there, so it isn't listed. At most 100 are shown. CI was not run.
+- **Rollback** — without `decisions.py` the Garden loses its list, and every question is still in its own project.
+- **Next exact action** — 07D: preview and send one approved lesson to another project, links that can be taken back, and work assigned to another project.
 
 ### Template for the next update
 

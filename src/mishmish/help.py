@@ -59,6 +59,7 @@ Global option:  --home PATH  (or MISHMISH_HOME) to pick a workspace explicitly."
   mishmish garden separate           the folder you are in is a copy: it is a project of its own
 
 The list shows names, places and numbers, never what a task or question says: open the project for that.
+What waits for your answer comes first. You answer in the project that asks, and one answer is used once.
 Looking starts nothing, and only you see it: no chat account and no brain does.
 
 After you move, copy or restore a project's folder, mishmish asks which project it is before anything runs there.

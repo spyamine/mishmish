@@ -102,6 +102,8 @@ def test_each_page_keeps_to_the_project_it_shows(app, two):
         assert call(port, "POST", "/api/config", {"key": "heartbeat.every_minutes", "value": 77}, headers={"X-Mishmish-Project": a})[0] == 200
         assert [Workspace(each.root).config["heartbeat"]["every_minutes"] for each in two] == [77, 30]
         assert call(port, "GET", "/api/live", headers={"X-Mishmish-Project": "f" * 32})[0] == 409
+        for path in ("/api/garden/settle", "/api/home/switch-x"):
+            assert call(port, "POST", path, {"choice": "separate", "key": b, "path": ""}, headers={"X-Mishmish-Project": "f" * 32})[0] == 409
         assert call(port, "GET", "/api/home", headers={"X-Mishmish-Project": "f" * 32})[1]["project"]["id"] == b  # a fresh start
     finally:
         server.shutdown()
@@ -198,9 +200,13 @@ def test_the_page_settles_a_copy_and_lists_it(app, two, tmp_path):
     shutil.copytree(two[0].project_root, tmp_path / "copy")
     post(app, "/api/home/open", path=str(tmp_path / "copy"))
     assert view(app)["question"]["can_move"] is None
+    key = view(app)["key"]
     with pytest.raises(ValueError):
-        post(app, "/api/garden/settle", choice="moved")
-    assert "of its own" in post(app, "/api/garden/settle", choice="separate")["message"]
+        post(app, "/api/garden/settle", choice="moved", key=key)
+    for wrong in ({}, {"key": registry.identity(two[0])}):  # a page that asked about another folder
+        with pytest.raises(Conflict):
+            post(app, "/api/garden/settle", choice="separate", **wrong)
+    assert "of its own" in post(app, "/api/garden/settle", choice="separate", key=key)["message"]
     assert view(app)["question"] is None and app.live()["project_id"] == registry.identity(app.ws)
 
 

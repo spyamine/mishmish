@@ -48,6 +48,7 @@ nav button[data-group="settings"] { --tab-accent: var(--coral); }
 nav button:focus-visible, .plot button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
 @media (max-width: 560px) { nav button { padding: 7px 7px; gap: 5px; } nav button::before { display: none; } }
 .garden-group { margin: 22px 0 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.decision { padding: 8px 0; } .decision + .decision { border-top: 1px solid var(--line); }
 .plots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 .plot { display: flex; flex-direction: column; gap: 6px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 13px; min-width: 0; }
 .plot.attention { border-color: var(--marigold); } .plot .where { overflow-wrap: anywhere; }
@@ -532,7 +533,12 @@ function drawTabs(tab) {
 function fromAddress() {
   const [tab, item] = location.hash.slice(1).split("/");
   if (!TAB_NAMES[tab]) return "";
-  if (tab === "work" && /^[a-f0-9]{12}$/.test(item || "")) { openWork = item; openMission = openWatch = null; workSig = ""; }
+  const one = tab === "work" && /^(mission-|check-)?([a-f0-9]{12})$/.exec(item || "");
+  if (one) {
+    openMission = one[1] === "mission-" ? one[2] : null; openWatch = one[1] === "check-" ? one[2] : null;
+    if (!one[1]) openWork = one[2];
+    workSig = "";
+  }
   return tab;
 }
 window.addEventListener("hashchange", () => { const tab = fromAddress(); if (tab && PROJECT) show(tab); });
@@ -654,8 +660,20 @@ function plot(p, now) {
     p.lines.length ? el("ul", { class: "small" }, p.lines.map((line) => el("li", {}, line))) : hint("Nothing is waiting."),
     times ? el("div", { class: "small muted" }, times) : null, el("div", { class: "row" }, open, hide));
 }
-function drawQuestion(q) {
-  const say = (choice) => async () => { try { const r = await api("/api/garden/settle", { choice }); showing(r.project); toast(r.message); setTimeout(() => location.reload(), 2500); } catch (e) { fail(e); } };
+// What waits for an answer is only pointed at here. It is read and answered in its own project.
+function drawDecisions(g) {
+  const go = (d) => async () => {
+    if (!g.projects.some((p) => p.here && p.path === d.path)) return openProject(d.path, d.where);
+    history.replaceState(null, "", `#${d.where}`); show(fromAddress());
+  };
+  return g.decisions.length ? [el("h2", { class: "garden-group" }, `Waiting for your answer (${g.decisions.length})`), el("div", { class: "card" }, g.decisions.map((d) => el("div", { class: "row decision" },
+    el("div", { style: "flex:1; min-width:200px" }, el("b", {}, d.title), el("div", { class: "small muted" }, d.about,
+      d.expires && d.state === "waiting" ? ` · ${Math.max(1, Math.round((d.expires - g.at) / 60))} min left` : "")),
+    d.state === "stopped" ? el("span", { class: "chip warn" }, "nobody is listening") : null,
+    el("button", { class: `btn small ${d.state === "waiting" ? "primary" : ""}`, "data-plot": `${d.path}#${d.where}`, "aria-label": `Open it in ${d.title}`, onclick: go(d) }, "Open it")))) ] : [];
+}
+function drawQuestion(q, key) {
+  const say = (choice) => async () => { try { const r = await api("/api/garden/settle", { choice, key }); showing(r.project); toast(r.message); setTimeout(() => location.reload(), 2500); } catch (e) { fail(e); } };
   $("garden-question").replaceChildren(...(q ? [el("div", { class: "notice warn" }, el("b", {}, "Which project is this?"),
     el("p", {}, `${q.why} Until you say which project it is, nothing starts here by itself, and what was approved or linked before doesn't count.`),
     q.can_move ? el("button", { class: "btn small primary", onclick: say("moved") }, "The same project, in a new place") : null,
@@ -668,13 +686,14 @@ async function loadGarden() {
     if (!gardenSig) $("garden-list").replaceChildren(el("div", { class: "notice bad" }, "Your projects couldn't be read just now. ", el("button", { class: "btn small", onclick: loadGarden }, "Try again")));
     return fail(e);
   }
-  const sig = JSON.stringify([g.projects, g.hidden, g.error, g.question, Math.floor(g.at / 60)]);
+  const sig = JSON.stringify([g.projects, g.decisions, g.hidden, g.error, g.question, Math.floor(g.at / 60)]);
   if (sig === gardenSig) return; // keeps the keyboard focus where it is
   gardenSig = sig;
   const held = document.activeElement?.dataset?.plot;
-  drawQuestion(g.question);
+  drawQuestion(g.question, g.key);
   $("garden-list").replaceChildren(...[
     g.error ? el("div", { class: "notice bad" }, g.error) : null,
+    ...drawDecisions(g),
     ...Object.entries(PLOT_TITLES).flatMap(([group, title]) => {
       const rows = g.projects.filter((p) => p.group === group);
       return rows.length ? [el("h2", { class: "garden-group" }, `${title} (${rows.length})`), el("div", { class: "plots" }, rows.map((p) => plot(p, g.at)))] : [];

@@ -428,7 +428,8 @@ in the chat, and you can press Stop or add a message while it works.
 
 **The Garden** is its first page: all your projects, with what needs you first, then what is at work, then the quiet ones
 (`mishmish garden` shows the same list). Open another project while a job runs: the job goes on, and its questions stay in
-its own project. The list has names and numbers only, and looking at it starts nothing.
+its own project. Above the projects is what waits for your answer anywhere: **Open it** takes you to the project that asks, and
+you read and answer it there. The list has names and numbers only, and looking at it starts nothing.
 
 The page shows what's really there and updates by itself: it says when a channel isn't running, and won't let a save
 overwrite what your mishmish just wrote. It only listens on your computer, and the link carries a secret token, so other

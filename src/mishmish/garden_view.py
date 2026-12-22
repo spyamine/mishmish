@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import policy, projects, registry
+from . import decisions, policy, projects, registry
 
 ATTENTION, ACTIVE, QUIET = "attention", "active", "quiet"
 TITLES = {ATTENTION: "Needs you", ACTIVE: "At work", QUIET: "Quiet"}
@@ -63,7 +63,7 @@ def overview(rooms: dict[str, dict] | None = None, here: str = "", now: float | 
     try:
         rows = projects.listing(now)
     except (OSError, ValueError):
-        return {"projects": [], "hidden": 0, "at": now, "error": "This computer's list of projects can't be read. Nothing was changed. "
+        return {"projects": [], "decisions": [], "hidden": 0, "at": now, "error": "This computer's list of projects can't be read. Nothing was changed. "
                                                                  f"Look at projects.json in {registry.homestore.home()}."}
     found = []
     for row in rows:
@@ -76,7 +76,7 @@ def overview(rooms: dict[str, dict] | None = None, here: str = "", now: float | 
                       "lines": needs + _facts(row, bool(room.get("busy")))})
     order = list(TITLES)
     shown = sorted((row for row in found if not row["hidden"]), key=lambda row: order.index(row["group"]))  # stable: the last opened first
-    return {"projects": shown, "hidden": len(found) - len(shown), "at": now, "error": ""}
+    return {"projects": shown, "decisions": decisions.waiting(found, rooms, now), "hidden": len(found) - len(shown), "at": now, "error": ""}
 
 
 def since(then: float | None, now: float) -> str:
@@ -95,6 +95,12 @@ def text() -> str:
     if found["error"]:
         return f"⚠ {found['error']}"
     lines = []
+    if found["decisions"]:
+        lines.append(f"Waiting for your answer ({len(found['decisions'])})")
+        for each in found["decisions"]:
+            left = f" · {max(1, round((each['expires'] - found['at']) / 60))} min left" if each["expires"] and each["state"] == decisions.WAITING else ""
+            lines += [f"  ✋ {each['title']} · {each['folder']}", f"      {each['about']}{' · ' + each['id'] if each['id'] else ''}{left}"]
+        lines.append("  Answer in the project itself: open it on the dashboard, or run mishmish chat there.")
     for group, title in TITLES.items():
         rows = [row for row in found["projects"] if row["group"] == group]
         if not rows:
