@@ -517,7 +517,7 @@ goes back to the automatic chain.
 | `off` *(default)* | Brains are chosen as described above |
 | `auto` | The usual order |
 | `best` | The strong model of each brain. Models on this computer come after the others |
-| `economy` | The everyday model of each brain, and what costs nothing more first: local, then subscriptions, then paid brains by the price you gave. An unknown price comes last |
+| `economy` | The everyday model of each brain, also for delegated work unless you chose a strong model yourself, and what costs nothing more first: local, then subscriptions, then paid brains by the price you gave. An unknown price comes last |
 | `private` | Only a model on this computer. Chats, helpers, missions, learning and voice messages go to no other brain |
 
 `mishmish brain results` (or "How each brain did here") shows how your programs did on tracked work: what a check or you decided, and

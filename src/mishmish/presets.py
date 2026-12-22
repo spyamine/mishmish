@@ -6,8 +6,9 @@ switch by themselves, the first brain stays first too.
 
 - **auto**: the usual order, which already puts the account with the most allowance left first among the backups.
 - **best**: the strong model of each brain. The usual order, with models on this computer after the others.
-- **economy**: the everyday model of each brain. What costs nothing more comes first: a model on this computer, then
-  subscriptions, then paid brains by their price. One without a price you gave comes last.
+- **economy**: the everyday model of each brain, for delegated work too unless you chose a strong one. What costs nothing more
+  comes first: a model on this computer, then subscriptions, then paid brains by their price. One without a price you gave
+  comes last.
 - **private**: only a model that runs on this computer. Nothing else is asked anything: not for chat, helpers, missions, learning
   or voice messages. `refusal` is asked wherever a brain is made, so a list, a preference or a button can't go around it.
 

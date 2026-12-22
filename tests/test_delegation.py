@@ -233,6 +233,21 @@ def test_the_helper_uses_the_strong_model(world, ws):
     assert built[0].model == "opus"
 
 
+@pytest.mark.parametrize("settings, model", [
+    ({"preset": "economy"}, "sonnet"),
+    ({"preset": "economy", "level": "everyday"}, "sonnet"),
+    ({"preset": "economy", "level": "strong"}, "opus"),  # what you said yourself comes before the preset
+    ({"preset": "economy", "models": {"claude_code": {"strong": "mine"}}}, "mine"),
+    ({"preset": "economy", "models": {"claude_code": {"everyday": "small"}}}, "small"),
+    ({"preset": "best"}, "opus"),
+    ({"level": "everyday"}, "opus"),
+    ({}, None),
+])
+def test_economy_gives_helpers_the_everyday_model_unless_you_chose_a_strong_one(world, ws, settings, model):
+    ws.save_config({"brains": settings})
+    assert delegate.helper_spec(ws, "claude_code").model == model
+
+
 def test_the_helper_uses_the_current_account(world, ws):
     from mishmish import accounts, brain_cli
 
@@ -506,14 +521,14 @@ def test_a_helper_never_creates_a_skill_by_itself(world, ws):
 
 
 def _proven(ws, lesson=None):
-    """A lesson you said worked on three days."""
+    """A lesson that you said worked, also in two separate pieces of work."""
     from mishmish import evidence, tasks
 
     lesson = lesson or experience.record(ws, "Migrations first", "Run them.")
     evidence.judge(ws, lesson.id, "worked")
     with tasks.Tasks(ws)._db() as db:
         for day in ("a", "b"):
-            use = evidence._note(db, f"lesson:{lesson.id}", evidence.version(ws, lesson), None, f"you:{day}", day, "you said so")
+            use = evidence._note(db, f"lesson:{lesson.id}", evidence.version(ws, lesson), None, f"once:{day}", day, "It followed it")
             db.execute("INSERT INTO lesson_verdicts (use_id, item, version, verdict, whole, note, at) VALUES (?, ?, ?, 'worked', 0, '', 0)",
                        (use, f"lesson:{lesson.id}", evidence.version(ws, lesson)))
     return lesson

@@ -301,14 +301,18 @@ def _check_private(ws: Workspace, spec: BrainSpec) -> None:
 
 
 def helper_spec(ws: Workspace, program: str) -> BrainSpec:
-    """Delegated coding uses the strong model, on that program's current account."""
+    """Delegated coding uses the strong model, on that program's current account. With Economy it is the everyday one, unless you
+    chose a strong model or the strong level yourself."""
+    from . import presets
+
     if program not in brains.PROGRAMS:
         raise DelegationError(f"Delegate to one of: {', '.join(brains.PROGRAMS)}.")
     spec = brains._spec(ws, program, program, "helper")
     _check_private(ws, spec)
     if brains.project_disabled(ws, spec):
         raise DelegationError(f"{brains.key_label(spec.project_entry)} is blocked in this project.")
-    return replace(spec, model=spec.strong_model or spec.everyday_model)
+    saving = presets.level(ws, program) == "everyday" and brains.level(ws) != "strong" and not brains._models(ws, program).get("strong")
+    return replace(spec, model=spec.everyday_model if saving else spec.strong_model or spec.everyday_model)
 
 
 def make_helper(ws: Workspace, spec: BrainSpec, stop_check: Callable[[], bool]):

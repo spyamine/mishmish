@@ -502,7 +502,7 @@ def set_level(ws: Workspace, value: str) -> str:
             continue
         shown.add(spec.kind)
         parts.append(f"{brains.LABELS.get(spec.kind, spec.kind)} {spec.model or 'default model'}")
-    extra = " Delegated coding still uses the strong models." if value == "everyday" else ""
+    extra = " Delegated coding still uses the strong models." if value == "everyday" and presets.chosen(ws) != presets.ECONOMY else ""
     return f"Chat now uses the {value} level: {', '.join(parts) or 'no brain yet'}.{extra}"
 
 
