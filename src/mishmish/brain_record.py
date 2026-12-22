@@ -95,13 +95,17 @@ def better(ws: Workspace, specs: list[BrainSpec]) -> tuple[BrainSpec, str] | Non
     return next(s for s in programs if s.kind == top), f"it did better here on {' and '.join(kinds)} ({words} worked)"
 
 
+def first_program(specs: list[BrainSpec]) -> BrainSpec | None:
+    return next((s for s in specs if s.kind in brains.PROGRAMS), None)
+
+
 def arrange(ws: Workspace, specs: list[BrainSpec]) -> list[BrainSpec]:
     """The same brains. The one that did better takes the place of the first program, and the others move down by one."""
     found = better(ws, specs) if in_use(ws) else None
     if found is None:
         return specs
     rest = [s for s in specs if s is not found[0]]
-    place = next(i for i, s in enumerate(specs) if s.kind in brains.PROGRAMS)
+    place = specs.index(first_program(specs))
     return [*rest[:place], found[0], *rest[place:]]
 
 
@@ -115,9 +119,30 @@ def explain(ws: Workspace) -> str:
         return "It may change the order, but only with the preset Auto or Best."
     if presets.placed_by_you(ws):
         return "You gave an order yourself, so it changes nothing."
-    found = better(ws, presets.arrange(ws, brains.usual_chain(ws)))
-    return (f"{found[0].label} comes first: {found[1]}." if found else
-            f"No difference yet: each program needs {NEEDED} judged tasks of the same kind with the model it uses now, and one has to do clearly better.")
+    chain = presets.arrange(ws, brains.usual_chain(ws))
+    moved = presets.moved_by_results(ws)  # what it did to the order, which isn't always what the record alone would say
+    found = moved or better(ws, chain)
+    if found is None:
+        return (f"No difference yet: each program needs {NEEDED} judged tasks of the same kind with the model it uses now, and one has to do "
+                f"clearly better.{_other_models(ws, chain)}")
+    place = "comes first" if found[0].session_key == chain[0].session_key else "comes before the other backups"
+    if moved:
+        return f"{found[0].label} {place}: {found[1]}."
+    if found[0] is first_program(chain):
+        return f"{found[0].label} already {place}, so nothing moved: {found[1]}."
+    return f"{found[0].label}: {found[1]}, but {chain[0].label} stays first: {presets.stays_first(ws, chain[0])}."
+
+
+def _other_models(ws: Workspace, chain: list[BrainSpec]) -> str:
+    """Delegated work runs on the strong model, so it may say nothing about the model a program chats on."""
+    rows, said = [r for r in record(ws) if r["worked"] + r["failed"]], {}
+    for spec in chain:
+        ran_on = {r["model"] or "its default model" for r in rows if r["program"] == spec.kind}
+        chats_on = spec.model or "its default model"
+        if ran_on and chats_on not in ran_on:
+            said.setdefault(spec.kind, f" {brains.LABELS[spec.kind]}'s judged work ran on {', '.join(sorted(ran_on))}, but it chats on {chats_on}, "
+                                       "so that work doesn't count.")
+    return "".join(said.values())
 
 
 def text(ws: Workspace) -> str:

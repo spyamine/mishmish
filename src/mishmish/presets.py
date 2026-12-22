@@ -162,6 +162,31 @@ def _rank(ws: Workspace, preset: str, spec: BrainSpec) -> tuple:
     return (3, 0.0) if cost is None else (2, cost)
 
 
+def stays_first(ws: Workspace, first: BrainSpec) -> str | None:
+    """Why a preset doesn't move your first brain, or None when it may."""
+    if brains.effective_mode(ws) != "auto":
+        return "brains don't switch by themselves (mishmish brain mode auto)"
+    return "you put it there" if brains.settings(ws).get("prefer") in (first.name, first.project_entry) else None
+
+
+def _ranked(ws: Workspace, preset: str, chain: list[BrainSpec]) -> tuple[list[BrainSpec], list[BrainSpec]]:
+    """(what stays in front, the rest as the preset has it). Only the rest can still move because of earlier work."""
+    head, rest = ([chain[0]], chain[1:]) if stays_first(ws, chain[0]) else ([], chain)
+    if preset != AUTO:  # the caretaker can't work on the project, so it stays last whatever it costs
+        rest = sorted(rest, key=lambda s: (s.role == "legume", *_rank(ws, preset, s)))
+    return head, rest
+
+
+def moved_by_results(ws: Workspace) -> tuple[BrainSpec, str] | None:
+    """The brain that has another place because of how it did here, and why. None: that changed nothing."""
+    preset, chain = chosen(ws), brains.usual_chain(ws)
+    if not chain or preset not in (AUTO, BEST) or not brain_record.in_use(ws) or placed_by_you(ws):
+        return None
+    rest = _ranked(ws, preset, chain)[1]
+    found = brain_record.better(ws, rest)
+    return None if found is None or found[0] is brain_record.first_program(rest) else found
+
+
 def arrange(ws: Workspace, chain: list[BrainSpec]) -> list[BrainSpec]:
     """The same brains, fewer or in another order. Ties keep the usual order, so the same settings always give the same answer."""
     preset = chosen(ws)
@@ -171,11 +196,7 @@ def arrange(ws: Workspace, chain: list[BrainSpec]) -> list[BrainSpec]:
         return [s for s in chain if refusal(ws, s) is None]
     if placed_by_you(ws) or preset == AUTO and not brain_record.in_use(ws):
         return chain
-    first = chain[0]
-    stays = brains.effective_mode(ws) != "auto" or brains.settings(ws).get("prefer") in (first.name, first.project_entry)
-    head, rest = ([first], chain[1:]) if stays else ([], chain)
-    if preset != AUTO:  # the caretaker can't work on the project, so it stays last whatever it costs
-        rest = sorted(rest, key=lambda s: (s.role == "legume", *_rank(ws, preset, s)))
+    head, rest = _ranked(ws, preset, chain)
     return head + (brain_record.arrange(ws, rest) if preset in (AUTO, BEST) else rest)
 
 
@@ -233,7 +254,7 @@ def explain(ws: Workspace) -> list[dict]:
 
     preset, rows = chosen(ws), []
     chain = brains.resolve_chain(ws)
-    better = brain_record.better(ws, chain) if brain_record.in_use(ws) and preset in (AUTO, BEST) else None
+    better = moved_by_results(ws)
     for place, spec in enumerate(chain, 1):
         state = brains.health(ws, spec)
         rows.append({"entry": spec.project_entry, "label": brains.key_label(spec.project_entry), "place": place, "why": _why(ws, spec, place, preset, better),

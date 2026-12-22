@@ -522,7 +522,8 @@ goes back to the automatic chain.
 
 `mishmish brain results` (or "How each brain did here") shows how your programs did on tracked work: what a check or you decided, and
 apart from that what nobody checked. With `mishmish brain results on`, and `auto` or `best`, a program that clearly did better comes
-first: at least 8 judged tasks of the same kind for each, with the model it uses now, and 20 points more that worked. It's off by default.
+first: at least 8 judged tasks of the same kind for each, with the model it uses now, and 20 points more that worked. Delegated work
+runs on the strong model, so it only counts when chat uses that one too. It's off by default.
 
 A preset only orders or leaves out brains you already allowed. Your own list, your order and the brain you put first stay as they are,
 and in `ask` and `off` the first brain stays first. `mishmish brain why` says why each brain is where it is, or why it isn't used.

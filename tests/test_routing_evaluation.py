@@ -177,3 +177,33 @@ def test_it_is_turned_on_by_you_everywhere_the_same(judged, monkeypatch, capsys)
 
 def test_limited_mode_says_what_it_can_and_cannot_do():
     assert "save work for later" in legume.LABEL and "shell" not in legume.LABEL
+
+
+@pytest.mark.parametrize("settings, says", [
+    ({"mode": "ask"}, "but Codex stays first: brains don't switch by themselves"),
+    ({"mode": "off"}, "but Codex stays first: brains don't switch by themselves"),
+    ({"prefer": "codex"}, "but Codex stays first: you put it there"),
+])
+def test_it_never_says_that_a_brain_comes_first_when_it_does_not(judged, settings, says):
+    ws = judged
+    seed_results(ws, {"codex": BAD, "claude_code": GOOD})
+    preset(ws, "best", use_results=True, models={k: {"everyday": "small", "strong": "small"} for k in brains.PROGRAMS}, **settings)
+    assert names(ws)[0] == "codex"
+    assert says in brain_record.explain(ws) and "comes first" not in brain_record.explain(ws)
+    assert not any("did better" in row["why"] for row in presets.explain(ws))
+
+
+def test_results_that_moved_nothing_are_not_the_reason_for_a_place(judged):
+    ws = judged
+    seed_results(ws, {"codex": GOOD, "claude_code": BAD})
+    preset(ws, "auto", use_results=True)
+    assert "Codex already comes first" in brain_record.explain(ws)
+    assert presets.explain(ws)[0]["why"] == "your first brain"
+
+
+def test_it_says_when_the_tracked_work_ran_on_another_model(judged):
+    ws = judged
+    seed_results(ws, {"codex": BAD, "claude_code": GOOD}, model="big")
+    preset(ws, "auto", use_results=True)
+    said = brain_record.explain(ws)
+    assert "Claude Code's judged work ran on big, but it chats on small" in said and "Codex's judged work ran on big" in said
