@@ -201,11 +201,24 @@ def _write(ws: Workspace, name: str, data: dict) -> None:
     os.replace(temp, path)
 
 
+def ledger_bytes(ws: Workspace) -> bytes | None:
+    """Your approvals as you left them. While a turn runs here, a brain may have written over the file, so memory speaks."""
+    from .knowledge_guard import _guards
+
+    guard = next(iter(_guards(ws)), None)
+    return guard.ledger if guard else _bytes(ws.root / LEDGER)
+
+
 class Ledger:
     """Your approvals, read once for a whole operation."""
 
     def __init__(self, ws: Workspace):
-        data = _read(ws, LEDGER)
+        try:
+            data = json.loads(ledger_bytes(ws) or b"{}")
+        except ValueError:
+            data = None
+        self.readable = isinstance(data, dict)
+        data = data if self.readable else {}
         self.readers = data.get("readers") if isinstance(data.get("readers"), dict) else {}
         self.trusted = data.get("trusted") if isinstance(data.get("trusted"), dict) else {}
         self.skills = data.get("skills") if isinstance(data.get("skills"), dict) else {}

@@ -41,6 +41,10 @@ def refuse_while_busy(ws: Workspace) -> None:
     if _alive_elsewhere(ws):
         raise KnowledgeError(BUSY)
     settle(ws)
+    with _lock:  # what you change next is built on your approvals, never on what a turn that runs here wrote over them
+        for guard in _guards(ws)[:1]:
+            if _bytes(ws.root / LEDGER) != guard.ledger or (ws.root / LEDGER).is_symlink():
+                guard._restore_ledger()
 
 
 _SETTLING: set[str] = set()
@@ -773,12 +777,15 @@ class Guard(privacy.Watch):
         places = [root / PRIVATE_DIR, root / "experience", root / "skills", *((root / "skills").glob("*") if (root / "skills").is_dir() else ())]
         return {p.relative_to(root).as_posix(): os.readlink(p) for p in places if p.is_symlink()}
 
-    def _restore_records(self) -> None:
+    def _restore_ledger(self) -> None:
         path = self.ws.root / LEDGER
         if _bytes(path) != self.ledger or path.is_symlink():
             if path.is_dir() and not path.is_symlink():
                 shutil.move(str(path), str(privacy._shelf(self.ws, path.name)))
             self._put_back(LEDGER, self.ledger)
+
+    def _restore_records(self) -> None:
+        self._restore_ledger()
         now = _read(self.ws, FORGOTTEN).get("items") or []
         lost = [entry for entry in self.forgotten if entry not in now]
         if lost:

@@ -50,7 +50,9 @@ def _save(ws: Workspace, said: dict[str, dict]) -> None:
 
 
 def forget(ws: Workspace, name: str) -> None:
-    """You had the skill forgotten: its earlier versions go too."""
+    """You had the skill forgotten: its earlier versions go too. Not while another one of that name is there: they may be its own."""
+    if any(skill.path.name == name for skill in skills.everything(ws)):
+        return
     shutil.rmtree(ws.root / VERSIONS / name, ignore_errors=True)
     said = _said(ws)
     said["versions"].pop(name, None)
@@ -174,7 +176,7 @@ def keep(ws: Workspace, skill: skills.Skill, why: str, reviewed: bool | None = N
     if not note or not folder.is_dir():
         privacy.keep_here(ws, folder / skills.SKILL_FILE)
         shutil.rmtree(folder, ignore_errors=True)  # one that was cut off while it was being copied
-        shutil.copytree(skill.path, folder, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+        shutil.copytree(skill.path, folder, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
         note = {"at": time.time(), "why": why, "reviewed": bool(note and note.get("reviewed"))}
     notes[item.version[:16]] = {**note, "whole": item.version, "reviewed": note["reviewed"] or reviewed, "readers": readers}
     for old in sorted(notes, key=lambda version: notes[version]["at"])[:-KEPT]:
@@ -231,7 +233,12 @@ def restore(ws: Workspace, name: str, version: str) -> str:
             note = _said(ws)["versions"][name][version]
             part = ws.root / VERSIONS / name / "putting-back"
             shutil.rmtree(part, ignore_errors=True)
-            shutil.copytree(kept, part / name, symlinks=True)
+            if any(path.is_symlink() for path in (kept, *kept.rglob("*"))):
+                raise SkillError("That copy isn't what you reviewed any more, so nothing was put back.")
+            for path in knowledge._skill_files(kept):  # exactly what its version stands for, and nothing beside it
+                target = part / name / path.relative_to(kept)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
             fresh = skills._load_dir(part, "own", name)
             if not fresh or knowledge.skill_item(ws, fresh[0]).version != note["whole"]:
                 shutil.rmtree(part, ignore_errors=True)
@@ -256,10 +263,7 @@ class _Everything(set):
 
 def turned_off(ws: Workspace) -> set[str]:
     """When your decisions can't be read, nobody knows what you turned off, so nothing is used."""
-    raw = knowledge._bytes(ws.root / knowledge.LEDGER)
-    if raw is not None and not knowledge._read(ws, knowledge.LEDGER):
-        return _Everything()
-    return set(_said(ws)["off"])
+    return set(_said(ws)["off"]) if knowledge.Ledger(ws).readable else _Everything()
 
 
 def _set_off(ws: Workspace, name: str, why: str | None) -> None:

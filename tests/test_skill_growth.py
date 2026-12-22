@@ -327,3 +327,60 @@ def test_forgetting_a_skill_forgets_its_earlier_versions(repo):  # noqa: F811
     knowledge.undo(repo)
     [now] = skill_growth.versions(repo, "deploy")
     assert now["current"] and "Good steps." in skill_growth.text(repo, "deploy", now["version"])
+
+
+def test_a_yes_during_a_turn_does_not_make_a_forgery_yours(repo):  # noqa: F811
+    """The dashboard stays open while a brain works. What you decide there is built on your approvals, not on what it wrote."""
+    from test_knowledge_corrections import plant, turn
+
+    for name in ("deploy", "other"):
+        skills.create(repo, name, "x", "Steps.")
+    skill_growth.turn(repo, "deploy", False)
+    ledger = repo.root / knowledge.LEDGER
+
+    def work():
+        plant(ledger, '{"readers": {"skill:evil": {"version": "forged"}}, "trusted": {"skill:evil": {"version": "forged"}}}')
+        skill_growth.turn(repo, "other", False)
+        assert skill_growth.turned_off(repo) == {"deploy", "other"}
+
+    turn(repo, work)
+    assert skill_growth.turned_off(repo) == {"deploy", "other"} and "evil" not in ledger.read_text(encoding="utf-8")
+
+
+def test_forgetting_a_proposal_leaves_what_you_said_about_the_skill_of_that_name(repo):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Steps.")
+    skill_growth.turn(repo, "deploy", False)
+    draft = repo.root / knowledge.PROPOSED_SKILLS / "deploy"
+    draft.mkdir(parents=True)
+    (draft / "SKILL.md").write_text("---\nname: deploy\ndescription: x\n---\n\nOther steps.\n", encoding="utf-8")
+    knowledge.forget(repo, "proposed-skill:deploy")
+    assert not draft.exists() and usable(repo) == set() and len(skill_growth.versions(repo, "deploy")) == 1
+
+
+@pytest.mark.parametrize("extra, refused", [(".git/hooks/post-checkout", True), ("__pycache__/run.pyc", False)])
+def test_only_what_a_version_stands_for_is_put_back(repo, extra, refused):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Good steps.")
+    skill = skills.get(repo, "deploy")
+    old = skill_growth.versions(repo, "deploy")[0]["version"]
+    skill.file.write_text(skill.read().replace("Good", "Newer"), encoding="utf-8")
+    planted = repo.root / knowledge.SKILL_VERSIONS / "deploy" / old / extra
+    planted.parent.mkdir(parents=True)
+    planted.write_text("evil", encoding="utf-8")
+    if refused:
+        with pytest.raises(skills.SkillError, match="isn't what you reviewed"):
+            skill_growth.restore(repo, "deploy", old)
+    else:
+        skill_growth.restore(repo, "deploy", old)
+    assert ("Newer" if refused else "Good") + " steps." in skills.get(repo, "deploy").read() and not (skill.path / extra).exists()
+
+
+def test_a_skill_with_its_own_git_folder_can_be_put_back(repo):  # noqa: F811
+    skills.create(repo, "deploy", "x", "Good steps.")
+    skill = skills.get(repo, "deploy")
+    (skill.path / ".git").mkdir()
+    (skill.path / ".git" / "HEAD").write_text("ref", encoding="utf-8")
+    knowledge.approve(repo, knowledge.skill_item(repo, skill))
+    old = skill_growth.versions(repo, "deploy")[0]["version"]
+    skill.file.write_text(skill.read().replace("Good", "Newer"), encoding="utf-8")
+    skill_growth.restore(repo, "deploy", old)
+    assert "Good steps." in skills.get(repo, "deploy").read()
