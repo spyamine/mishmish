@@ -502,9 +502,13 @@ class DashboardApp:
         text = (text or "").strip()
         if not text:
             raise ValueError("Empty message.")
-        from . import permissions
+        from . import local_controls, permissions
 
-        reply = permissions.command(self.ws, text, CHANNEL, self._is_running(SESSION_ID))
+        job = self.jobs.get(self.current_job or "")
+        busy = self._is_running(SESSION_ID) or bool(job and not job["done"])
+        if busy and (local_controls.switch_request(text) or text.lower().startswith("/brain ")):
+            return {"reply": local_controls.BUSY}
+        reply = permissions.command(self.ws, text, CHANNEL, busy)
         if reply is not None:
             return {"reply": reply}
         quota_action = quota_refresh.chat_request(text)

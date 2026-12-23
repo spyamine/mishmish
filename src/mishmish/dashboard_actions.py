@@ -171,7 +171,10 @@ def brain_action(ws: Workspace, action: str, body: dict) -> dict:
     elif action == "preset":
         message = brain_cli.set_preset(ws, str(body.get("preset") or ""))
     elif action == "use":
-        message = brain_cli.set_project_brain(ws, name, True, first=True) if body.get("project") else brain_cli.use(ws, name)
+        if body.get("project") and name in (*brains.API_KINDS, "worker", "legume"):
+            message = brain_cli.set_project_brain(ws, name, True, first=True)
+        else:
+            message = brain_cli.use_here(ws, name)
     elif action in ("enable", "disable"):
         message = brain_cli.set_project_brain(ws, name, action == "enable")
     elif action == "order":

@@ -316,7 +316,6 @@ def why_text(ws: Workspace) -> str:
 
 def _to_front(ws: Workspace, entry: str) -> None:
     wanted = brains.chain_setting(ws) or []
-    ws.save_config({"brains": {"chain": None}})
     ws.save_config({"brains": {"chain": [entry] + [e for e in wanted if e != entry]}})
 
 
@@ -1050,6 +1049,9 @@ def chat_account(ws: Workspace, args: list[str]) -> str:
     if kind not in kinds:
         raise ValueError(f"Only {' and '.join(kinds)} have accounts.")
     message = use_account(ws, kind, name, project_only)
+    expected = active_brain(ws)
+    if expected and (expected.kind, expected.account) != (kind, name):
+        return message + f" Next brain is {expected.project_entry}. To switch here, use /brain use {kind}@{name}."
     return message + " It applies from the next message."
 
 
@@ -1083,7 +1085,7 @@ def chat_login(ws: Workspace, name: str, account: str, private: bool, send: Call
 
 def best_request(text: str) -> tuple[str, str] | None:
     """Recognize explicit account requests, never text returned by a model."""
-    text = text.removeprefix("[dashboard] ").strip()
+    text = text.strip()
     match = re.fullmatch(r"/brain best(?:\s+(claude(?:[ _-]code)?|codex))?(?:\s+(.*))?", text, re.I | re.S)
     if match:
         if not match[1]:
@@ -1096,6 +1098,74 @@ def best_request(text: str) -> tuple[str, str] | None:
     if match:
         return ("codex" if match[2].lower() == "codex" else "claude_code"), match[1]
     return None
+
+
+def use_here(ws: Workspace, name: str) -> str:
+    """Local CLI and dashboard selection. Keep the old controls for non-subscription providers."""
+    kind, _ = brains.parse_entry(_resolve_entry(name))
+    if kind not in brains.PROGRAMS:
+        return use(ws, name)
+    spec = select_project_account(ws, name)
+    return selection_notice(ws, spec)
+
+
+def selection_notice(ws: Workspace, spec: BrainSpec, *, task: bool = False, left: int | None = None) -> str:
+    notice = f"Selected {spec.project_entry} for this project."
+    if left is not None:
+        notice += f" {left}% left in its tightest quota window."
+    if not task:
+        expected = active_brain(ws)
+        if expected and expected.key != spec.key:
+            notice += f" Current failover rules would use {expected.project_entry} next."
+    return notice
+
+
+def select_project_account(ws: Workspace, target: str, *, verify_login: bool = True) -> BrainSpec:
+    """Choose a concrete account and its provider together without touching computer-wide preferences."""
+    kind, account = brains.parse_entry(_resolve_entry(target))
+    if kind not in brains.PROGRAMS:
+        raise ValueError("Choose Codex, Claude Code or a configured account with /brain list.")
+    if presets.private_now(ws):
+        raise ValueError("Private is on, so no account elsewhere is asked. To change that: mishmish brain preset off")
+    account = account or accounts.current(ws, kind)
+    entry = f"{kind}@{account}"
+    spec = next((s for s in brains.project_inventory(ws) if s.project_entry == entry), None)
+    if not spec:
+        raise ValueError(f"Set up {entry} first. See /brain list.")
+    state = brains.health(ws, spec)
+    if not state.ok:
+        raise ValueError(f"{entry} is unavailable: {brains.describe_health(spec, state)}.")
+    if brains.project_disabled(ws, spec):
+        raise ValueError(f"{entry} is disabled here. Enable it first with /brain enable {entry}.")
+    if verify_login and login_ok(ws, spec) is not True:
+        raise ValueError(f"Could not verify {entry}. Check /brain doctor.")
+    with ws._lock:
+        ws.reload()
+        if brains.project_disabled(ws, spec):
+            raise ValueError(f"{entry} is disabled here. Enable it first with /brain enable {entry}.")
+        before = ws.own_local_section("brains")
+        chain = brains.chain_setting(ws)
+        updates = {"accounts": {kind: account}, "prefer": entry,
+                   "enabled": list(dict.fromkeys([*brains.enabled_entries(ws), entry]))}
+        if not chain:
+            # A project pin must not remove the previous provider login from automatic failover.
+            for old in resolve_chain(ws):
+                if old.kind == kind and old.project_entry not in updates["enabled"]:
+                    updates["enabled"].append(old.project_entry)
+        if chain:
+            # Preserve a bare provider's former account as a fallback when its default moves.
+            previous = f"{kind}@{accounts.current(ws, kind)}"
+            remaining = [previous if e == kind else e for e in chain]
+            updates["chain"] = list(dict.fromkeys([entry, *remaining]))
+        ws.save_config({"brains": updates})
+        try:
+            resolved = resolve_chain(ws)
+            if not resolved or resolved[0].project_entry != entry or accounts.current(ws, kind) != account:
+                raise ValueError(f"Could not activate {entry}. Restored previous settings.")
+            return resolved[0]
+        except Exception:
+            ws.replace_local_section("brains", before)
+            raise
 
 
 def prefer_best(ws: Workspace, kind: str) -> tuple[BrainSpec, int]:
@@ -1123,9 +1193,5 @@ def prefer_best(ws: Workspace, kind: str) -> tuple[BrainSpec, int]:
     for left, spec in sorted(candidates, key=lambda pair: -pair[0]):
         if login_ok(ws, spec) is not True:
             continue
-        set_project_brain(ws, spec.project_entry, True, first=True)
-        chain = resolve_chain(ws)
-        if chain and chain[0].key == spec.key:
-            return chain[0], left
-        raise ValueError("Could not verify the selected account. Check /brain before starting.")
+        return select_project_account(ws, spec.project_entry, verify_login=False), left
     raise ValueError("No eligible signed-in account has verified remaining quota. Check /brain refresh.")

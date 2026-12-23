@@ -46,6 +46,7 @@ _CHAT_COMMANDS = {
     "/permissions autonomous": "Also trust standard dependency installs",
     "/permissions legacy": "Restore previous provider settings",
     "/doctor": "Check project permissions and brains",
+    "/brain use": "Switch to an account, optionally followed by a task",
     "/brain best": "Select the account with the most allowance",
     "/brain": "Show or change the active brain",
     "/brain refresh": "Refresh subscription quotas",
@@ -680,11 +681,17 @@ def _chat(agent: Agent, live: _Live | None) -> None:
             continue
         if not text:
             continue
-        from .. import permissions
+        from .. import local_controls, permissions
 
         result = permissions.command(ws, text, busy=busy())
         if result is not None:
             notice(result)
+            continue
+        if local_controls.switch_request(text):
+            if busy():
+                notice(local_controls.BUSY)
+            else:
+                start_turn(text)
             continue
         parts = text.split(None, 2)
         if len(parts) >= 2 and parts[0] == "/delegate" and parts[1] in ("list", "status", "stop", "steer", "approve", "accept"):
@@ -818,9 +825,6 @@ def _chat(agent: Agent, live: _Live | None) -> None:
                     return 1
 
             choose_legume(ws, text.split(None, 2)[2], live.out if live else print, ask_yes, install=install)
-            continue
-        if text == "/brain best" or text.startswith("/brain best "):
-            start_turn(text)
             continue
         if text == "/brain" or text.startswith("/brain ") or quota_refresh.chat_request(text):
             from ..brain_cli import chat_command

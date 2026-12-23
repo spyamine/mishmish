@@ -1617,10 +1617,11 @@ def cmd_brain(args) -> int:
             if not names:
                 print("Usage: mishmish brain use NAME [--account ACCOUNT [--project]]")
                 return 1
-            if args.account:
-                print(brain_cli.use_account(ws, names[0], args.account, args.project))
+            if args.account and not args.project:
+                print(brain_cli.use_account(ws, names[0], args.account, False))
             else:
-                print(brain_cli.use(ws, names[0]))
+                target = f"{names[0]}@{args.account}" if args.account else names[0]
+                print(brain_cli.use_here(ws, target))
         elif action == "everywhere":
             print(brain_cli.everywhere(ws))
         elif action == "rename":

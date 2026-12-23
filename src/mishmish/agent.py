@@ -473,36 +473,35 @@ class Agent:
             tools.RUNTIME.objective = user_text
 
             def work() -> str:
-                if self.router is None:
-                    self._open_conversation(session_id, channel, emit)
-                    brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
-                                  self.ws.system_prompt)
-                    reply = self._run_on(brain, self._with_experience(user_text), session_id, channel, emit)
-                else:
-                    from . import brain_cli, permissions
+                from . import local_controls, permissions
 
+                message, required = user_text, None
+                if self.router is not None:
                     self.ws.reload()
-                    self._open_conversation(session_id, channel, emit)
-                    request = brain_cli.best_request(user_text) if channel in permissions.LOCAL else None
-                    required = None
-                    message = user_text
+                self._open_conversation(session_id, channel, emit)
+                if channel in permissions.LOCAL and self.router is not None:
+                    direct = user_text.removeprefix("[dashboard] ") if channel == "dashboard" else user_text
+                    request = local_controls.switch_request(direct)
+                    notice = None
                     if request:
-                        kind, message = request
                         try:
-                            if message and permissions.profile(self.ws, channel) in ("developer", "autonomous"):
-                                problem = permissions.probe(self.ws)
-                                if problem:
-                                    raise ValueError(f"Project write check failed: {problem}")
-                            spec, left = brain_cli.prefer_best(self.ws, kind)
-                            required = spec.project_entry
-                            notice = f"{required} selected · {left}% left in its tightest quota window."
+                            required, notice = local_controls.select(self.ws, request, channel)
+                            message = request.task
                         except (ValueError, OSError) as exc:
                             notice, message = f"No task started. {exc}", ""
-                        if not message or self._was_cancelled(session_id):
+                    else:
+                        notice = local_controls.direct_reply(self.ws, direct, channel)
+                    if notice is not None:
+                        if not request or not message or self._was_cancelled(session_id):
                             self.last_turns[session_id] = {"brain": required, "started": False}
                             emit(Event("text", {"text": notice, "final": True}))
                             return notice
                         self._say(notice, channel, emit)
+                if self.router is None:
+                    brain = Brain(BrainSpec(self._fixed.name, self._fixed.name), self._fixed, self.toolbox,
+                                  self.ws.system_prompt)
+                    reply = self._run_on(brain, self._with_experience(message), session_id, channel, emit)
+                else:
                     reply = self._run_routed(message, session_id, channel, emit, approver, required=required)
                 self._start_requested_chat(session_id, emit)
                 return reply

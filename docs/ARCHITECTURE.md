@@ -566,9 +566,15 @@ Only the machine-local safety section can select a profile. Strict and read-only
   deny or request approval before legacy rules can apply. Developer trusts common build, test and
   Git commands. Autonomous adds standard installs. These commands execute project code with host
   privileges, including scripts and hooks. A profile cannot contain arbitrary code.
-- Local account requests go through `brain_cli.prefer_best` before routing. A requested task pins
-  the turn to the selected account, uses the existing handoff log and emits normal progress events.
-  Later turns use the normal failover policy.
+- `local_controls.py` recognizes explicit local requests before steering or model dispatch.
+  Only the direct user message is parsed. Handoff notes, tool results, remote prose and background
+  prompts cannot invoke this path. Busy chats reject switches before they can become steering notes.
+- `brain_cli.select_project_account` validates eligibility and updates the account, project preference
+  and fallback order together. It checks the resolved first entry and restores the old settings if
+  verification fails. The local picker, chat, quota ranking and launch recovery share this operation.
+  Launch recovery skips stale readings, blocked accounts and unverified logins.
+- A selection alone ends in the controller. An attached task pins the router to the requested entry,
+  uses the handoff log and emits normal progress events. Later turns use ordinary failover.
 
 ### Legacy settings and other tools
 

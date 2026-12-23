@@ -784,11 +784,28 @@ and unrecognized commands. Without an approver these requests are denied. **Only
 comfortable running locally.** Tests, build scripts, package installers and Git hooks run with your
 account's access and can have side effects outside the project. Profiles are not OS isolation.
 
-To hand the conversation to a particular provider and start a task in the same turn, try
-`/brain best claude_code implement the next section` or `/brain best codex run the tests`.
-Mishmish ranks signed-in, enabled accounts by their tightest remaining quota, verifies the project
-preference and uses that account for the requested turn. If none qualifies, the task stays unstarted.
-Without a task the command only selects the account. The preference stays local to the project.
+### Switching brains in local chat
+
+Mishmish handles direct switches before calling a model. The terminal, dashboard chat and
+`mish ask` understand these examples.
+
+| Request | Result |
+| --- | --- |
+| `switch to bberry` | Prefer the configured account named bberry for this project |
+| `use Claude Code` | Select the project's current Claude Code login |
+| `change brain to Codex` | Select the project's current Codex login |
+| `which brain is active?` | Check the current route, usage and health |
+| `continue with bberry` | Pass the conversation to bberry and continue |
+| `work on section 3 using bberry` | Send the task and recent context to bberry |
+| `/brain use claude_code@bberry run the tests` | Choose the exact login when names overlap |
+| `/brain best codex run the tests` | Pick the eligible Codex login with the most remaining quota in its tightest window |
+
+Use `/brain list` to see configured names. For a guaranteed explicit selection use
+`/brain use PROVIDER@ACCOUNT [TASK]`. A standalone switch takes effect for this project, with
+ordinary failover on future turns. An attached task stays on the requested account. If that
+account cannot run it, Mishmish reports the failure. Switch between turns or use `/stop` first.
+The terminal's `/brain account` command separately manages login defaults and can affect other
+projects unless you add `project`.
 
 <details>
 <summary>Legacy directory settings</summary>

@@ -116,6 +116,7 @@ Terminal:
   /heartbeat      run one heartbeat check now
   /permissions [assistant|developer|autonomous|legacy]   inspect or change local project access
   /doctor         check project permissions and brains
+  /brain use NAME [TASK]        switch local chat to an account, optionally starting work
   /brain best claude_code [TASK]   pick by remaining quota and optionally start work
   /brain          which brain is in use, and how switching works (see: /help brains)
   /delegate NAME TASK   start a tracked coding job with codex or claude_code
