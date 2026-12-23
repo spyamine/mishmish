@@ -396,7 +396,7 @@ def test_a_brain_cannot_approve_with_a_command_or_a_tool(legacy, monkeypatch):
     tools.set_turn("terminal", "terminal")
     box = tools.ToolBox(legacy)
     assert box.run("write_file", {"path": str(legacy.root / knowledge.LEDGER), "content": "{}"}).is_error
-    assert box.run("bash", {"command": "echo $MISHMISH_TURN"}).content.startswith("1")
+    assert box.run("bash", {"command": "echo %MISHMISH_TURN%" if os.name == "nt" else "echo $MISHMISH_TURN"}).content.startswith("1")
     assert not [name for name in box.tools if "promote" in name or "knowledge" in name]
     command({})  # you, afterwards
     assert ran[-1].returncode == 0 and one(legacy, "marker-memory").visibility == PROJECT

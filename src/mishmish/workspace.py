@@ -414,7 +414,7 @@ class Workspace:
     # ---------------------------------------------------------------- config
     def _read_json(self, name: str) -> dict:
         path = self.root / name
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        return json.loads(homestore.windows_retry(lambda: path.read_text(encoding="utf-8"))) if path.is_file() else {}
 
     def _read_config(self) -> dict:
         """Defaults, then config.json (travels with the project), then config.local.json (this computer)."""
@@ -495,7 +495,7 @@ class Workspace:
         with self._lock:
             self.ensure_private_patterns()
             data = {**self.read_brain_state(), **changes}
-            (self.root / BRAIN_STATE_FILE).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+            homestore.swap_in(self.root / BRAIN_STATE_FILE, json.dumps(data, indent=1) + "\n")
 
     def _trusted_local(self) -> dict:
         """config.local.json, except that while a guarded turn runs, protected sections come from its baseline. So a value a
@@ -582,7 +582,7 @@ class Workspace:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
                     handle.write(text)
-                os.replace(temp, path)
+                homestore.windows_retry(lambda: os.replace(temp, path))
                 return True
             except BaseException:
                 try:
@@ -647,7 +647,7 @@ class Workspace:
                 local[key] = value
             else:
                 local.pop(key, None)
-            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
+            homestore.swap_in(self.root / LOCAL_CONFIG_FILE, json.dumps(local, indent=2) + "\n")
             for guard in self._protected_guards:  # you made this change, so it isn't undone as tampering
                 if value:
                     guard[key] = copy.deepcopy(value)
@@ -667,7 +667,7 @@ class Workspace:
             for name, part in ((CONFIG_FILE, shared), (LOCAL_CONFIG_FILE, local)):
                 if part:
                     merged = _deep_merge(self._read_json(name), part)
-                    (self.root / name).write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+                    homestore.swap_in(self.root / name, json.dumps(merged, indent=2) + "\n")
                     if name == LOCAL_CONFIG_FILE:  # a change made here, by you (e.g. /brain mode), isn't tampering
                         self._accept_owner_change(part)
             self.config = self._read_config()
@@ -698,15 +698,14 @@ class Workspace:
             for name in names:
                 local[name] = self.reviewed_channel_import(name)
                 shared.pop(name, None)
-            (self.root / LOCAL_CONFIG_FILE).write_text(json.dumps(local, indent=2) + "\n", encoding="utf-8")
-            (self.root / CONFIG_FILE).write_text(json.dumps(shared, indent=2) + "\n", encoding="utf-8")
+            homestore.swap_in(self.root / LOCAL_CONFIG_FILE, json.dumps(local, indent=2) + "\n")
+            homestore.swap_in(self.root / CONFIG_FILE, json.dumps(shared, indent=2) + "\n")
             self.config = self._read_config()
         return names
 
     # ---------------------------------------------------------------- credentials
     def _read_credentials(self) -> dict:
-        path = self.root / CREDENTIALS_FILE
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        return self._read_json(CREDENTIALS_FILE)
 
     def credential(self, name: str) -> str | None:
         env = CREDENTIAL_ENV.get(name)
@@ -725,12 +724,7 @@ class Workspace:
                 data[key] = value
             else:
                 data.pop(key, None)
-        path = self.root / CREDENTIALS_FILE
-        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
+        homestore.swap_in(self.root / CREDENTIALS_FILE, json.dumps(data, indent=2) + "\n", 0o600)
 
     # ---------------------------------------------------------------- identity
     @property

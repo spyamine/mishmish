@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import pytest
 
@@ -245,3 +246,50 @@ def test_nothing_from_the_project_is_merged_into_an_existing_local_section(ws):
     assert ws.pending_channel_import() == {}
     assert ws.move_local_settings(["telegram"]) == []
     assert ws.config["telegram"]["allowed_user_ids"] == [1] and ws.config["telegram"]["notify_chat_ids"] == []
+
+
+def test_settings_are_never_read_half_written(tmp_path):
+    """Another thread or program may read them at any moment. An emptied file would fail it, or make it forget what was there."""
+    import threading
+
+    ws = Workspace.create(tmp_path / ".mishmish")
+    ws.save_config({"brains": {"note": "x" * 20_000}, "agent": {"note": "y"}})
+    ws.update_brain_state({"note": "z" * 20_000})
+    done, wrong = threading.Event(), []
+
+    def read():
+        other = Workspace(ws.root)
+        while not done.is_set():
+            try:
+                other.reload()
+                if other.config["brains"].get("note", "")[:1] != "x" or other.read_brain_state().get("note", "")[:1] != "z":
+                    wrong.append("something was missing")
+            except ValueError as exc:
+                wrong.append(repr(exc))
+
+    readers = [threading.Thread(target=read) for _ in range(2)]
+    for reader in readers:
+        reader.start()
+    for n in range(150):
+        ws.save_config({"brains": {"n": n}, "agent": {"n": n}})
+        ws.replace_local_section("legume", {"n": n})
+        ws.update_brain_state({"n": n})
+    done.set()
+    for reader in readers:
+        reader.join()
+    assert not wrong, wrong[:3]
+    assert not list(ws.root.glob("*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such permissions, and links need a right there")
+def test_saving_settings_keeps_the_files_permissions_and_a_link_to_it(tmp_path):
+    ws = Workspace.create(tmp_path / ".mishmish")
+    shared, real = ws.root / "config.json", tmp_path / "elsewhere.json"
+    shared.rename(real)
+    real.chmod(0o640)
+    shared.symlink_to(real)
+    ws.save_config({"agent": {"n": 1}})
+    assert shared.is_symlink() and json.loads(real.read_text(encoding="utf-8"))["agent"]["n"] == 1
+    assert real.stat().st_mode & 0o777 == 0o640
+    ws.save_credentials(openai="k")
+    assert (ws.root / "credentials.json").stat().st_mode & 0o777 == 0o600

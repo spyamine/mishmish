@@ -242,7 +242,7 @@ class Watch:
                         gone.append(name)
                     continue  # else a pull or a checkout: it is as committed
                 earlier = self._earlier(name)
-                new = _new_lines((earlier or b"").decode("utf-8", "replace"), now.decode("utf-8", "replace"))
+                new = _new_lines(as_text(earlier), as_text(now))
                 if not new.strip():
                     continue
                 target = place(self.ws, name)
@@ -259,6 +259,11 @@ class Watch:
             raise NotPrivate(f"a commit made just now has what is new about you in {', '.join(gone)}. Take it out before you push."
                              + (f" Kept on this computer: {', '.join(said)}." if said else ""))
         return said
+
+
+def as_text(data: bytes | None) -> str:
+    """Bytes of a file as text, with the line endings every reader gets. Windows would double its own when this is written again."""
+    return (data or b"").decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def _new_lines(before: str, now: str) -> str:

@@ -490,6 +490,7 @@ def test_a_checkout_swapped_for_another_repository_is_not_passed_on(repo, tmp_pa
     folder = Missions(repo).store.worktree(run(repo, mission, crew)["steps"][0]["task"])
     other = tmp_path / "other"
     subprocess.run(["git", "init", "-q", str(other)], check=True)
+    (folder / ".git").unlink()  # git hides it on Windows, which refuses to write over a hidden file
     (folder / ".git").write_text(f"gitdir: {other / '.git'}\n", encoding="utf-8")
     Missions(repo).decide(asking(repo), mission, "ok", True)
     found = run(repo, mission, crew)

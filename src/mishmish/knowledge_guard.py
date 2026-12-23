@@ -502,10 +502,10 @@ class Guard(privacy.Watch):
         data = self._run_git("cat-file", "blob", oid)
         if data == _bytes(self.ws.root / name):
             return None
-        text = data.decode("utf-8", "replace")
+        text = privacy.as_text(data)
         if name in PORTABLE_FILES:
             previous = self.before.get(name) or b""
-            return f"staged additions to {name}" if _propose_text(self.ws, name, previous.decode("utf-8", "replace"), text) else None
+            return f"staged additions to {name}" if _propose_text(self.ws, name, privacy.as_text(previous), text) else None
         if name in IDENTITY_FILES:
             self._keep_identity(name, text)
         elif name.startswith("skills/") and len(Path(name).parts) > 2:
@@ -553,7 +553,7 @@ class Guard(privacy.Watch):
             for name in IDENTITY_FILES[:3]:
                 path = birth_identity_path(self.ws, name, self.before.get(name)).relative_to(self.ws.root).as_posix()
                 if now.get(path) is not None and now[path] != self.drafts.get(path):
-                    changed.append((name, now[path].decode("utf-8", "replace")))
+                    changed.append((name, privacy.as_text(now[path])))
         finally:
             if place.parent.is_symlink():
                 shutil.move(str(place.parent), str(privacy._shelf(self.ws, place.parent.name)))
@@ -704,7 +704,7 @@ class Guard(privacy.Watch):
                 continue
             if data is not None:
                 try:
-                    if self._keep_identity(name, data.decode("utf-8", "replace")):
+                    if self._keep_identity(name, privacy.as_text(data)):
                         said.append(f"changes to {name}")
                 except Exception as error:
                     errors.append(error)
@@ -721,12 +721,12 @@ class Guard(privacy.Watch):
             old, path = self._before(name), self.ws.root / name
             try:
                 if name in PORTABLE_FILES:
-                    new = _propose_text(self.ws, name, (old or b"").decode("utf-8", "replace"), data.decode("utf-8", "replace"))
+                    new = _propose_text(self.ws, name, privacy.as_text(old), privacy.as_text(data))
                     if not new:
                         continue  # only taken out
                     said.append(f"{len(new)} addition(s) to {name}")
                 else:
-                    _propose_lesson(self.ws, data.decode("utf-8", "replace"), path.name)
+                    _propose_lesson(self.ws, privacy.as_text(data), path.name)
                     said.append(f"the lesson {path.stem}")
             except Exception as error:
                 errors.append(error)

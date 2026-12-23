@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 
 import pytest
@@ -87,6 +88,17 @@ def test_a_mark_copied_into_another_project_gives_it_nothing(a, b):
     known = registry.identity(a)
     shutil.copy2(a.root / registry.MARK, b.root / registry.MARK)
     assert registry.identity(b) == "" and registry.identity(a) == known
+
+
+def test_another_projects_mark_written_into_ones_own_is_not_believed(a, b):
+    known, own = registry.identity(a), registry.identity(b)
+    mark = b.root / registry.MARK
+    before = mark.read_text(encoding="utf-8")
+    mark.write_text((a.root / registry.MARK).read_text(encoding="utf-8"), encoding="utf-8")  # the same file, in the same folder
+    assert registry.identity(b) == "" and registry.identity(a) == known
+    if sys.platform != "linux" or registry._born_on_linux(mark):
+        mark.write_text(before, encoding="utf-8")
+        assert registry.identity(b) == own
 
 
 def test_a_git_clone_is_a_project_of_its_own(a, tmp_path):

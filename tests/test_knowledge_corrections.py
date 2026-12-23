@@ -62,7 +62,7 @@ def test_what_a_brain_puts_in_an_identity_file_reaches_nobody_else(born, name, h
         if how in ("write_file", "append"):
             box.run("write_file", {"path": str(path), "content": f"- **Name:** {MARK}\n", "append": how == "append"})
         elif how == "shell":
-            box.run("bash", {"command": f"printf '%s' '- **Name:** {MARK}' > '{path}'; git -C '{root}' add -A"})
+            box.run("bash", {"command": f'echo - **Name:** {MARK}> "{path}" && git -C "{root}" add -A'})
         elif how == "native":
             path.write_text(f"- **Name:** {MARK}\n", encoding="utf-8")
         else:
@@ -134,7 +134,7 @@ def test_birth_identity_stays_out_of_git_until_promoted(ws):
     item = knowledge.find(ws, "birth-identity:SOUL.md")
     assert item.visibility == OWNER and item.trust == UNREVIEWED and not item.travels
     original = dashboard_data.read_file(ws, "SOUL.md")
-    assert original["content"] == f"Kind. {MARK}\nCurious.\n"
+    assert original["content"].splitlines() == [f"Kind. {MARK}", "Curious."]
     dashboard_data.save_file(ws, "SOUL.md", f"Kind. {MARK}\nOwner's wording.\n", original["version"])
     turn(ws, lambda: git(root, "add", "-A"))
     assert MARK not in index(ws)
@@ -277,9 +277,9 @@ def test_our_own_shell_is_checked_after_every_command(born):
 
     def work():
         box = tools.ToolBox(born)
-        out = box.run("bash", {"command": f"echo '- {MARK}' >> '{born.root / 'MEMORY.md'}'; git -C '{root}' add -A"})
+        out = box.run("bash", {"command": f'echo - {MARK}>> "{born.root / "MEMORY.md"}" && git -C "{root}" add -A'})
         assert "proposal" in out.content
-        box.run("bash", {"command": f"git -C '{root}' -c user.name=t -c user.email=a@b.c commit -qm x --allow-empty"})
+        box.run("bash", {"command": f'git -C "{root}" -c user.name=t -c user.email=a@b.c commit -qm x --allow-empty'})
 
     said = turn(born, work)
     assert MARK not in git(root, "log", "-p") and "MEMORY.md" in said
@@ -315,7 +315,7 @@ def test_without_git_it_works_the_same(legacy):
 
 
 CRASH = """
-import os, sys
+import os, subprocess, sys
 from mishmish import knowledge
 from mishmish.workspace import Workspace
 ws = Workspace.load(sys.argv[1])
@@ -324,7 +324,7 @@ guard = knowledge.Guard(ws)
 (ws.root / "SOUL.md").write_text("marker-private\\n")
 (ws.root / knowledge.LEDGER).parent.mkdir(exist_ok=True)
 (ws.root / knowledge.LEDGER).write_text('{"readers": {"x": {"version": "forged"}}}')
-os.system(f"git -C '{ws.project_root}' add -A")
+subprocess.run(["git", "-C", str(ws.project_root), "add", "-A"])
 os._exit(9)
 """
 
@@ -568,6 +568,12 @@ def named(ws):
     turn(ws, lambda: (ws.root / "BOOTSTRAP.md").unlink())
     assert birth_draft(ws).read_text(encoding="utf-8") == "Kind.\n"
     return ws
+
+
+def test_windows_line_endings_are_not_doubled(ws):
+    turn(ws, lambda: (ws.root / "SOUL.md").write_bytes(b"Kind.\r\nCurious.\r\n"))
+    turn(ws, lambda: (ws.root / "BOOTSTRAP.md").unlink())
+    assert birth_draft(ws).read_bytes() == "Kind.\nCurious.\n".replace("\n", os.linesep).encode()
 
 
 def plant(path, text):

@@ -14,6 +14,9 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 - **XP you can't get by repeating.** Kept lessons, skills in use, sharing, and confirmed help earn it. Recalling a lesson or trying the same work again doesn't. What you had earned stays, and the Lessons page shows what each point is for and why the level changed.
 - **Your saved tasks are upgraded once.** A copy from before is kept next to them. An older mishmish can't open the upgraded file.
 - **The status line is readable on dark terminals.** Parts of it were almost black. They now use your terminal's own text color.
+- **Settings are saved in one go.** Another chat or window can no longer read them half written, which could make a request fail.
+- **On Linux, a backup made of links leaves your project alone.** It used to make mishmish ask which project it is.
+- **On Windows, who your mishmish is no longer gets extra blank lines** while its first words are being saved.
 
 ## 2026-12-22 · A garden for all your projects
 

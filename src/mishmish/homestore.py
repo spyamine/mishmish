@@ -9,12 +9,15 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 from .compat import getenv
 
@@ -30,9 +33,9 @@ def _state_path() -> Path:
     return home() / "state.json"
 
 
-def _windows_retry(action: Callable[[], Any]) -> Any:
+def windows_retry(action: Callable[[], Any]) -> Any:
     """Windows refuses to open or replace a file for a moment while another process swaps it. macOS and Linux never do."""
-    for _ in range(20):
+    for _ in range(20 if os.name == "nt" else 0):
         try:
             return action()
         except PermissionError:
@@ -40,9 +43,27 @@ def _windows_retry(action: Callable[[], Any]) -> Any:
     return action()
 
 
+def swap_in(path: Path, text: str, mode: int | None = None) -> None:
+    """Write a whole file at once: whoever reads it meanwhile gets the old text or the new one, never an empty or half one.
+    It keeps the file's permissions, unless `mode` says which, and a link to a file elsewhere stays a link."""
+    path = Path(os.path.realpath(path))
+    if path.exists() and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "It is read-only", str(path))
+    temp = path.with_name(f".{path.name}.{uuid4().hex[:12]}.tmp")
+    try:
+        with open(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666 if mode is None else mode), "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if mode is None and path.exists():
+            shutil.copymode(path, temp)
+        windows_retry(lambda: os.replace(temp, path))
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 def read() -> dict:
     try:
-        data = json.loads(_windows_retry(lambda: _state_path().read_text(encoding="utf-8")))
+        data = json.loads(windows_retry(lambda: _state_path().read_text(encoding="utf-8")))
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return {}
@@ -76,7 +97,7 @@ def alone():
 def _write(path: Path, data: dict) -> None:
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-    _windows_retry(lambda: os.replace(tmp, path))
+    windows_retry(lambda: os.replace(tmp, path))
 
 
 def update(change: Callable[[dict], Any]) -> Any:
@@ -92,7 +113,7 @@ def projects_book() -> dict:
     """Unlike `read`, this raises when the file is there and can't be read: every project would look like a new one, and the
     next change would forget them all."""
     try:
-        data = json.loads(_windows_retry(lambda: (home() / "projects.json").read_text(encoding="utf-8")))
+        data = json.loads(windows_retry(lambda: (home() / "projects.json").read_text(encoding="utf-8")))
     except FileNotFoundError:
         return {}
     if not isinstance(data, dict):

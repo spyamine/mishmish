@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -135,7 +136,7 @@ def test_attention_comes_first_then_active_then_quiet(two, tmp_path):
     task, _ = store.create("x", strategy="review")
     store.claim(task, "codex", "default", None, "strict")
     waiting(a)
-    found = [(row["folder"].rsplit("/", 1)[1], row["group"]) for row in view()["projects"]]
+    found = [(Path(row["folder"]).name, row["group"]) for row in view()["projects"]]
     assert found == [("a", "attention"), ("b", "active"), ("q", "quiet")]
     assert "waits for your approval" in " ".join(view()["projects"][0]["lines"])
 

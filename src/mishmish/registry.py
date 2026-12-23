@@ -16,9 +16,11 @@ What a project's files say about their identity is never believed. It only shows
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import sqlite3
+import struct
 import sys
 import time
 from contextlib import closing
@@ -52,14 +54,31 @@ class Place:
 # ----------------------------------------------------------------------------- what a folder shows
 def _print(root: Path) -> list | None:
     """What a copy of a project can't have too: the mark's number on this disk, when it was made there, and the number of the
-    folder itself, since a copy can be made of hard links to the same files, but never to a folder. Linux doesn't tell when a file
-    was made, so there it is the last change to the mark: nobody changes it."""
+    folder itself, since a copy can be made of hard links to the same files, but never to a folder. A Linux that doesn't tell when
+    a file was made gives its last change instead. That is also when someone made such a copy, and then we ask."""
     try:
         mark, folder = (root / MARK).lstat(), root.stat()
     except OSError:
         return None
-    born = mark.st_birthtime if sys.platform == "darwin" else mark.st_ctime if os.name == "nt" else mark.st_ctime_ns
+    born = (mark.st_birthtime if sys.platform == "darwin" else mark.st_ctime if os.name == "nt"
+            else _born_on_linux(root / MARK) or mark.st_ctime_ns)
     return [mark.st_ino, born, folder.st_ino]
+
+
+def _born_on_linux(path: Path) -> int:
+    """When a file was made, in nanoseconds, or 0 when this system doesn't say. Python has no name for it on Linux, so this asks the
+    C library's statx."""
+    if sys.platform != "linux":
+        return 0
+    here, dont_follow, birth = -100, 0x100, 0x800  # AT_FDCWD, AT_SYMLINK_NOFOLLOW, STATX_BTIME
+    answer = ctypes.create_string_buffer(256)
+    try:
+        if ctypes.CDLL(None).statx(here, os.fsencode(path), dont_follow, birth, answer):
+            return 0
+    except (OSError, AttributeError):  # an older C library
+        return 0
+    seconds, nanoseconds = struct.unpack_from("=qI", answer, 80)
+    return seconds * 10**9 + nanoseconds if struct.unpack_from("=I", answer)[0] & birth else 0
 
 
 def _same_folder(a: Path, b: Path) -> bool:
@@ -98,9 +117,10 @@ def look(root: Path, book: dict | None = None) -> Place:
     known = (homestore.projects_book() if book is None else book).get("known") or {}
     mark, tasks_of = _print(root), _store_says(root)
     same = next((name for name, entry in known.items() if mark and entry.get("print") == mark), "")
-    if same and tasks_of in ("", same) and (known[same]["path"] == str(root) or _same_folder(Path(known[same]["path"]), root)):
+    marked = _said(root, MARK, "project")
+    if same and tasks_of in ("", same) and marked in ("", same) and (known[same]["path"] == str(root) or _same_folder(Path(known[same]["path"]), root)):
         return Place(KNOWN, same)  # the second: one folder that is reached by two names
-    says = [same, _said(root, MARK, "project") or ("?" if mark else ""), tasks_of, _said(root, LOCAL_CONFIG_FILE, "owner", "project")]
+    says = [same, marked or ("?" if mark else ""), tasks_of, _said(root, LOCAL_CONFIG_FILE, "owner", "project")]
     was = tuple(dict.fromkeys(name for name in says if name))
     return Place(UNSETTLED, was=was) if was else Place(NEW)
 
