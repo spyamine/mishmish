@@ -724,6 +724,7 @@ def cmd_chat(args) -> int:
     _start_comeback(agent)
     _update_notice()
     _whatsnew_notice(ws)
+    _owner_notice(ws)
     MANAGER.attach(agent)  # lets the mishmish start channels it sets up during the conversation
     if not getattr(args, "no_channels", False):
         MANAGER.start_enabled()
@@ -760,6 +761,7 @@ def cmd_serve(args) -> int:
     _start_login_checks(agent)
     _start_comeback(agent, lambda text: activity.say("legume", text))
     MANAGER.attach(agent)
+    _owner_notice(ws)
     started = MANAGER.start_enabled()
     due, missions = scheduled(ws), open_missions(ws)
     working = bool(due or missions)
@@ -1341,6 +1343,17 @@ def _whatsnew_notice(ws: Workspace) -> None:
             print(garden.dim("  See this again: /whatsnew"))
             whatsnew.mark_seen()
     except Exception:
+        pass
+
+
+def _owner_notice(ws: Workspace) -> None:
+    """Accounts nobody has said are the owner's can only chat, which looks broken unless you are told why. Shown until you answer."""
+    from . import owner
+
+    try:
+        if note := owner.notice(ws):
+            print(f"{garden.paint('⚠', 'poppy')} {note}", flush=True)
+    except Exception:  # a reminder must never stop the mishmish from starting
         pass
 
 

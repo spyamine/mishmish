@@ -547,6 +547,29 @@ def test_serve_shows_the_model_and_watches_the_agent(ws, monkeypatch, capsys):
     assert isinstance(agents[0].watcher, ActivityLog)
 
 
+@pytest.mark.parametrize("command", [cli.cmd_chat, cli.cmd_serve])
+def test_starting_up_asks_which_account_is_you_until_you_say(ws, monkeypatch, capsys, command):
+    from mishmish import owner
+    from mishmish.channels import terminal
+
+    monkeypatch.setattr(cli, "_load", lambda args: ws)
+    for name in ("_consent_flow", "_start_login_checks", "_start_comeback", "_whatsnew_notice", "_whatsnew_message"):
+        monkeypatch.setattr(cli, name, lambda *args: None)
+    monkeypatch.setattr(cli, "_update_notice", lambda: None)
+    monkeypatch.setattr(terminal, "run_terminal", lambda agent: None)
+    monkeypatch.setattr(mgr.MANAGER, "attach", lambda agent: None)
+    monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
+    monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)
+    ws.save_config({"telegram": {"allowed_user_ids": [7]}})
+    for _ in range(2):  # not only the first time
+        command(SimpleNamespace())
+        out = capsys.readouterr().out
+        assert "Is this you? telegram 7" in out and "mishmish owner" in out
+    owner.link(ws, "telegram", 7)
+    command(SimpleNamespace())
+    assert "Is this you?" not in capsys.readouterr().out
+
+
 def test_serve_starts_even_if_the_summary_fails(ws, monkeypatch, capsys):
     monkeypatch.setattr(brain_cli, "status_lines", lambda ws: (_ for _ in ()).throw(BrainFailure("unknown", "no")))
     cli._print_brain_summary(ws)
