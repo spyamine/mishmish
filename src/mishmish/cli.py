@@ -806,6 +806,7 @@ def cmd_telegram(args) -> int:
     if not token:
         print("No Telegram bot token. Run `mishmish setup telegram` or set TELEGRAM_BOT_TOKEN.")
         return 1
+    _owner_notice(ws)
     run_telegram(_agent(ws), token)
     return 0
 
@@ -829,6 +830,7 @@ def cmd_discord(args) -> int:
     if not token:
         print("No Discord bot token. Run `mishmish setup discord` or set DISCORD_BOT_TOKEN.")
         return 1
+    _owner_notice(ws)
     run_discord(_agent(ws), token)
     return 0
 

@@ -547,16 +547,20 @@ def test_serve_shows_the_model_and_watches_the_agent(ws, monkeypatch, capsys):
     assert isinstance(agents[0].watcher, ActivityLog)
 
 
-@pytest.mark.parametrize("command", [cli.cmd_chat, cli.cmd_serve])
+@pytest.mark.parametrize("command", [cli.cmd_chat, cli.cmd_serve, cli.cmd_telegram, cli.cmd_discord])
 def test_starting_up_asks_which_account_is_you_until_you_say(ws, monkeypatch, capsys, command):
     from mishmish import owner
-    from mishmish.channels import terminal
+    from mishmish.channels import discord_bot, telegram_bot, terminal
 
     monkeypatch.setattr(cli, "_load", lambda args: ws)
     for name in ("_consent_flow", "_start_login_checks", "_start_comeback", "_whatsnew_notice", "_whatsnew_message"):
         monkeypatch.setattr(cli, name, lambda *args: None)
     monkeypatch.setattr(cli, "_update_notice", lambda: None)
     monkeypatch.setattr(terminal, "run_terminal", lambda agent: None)
+    monkeypatch.setattr(telegram_bot, "run_telegram", lambda agent, token: None)
+    monkeypatch.setattr(discord_bot, "run_discord", lambda agent, token: None)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test")
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "test")
     monkeypatch.setattr(mgr.MANAGER, "attach", lambda agent: None)
     monkeypatch.setattr(mgr.MANAGER, "start_enabled", lambda: ["telegram"])
     monkeypatch.setattr(mgr.MANAGER, "is_running", lambda name: False)

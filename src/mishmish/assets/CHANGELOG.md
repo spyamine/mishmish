@@ -5,7 +5,7 @@ Written for people using mishmish. The newest entry goes first, under a heading 
 ## 2026-12-23 · Using Telegram or Discord? Say which account is you
 
 - **Do this once if you set up a bot before this update.** Run `mishmish owner` on this computer, or press "This is me" on the dashboard's Channels page. Until then your bot still chats, but it can't use the shell or see your work.
-- **You are reminded.** `mishmish chat` and `mishmish serve` name the accounts that wait for your answer each time they start, until you say whose they are.
+- **You are reminded.** `mishmish chat`, `serve`, `telegram` and `discord` name the accounts that wait for your answer each time they start, until you say whose they are.
 - **Requests queued before this update wait for your yes.** `mishmish brain queue` shows them.
 - **If you go back to 0.3.0,** first put back the copy of your tasks from before the update: in `.mishmish/tasks`, `tasks.sqlite3.v0.bak` takes the place of `tasks.sqlite3`. Without it, 0.3.0 can't start new tasks. Work done since the update isn't in that copy.
 - **The right number of waiting requests.** The chat always said one was waiting, however many there were.
