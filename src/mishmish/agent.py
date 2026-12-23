@@ -1032,7 +1032,7 @@ class Agent:
         listing = "\n".join(f"{i}. {item['request']}" + (f"\n   (your yes is needed: {reason})" if reason else "")
                             for i, (item, reason) in enumerate(zip(items, why), 1))
         if turn.approver is None or len(listing) > MAX_QUESTION_CHARS or not is_plain(listing):  # you must see all you approve
-            turn.emit(f"📋 {len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
+            turn.emit(f"📋 {later + len(items)} queued request(s) are waiting. See them with `mishmish brain queue`.")
             return text
         request = one_shot_request("running requests queued earlier", listing, "they may be out of date by now, and a yes lets them use "
                                    "what this chat may do now")

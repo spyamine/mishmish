@@ -291,3 +291,12 @@ def test_the_page_never_installs_ollama_unless_you_ticked_it(ws, monkeypatch):
     said = []
     assert actions.choose_legume_task(ws, "best", False, said.append) is False
     assert any("ollama.com/download" in line for line in said)
+
+
+def test_you_are_told_how_many_requests_wait(world, ws):
+    agent, *_ = world
+    for request in ("deploy", "write the report", "check the dates"):
+        legume.add_to_queue(ws, request, "terminal", "terminal")
+    events = []
+    agent.run("hi", on_event=events.append)  # nobody here can answer a question, so it only says so
+    assert "3 queued request(s)" in "".join(str(e.data.get("text")) for e in events)
